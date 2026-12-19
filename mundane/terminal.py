@@ -1,4 +1,4 @@
-"""CLI output with optional bottom rows and native terminal scrollback."""
+"""Interactive CLI layout with native scrollback and a line-by-line fallback."""
 
 import os
 import sys

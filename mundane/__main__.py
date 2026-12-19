@@ -29,7 +29,9 @@ def parse_args(argv):
     chat = commands.add_parser("chat", help="Chat about the working tree")
     chat.add_argument("--workspace", type=Path, default=Path.cwd())
     for command in (review, chat):
-        command.add_argument("--fixed", action="store_true", help="Try bottom status and input rows")
+        command.add_argument("--fixed", action=argparse.BooleanOptionalAction, default=True,
+                             help="Use the fixed layout on supported terminals (default). "
+                                  "Use --no-fixed for line-by-line output.")
         command.add_argument("--trace", metavar="PATH", help="New JSONL file inside a writable workspace directory")
     for command in (review, doctor, chat):
         command.add_argument("--verbose", action="store_true", help="Show model and tool timings")

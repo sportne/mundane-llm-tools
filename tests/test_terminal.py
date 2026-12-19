@@ -6,6 +6,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from mundane.__main__ import parse_args
 from mundane.agent import tool_activity
 from mundane.config import Model
 from mundane.terminal import (banner, context_percent, fixed_layout, read_approval, read_question,
@@ -14,6 +15,14 @@ from mundane.tokens import estimate
 
 
 class TerminalTests(unittest.TestCase):
+    def test_layout_selection(self):
+        for command in (["chat"], ["review", "base", "head"]):
+            with self.subTest(command=command):
+                self.assertTrue(parse_args(command).fixed)
+                self.assertTrue(parse_args([*command, "--fixed"]).fixed)
+                self.assertFalse(parse_args([*command, "--no-fixed"]).fixed)
+        self.assertFalse(getattr(parse_args(["doctor"]), "fixed", False))
+
     def test_answer_spacing_only_in_terminal(self):
         with redirect_stdout(io.StringIO()) as output:
             show_answer("piped")

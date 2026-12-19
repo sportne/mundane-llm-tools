@@ -132,20 +132,24 @@ answers and review reports with blank lines. Let the terminal handle
 scrolling and line editing. Redirected stderr gets plain progress lines
 and redirected stdout gets just the answers or report. Streaming is optional.
 
-### Optional fixed footer
+### Interactive layout
 
-Prototype `--fixed` for chat and review on interactive terminals. Show
-Mundane, the command and the latest tool in a top banner. Reserve space
+Use the fixed layout by default for chat and review when stdin, stdout
+and stderr are attached to an interactive ANSI terminal at least 40
+columns wide and 6 rows high. Keep `--fixed` as an explicit selection.
+Use line-by-line output for `--no-fixed`, redirected streams or unsupported
+terminals. Doctor always uses line-by-line output.
+
+Show Mundane, the command and the latest tool in a top banner. Reserve space
 on the right for `CTX 00%` through `CTX 100%`. Use the compaction token
 estimate for the primary model's current messages and tool definitions,
 divided by its full configured context window. Exclude separate translator
 requests and the rolling token budget. Recompute after compaction.
 Place status above the bottom prompt. Show when input is paused during requests.
 Keep answers, tool activity and full diffs in normal terminal history.
-Review stays read-only. Keep the existing layout by default and fall back
-to it for redirected streams or unsupported terminals. In either layout,
-discard pending terminal input after displaying a proposal and before
-asking for approval. If the input queue cannot be cleared, skip the write.
+Review stays read-only. In either layout, discard pending terminal input
+after displaying a proposal and before asking for approval. If the input
+queue cannot be cleared, skip the write.
 
 ### Prompts and repository instructions
 

@@ -98,11 +98,11 @@ are separate from the CLI and its tests.
   once the screen filled. The terminal controls scrollback history.
   The recording did not test scrolling back manually.
 
-### Fixed layout prototype
+### Fixed layout
 
-Append `--fixed` to the printed chat command and repeat the four turns in
-a fresh workspace. At 80 × 24, the recorded prompts started on row 24
-with status on row 23. Row 1 showed the command and latest tool. The
+Run the printed chat command in a fresh workspace. Repeat with `--no-fixed`
+to compare the line-by-line layout. At 80 × 24, the recorded prompts
+started on row 24 with status on row 23. Row 1 showed the command and latest tool. The
 two-model run showed both request types in the same status row. Review
 displayed its read-only state instead of a prompt.
 
@@ -116,7 +116,7 @@ the wait. Verify the preview still waits for approval, decline it and
 check the file. Repeat with only stdout redirected. Both checks passed in
 the Windows pseudoterminal. The redirected run uses the regular layout.
 
-The prototype relies on native line editing. The input row is inactive
+The fixed layout relies on native line editing. The input row is inactive
 while waiting. Long lines can wrap and the terminal may retain repeated
 banners in history. A resize stops animation for that wait. The next
 prompt or wait redraws the layout. Manual scrollback and other operating

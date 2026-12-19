@@ -341,9 +341,19 @@ the tradeoffs of a fixed input area. The current CLI keeps normal scrolling.
 All 109 offline tests passed on Windows. The three sessions and two
 delayed approval checks passed. The [walkthrough](tests/UX.md) records
 the behavior, independent review findings and remaining limitations.
-The fixed layout remains opt-in.
 
 - [x] Add the primary model's estimated context usage to the banner.
   Verify native chat, delegated chat, review and compaction. With an
   8,192-token window, the scripted compaction reduced the displayed
   estimate from 33% to 12%.
+
+### Interactive layout default
+
+- [x] Enable the fixed layout automatically for interactive chat and
+  review. Keep `--fixed` and add `--no-fixed` to select line-by-line output.
+- [x] Verify automatic selection, explicit overrides and fallback behavior.
+
+All 112 offline tests passed. Windows pseudoterminal sessions confirmed
+that two-model chat and review show the banner and context meter by
+default and omit both with `--no-fixed`. Tests also checked small terminals
+and redirected streams.

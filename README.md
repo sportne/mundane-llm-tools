@@ -157,9 +157,9 @@ Chat reads the working copy of a permitted root `AGENTS.md`. Review reads
 the base commit's copy. Long conversations are summarized in memory.
 Set `context_window` to match your endpoint. Token counts are estimates.
 
-### Try the fixed layout
+### Interactive layout
 
-Run `python -m mundane chat --fixed` or add `--fixed` to a review.
+Chat and review use the fixed layout by default on supported terminals.
 The top banner shows the command, latest tool and estimated context use.
 `CTX 20%` means the current conversation uses about one fifth of the
 primary model's configured context window. Instructions and tools count
@@ -170,10 +170,12 @@ Chat places the prompt below a status line at the bottom of the terminal. Wait f
 Approvals discard queued keystrokes in both layouts. Type `yes` after
 the prompt to apply an edit, or press Enter to decline.
 
-This prototype uses native terminal scrolling and line editing. Long
-input can wrap, and resizing can move the banner until the next redraw.
-Use an interactive ANSI terminal at least 40 columns wide and 6 rows high.
-Redirecting a stream selects the regular layout.
+Use `python -m mundane chat --no-fixed` or add `--no-fixed` to a review
+for line-by-line output. Mundane uses that layout automatically when
+any stream is redirected, the terminal lacks ANSI support, or the window
+is smaller than 40 columns by 6 rows at startup. Both layouts use native
+scrolling and line editing. Long input can wrap, and resizing can move
+the banner until the next redraw.
 
 ## Shared token limit
 

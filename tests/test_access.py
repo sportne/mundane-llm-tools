@@ -59,6 +59,12 @@ class AccessTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "write_approval"):
                 self.settings("write_approval=" + bad)
 
+    def test_access_typos_are_named(self):
+        with self.assertRaisesRegex(ValueError, "write_aproval"):
+            self.settings('writable_dirs=["write"]\nwrite_aproval="disabled"')
+        with self.assertRaisesRegex(ValueError, "readble_dirs"):
+            self.settings('readble_dirs=["read"]')
+
     def test_link_escape(self):
         _, access = self.settings('readable_dirs=["read"]\nwritable_dirs=["read"]')
         link = self.root / "read/link"

@@ -4,7 +4,8 @@ REQUEST: tool_name {"argument": "value"}
 END_REQUEST
 ANSWER: your full answer to the user
 When requesting a tool, output only the REQUEST line and END_REQUEST, then stop.
-Give all required arguments. Wait for the actual result. Never simulate a result.
+Give all required arguments. For file changes use one exact REQUEST with named
+JSON arguments. Wait for the actual result. Never simulate a result.
 When finished, output only the ANSWER and no request. If you need information
 from the user, ask them in an ANSWER. Available tools:"""
 

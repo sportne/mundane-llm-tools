@@ -11,8 +11,7 @@ from ..client import send
 from ..config import DEFAULT_CONNECT_TIMEOUT
 from ..diagnostics import redact
 from ..network import make_opener
-from . import Tool
-from .git import page
+from . import Tool, page
 
 
 def segment(value):

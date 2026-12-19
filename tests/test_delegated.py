@@ -209,6 +209,45 @@ class DelegationTests(unittest.TestCase):
         self.assertNotIn(b"invented data", requests[1].data)
         self.assertNotIn("Running read_file", err)
 
+    def test_automatic_edit_requires_one_exact_request(self):
+        config = ENDPOINTS + 'write_approval="never"\n'
+        args = '{"path":"a.txt","old_text":"before","new_text":"after"}'
+        for intent in ("In a.txt replace after with before.",
+                       'REQUEST: edit_file {"path":"a.txt","old_text":"after","new_text":"before"}',
+                       "REQUEST: edit_file " + args[:-1],
+                       "REQUEST: edit_file " + args + " then do something else",
+                       'REQUEST: edit_file {"old_text":"after",' + args[1:],
+                       "REQUEST: write_file " + args):
+            replies = [response(intent), response(calls=[self.change]),
+                       response("ANSWER: Stopped"), response("ANSWER")]
+            with self.subTest(intent=intent), patch("sys.stdin", io.StringIO("edit\n/exit\n")):
+                code, out, err, sent = invoke(self.root, ["chat"], replies, config)
+                self.assertEqual(code, 0, err)
+                self.assertIn(b"Tool error", sent[2].data)
+                self.assertNotIn("Running edit_file", err)
+                self.assertEqual(self.file.read_text(), "before")
+
+    def test_automatic_write_can_copy_protocol_labels_as_data(self):
+        config = ENDPOINTS + 'write_approval="never"\n'
+        args = {"path": "new.txt", "content": "Answer: 42\nRequest: test"}
+        proposal = "REQUEST: write_file " + json.dumps(args) + "\nEND_REQUEST"
+        replies = [response(proposal), response(calls=[call("write_file", dict(args, overwrite=False))]),
+                   response("ANSWER: Done"), response("ANSWER")]
+        with patch("sys.stdin", io.StringIO("write\n/exit\n")):
+            code, out, err, sent = invoke(self.root, ["chat"], replies, config)
+        self.assertEqual(code, 0, err)
+        self.assertEqual((self.root / "new.txt").read_text(), args["content"])
+
+    def test_interactive_edit_still_accepts_prose(self):
+        replies = [response("In a.txt replace before with after."), response(calls=[self.change]),
+                   response("ANSWER: Done"), response("ANSWER")]
+        with patch("sys.stdin.isatty", return_value=True), \
+                patch("builtins.input", side_effect=["edit", "yes", "/exit"]):
+            code, out, err, sent = invoke(self.root, ["chat"], replies, interactive=True)
+        self.assertEqual(code, 0, err)
+        self.assertIn("Type yes", err)
+        self.assertEqual(self.file.read_text(), "after")
+
     def test_empty_decision_after_tool_does_not_repeat_action(self):
         replies = [response("Read a.txt"), response(calls=[call("read_file", {"path": "a.txt"})]),
                    response(""), response("ANSWER: before"), response("ANSWER")]
@@ -246,6 +285,10 @@ class DelegationTests(unittest.TestCase):
                 self.assertIn("Delegated", doctor(client))
             with patch.object(client.translator, "complete", return_value={"content": "ANSWER"}):
                 with self.assertRaises(RuntimeError):
+                    doctor(client)
+            bad = call("probe", {"number": 42}, id="")
+            with patch.object(client.translator, "complete", return_value={"tool_calls": [bad]}):
+                with self.assertRaisesRegex(RuntimeError, "probe"):
                     doctor(client)
 
     def test_compaction_preserves_text_result_and_task(self):

@@ -78,7 +78,7 @@ def chat(model, access, diagnostics, services):
     if services:
         tools.update(service_tools(services, diagnostics))
     instructions = CHAT + f"\nReadable roots: {access.relative_roots(access.readable)}"
-    writable = access.relative_roots(access.writable) if "edit_file" in tools else []
+    writable = access.relative_roots(access.writable) if any(t.writes for t in tools.values()) else []
     instructions += f"\nWritable roots: {writable}"
     if writable:
         instructions += f"\nWrite approval: {access.write_approval}"
@@ -128,9 +128,11 @@ def main(argv=None):
                 print(doctor(Client(model, diagnostics)))
             elif args.command == "chat":
                 chat(model, access, diagnostics, services)
-            else:
+            elif args.command == "review":
                 print(review(model, access, args.base, args.head, diagnostics))
                 progress("Review complete.")
+            else:
+                raise ValueError(f"Unsupported command: {args.command}")
     except KeyboardInterrupt:
         progress("Cancelled.")
         return 130

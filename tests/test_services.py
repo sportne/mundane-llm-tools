@@ -75,6 +75,14 @@ class ServiceTests(unittest.TestCase):
         self.assertIn("abcd", pr)
         self.assertIn("21", pr)
 
+    def test_post_uses_service_limits_and_errors(self):
+        args = {"project_key": "DEMO", "query": "one"}
+        with self.assertRaisesRegex(RuntimeError, "bitbucket response exceeds"):
+            self.run_tool("search_bitbucket_code", args, b"x" * 4_000_001)
+        with self.assertRaisesRegex(RuntimeError, "bitbucket endpoint returned HTTP 413"):
+            self.run_tool("search_bitbucket_code", args, HTTPError(
+                "https://bitbucket.invalid", 413, "too large", {}, None))
+
     def test_jira(self):
         data = {"key": "M-2", "fields": {"summary": "fix", "unrelated": "hidden"}}
         issues = self.run_tool("search_jira", {"jql": "project = M"}, {"issues": [data]})

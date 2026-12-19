@@ -6,24 +6,11 @@ import time
 
 from .context import next_message
 from .delegated import check_arguments, translate
+from .tools import ARGUMENTS, unpack_call
 
 
 def progress(text):
     print(text, file=sys.stderr, flush=True)
-
-
-def unpack(call):
-    try:
-        fn = call["function"]
-        name = fn["name"]
-        args = fn["arguments"]
-        call_id = call["id"]
-        if (call["type"] == "function" and isinstance(name, str)
-                and isinstance(args, str) and isinstance(call_id, str) and call_id):
-            return call_id, name, args
-    except (KeyError, TypeError):
-        pass
-    raise RuntimeError("Malformed tool call from model.")
 
 
 def run_turn(client, messages, tools, context):
@@ -61,18 +48,19 @@ def run_turn(client, messages, tools, context):
         if not client.translator:
             messages[-1]["tool_calls"] = calls
         for call in calls:
-            call_id, name, raw = unpack(call)
+            call_id, name, raw = unpack_call(call)
             started = time.monotonic()
             key = raw
             try:
                 if name not in tools:
                     raise ValueError("Tool unavailable for this command.")
                 tool = tools[name]
-                values = json.loads(raw)
+                values = ARGUMENTS.decode(raw)
                 key = json.dumps(values, sort_keys=True)
                 args = tool.validate(values)
                 if client.translator:
-                    check_arguments(content, values, tool)
+                    automatic = tool.writes and context.write_approval == "never"
+                    check_arguments(content, values, tool, require_exact=automatic)
                 progress(f"Running {tool.name}...")
                 result = tool.execute(context, args) or "(no results)"
             except (OSError, ValueError, RuntimeError) as error:

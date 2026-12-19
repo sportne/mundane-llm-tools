@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from html.parser import HTMLParser
 
-from .git import page
+from . import page
 from .remote import RemoteTool, offset, segment, selected, show
 
 

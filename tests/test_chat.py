@@ -1,9 +1,13 @@
 import io
 import json
+import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from mundane.__main__ import main
+from mundane.access import Access
 from mundane.tools.filesystem import chat_tools
 from test_client import call, response
 from test_git import GitFixture
@@ -83,12 +87,9 @@ class ChatTests(GitFixture):
         self.assertIn("6000: a", run("read_file", path="src/file.txt", start=6000))
         self.assertEqual(run("read_file", path="src/file.txt", start=2, end=2).splitlines()[-1], "2: a")
 
-    def test_non_git_discovery(self):
-        # Use a fresh directory outside the fixture's repository.
-        from tempfile import TemporaryDirectory
-        from pathlib import Path
-        from mundane.access import Access
 
+class DiscoveryTests(unittest.TestCase):
+    def test_non_git_discovery(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             (root / "read").mkdir()

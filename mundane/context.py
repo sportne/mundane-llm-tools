@@ -21,9 +21,10 @@ def compact(client, messages, tools, budget):
                 if messages[i]["role"] == "assistant"), default=current + 1)
     older = messages[1:current] + messages[current + 1:last]
     recent = [messages[current], *messages[last:]]
-    fixed = [messages[0], *recent]
-    room = budget - estimate(fixed, tools)
-    if not older or room < 128:
+    summary = {"role": "assistant", "content": "Earlier conversation summary:\n"}
+    compacted = [messages[0], summary, *recent]
+    summary_space = budget - estimate(compacted, tools)
+    if not older or summary_space < 128:
         setting = "tokens_per_minute" if request_window(client.model) < client.model.context_window else "context_window"
         raise ContextTooLarge(f"Task and recent results cannot fit. Increase {setting} or narrow the task.")
 
@@ -45,14 +46,15 @@ def compact(client, messages, tools, budget):
             batch[1]["content"] = prefix + transcript[:size]
         transcript = transcript[size:]
         # Reasoning models can spend much of the output budget before emitting notes.
-        available = request_window(client.model) - estimate(batch, [])
-        result = client.complete(batch, [], max_tokens=min(2048, available))
+        generation_space = min(2048, request_window(client.model) - estimate(batch, []))
+        if not transcript:
+            generation_space = min(generation_space, summary_space)
+        result = client.complete(batch, [], max_tokens=generation_space)
         notes = result.get("content")
         if not isinstance(notes, str) or not notes.strip() or result.get("tool_calls"):
             raise RuntimeError("Model failed to summarize the conversation.")
 
-    summary = {"role": "assistant", "content": "Earlier conversation summary:\n" + notes}
-    compacted = [messages[0], summary, *recent]
+    summary["content"] += notes
     if estimate(compacted, tools) > budget:
         raise ContextTooLarge("Summary and task exceed the available context or token budget.")
     messages[:] = compacted

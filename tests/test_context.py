@@ -6,7 +6,8 @@ from urllib.error import HTTPError
 
 from mundane.client import Client, ContextTooLarge
 from mundane.config import Model
-from mundane.context import next_message
+from mundane.context import compact, next_message
+from mundane.tokens import estimate
 from test_client import response
 
 
@@ -23,6 +24,30 @@ def rejection():
 
 
 class ContextTests(unittest.TestCase):
+    def test_final_summary_budget_includes_label_and_tools(self):
+        client = Client(Model("http://localhost", "m", context_window=1200))
+        messages = history()
+        messages[-1]["content"] *= 95
+        tools = [{"name": "demo", "description": "test" * 30}]
+        label = {"role": "assistant", "content": "Earlier conversation summary:\n"}
+        budget = estimate([messages[0], label, messages[-1]], tools) + 150
+        with patch.object(client, "complete", return_value={"content": "short notes"}) as send:
+            compact(client, messages, tools, budget)
+        self.assertGreater(send.call_count, 1)
+        self.assertGreater(send.call_args_list[0].kwargs["max_tokens"], 150)
+        self.assertEqual(send.call_args.kwargs["max_tokens"], 150)
+        self.assertLessEqual(estimate(messages, tools), budget)
+
+    def test_unexpectedly_large_summary_preserves_history(self):
+        client = Client(Model("http://localhost", "m"))
+        messages = history()
+        messages[2]["content"] = "brief"
+        original = list(messages)
+        with patch.object(client, "complete", return_value={"content": "x" * 3000}):
+            with self.assertRaisesRegex(ContextTooLarge, "Summary and task"):
+                compact(client, messages, [], 800)
+        self.assertEqual(messages, original)
+
     def test_multiturn_bounded(self):
         messages = history()
         client = Client(Model("http://localhost", "m", context_window=1200))

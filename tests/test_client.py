@@ -80,6 +80,16 @@ class ClientTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 Client(Model(f"http://{host}/v1", "test"))
 
+    def test_doctor_rejects_malformed_call(self):
+        probe = call("probe", {"number": 42})
+        del probe["id"]
+        duplicate = call("probe", {})
+        duplicate["function"]["arguments"] = '{"number":41,"number":42}'
+        for bad in (probe, dict(probe, id=""), dict(probe, id=42), duplicate):
+            with patch.object(self.client, "complete", return_value={"tool_calls": [bad]}):
+                with self.assertRaisesRegex(RuntimeError, "probe"):
+                    doctor(self.client)
+
     @patch.dict(os.environ, {"TEST_MODEL_KEY": "secret", "EMPTY_KEY": ""})
     def test_auth(self):
         with self.assertRaises(ValueError):

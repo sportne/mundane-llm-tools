@@ -46,6 +46,7 @@ Choose a chat write policy in `[access]`. It applies to both model modes.
 
 The directory restrictions apply in every mode. An explicit `--trace`
 can still create a trace file in a writable directory.
+Mundane rejects unknown settings in `[access]` and reports their names.
 
 For a private Ollama server, substitute the server's private IPv4 address.
 Unkeyed HTTP sends source code and prompts in clear text. Use HTTPS for
@@ -72,6 +73,10 @@ translator starts fresh with its instructions, the permitted tools, and
 only the primary model's latest response. It can request one call, indicate
 a final answer, or ask for clarification. The primary model writes the
 answer. The same file permissions and approvals apply in both modes.
+With `write_approval = "never"`, an automatic delegated write requires
+one explicit request from the primary model. The translator must match
+its tool and named arguments. If they disagree, Mundane asks the primary
+model to restate the request before it can write.
 
 Each new chat message starts a turn. A review is a single turn. A pair
 of model requests counts as one round. Clarification consumes a round.

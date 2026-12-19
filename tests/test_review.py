@@ -1,5 +1,6 @@
 import io
 import json
+import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 
@@ -90,6 +91,8 @@ class ReviewTests(GitFixture):
         self.assertEqual(messages[-2]["tool_calls"][0]["id"], "two")
         self.assertEqual(messages[-1]["tool_call_id"], "two")
 
+
+class SchemaTests(unittest.TestCase):
     def test_schema(self):
         reader = ReadFile()
         params = reader.schema()["function"]["parameters"]

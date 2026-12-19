@@ -55,14 +55,19 @@ def load(args):
     if "translator" in data:
         translator = load_model(data["translator"], "translator")
         model = replace(model, translator=translator)
-    if args.command == "doctor":
-        return model, None, {}
     access = data.get("access", {})
     if not isinstance(access, dict):
         raise ValueError("Invalid [access] settings.")
+    unknown = access.keys() - {"readable_dirs", "writable_dirs", "write_approval"}
+    if unknown:
+        raise ValueError(f"Unknown [access] settings: {', '.join(sorted(unknown))}.")
     approval = access.get("write_approval", "always")
     if approval not in ("always", "never", "disabled"):
         raise ValueError("access.write_approval must be always, never or disabled.")
+    if args.command == "doctor":
+        return model, None, {}
+    if args.command not in ("chat", "review"):
+        raise ValueError(f"Unsupported command: {args.command}")
     permissions = Access(directory(args.workspace),
                          roots(access, "readable_dirs", path.parent),
                          roots(access, "writable_dirs", path.parent), path,

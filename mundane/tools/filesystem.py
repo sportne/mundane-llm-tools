@@ -5,9 +5,9 @@ from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path
 
-from . import Tool, text_file
+from . import Tool, page, page_lines, text_file
 from .edits import EditFile, WriteFile, writes_enabled
-from .git import WorkingTree, page, page_lines
+from .git import WorkingTree
 
 
 def in_git(access):
@@ -203,6 +203,6 @@ def chat_tools(access):
     tools = [ListDirectory(git), FindFiles(git), FileInfo(), ReadFile(), SearchText(git)]
     if git:
         tools.extend([Status(git), WorkingDiff(git)])
-    if access.relative_roots(access.writable) and writes_enabled(access):
-        tools.extend([EditFile(), WriteFile()])
-    return {tool.name: tool for tool in tools}
+    tools.extend([EditFile(), WriteFile()])
+    allow_writes = writes_enabled(access) and bool(access.relative_roots(access.writable))
+    return {tool.name: tool for tool in tools if not tool.writes or allow_writes}

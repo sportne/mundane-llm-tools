@@ -6,28 +6,7 @@ import subprocess
 from pathlib import Path
 
 from ..access import relative_path
-
-
-def page(text, start, *, numbered=False, limit=12000):
-    return page_lines(text.splitlines(), start, numbered=numbered, limit=limit)
-
-
-def page_lines(source, start, *, numbered=False, limit=12000):
-    if start < 1:
-        raise ValueError("start must be a positive line number.")
-    lines = []
-    size = 0
-    for n, line in enumerate(source, 1):
-        if n < start:
-            continue
-        if lines and size + len(line) + 24 > limit:
-            lines.append(f"[More available: repeat with start={n}]")
-            break
-        if len(line) > limit:
-            line = line[:limit] + " [long line truncated]"
-        lines.append(f"{n}: {line}" if numbered else line)
-        size += len(lines[-1]) + 1
-    return "\n".join(lines) or "(no lines)"
+from . import page
 
 
 def find_git(writable):

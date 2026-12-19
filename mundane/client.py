@@ -18,6 +18,7 @@ from .diagnostics import Diagnostics
 from .delegated import instructions, translate
 from .network import SetupError, make_opener
 from .tokens import TokenBudget
+from .tools import ARGUMENTS, unpack_call
 
 
 def local_host(host):
@@ -89,8 +90,8 @@ class Client:
     def _send(self, body):
         request = Request(self.url, headers=self.headers)
         payload = send(self.opener, request, self.model.connect_timeout_seconds, self.model.retries,
-                       self.diagnostics, self.model.name, self.role, body=body, budget=self.budget,
-                       context_window=self.model.context_window)
+                       self.diagnostics, self.model.name, self.role, model_body=body,
+                       budget=self.budget, context_window=self.model.context_window)
         try:
             choice = payload["choices"][0]
             message = choice["message"]
@@ -147,19 +148,23 @@ def failure_reason(source, error):
 
 
 def send(opener, request, connect_timeout, retries, diagnostics, label, role, *,
-         raw=False, body=None, budget=None, context_window=None):
+         raw=False, model_body=None, budget=None, context_window=None):
     """Bound retries to the failed HTTP request. Never expose response error bodies."""
-    source = label if role == "service" else "Model"
+    # Service requests already carry any POST data. Only models need per-attempt budgeting.
+    is_model = model_body is not None
+    source = "Model" if is_model else label
     for attempt in range(retries + 1):
         after = ""
         rate_limited = False
-        if body is not None:
-            outgoing = budget.prepare(body, diagnostics, role, context_window) if budget else body
+        if is_model:
+            outgoing = model_body
+            if budget:
+                outgoing = budget.prepare(model_body, diagnostics, role, context_window)
             request.data = json.dumps(outgoing).encode()
             diagnostics.record("request", label, role=role, body=outgoing)
         try:
             with opener.open(request, timeout=connect_timeout) as response:
-                if body is not None:
+                if is_model:
                     payload = json.loads(response.read())
                     if budget:
                         budget.settle(payload)
@@ -173,12 +178,12 @@ def send(opener, request, connect_timeout, retries, diagnostics, label, role, *,
         except HTTPError as error:
             with error:
                 detail = b""
-                if error.code in (400, 422):
+                if is_model and error.code in (400, 422):
                     try:
                         detail = error.read(8192).lower()
                     except (OSError, http.client.HTTPException):
                         pass  # The status still applies if the error body was dropped.
-            if role in ("reasoning", "translator") and (error.code == 413 or any(term in detail for term in (
+            if is_model and (error.code == 413 or any(term in detail for term in (
                 b"context_length_exceeded", b"context length", b"context window",
                 b"too many tokens", b"prompt is too long", b"input too long"
             ))):
@@ -187,7 +192,7 @@ def send(opener, request, connect_timeout, retries, diagnostics, label, role, *,
             if error.code not in (408, 429, 500, 502, 503, 504):
                 raise RuntimeError(reason) from None
             after = (error.headers or {}).get("Retry-After", "").strip()
-            rate_limited = error.code == 429 and body is not None
+            rate_limited = is_model and error.code == 429
         except (SetupError, OSError, http.client.HTTPException, json.JSONDecodeError, UnicodeError) as error:
             reason = failure_reason(source, error)
         if attempt == retries:
@@ -219,13 +224,12 @@ def doctor(client):
         answer = client.complete(messages, [tool])
     try:
         call, = answer["tool_calls"]
-        function = call["function"]
-        args = json.loads(function["arguments"])
-        if (call["type"] == "function" and function["name"] == "probe"
-                and args == {"number": 42} and type(args["number"]) is int):
+        _, name, raw = unpack_call(call)
+        args = ARGUMENTS.decode(raw)
+        if name == "probe" and args == {"number": 42} and type(args["number"]) is int:
             if client.translator:
                 return "Reasoning and translator models reachable. Delegated tool calling passed."
             return "Model reachable. Native tool calling passed."
-    except (KeyError, ValueError, TypeError):
+    except (KeyError, ValueError, TypeError, RuntimeError):
         pass
     raise RuntimeError("Model reachable, but native tool calling failed the probe.")

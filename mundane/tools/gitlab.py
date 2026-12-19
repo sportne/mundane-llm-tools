@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from .git import page
+from . import page
 from .remote import RemoteTool, positive, segment, selected, show
 
 

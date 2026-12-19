@@ -150,8 +150,14 @@ timeouts and report endpoint errors clearly.
 
 The translator must not invent missing arguments or act on an ambiguous
 request. Ask the reasoning model to clarify within the same round limit.
+For unattended writes (`write_approval = "never"`), require one complete
+`REQUEST` with the tool name and JSON arguments from the primary model.
+Compare the named arguments after applying defaults. Reject mismatches
+before writing. Reads and edits requiring an interactive preview can
+still use imperfectly formatted requests.
 Both modes use the same validation and permissions. Only the application
-executes tools.
+executes tools. Doctor and live turns validate the same tool call fields,
+including a nonempty call ID.
 
 ### Context management
 
@@ -164,6 +170,9 @@ Preserve the task, constraints, decisions, evidence references, edits, and
 unresolved questions. Keep the current request and recent exchanges intact.
 Keep tool calls together with their results. A long single review must be
 able to compact completed tool rounds before it finishes.
+Limit the final summary to the smaller of the generation allowance and
+the estimated space left after the summary label, message overhead, tools
+and preserved history. Check the assembled history before replacing it.
 
 If the endpoint rejects an oversized request, compact further and retry once.
 If the request still cannot fit, explain the limitation and stop. Discard
@@ -195,7 +204,9 @@ extra rounds and must never repeat completed tools.
 
 ### Slow and interrupted connections
 
-Use the standard library for model and service requests. Open a fresh
+Use the standard library for model and service requests. Share the retry
+loop. Only model requests consume the token budget. Apply the service
+response size limit to every service request, including POST. Open a fresh
 connection for each attempt. Allow 10 seconds to connect, including TLS,
 then 180 seconds of socket inactivity for models and 30 seconds for
 services. These are per-operation timeouts. Each of `[model]` and
@@ -266,12 +277,19 @@ Enable each remote module separately through configuration and use
 its HTTP API directly. Report unsupported attachment formats clearly.
 
 To add a tool, implement it in the relevant module and register it for the
-appropriate commands. To add a standalone command, supply its prompt, inputs,
-and allowed tools to the existing loop. Review is the first example.
+appropriate commands. Mark file-changing tools with `writes = True` so chat
+can filter them by policy. Use the shared target checks and approval flow
+in `edits.py` when executing a write.
+
+To add a standalone command, define its arguments in `parse_args`, choose
+whether it needs workspace and service settings in `config.load`, and
+dispatch it explicitly in `main`. For agent commands, pass the prompt,
+inputs and allowed tools to `run_turn`. Review is the first example.
 
 ## Configuration
 
-Read TOML with `tomllib`. Use a user-level file by default and allow an
+Read TOML with `tomllib`. Reject unknown keys in `[access]` and name them
+in the error. Use a user-level file by default and allow an
 explicit `--config` path. Read credentials from environment variables.
 This example assumes the configuration file sits beside the `project`
 directory. The assistant can read the whole project and propose changes

@@ -278,3 +278,27 @@ All 80 tests passed on Windows with Python 3.12.10. Tests used real Git
 repositories and scripted model calls. They checked the executable and
 arguments passed by Mundane, including rejection before process launch.
 Git's own helpers remain inside the trusted repository boundary.
+
+## Baseline review cleanup
+
+Functional fixes first
+
+- [x] Require an exact named request before an automatic delegated write.
+  Preserve natural-language reads and interactive previews.
+- [x] Reject unknown access keys and name the offending setting.
+- [x] Use one tool call parser for the agent and both doctor probes.
+- [x] Limit final summary generation to space available in the saved history.
+
+Readability and simplicity
+
+- [x] Make model and service HTTP handling explicit in the shared retry loop.
+- [x] Use the write flag for registration and document approval enforcement.
+- [x] Move pagination to the common tool helpers.
+- [x] Dispatch each CLI command explicitly and document how to add one.
+- [x] Remove Git setup from independent discovery and schema tests.
+
+All 88 offline tests passed. The two independent tests also passed with
+subprocess launches blocked. Scripted model calls covered reversed and
+ambiguous edits, protocol labels in file content, malformed probe calls
+and the final summary limit. A simulated Bitbucket POST verified that
+service response limits and HTTP errors still apply.

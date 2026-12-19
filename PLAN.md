@@ -1,0 +1,280 @@
+# Mundane implementation plan
+
+[SPEC.md](SPEC.md) defines the behavior. This checklist tracks the order of
+work. Check off a step when its tests pass and its example works. Keep each
+step small enough to review on its own.
+
+The first useful milestone is a read-only review of two local commits.
+The second is a local assistant that can handle long conversations and
+make approved edits. Both use native tool calling. Delegated calling and
+the optional service integrations can then be built independently.
+
+## Keep the code easy to follow
+
+- Use Python 3.11+, the standard library, and the Git executable. Run from
+  the checkout with `python -m mundane`. Use synchronous calls throughout.
+- Start with ordinary functions, dataclasses, lists, and dictionaries.
+  Keep one module per subject. Create files as each step needs them.
+- Register tool instances by name in a plain dictionary for each command.
+  Write out the lists, even if a few names repeat. A reader should be able
+  to see exactly what review can do in one place.
+- Share the conversation loop, permission checks, argument validation,
+  and authenticated HTTP code. Keep endpoint paths and response parsing
+  explicit in each service module. Revisit duplication when a second
+  implementation shows exactly what should be shared.
+- Put tests beside the work in `tests/`. Run
+  `python -m unittest discover -s tests -v` after each step. Use temporary
+  directories, real local Git repositories, and scripted HTTP responses.
+  Tests may use loopback. No external network, running model or credentials
+  are required.
+
+## Milestone 1 — Review two local commits
+
+**Complete.** Run from this checkout with Python 3.11+ and Git. Save the
+following as `~/.mundane/config.toml` or pass `--config FILE` after the
+command. Replace the model name, endpoint, and repository root.
+
+```toml
+[model]
+base_url = "http://127.0.0.1:11434/v1"
+name = "your-tool-capable-model"
+connect_timeout_seconds = 10
+timeout_seconds = 180
+retries = 2
+max_rounds = 20
+
+[access]
+readable_dirs = ["C:/Projects/example"]
+```
+
+```sh
+python -m mundane doctor
+python -m mundane review BASE HEAD --workspace C:/Projects/example > review.md
+```
+
+Use two local commit IDs or simple refs in place of `BASE` and `HEAD`.
+For Ollama on a trusted LAN, set `base_url` to the server's private IPv4
+address, for example `http://192.168.1.5:11434/v1`. Unkeyed HTTP sends
+review content in clear text. Use HTTPS and `api_key_env` for keyed
+endpoints as described in the [credential rules](SPEC.md#credentials).
+Connection and response timeouts apply per socket operation.
+Dropped connections, timeouts, and transient HTTP errors retry
+the same model request after increasing delays. A lost response can incur
+another model charge. Use `--retries 0` to disable retries. Completed tool
+calls stay in memory during retries.
+
+### 1. Put the directory rules in place
+
+Use `__main__.py` for argument parsing, `config.py` for TOML and CLI
+overrides, and `access.py` for path checks. Start with the user-level
+configuration, `--config`, `--workspace`, model settings, and directory
+lists. Resolve configured roots relative to the config file. Keep the
+workspace as a separate, additional boundary.
+
+Give callers two functions, `check_read` and `check_write`. Return a
+verified path or raise a permission error. Handle new files through their
+existing ancestors. Keep the active configuration protected.
+
+- [x] Run `python -m mundane --help`. Test missing lists, read-only
+and write-only roots, a sibling with a similar name, traversal, links,
+Windows junctions where available, and a change of working directory.
+
+### 2. Read a diff without a model
+
+In `tools/git.py`, call Git with argument lists, a timeout, and a clean
+environment. Resolve both commits once. Implement a scoped changed-file
+list, paged diff, revision reads, search, and history. Use literal paths
+and restrict Git at the source. Disable external diff programs and text
+conversion. Reject operations that cannot honor the read scope.
+
+- [x] Make two commits, then change the same file again without
+committing. Verify the tools return only committed content with revision,
+path, and line references. Include an invalid commit, a large diff, a
+committed symlink, and a rename across the permission boundary.
+
+### 3. Connect one model and implement doctor
+
+In `client.py`, use `urllib.request` and `json` for one non-streaming
+Chat Completions request. Keep messages in the API's dictionary format.
+Resolve named keys inside the client. Enforce the credential and redirect
+rules in the spec. Give `doctor` a synthetic tool with a known argument
+and verify the returned call without opening a repository.
+
+- [x] Script a successful probe, a wrong tool call, a missing key,
+an unkeyed local model, a timeout, a 401, and a cross-origin redirect.
+Verify the outgoing headers and that diagnostics contain no secret.
+
+### 4. Run review end to end
+
+In `tools/__init__.py`, define the small tool contract and convert input
+dataclass fields to schemas. Support only the field types in use. Check
+required fields, types, and unknown keys before constructing the input.
+Wrap the Git functions from step 2 in tool classes.
+
+In `agent.py`, write one `run_turn` loop. Pass in messages, the model
+client, and the command's tool dictionary. Ask the model, validate and
+execute permitted calls in order, append their results, and repeat until
+an answer or stop condition. Enforce the round limit and repeated-call
+rule. Print progress to stderr. Keep prompt text in `prompts.py`.
+
+Have `review` prepare the resolved IDs, readable base-commit `AGENTS.md`,
+review prompt, and revision-only tools. Handle an empty scoped diff before
+calling the model. Keep common instructions and schema order stable.
+
+- [x] Run `python -m mundane review BASE HEAD --workspace REPO`
+against the fixture with a scripted model. Have it request a diff, inspect
+a caller, and report a finding. Verify stdout, stderr, exit status, and
+that a fabricated write call fails. Test an incomplete run and an empty
+restricted diff separately.
+
+## Milestone 2 — Use it for daily local work
+
+**Complete.** See the [README](README.md) for chat, permission settings,
+and diagnostics. All 29 offline tests passed. Live tests with Ollama
+and `gemma4:26b` used disposable files for a confirmed edit, a follow-up
+read, and a commit review. A separate 3,300-token chat retained the
+project codename after compaction.
+
+### 5. Add read-only chat
+
+Keep a message list in a simple input loop and call the same `run_turn`.
+Load the permitted working-copy `AGENTS.md`. Add filesystem listing,
+inspection, discovery, text search, and ranged reads in
+`tools/filesystem.py`. Use Git's ignore rules in repositories. Add Git
+status and working-tree diff to chat. Bound results and explain how to
+request the next portion.
+
+- [x] Ask a follow-up about a search match. Verify the earlier
+answer remains available, line numbers survive truncation, ignored files
+stay out of discovery, and review still sees only committed evidence.
+
+### 6. Fit long tasks into context
+
+In `context.py`, estimate request size including schemas and reserve
+answer space. Summarize older complete exchanges in bounded batches using
+the reasoning client without tools. Keep the task, commit IDs, and recent
+call/result groups intact. Retry an oversized request once after further
+compaction. Stop clearly if the remaining input cannot fit.
+
+- [x] Force compaction halfway through a single review and during
+multi-turn chat. Verify that no tool call loses its result, no completed
+tool runs twice, and the retry stops after a second rejection.
+
+### 7. Add approved writes
+
+Start with `edit_file`, then add creation and whole-file replacement.
+Build the proposed contents in memory. Use `difflib.unified_diff` for
+the preview. Share one confirmation function. Recheck permissions and
+the original contents immediately before writing. Register these tools
+only in chat.
+
+- [x] Approve one exact edit. Test refusal, ambiguous text, stale
+contents, a changed parent link, and creation in a write-only directory.
+Verify forbidden writes never prompt and declined writes change nothing.
+
+### 8. Finish diagnostics and document local use
+
+Add `--verbose` and opt-in `--trace PATH` at the existing request and
+tool call sites. Use a single redaction function and create trace files
+exclusively in permitted locations. Write a short README with the minimal
+TOML, CLI examples, trace warning, and test command. Link to the spec for
+the full rules.
+
+- [x] Run both commands with and without tracing. Confirm valid
+JSON Lines, no leaked dummy keys, no overwrite, and clean review stdout.
+
+## Milestone 3 — Extend the working assistant
+
+**Implemented.** All 47 offline tests passed. The two-mode replay used
+the same local commits and produced identical diff evidence and reports
+with scripted model responses. The four service modules were tested with
+sample responses and dummy credentials. Live service access remains unverified.
+
+On Ollama, the delegated probe passed. A two-turn chat with Qwen reasoning
+and Gemma translating completed an approved edit and recalled the previous
+comparison. The trace confirmed fresh translator inputs each round. The
+four rounds took 137.5 seconds with both models sharing one server.
+
+The native review caught the test regression. Delegated reviews exercised
+the Git tools but did not produce a reliable report. A first run accepted
+simulated evidence, one stopped at a five-round test limit, and another
+received an empty response. Mixed decisions and empty responses now request
+clarification within the turn budget. Offline tests cover those cases.
+
+### 9. Support delegated tool calling
+
+Add a branch at the model request in `run_turn`. Give the reasoning
+model tool descriptions and ask for a structured intent. Let the translator
+interpret its response using the same allowed schemas. Return the original
+answer, request clarification, or pass calls to the existing execution
+code. Send results back as text. Extend `doctor` and tracing to cover both
+models and their separate credentials.
+
+- [x] Replay the same review in both modes. An imperfect request
+should work. An ambiguous one must cause no action. Verify clarification
+uses the same round budget and neither model receives the other's key.
+
+### 10. Add one optional service at a time
+
+Use one file per service under `tools/`. Start with the HTTP code from
+step 3. Configure and register each service independently. Keep the initial
+review tool list limited to the two local revisions.
+
+- [x] **GitLab** — Search code, read files, and inspect merge requests.
+- [x] **Bitbucket** — Search code, read files, and inspect pull requests.
+- [x] **Jira** — Search and read issues.
+- [x] **Confluence** — Search and read pages, then retrieve UTF-8 text
+  attachments in memory. Redirects are refused. Saving text requires a
+  separate approved local write.
+- [x] **SonarQube Server** — Find projects, search issues and inspect quality
+  gates, measures and rules in chat. Check branch and pull request filters
+  and parse SonarSource's sample responses for all five operations.
+
+**Check each service** — Use sample responses for every operation.
+Verify its exact authentication header, bounded output, missing token,
+403 response, and isolation from other services. Run the local chat and
+review tests again with every remote integration disabled.
+
+## Shared token budget
+
+- [x] Add a rolling tokens-per-minute budget across model calls, including
+  translation, summaries, probes and retries. Support TOML and CLI overrides.
+- [x] Check timing with a simulated clock, distinct endpoints, reported and
+  estimated usage, oversized requests and HTTP 429 retry delays.
+- [x] Run a real-time delegated probe against two local HTTP test servers.
+  At 995 of 1,000 tokens used, the translator request arrived 60.0 seconds
+  after the reasoning request.
+
+## Network resilience
+
+- [x] 1. Separate connection and response timeouts for models and services.
+- [x] 2. Classify failures by cause and distinguish connection setup from
+  possible delivery. Preserve token accounting and context recovery.
+- [x] 3. Add jitter to exponential backoff and respect longer server delays.
+- [x] 5. Exercise slow headers and bodies, dropped connections, incorrect
+  lengths, malformed JSON, outages and rate limits on a loopback HTTP server.
+
+All 69 tests passed on Python 3.12.10. Loopback tests used real HTTP
+sockets with simulated retry sleeps. Unit tests simulated DNS errors,
+connection timeouts, refused connections and certificate failures.
+
+**Deferred until explicitly requested** — 4. Evaluate connection reuse as
+a separate effort. Keep opening a fresh connection per attempt for now.
+
+## Tool execution safety
+
+- [x] Review tool dispatch, arguments and process launch sites. Treat team
+  repository metadata as trusted. Keep the existing directory policy and
+  model handoff. Add no filename blacklist or Git configuration sandbox.
+- [x] Support `always`, `never` and `disabled` for chat write approval.
+  Enforce the policy at registration and execution, including piped input.
+- [x] Resolve a trusted Git path once per command and generate only
+  predefined Git operations with fixed options.
+- [x] Verify native and delegated calls, process arguments, option-like
+  inputs, executable discovery, approvals and actual filesystem effects
+  in isolated fixtures.
+
+All 80 tests passed on Windows with Python 3.12.10. Tests used real Git
+repositories and scripted model calls. They checked the executable and
+arguments passed by Mundane, including rejection before process launch.
+Git's own helpers remain inside the trusted repository boundary.

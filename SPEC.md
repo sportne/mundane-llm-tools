@@ -1,0 +1,425 @@
+# Mundane LLM Tools
+
+Draft specification · Python 3.11+ · Standard library only
+
+Mundane is a terminal assistant for reviewing and changing code. A developer
+can ask questions, approve edits, or run a review between two commits and
+redirect the findings to a file. Chat and standalone commands use the same
+conversation loop, model client, and tools.
+
+Keep the implementation and its specification in this repository. The earlier
+projects are references. Running Mundane requires no sibling checkouts, Python
+packages from those projects, or installation step.
+
+## Using the assistant
+
+Run the proposed commands from the Mundane checkout after configuring a
+model. Replace the example hashes with the base and head commits to review.
+
+```sh
+python -m mundane chat --workspace ../project
+python -m mundane review a31bc42 f891da0 --workspace ../project > review.md
+python -m mundane doctor
+```
+
+The workspace defaults to the current directory. Git operations require the
+Git executable. A local or private OpenAI-compatible endpoint supplies the model.
+
+### Chat
+
+Start a simple prompt, accept follow-up questions, and keep the conversation
+in memory until exit. A user can ask why a test fails, inspect the relevant
+code, then ask for a fix. Permitted reads run automatically. The trusted
+`[access].write_approval` setting controls chat writes in both model modes.
+
+| Setting | Behavior |
+| --- | --- |
+| `"always"` (default) | Require interactive stdin and stderr. Show the path and diff and require `yes` for each change. |
+| `"never"` | Apply permitted writes without prompting, including in piped chat. |
+| `"disabled"` | Disable both write tools regardless of directory permissions. |
+
+Reject other values. Omit unavailable tools and enforce the policy again
+at execution. A refusal applies to that proposal and leaves the file unchanged.
+All modes retain directory and file safety checks. Explicit CLI trace output
+is independent of chat approvals. Review and doctor never gain write tools.
+
+For a small change, prefer `edit_file(path, old_text, new_text)`. Require
+one exact match for a nonempty `old_text`. If the match is missing or
+ambiguous, ask the model for more context. If the file changes while
+approval is pending, discard the proposal and show a fresh diff before
+writing.
+
+### Review
+
+Run one noninteractive conversation with a predefined review prompt and a
+read-only set of tools. Resolve both commit IDs before contacting the model.
+Compare the two snapshots directly, as in `git diff <base> <head>`. Never
+check out either commit or mix uncommitted changes into the evidence.
+
+Give the model the resolved IDs and access to the permitted diff, history,
+and file reads and searches at those revisions. Exclude working-tree tools from
+review. Let the model choose which surrounding code to inspect. Large diffs
+must be available in smaller pieces by file or range.
+
+The review prompt asks for regressions introduced by the change. Follow
+changed behavior into callers, dependencies, and tests where relevant.
+Order findings by impact. For each, cite a revision, path, and line,
+describe a concrete failure scenario, and explain the consequence. Report
+missing evidence or incomplete coverage. Say when no actionable issues
+were found. An empty diff can be reported immediately without a model call.
+For a restricted review, state the permitted scope and qualify any claim
+about an empty diff or absence of findings accordingly.
+
+Write the report to stdout. A completed review exits successfully even
+when it finds problems. Invalid revisions and failed or incomplete runs
+produce a diagnostic on stderr and a nonzero exit status.
+
+### Endpoint diagnostics
+
+`doctor` checks connectivity and model availability with a small test
+request. Verify native tool calling with a harmless synthetic tool on the
+model responsible for tool calls. In delegated mode, also test the handoff
+from the reasoning model. Report which step failed and exit nonzero on
+failure. Run only on request, using no repository content or real tools.
+
+### Debugging
+
+- `--verbose` adds model names, tool names, timings, and failure details
+  to stderr.
+- `--trace PATH` explicitly requests a new JSON Lines file of model
+  requests, responses, and tool activity, including delegated calls.
+  Require a permitted write location and refuse to overwrite an existing
+  file. The application owns this output. It grants no write tool to review.
+
+Exclude credentials and authorization headers from both outputs. Warn that
+traces can contain source code and conversation text. Tracing is off by
+default and provides no session resume capability.
+
+## One conversation loop
+
+One user message starts a turn. A standalone review uses one turn. Each
+round consists of a reasoning response, any translation of that response,
+and the resulting tool calls or clarification. The round counter resets
+for each turn. HTTP retries stay within the current round.
+
+1. Select the command's instructions and allowed tools. Add the user's
+   request or the review inputs.
+2. Check the context budget, then ask the reasoning model what to do next.
+3. Return its answer or obtain tool calls using the configured mode below.
+4. Validate each call against the allowed tools and arguments, check
+   permissions, execute it, and return the result or error to the reasoning
+   model. Repeat until it answers or reaches the configured round limit.
+
+Detect consecutive identical calls with the same arguments and unchanged
+results, including errors. Warn the model on repetition. If it repeats the
+same call again without progress, stop the turn and explain why. Keep the
+round limit as a backstop.
+
+Show activity on stderr before model requests, tool calls, and compaction.
+Show completion or failure and make it clear when chat is ready for input.
+Use short descriptions such as `Reading src/parser.py at f891da0`. Keep
+credentials and full file contents out of progress messages. Streaming is
+optional.
+
+### Prompts and repository instructions
+
+Keep built-in prompts together in `mundane/prompts.py`, including review,
+translation, and compaction. Load one optional `AGENTS.md` at the workspace
+root if readable. Chat uses the working copy. Review uses the base commit
+so a proposed change cannot rewrite its own review instructions. Do not
+search parent directories. Project guidance may describe conventions and
+review priorities. It cannot change permissions, tools, or configuration.
+
+### Model interaction
+
+Use one HTTP client for OpenAI-compatible Chat Completions. Set request
+timeouts and report endpoint errors clearly.
+
+- **Native** is the default. Send the permitted tools to the reasoning
+  model and use its native calls or final answer.
+- **Delegated** supports a reasoning model without native tool calling.
+  Describe the available tools in its prompt. Ask it to distinguish a tool
+  request from a final answer using a simple format. Accept imperfect
+  formatting. The primary model acts as the sole assistant with the full
+  managed conversation. The second model starts fresh each round with its
+  own instructions, allowed tools and only the latest primary response.
+  It uses native tool calling to translate
+  the expressed intent into native calls or indicate that it is an answer.
+  Return tool results as text the reasoning model can consume. The reasoning
+  model owns the decisions and the final answer.
+
+The translator must not invent missing arguments or act on an ambiguous
+request. Ask the reasoning model to clarify within the same round limit.
+Both modes use the same validation and permissions. Only the application
+executes tools.
+
+### Context management
+
+Estimate input size locally, including instructions and tool schemas.
+Reserve space for a response. Bound tool output, mark truncation, and tell
+the model how to request the next portion.
+
+When space runs low, ask the reasoning model to summarize older exchanges.
+Preserve the task, constraints, decisions, evidence references, edits, and
+unresolved questions. Keep the current request and recent exchanges intact.
+Keep tool calls together with their results. A long single review must be
+able to compact completed tool rounds before it finishes.
+
+If the endpoint rejects an oversized request, compact further and retry once.
+If the request still cannot fit, explain the limitation and stop. Discard
+conversation state on exit.
+
+### Prompt caching
+
+Keep shared instructions stable and place changing inputs after them.
+Keep tool names, descriptions, schemas, and ordering stable for a given tool
+set. These conventions allow endpoints that support
+[prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching)
+to reuse a matching prefix.
+
+### Shared model rate limit
+
+`[model].tokens_per_minute` is a nonnegative integer. Zero or omission
+disables throttling. `--tokens-per-minute` overrides this setting for
+the command. All model calls in the process share one rolling 60-second
+budget across endpoints, roles, and conversation turns. Count reasoning,
+translation, compaction, diagnostics probes, and HTTP retries. Service
+tool requests are outside this budget.
+
+Estimate input tokens including tool descriptions and allow space for
+the response. Wait only until enough previous charges expire. Report
+the wait on stderr and in the optional trace. Replace estimates with
+reported input and output totals when supplied. An oversized task must
+compact or fail clearly instead of waiting forever. A wait consumes no
+extra rounds and must never repeat completed tools.
+
+### Slow and interrupted connections
+
+Use the standard library for model and service requests. Open a fresh
+connection for each attempt. Allow 10 seconds to connect, including TLS,
+then 180 seconds of socket inactivity for models and 30 seconds for
+services. These are per-operation timeouts. Each of `[model]` and
+`[translator]` can set `connect_timeout_seconds` and `timeout_seconds`
+independently (1–86400 seconds). The matching CLI flags
+`--connect-timeout-seconds` and `--timeout-seconds` override the primary model.
+
+- Retry temporary DNS failures, refused or interrupted connections,
+  timeouts, incomplete responses, invalid JSON and HTTP 408, 429, 500,
+  502, 503 and 504. Retry only the failed request, twice by default.
+- Stop on permanent DNS errors, certificate verification failures,
+  authentication failures and other HTTP errors. Route model context
+  rejections to compaction as usual.
+- Start at one second, double the delay per retry and add up to 25%
+  random jitter. Honor a longer `Retry-After` in seconds or HTTP date form.
+  For model HTTP 429 without a usable delay, wait 60 seconds. Stop if
+  the server requests more than an hour.
+- Distinguish connection setup failures from failures after sending may
+  have begun. A lost response can still incur a model charge. Report the
+  reason, retry number and delay without disclosing credentials or bodies.
+  Keep the estimated token charge for each failed attempt.
+
+## Tools and commands
+
+Follow the [llm-tools](https://github.com/sportne/llm-tools/tree/main/src/llm_tools/tools)
+pattern of small tool classes. Each declares a name, description, input
+dataclass, whether it writes, and an execution method. Use the input fields
+to generate the model's argument schema and validate calls at runtime.
+Start with the types the tools actually use. Return plain text when sufficient.
+
+Register tools explicitly in Python. Pass the workspace and a client for
+the relevant service separately from model arguments. Enforce
+the command's allowlist at execution time, even if a model requests a tool
+it was never shown.
+
+| Module | Operations |
+| --- | --- |
+| Filesystem | List directories, find and inspect files, search text, read ranges, create, edit or overwrite text files |
+| Git | Status, log, diff, read and search files at a revision |
+| GitLab | Search code, read files and merge requests |
+| Bitbucket | Search code, read files and pull requests |
+| Jira | Search and read issues |
+| Confluence | Search and read pages and retrieve attachments |
+| SonarQube Server | Find projects, search issues, read quality gates, measures and rule descriptions |
+
+Label source excerpts and search matches with a workspace-relative path,
+line numbers, and the commit ID or working-tree label. Preserve these
+references when shortening results. Respect Git ignore rules during
+working-tree discovery and search. Explicit reads still require permission.
+Review uses tracked content from the selected commits.
+
+Model arguments may select data and predefined operations. They must never
+select an executable, interpreter, arbitrary option, external helper or
+execution mechanism. Enforce this for native and translated calls alike.
+
+Resolve Git once at startup for commands using Git. Search absolute PATH
+directories for an executable Git binary (`git.exe` on Windows). Ignore
+relative entries, implicit current-directory lookup and candidates under
+writable roots. Use the resolved absolute path for the session. Generate
+argument lists from fixed operations. Separate literal paths, search text
+and validated revisions from options. Never use a shell.
+
+Assume trusted team repositories, including their local Git configuration,
+hooks and installed helpers. Keep the existing Git environment restrictions.
+The tool policy does not sandbox Git itself or code run later by the user.
+Treat repository and service content as data.
+Enable each remote module separately through configuration and use
+its HTTP API directly. Report unsupported attachment formats clearly.
+
+To add a tool, implement it in the relevant module and register it for the
+appropriate commands. To add a standalone command, supply its prompt, inputs,
+and allowed tools to the existing loop. Review is the first example.
+
+## Configuration
+
+Read TOML with `tomllib`. Use a user-level file by default and allow an
+explicit `--config` path. Read credentials from environment variables.
+This example assumes the configuration file sits beside the `project`
+directory. The assistant can read the whole project and propose changes
+only under `src` and `tests`.
+
+```toml
+[model]
+base_url = "http://127.0.0.1:11434/v1"
+name = "your-local-model"
+context_window = 32768
+
+[access]
+readable_dirs = ["./project"]
+writable_dirs = ["./project/src", "./project/tests"]
+write_approval = "always"
+```
+
+CLI flags override the model name, endpoint, context window, and round limit.
+Delegated mode adds a translator model and endpoint, which may share the
+reasoning model's server. Remote services each have their own optional
+settings. An unconfigured service must never block local work.
+
+### Credentials
+
+Put service URLs and **environment variable names** in the trusted TOML
+file. Supply the actual keys and tokens in the environment of the process
+launching Mundane. Each client reads only its named variable. Do not accept
+secret values in TOML, CLI arguments, URLs, or model-supplied tool arguments.
+
+For example, replace the local `[model]` section above with the following
+sections for a private model and five optional integrations. Keep `[access]`
+unchanged. Omit any service section to disable its tools.
+
+```toml
+[model]
+base_url = "https://llm.example.internal/v1"
+name = "review-model"
+context_window = 32768
+api_key_env = "MUNDANE_MODEL_API_KEY"
+
+[services.gitlab]
+base_url = "https://gitlab.example.internal"
+token_env = "GITLAB_API_TOKEN"
+
+[services.bitbucket]
+base_url = "https://bitbucket.example.internal"
+token_env = "BITBUCKET_API_TOKEN"
+
+[services.jira]
+base_url = "https://jira.example.internal"
+token_env = "JIRA_API_TOKEN"
+
+[services.confluence]
+base_url = "https://wiki.example.internal"
+token_env = "CONFLUENCE_API_TOKEN"
+
+[services.sonarqube]
+base_url = "https://sonar.example.internal"
+token_env = "SONAR_TOKEN"
+```
+
+| Client | Credential and HTTP header |
+| --- | --- |
+| [OpenAI-compatible model](https://developers.openai.com/api/reference/overview/#authentication) | Send the key from `api_key_env` as `Authorization: Bearer <key>`. Omit the setting for an unauthenticated endpoint. |
+| [GitLab](https://docs.gitlab.com/api/rest/authentication/) | Send the access token as `PRIVATE-TOKEN: <token>`. |
+| [Bitbucket Data Center](https://confluence.atlassian.com/bitbucketserver/http-access-tokens-939515499.html) | Send an HTTP access token as `Authorization: Bearer <token>`. |
+| [Jira and Confluence Data Center](https://confluence.atlassian.com/enterprise/using-personal-access-tokens-1026032365.html) | Send each service's personal access token as `Authorization: Bearer <token>`. |
+| [SonarQube Server](https://docs.sonarsource.com/sonarqube-server/extension-guide/web-api) | Send a user token as `Authorization: Bearer <token>`. |
+
+In delegated mode, `[translator]` has its own `base_url`, `name`, and
+optional `api_key_env`. To share a key, explicitly name the same variable
+in both sections. Local Git operations need no service token.
+
+- If a named model key is missing or empty, fail before sending a request
+  and identify the missing variable. For a service with a missing token,
+  warn and disable only its tools. A 401 or 403 should identify the service
+  and status without printing request headers or retrying with other keys.
+- Bind credentials to the configured HTTPS endpoint. Reject cross-origin
+  redirects, including attachment downloads. An endpoint override must
+  never silently carry a key to another origin. Allow unauthenticated
+  local HTTP as in the first example.
+- Keep credential handling in the HTTP client. Omit secrets from prompts,
+  tool results, errors, traces, and Git subprocess environments. Use the
+  same authentication rules for `doctor` as for normal model requests.
+
+### Directory permissions
+
+The user selects a trusted configuration file. Resolve relative directory
+entries against its parent directory, independent of where the CLI starts.
+Absolute directories are also valid. Each entry covers its descendants.
+Reject malformed entries and unresolved roots. Deny every local file
+operation outside its allowed directories. A missing or empty list grants
+no access of that kind.
+
+- **Read** requires a path inside both the workspace and a readable directory.
+  Apply this to listing, metadata, discovery, search, file contents, and
+  repository instructions. Omit forbidden paths from results and diagnostics.
+- **Write** requires a path inside both the workspace and a writable directory.
+  Creating a file requires write permission. Changing an existing file also
+  requires read permission to preview the diff. The same write boundary
+  applies to trace files and any local attachment downloads.
+- **Git** must enforce the same read scope on working-tree and historical
+  paths. Restrict status, log, diff, search, and revision reads at the source.
+  Never expose the forbidden side of a rename or follow a committed symlink.
+  Refuse an operation if it cannot be scoped reliably.
+
+Use one path check before access and recheck immediately before a write.
+Resolve traversal, symlinks, junctions, and existing ancestors of new paths.
+Reject escapes before requesting approval. Neither a workspace selection,
+a model request, nor user confirmation can expand the configured roots.
+Keep the active configuration protected from tool writes. The CLI reading
+its own configuration does not grant tools access to that file.
+
+## Delivery and acceptance
+
+Build the local chat and review path first, including compaction and write
+confirmation. Add delegated calling and the remote modules independently.
+Use `unittest`, scripted model responses, and temporary Git repositories
+so the following checks can run offline.
+
+- Review two commits with a conflicting working-tree edit. Verify the
+  model sees committed content, writes are unavailable, and redirected
+  output contains only the report.
+- Under the default policy exercise an approved edit, a declined edit,
+  an invalid argument and an ambiguous replacement. Only the approved
+  edit changes a file. Test all three policies in piped chat in both modes.
+- Check that unexpected Git operations and extra options fail before launch.
+  Verify the selected executable, literal option-like paths and search terms
+  against a temporary repository. Changing PATH must not change the selected Git.
+- Test separate read and write roots, missing lists, traversal, symlink
+  escapes, and a new file under a linked parent. Check that Git history,
+  renames, searches, and traces cannot bypass these limits.
+- Verify ignored files stay out of discovery, excerpts retain line numbers,
+  and review uses only permitted base-commit instructions.
+- Simulate a repeated tool call, a failed endpoint probe, and a successful
+  delegated probe. Check that traces are opt-in and omit credentials.
+- Have both model modes request the same read. Verify that an imperfectly
+  formatted request works and an ambiguous one causes no action.
+- Force compaction during a review with a small context window. Verify
+  that the commit IDs, current task, and recent tool results survive.
+- Use a loopback server to delay headers and bodies, interrupt requests,
+  misstate response lengths, return invalid JSON and simulate HTTP 503
+  and 429. Verify recovery, bounded retries and immediate failure on 401.
+- Exercise each remote module against sample HTTP responses, including
+  missing credentials and service failures. With distinct dummy tokens,
+  verify the exact headers for each client, no authentication for an
+  unkeyed model, and no credential forwarding on a cross-origin redirect.
+
+Out of scope for the first version are saved sessions, a database, a web
+interface, user accounts, arbitrary shell execution, repository indexing,
+plugin discovery, and a separate workflow engine.

@@ -1,0 +1,201 @@
+# Mundane LLM Tools
+
+Review two Git commits or chat about a local directory. Chat asks before
+editing by default. Review reads committed snapshots and cannot edit files.
+
+Run from this checkout with Python 3.11 or newer. There are no packages to
+install. Use an OpenAI-compatible Chat Completions endpoint. Install Git
+for repository tools. Use repositories with trusted Git metadata and local
+helpers. Mundane resolves Git once from absolute PATH entries outside the
+configured writable directories. Windows requires `git.exe`.
+
+## Configure a workspace
+
+Save this as `~/.mundane/config.toml` or use `--config FILE` after the
+command. Change the model name and paths to match your machine. The
+directories must exist.
+
+```toml
+[model]
+base_url = "http://127.0.0.1:11434/v1"
+name = "qwen3.8:27b"
+context_window = 32768
+max_rounds = 20
+tokens_per_minute = 0
+connect_timeout_seconds = 10
+timeout_seconds = 180
+
+[access]
+readable_dirs = ["C:/Projects/example"]
+writable_dirs = ["C:/Projects/example/src"]
+write_approval = "always"
+```
+
+Relative directory entries resolve from the TOML file. Tools can only use
+paths inside both the selected workspace and the corresponding directory
+list. Omitting a list disables that access. Existing files require both
+read and write permission for edits. Omit `writable_dirs` for read-only use.
+
+Choose a chat write policy in `[access]`. It applies to both model modes.
+
+| `write_approval` | Chat behavior |
+| --- | --- |
+| `"always"` (default) | Preview every change and ask for `yes`. Write tools are unavailable if stdin or stderr is redirected. |
+| `"never"` | Apply permitted edits immediately, including in piped sessions. |
+| `"disabled"` | Remove both write tools, even with writable directories configured. |
+
+The directory restrictions apply in every mode. An explicit `--trace`
+can still create a trace file in a writable directory.
+
+For a private Ollama server, substitute the server's private IPv4 address.
+Unkeyed HTTP sends source code and prompts in clear text. Use HTTPS for
+keyed endpoints and set `api_key_env = "MUNDANE_MODEL_API_KEY"` in
+`[model]`. Supply the actual key in that environment variable.
+
+### Optional two-model mode
+
+By default, the primary model calls tools directly. To use a text-only
+reasoning model, add a `[translator]` section to the same config.
+Only the translator needs native tool calling in this mode.
+
+```toml
+[translator]
+base_url = "http://127.0.0.1:11434/v1"
+name = "gemma4:26b"
+timeout_seconds = 300
+retries = 1
+```
+
+The primary model sees the conversation and tool descriptions, acts as
+the sole assistant, and receives tool results as text. Each round the
+translator starts fresh with its instructions, the permitted tools, and
+only the primary model's latest response. It can request one call, indicate
+a final answer, or ask for clarification. The primary model writes the
+answer. The same file permissions and approvals apply in both modes.
+
+Each new chat message starts a turn. A review is a single turn. A pair
+of model requests counts as one round. Clarification consumes a round.
+Set `max_rounds` in `[model]` or override it with `--max-rounds 30`.
+
+Configure each endpoint's `api_key_env` independently. CLI model overrides
+apply to the primary model. Running two large models on one Ollama server
+can add substantial latency if each request must reload a model.
+
+### Optional services for chat
+
+Add the sections you need. Use the instance URL including any deployment
+subpath, without an API suffix. Supply read-only tokens through the named
+environment variables. Missing tokens disable only the affected service.
+
+```toml
+[services.gitlab]
+base_url = "https://gitlab.example.internal"
+token_env = "GITLAB_API_TOKEN"
+
+[services.bitbucket]
+base_url = "https://bitbucket.example.internal"
+token_env = "BITBUCKET_API_TOKEN"
+
+[services.jira]
+base_url = "https://jira.example.internal"
+token_env = "JIRA_API_TOKEN"
+
+[services.confluence]
+base_url = "https://wiki.example.internal/confluence"
+token_env = "CONFLUENCE_API_TOKEN"
+
+[services.sonarqube]
+base_url = "https://sonar.example.internal"
+token_env = "SONAR_TOKEN"
+```
+
+| Service | Available operations |
+| --- | --- |
+| [GitLab](https://docs.gitlab.com/api/search/) | Search project code, read files and inspect merge requests |
+| [Bitbucket Data Center](https://support.atlassian.com/bitbucket-data-center/kb/bitbucket-search-api-results-do-not-go-beyond-999-records/) | Search indexed code, read files and inspect pull requests |
+| [Jira Data Center](https://developer.atlassian.com/server/jira/platform/jira-rest-api-examples/) | Search with JQL and read issues |
+| [Confluence Data Center](https://developer.atlassian.com/server/confluence/rest/v9230/api-group-content-resource/) | Search with CQL and read pages and UTF-8 text attachments |
+| [SonarQube Server](https://docs.sonarsource.com/sonarqube-server/extension-guide/web-api) | Find projects, search issues, inspect quality gates and measures, and explain rules |
+
+For SonarQube, set `SONAR_TOKEN` to a user token with Browse access to the
+projects you need. In chat, try “Check the quality gate for pull request
+42 in `acme:api`. Show unresolved issues with file paths and line numbers
+and explain the rules they triggered.” You can also specify a branch.
+Omit both to use the main branch. Issue searches default to unresolved
+findings and can be restricted to new code.
+
+Remote results enter the conversation and can be sent to the configured
+models. Use trusted endpoints. Service responses are limited to 4 MB and
+redirects are refused. Attachments are read in memory. Saving text uses
+the normal file tools and write policy. Review and doctor use no service tools.
+
+## Run
+
+```sh
+python -m mundane doctor
+python -m mundane chat --workspace C:/Projects/example
+python -m mundane review a31bc42 f891da0 --workspace C:/Projects/example > review.md
+```
+
+- **Doctor** probes a harmless tool call without reading project files.
+  With a translator configured it also checks the two-model handoff.
+- **Chat** accepts one question per line. Try “Find the callers of
+  can_fulfill” and then “Show me the tests for the exact-stock case.”
+  With default settings review the diff before typing `yes`. Any other response
+  declines it. Use `/exit` to discard the conversation.
+- **Review** takes a base and head commit ID or simple local ref. Replace
+  the example hashes and use the repository root as the workspace. Findings
+  go to stdout and progress to stderr. A completed review exits zero even
+  when it finds problems.
+
+Chat reads the working copy of a permitted root `AGENTS.md`. Review reads
+the base commit's copy. Long conversations are summarized in memory.
+Set `context_window` to match your endpoint. Token counts are estimates.
+
+## Shared token limit
+
+Set `tokens_per_minute = 30000` under `[model]` to share 30,000 tokens
+per rolling minute across all model endpoints in one CLI run. Override
+it with `--tokens-per-minute 30000` on chat, review, or doctor. Zero or
+omission disables the limit. Separate CLI processes have separate budgets.
+
+The budget covers input and output, including translator calls, summaries,
+and retries. A new chat turn keeps the same budget. Mundane estimates each
+prompt and its tools, reserves room for a reply, and reports any wait on
+stderr. It uses the server's usage totals when available. Failed attempts
+retain their estimated input charge. These estimates can differ from a
+provider's accounting.
+
+When the budget is tight, Mundane can shorten the allowed response or
+summarize older history. If a single request cannot fit, narrow the task
+or raise the limit. HTTP 429 responses use the server's `Retry-After`
+when provided. Otherwise model requests wait a minute before retrying.
+
+## Troubleshooting
+
+Use `--verbose` for model and tool timings. For chat or review, add
+`--trace src/session.jsonl` to create a new trace under a writable directory.
+Each event includes the turn and round. Model events identify the role.
+Relative trace paths start at the workspace root. **Traces can contain
+source code, prompts, and sensitive tool results.** Keep them out of Git.
+They cannot be used to resume a session.
+
+For a slow model, try `--connect-timeout-seconds 10 --timeout-seconds 300`.
+By default Mundane allows 10 seconds for connection setup and 180 seconds
+of socket inactivity once connected. A response that keeps arriving can
+take longer. Set `connect_timeout_seconds` and `timeout_seconds` separately
+in `[model]` and `[translator]`. CLI overrides apply to the primary model.
+Service tools use 10 seconds for connection setup and 30 seconds thereafter.
+
+Mundane retries transient failures twice, with increasing randomized delays.
+It reports the reason and wait on stderr. A model may charge for a request
+even if its response was lost. Use `--retries 0` to disable primary model
+retries and `retries = 0` in `[translator]` to disable translator retries.
+Use `--max-rounds` to change the default 20 model rounds per turn.
+
+## Development
+
+Run `python -m unittest discover -s tests -v` for offline tests. Network
+tests start a temporary HTTP server on the loopback interface. See the
+[specification](SPEC.md) for the full design and the [plan](PLAN.md)
+for implementation status.

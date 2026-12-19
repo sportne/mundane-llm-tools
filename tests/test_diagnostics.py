@@ -1,0 +1,61 @@
+import io
+import json
+import os
+from contextlib import redirect_stderr, redirect_stdout
+from unittest.mock import patch
+
+from mundane.__main__ import main
+from test_client import call, response
+from test_git import GitFixture
+
+
+class DiagnosticTests(GitFixture):
+    def invoke(self, args, responses):
+        config = self.root / "config.toml"
+        config.write_text('[model]\nname="demo"\nbase_url="https://model.invalid/v1"\n'
+                          'api_key_env="DEMO_KEY"\n[access]\nreadable_dirs=["."]\n'
+                          'writable_dirs=["src"]')
+        out, err = io.StringIO(), io.StringIO()
+        with patch.dict(os.environ, {"DEMO_KEY": "dummy-test-token"}):
+            with patch("urllib.request.OpenerDirector.open", side_effect=responses):
+                with redirect_stderr(err), redirect_stdout(out):
+                    code = main([*args, "--workspace", str(self.root), "--config", str(config)])
+        self.out = out.getvalue()
+        self.err = err.getvalue()
+        return code
+
+    def test_chat_trace(self):
+        target = self.root / "src/session.jsonl"
+        replies = [response(calls=[call("read_file", {"path": "src/file.txt"}),
+                                   call("read_file", {"path": "src/session.jsonl"}, "two")]),
+                   response("OK")]
+        with patch("builtins.input", side_effect=["dummy-test-token\nAuthorization: Bearer test-2", "/exit"]):
+            self.assertEqual(self.invoke(["chat", "--verbose", "--trace", str(target)], replies), 0)
+        self.assertIn("response demo", self.err)
+        self.assertIn("tool read_file", self.err)
+        self.assertIn("source code", self.err)
+        text = target.read_text(encoding="utf-8")
+        self.assertNotIn("dummy-test-token", text + self.err)
+        self.assertNotIn("test-2", text + self.err)
+        rows = [json.loads(line) for line in text.splitlines()]
+        self.assertEqual([row["event"] for row in rows],
+                         ["request", "response", "tool", "tool", "request", "response"])
+        self.assertIn("uncommitted", rows[2]["result"])
+        self.assertIn("Active trace is unavailable", rows[3]["result"])
+        self.assertIn("seconds", rows[1])
+        self.assertEqual(self.out, "OK\n")
+
+    def test_review_trace(self):
+        target = self.root / "src/session.jsonl"
+        command = ["review", self.base, self.head]
+        self.assertEqual(self.invoke(command, [response("Report")]), 0)
+        self.assertFalse(target.exists())
+        self.assertNotIn("response demo", self.err)
+        traced = command + ["--verbose", "--trace", "src/session.jsonl"]
+        self.assertEqual(self.invoke(traced, [response("Report")]), 0)
+        self.assertEqual(self.out, "Report\n")
+        before = target.read_bytes()
+        self.assertEqual(self.invoke(traced, []), 1)
+        self.assertEqual(target.read_bytes(), before)
+        self.assertEqual(self.invoke(command + ["--trace", "denied"], []), 1)
+        self.assertFalse((self.root / "denied").exists())

@@ -1,0 +1,108 @@
+"""Exercise urllib and http.client over real loopback sockets."""
+
+import io
+import threading
+import unittest
+from contextlib import redirect_stderr
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest.mock import patch
+from urllib.request import Request
+
+from mundane.client import Client, send
+from mundane.config import Model
+from test_client import response
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        self.server.requests.append(self.rfile.read(int(self.headers["Content-Length"])))
+        action = self.server.actions.pop(0)
+        if action == "drop":
+            return
+        if action == "slow headers":
+            self.server.wait.wait(0.3)
+        if isinstance(action, int):
+            self.send_response(action)
+            if action == 429:
+                self.send_header("Retry-After", "7")
+            self.end_headers()
+            return
+
+        data = b"invalid JSON" if action == "malformed" else response("ok").read()
+        self.send_response(200)
+        length = len(data) + 1 if action == "wrong length" else len(data)
+        self.send_header("Content-Length", str(length))
+        try:
+            self.end_headers()
+            self.wfile.write(data[:5])
+            if action == "truncated":
+                return
+            if action == "slow body":
+                self.server.wait.wait(0.3)
+            self.wfile.write(data[5:])
+        except ConnectionError:
+            pass  # The client can time out while waiting for headers or body.
+
+
+class NetworkTests(unittest.TestCase):
+    def setUp(self):
+        server = self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        server.actions = []
+        server.requests = []
+        server.wait = threading.Event()
+        thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(thread.join)
+        self.addCleanup(server.shutdown)
+        self.addCleanup(server.wait.set)
+        self.url = f"http://127.0.0.1:{server.server_port}"
+        self.log = self.enterContext(redirect_stderr(io.StringIO()))
+        self.sleep = self.enterContext(patch("mundane.client.time.sleep"))
+
+    def test_slow_responses_can_outlast_connection_timeout(self):
+        client = Client(Model(self.url, "test", connect_timeout_seconds=0.1, timeout_seconds=2))
+        self.server.actions = ["slow headers", "slow body"]
+        for _ in range(2):
+            self.assertEqual(client.complete([], [])["content"], "ok")
+        self.sleep.assert_not_called()
+
+    def test_header_and_body_timeouts_retry(self):
+        client = Client(Model(self.url, "test", timeout_seconds=0.1))
+        self.server.actions = ["slow headers", "slow body", "ok"]
+        self.assertEqual(client.complete([], [])["content"], "ok")
+        self.assertEqual(self.log.getvalue().count("response timed out"), 2)
+        self.assertEqual(len(self.server.requests), 3)
+        self.assertEqual(len(set(self.server.requests)), 1)
+
+    def test_interrupted_or_invalid_responses_retry(self):
+        client = Client(Model(self.url, "test", retries=1))
+        for action in ("drop", "truncated", "wrong length", "malformed"):
+            with self.subTest(action=action):
+                self.server.actions = [action, "ok"]
+                self.assertEqual(client.complete([], [])["content"], "ok")
+                self.assertEqual(self.server.actions, [])
+        self.assertEqual(self.sleep.call_count, 4)
+        self.assertIn("invalid JSON", self.log.getvalue())
+        self.assertIn("incomplete response", self.log.getvalue())
+
+    def test_service_rejects_partial_download(self):
+        client = Client(Model(self.url, "test"))
+        self.server.actions = ["truncated", "ok"]
+        result = send(client.opener, Request(self.url, data=b""), 10, 1, client.diagnostics,
+                      "test", "service", raw=True)
+        self.assertEqual(result, response("ok").read())
+        self.sleep.assert_called_once()
+
+    def test_outage_and_rate_limit(self):
+        client = Client(Model(self.url, "test"))
+        self.server.actions = [503, 429, "ok", 401]
+        self.assertEqual(client.complete([], [])["content"], "ok")
+        self.assertEqual(self.sleep.call_count, 2)
+        self.sleep.assert_called_with(7)
+        with self.assertRaisesRegex(RuntimeError, "HTTP 401"):
+            client.complete([], [])
+        self.assertEqual(len(self.server.requests), 4)

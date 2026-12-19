@@ -1,0 +1,101 @@
+import io
+import json
+from contextlib import redirect_stderr, redirect_stdout
+from unittest.mock import patch
+
+from mundane.__main__ import main
+from mundane.tools.review import ReadFile
+from test_client import call, response
+from test_git import GitFixture
+
+
+class ReviewTests(GitFixture):
+    def review(self, responses, root=".", head=None, rounds=10, window=32768):
+        config = self.root / "config.toml"
+        config.write_text('[model]\nname="test"\nbase_url="http://localhost/v1"\n'
+                          f'[access]\nreadable_dirs=["{root}"]\nwritable_dirs=["."]')
+        argv = ["review", self.base, head or self.head, "--workspace", str(self.root),
+                "--config", str(config), "--max-rounds", str(rounds), "--context-window", str(window)]
+        out, err = io.StringIO(), io.StringIO()
+        with patch("urllib.request.OpenerDirector.open", side_effect=responses) as send:
+            with redirect_stdout(out), redirect_stderr(err):
+                code = main(argv)
+        self.requests = [json.loads(c.args[0].data) for c in send.call_args_list]
+        self.log = err.getvalue()
+        self.output = out.getvalue()
+        return code
+
+    @patch("mundane.client.time.sleep")
+    def test_report(self, sleep):
+        report = "head:src/file.txt:1 now returns new, breaking the caller's assertion."
+        replies = [
+            response(calls=[call("git_diff", {"path": "src/file.txt"})]),
+            ConnectionResetError(),
+            response(calls=[call("git_read_file", {"revision": "head", "path": "src/caller.py"})]),
+            response(calls=[call("write_file", {"path": "src/file.txt", "content": "bad"})]),
+            response(report),
+        ]
+        self.assertEqual(self.review(replies), 0, self.log)
+        self.assertEqual(self.output, report + "\n")
+        self.assertEqual(self.requests[1], self.requests[2])
+        self.assertEqual(self.log.count("Running git_diff"), 1)
+        self.assertIn("Retrying", self.log)
+        self.assertIn("Review complete", self.log)
+        self.assertIn("base guidance", str(self.requests[0]))
+        self.assertNotIn("head guidance", str(self.requests[0]))
+        self.assertNotIn("uncommitted", str(self.requests))
+        for req in self.requests:
+            self.assertEqual(req["tools"], self.requests[0]["tools"])
+        history = self.requests[-1]["messages"]
+        self.assertIn("+new", history[3]["content"])
+        self.assertIn("assert read_text", history[5]["content"])
+        self.assertIn("unavailable", history[7]["content"])
+        self.assertEqual((self.root / "src/file.txt").read_text(), "uncommitted\n")
+
+    def test_empty_and_restricted(self):
+        self.assertEqual(self.review([], root="src", head=self.base), 0)
+        self.assertFalse(self.requests)
+        self.assertIn("restricted to src", self.output)
+        self.assertIn("No changes", self.output)
+        self.assertEqual(self.review([response("Done")], root="src"), 0)
+        self.assertNotIn("base guidance", str(self.requests))
+        self.assertNotIn("outside.txt", str(self.requests))
+        self.assertIn("restricted to src", self.output)
+
+    def test_incomplete(self):
+        def diff():
+            return response(calls=[call("git_diff", {})])
+        self.assertEqual(self.review([diff()], rounds=1), 1)
+        self.assertIn("round limit", self.log)
+        self.assertEqual(self.output, "")
+        self.assertEqual(self.review([diff(), diff(), diff()]), 1)
+        self.assertIn("without progress", self.log)
+        self.assertIn("Repeated result", self.requests[-1]["messages"][-1]["content"])
+        self.assertEqual(self.review([response("partial", finish="length")]), 1)
+        self.assertEqual(self.output, "")
+
+    def test_compact_one_review(self):
+        replies = [
+            response(calls=[call("git_diff", {"path": "src/file.txt"})]),
+            response(calls=[call("git_read_file", {"revision": "head", "path": "src/file.txt"}, "two")]),
+            response("Notes"), response("Final report"),
+        ]
+        self.assertEqual(self.review(replies, window=8700), 0, self.log)
+        self.assertEqual(self.log.count("Running git_diff"), 1)
+        self.assertEqual(self.log.count("Running git_read_file"), 1)
+        self.assertNotIn("tools", self.requests[2])
+        messages = self.requests[-1]["messages"]
+        self.assertIn(self.base, messages[2]["content"])
+        self.assertIn(self.head, messages[2]["content"])
+        self.assertEqual(messages[-2]["tool_calls"][0]["id"], "two")
+        self.assertEqual(messages[-1]["tool_call_id"], "two")
+
+    def test_schema(self):
+        reader = ReadFile()
+        params = reader.schema()["function"]["parameters"]
+        self.assertEqual(params["required"], ["revision", "path"])
+        valid = {"revision": "head", "path": "src/file.txt"}
+        self.assertEqual(reader.validate(valid).start, 1)
+        for invalid in ({}, dict(valid, typo=3), dict(valid, start=True), dict(valid, path=3)):
+            with self.assertRaises(ValueError):
+                reader.validate(invalid)

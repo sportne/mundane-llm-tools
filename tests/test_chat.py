@@ -1,0 +1,103 @@
+import io
+import json
+from contextlib import redirect_stderr, redirect_stdout
+from unittest.mock import patch
+
+from mundane.__main__ import main
+from mundane.tools.filesystem import chat_tools
+from test_client import call, response
+from test_git import GitFixture
+
+
+class ChatTests(GitFixture):
+    def test_model_cannot_add_options_or_select_programs(self):
+        config = self.root / "config.toml"
+        config.write_text('[model]\nname="test"\nbase_url="http://localhost/v1"\n'
+                          '[access]\nreadable_dirs=["."]\nwritable_dirs=["."]\nwrite_approval="disabled"')
+        calls = [call("git_status", {"options": ["--other"]}),
+                 call("git_diff", {"staged": "--other"}, "two"),
+                 call("git_diff", {"executable": "other"}, "three"),
+                 call("run", {"command": "other"}, "four"),
+                 call("write_file", {"path": "new", "content": "test"}, "five")]
+        replies = [response(calls=calls), response("Rejected")]
+        with patch("urllib.request.OpenerDirector.open", side_effect=replies) as send, \
+                patch("sys.stdin", io.StringIO("check\n/exit\n")), patch("subprocess.run") as launch, \
+                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            code = main(["chat", "--workspace", str(self.root), "--config", str(config),
+                         "--trace", "trace.jsonl"])
+        self.assertEqual(code, 0)
+        launch.assert_not_called()
+        results = json.loads(send.call_args.args[0].data)["messages"][-len(calls):]
+        for result in results:
+            self.assertTrue(result["content"].startswith("Tool error:"))
+        self.assertFalse((self.root / "new").exists())
+        self.assertTrue((self.root / "trace.jsonl").is_file())
+
+    def test_follow_up(self):
+        (self.root / "AGENTS.md").write_text("Use the working copy")
+        (self.root / ".gitignore").write_text("ignored*\n")
+        (self.root / "ignored.txt").write_text("uncommitted secret")
+        config = self.root / "config.toml"
+        config.write_text('[model]\nname="test"\nbase_url="http://localhost/v1"\n'
+                          '[access]\nreadable_dirs=["."]')
+        replies = [response(calls=[call("search_text", {"query": "uncommitted"})]),
+                   response("Found the match"), response("Line 1")]
+        out = io.StringIO()
+        with patch("urllib.request.OpenerDirector.open", side_effect=replies) as send:
+            with patch("builtins.input", side_effect=["find", "what line?", "/exit"]):
+                with redirect_stdout(out), redirect_stderr(io.StringIO()):
+                    code = main(["chat", "--workspace", str(self.root), "--config", str(config)])
+        self.assertEqual(code, 0)
+        self.assertEqual(out.getvalue(), "Found the match\nLine 1\n")
+        messages = json.loads(send.call_args.args[0].data)["messages"]
+        self.assertIn("Use the working copy", messages[0]["content"])
+        self.assertIn("src/file.txt:1: uncommitted", messages[3]["content"])
+        self.assertNotIn("ignored.txt", str(messages))
+        self.assertEqual(messages[-2]["content"], "Found the match")
+
+    def test_tools(self):
+        access = self.access
+        tools = chat_tools(access)
+
+        def run(name, **args):
+            tool = tools[name]
+            return tool.execute(access, tool.validate(args))
+
+        self.assertIn("caller.py", run("list_directory", path="src"))
+        (self.root / "src/empty").mkdir()
+        (self.root / "src/.gitignore").write_text("generated/\n")
+        (self.root / "src/generated").mkdir()
+        listing = run("list_directory", path="src")
+        self.assertIn("empty/", listing)
+        self.assertNotIn("generated", listing)
+        self.assertNotIn("AGENTS", run("find_files", pattern="*"))
+        self.assertIn("bytes", run("get_file_info", path="src/file.txt"))
+        self.assertIn("src/file.txt", run("git_status"))
+        self.assertIn("repeat with start=", run("git_diff"))
+        self.assertIn("+uncommitted", run("git_diff", start=1500))
+        self.assertNotIn("+uncommitted", run("git_diff", staged=True))
+        with self.assertRaises(PermissionError):
+            run("read_file", path="AGENTS.md")
+        (self.root / "src/file.txt").write_text("a\n" * 6000)
+        self.assertIn("repeat with start=", run("read_file", path="src/file.txt"))
+        self.assertIn("6000: a", run("read_file", path="src/file.txt", start=6000))
+        self.assertEqual(run("read_file", path="src/file.txt", start=2, end=2).splitlines()[-1], "2: a")
+
+    def test_non_git_discovery(self):
+        # Use a fresh directory outside the fixture's repository.
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        from mundane.access import Access
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / "read").mkdir()
+            (root / "read/allowed.txt").write_text("visible")
+            (root / "outside.txt").write_text("forbidden")
+            access = Access(root, (root / "read",), (), root / "config")
+            tools = chat_tools(access)
+            self.assertNotIn("git_diff", tools)
+            self.assertNotIn("write_file", tools)
+            find = tools["find_files"]
+            self.assertEqual(find.execute(access, find.validate({"pattern": "*.txt"})),
+                             "read/allowed.txt")

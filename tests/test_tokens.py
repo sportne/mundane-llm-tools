@@ -1,0 +1,150 @@
+import io
+import json
+import tempfile
+import unittest
+from contextlib import redirect_stderr
+from email.utils import formatdate
+from pathlib import Path
+from unittest.mock import patch
+from urllib.error import HTTPError
+
+from mundane.__main__ import parse_args
+from mundane.client import Client, doctor
+from mundane.config import Model, load
+from mundane.context import next_message
+from mundane.diagnostics import Diagnostics
+from mundane.tokens import estimate
+from test_client import call, response
+from test_context import history
+
+
+def answer(total, content="ok"):
+    payload = json.loads(response(content).read())
+    payload["usage"] = {"total_tokens": total}
+    return io.BytesIO(json.dumps(payload).encode())
+
+
+class TokenTests(unittest.TestCase):
+    def setUp(self):
+        self.now = 1000
+        self.delays = []
+        self.log = self.enterContext(redirect_stderr(io.StringIO()))
+        self.enterContext(patch("time.monotonic", side_effect=lambda: self.now))
+        self.enterContext(patch("time.sleep", side_effect=self.sleep))
+
+    def sleep(self, delay):
+        self.delays.append(delay)
+        self.now += delay
+
+    def test_config(self):
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        config = Path(tmp) / "test.toml"
+        base = '[model]\nbase_url="http://localhost/v1"\nname="test"\n'
+        args = ["doctor", "--config", str(config)]
+        config.write_text(base + "tokens_per_minute = 40000")
+        self.assertEqual(load(parse_args(args))[0].tokens_per_minute, 40000)
+        for value in (0, 60000):
+            parsed = parse_args(args + ["--tokens-per-minute", str(value)])
+            self.assertEqual(load(parsed)[0].tokens_per_minute, value)
+        for value in ("true", "-1", "1.5", '"1000"'):
+            config.write_text(base + "tokens_per_minute = " + value)
+            with self.assertRaises(ValueError):
+                load(parse_args(args))
+        config.write_text(base + "\n[translator]\nname='b'\nbase_url='http://localhost'\n"
+                          "tokens_per_minute = 2000")
+        with self.assertRaises(ValueError):
+            load(parse_args(args))
+
+    def test_delegated_probe_shares_one_window_across_hosts(self):
+        translator = Model("https://second.invalid/v1", "second")
+        model = Model("http://localhost/v1", "first", translator=translator, tokens_per_minute=1000)
+        trace = io.StringIO()
+        client = Client(model, Diagnostics(trace=trace))
+        replies = [answer(980, "Please call probe with 42"),
+                   response(calls=[call("probe", {"number": 42})])]
+        with patch("urllib.request.OpenerDirector.open", side_effect=replies) as send:
+            self.assertIn("passed", doctor(client))
+        self.assertEqual([c.args[0].host for c in send.call_args_list], ["localhost", "second.invalid"])
+        self.assertEqual(self.delays, [60])
+        self.assertIn("Shared token limit", self.log.getvalue())
+        events = [json.loads(row) for row in trace.getvalue().splitlines()]
+        wait, = [e for e in events if e["event"] == "rate_limit_wait"]
+        self.assertEqual(wait["role"], "translator")
+
+    def test_wait_only_until_enough_usage_expires(self):
+        client = Client(Model("http://localhost", "one", tokens_per_minute=1000))
+        with patch.object(client.opener, "open", side_effect=[answer(400), answer(450), answer(1)]):
+            client.complete([], [])
+            self.now += 10
+            client.complete([], [])
+            self.now += 30
+            client.complete([], [])
+        self.assertEqual(self.delays, [20])
+        self.assertEqual(list(client.budget.charges), [(1010, 450), (1060, 1)])
+
+    def test_usage_fallback_and_oversized_prompt(self):
+        client = Client(Model("http://localhost", "one", tokens_per_minute=200))
+        messages = [{"role": "user", "content": "abc"}]
+        tools = [{"type": "function", "function": {"name": "test"}}]
+        payload = json.loads(response("abc").read())
+        split = dict(payload, usage={"prompt_tokens": 10, "completion_tokens": 3})
+        with patch.object(client.opener, "open", side_effect=[
+            response("abc"), io.BytesIO(json.dumps(split).encode())
+        ]) as send:
+            client.complete(messages, tools)
+            tokens = estimate(messages, tools)
+            self.assertEqual(client.budget.charges[-1][1], tokens + estimate(payload["choices"], []))
+            self.assertEqual(json.loads(send.call_args.args[0].data)["max_tokens"], 200 - tokens)
+            client.complete([], [], max_tokens=8)
+            self.assertEqual(client.budget.charges[-1][1], 13)
+            self.assertEqual(json.loads(send.call_args.args[0].data)["max_tokens"], 8)
+            with self.assertRaisesRegex(ValueError, "tokens per minute"):
+                client.complete(messages, [{"schema": "x" * 800}])
+            self.assertEqual(send.call_count, 2)
+        self.assertEqual(self.delays, [])
+
+    def test_retry_counted_and_wait_uses_elapsed_backoff(self):
+        client = Client(Model("http://localhost", "one", tokens_per_minute=300))
+        messages = [{"role": "user", "content": "x" * 500}]
+        with patch.object(client.opener, "open", side_effect=[ConnectionResetError(), answer(220)]):
+            client.complete(messages, [])
+        self.assertTrue(1 <= self.delays[0] <= 1.25)
+        self.assertEqual(len(self.delays), 2)
+        self.assertAlmostEqual(sum(self.delays), 60)
+
+    def test_summary_and_next_request_share_budget(self):
+        client = Client(Model("http://localhost", "one", tokens_per_minute=1850))
+        with patch.object(client.opener, "open", side_effect=[
+            answer(1800, "summary"), answer(1800, "summary"), answer(100, "final")
+        ]) as send:
+            result = next_message(client, history(), [])
+        self.assertEqual(result["content"], "final")
+        self.assertEqual(send.call_count, 3)
+        self.assertEqual(self.delays, [60, 60])
+
+    def test_429_retry_after_and_fallback(self):
+        for header, expected in [("90", 90), (formatdate(1120, usegmt=True), 120), ("", 60)]:
+            client = Client(Model("http://localhost", "one", tokens_per_minute=200))
+            error = HTTPError(client.url, 429, "busy", {"Retry-After": header}, None)
+            with patch("time.time", return_value=1000), patch.object(
+                client.opener, "open", side_effect=[error, answer(20)]
+            ):
+                client.complete([], [])
+            self.assertEqual(self.delays[-1], expected)
+
+    def test_disabled(self):
+        client = Client(Model("http://localhost", "one"))
+        with patch.object(client.opener, "open", side_effect=[answer(200000), answer(5)]) as send:
+            client.complete([], [])
+            client.complete([], [])
+        self.assertNotIn("max_tokens", json.loads(send.call_args.args[0].data))
+        self.assertFalse(self.delays)
+
+    def test_oversized_task_reports_which_setting_to_change(self):
+        client = Client(Model("http://localhost", "one", tokens_per_minute=100))
+        with patch.object(client.opener, "open") as send:
+            with self.assertRaisesRegex(RuntimeError, "tokens_per_minute"):
+                next_message(client, [{"role": "system", "content": "rules"},
+                                      {"role": "user", "content": "x" * 500}], [])
+            send.assert_not_called()
+        self.assertEqual(self.delays, [])

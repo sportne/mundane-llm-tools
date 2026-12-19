@@ -1,0 +1,163 @@
+import io
+import json
+import os
+import socket
+import ssl
+import tempfile
+import unittest
+from contextlib import redirect_stderr
+from http.client import IncompleteRead
+from pathlib import Path
+from unittest.mock import patch
+from urllib.error import URLError
+from urllib.error import HTTPError
+
+from mundane.__main__ import parse_args
+from mundane.client import Client, doctor, retry_delay
+from mundane.config import Model, load, load_model
+
+
+def response(content=None, calls=None, finish="stop"):
+    message = {"role": "assistant", "content": content}
+    if calls is not None:
+        message["tool_calls"] = calls
+    return io.BytesIO(json.dumps({"choices": [{"message": message,
+                                               "finish_reason": finish}]}).encode())
+
+
+def call(name, args, id="one"):
+    return {"id": id, "type": "function",
+            "function": {"name": name, "arguments": json.dumps(args)}}
+
+
+def failure(code):
+    return HTTPError("https://example.invalid", code, "secret", {"Retry-After": "4"}, None)
+
+
+class ClientTests(unittest.TestCase):
+    def setUp(self):
+        self.client = Client(Model("http://localhost/v1", "test", timeout_seconds=63))
+
+    def test_timeout_configuration(self):
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        path = Path(tmp) / "config.toml"
+        path.write_text('[model]\nname="a"\nbase_url="http://localhost"\n'
+                        'connect_timeout_seconds=5\ntimeout_seconds=300\n'
+                        '[translator]\nname="b"\nbase_url="https://second.invalid"\n'
+                        'connect_timeout_seconds=8\ntimeout_seconds=90')
+        args = ["doctor", "--config", str(path)]
+        model = load(parse_args(args))[0]
+        self.assertEqual((model.connect_timeout_seconds, model.timeout_seconds), (5, 300))
+        model = load(parse_args(args + ["--connect-timeout-seconds", "7", "--timeout-seconds", "60"]))[0]
+        self.assertEqual((model.connect_timeout_seconds, model.timeout_seconds), (7, 60))
+        other = model.translator
+        self.assertEqual((other.connect_timeout_seconds, other.timeout_seconds), (8, 90))
+        for bad in (True, 0, -1, 1.5, 86401, "10"):
+            with self.assertRaises(ValueError):
+                load_model({"name": "a", "base_url": "http://localhost",
+                            "connect_timeout_seconds": bad}, "model")
+
+    def test_doctor(self):
+        with patch.object(self.client.opener, "open", side_effect=[
+            response(calls=[call("probe", {"number": 42})]),
+            response(calls=[call("wrong", {"number": 42})])
+        ]) as send:
+            self.assertIn("passed", doctor(self.client))
+            req = send.call_args.args[0]
+            self.assertEqual(req.full_url, "http://localhost/v1/chat/completions")
+            self.assertFalse(req.has_header("Authorization"))
+            with self.assertRaisesRegex(RuntimeError, "probe"):
+                doctor(self.client)
+
+    def test_private_http(self):
+        for host in ("192.168.0.12", "172.16.0.1", "10.0.1.2"):
+            url = f"http://{host}:11434/v1"
+            client = Client(Model(url, "test"))
+            self.assertNotIn("Authorization", client.headers)
+            with self.assertRaises(ValueError):
+                Client(Model(url, "test", "TEST_MODEL_KEY"))
+        for host in ("172.32.0.1", "192.168.0.1.example.org", "8.8.8.8"):
+            with self.assertRaises(ValueError):
+                Client(Model(f"http://{host}/v1", "test"))
+
+    @patch.dict(os.environ, {"TEST_MODEL_KEY": "secret", "EMPTY_KEY": ""})
+    def test_auth(self):
+        with self.assertRaises(ValueError):
+            Client(Model("https://example.invalid", "one", "EMPTY_KEY"))
+        for url in ("http://localhost", "https://user:secret@example.invalid", "https://a/?key=x"):
+            with self.assertRaises(ValueError):
+                Client(Model(url, "one", "TEST_MODEL_KEY"))
+        client = Client(Model("https://example.invalid/v1", "one", "TEST_MODEL_KEY"))
+        with patch.object(client.opener, "open", side_effect=failure(401)) as send:
+            with self.assertRaisesRegex(RuntimeError, "HTTP 401$"):
+                doctor(client)
+            self.assertEqual(send.call_count, 1)
+            request = send.call_args.args[0]
+            self.assertEqual(request.get_header("Authorization"), "Bearer secret")
+            self.assertNotIn(b"secret", request.data)
+            with self.assertRaises(HTTPError):
+                client.opener.error("http", request, io.BytesIO(), 302, "redirect",
+                                    {"location": "https://elsewhere.invalid"})
+
+    @patch("mundane.client.random.uniform", return_value=0.125)
+    @patch("mundane.client.time.sleep")
+    def test_dropped_then_busy_then_success(self, sleep, jitter):
+        outcomes = [IncompleteRead(b"x", 20), failure(503), response("ok")]
+        log = io.StringIO()
+        with patch.object(self.client.opener, "open", side_effect=outcomes) as send:
+            with redirect_stderr(log):
+                self.assertEqual(self.client.complete([], [])["content"], "ok")
+            self.assertEqual([c.args[0] for c in sleep.call_args_list], [1.125, 4])
+            self.assertEqual({c.kwargs["timeout"] for c in send.call_args_list}, {10})
+            self.assertEqual(len({c.args[0].data for c in send.call_args_list}), 1)
+            self.assertNotIn("secret", log.getvalue())
+
+    def test_backoff(self):
+        with patch("mundane.client.random.uniform", side_effect=lambda low, high: high):
+            self.assertEqual([retry_delay(n) for n in range(5)], [1.25, 2.5, 5, 10, 20])
+            self.assertEqual(retry_delay(2, "1"), 5)
+            self.assertEqual(retry_delay(2, "12"), 12)
+            self.assertEqual(retry_delay(2, "invalid", rate_limited=True), 60)
+        with patch.object(self.client.opener, "open", side_effect=HTTPError(
+                self.client.url, 503, "busy", {"Retry-After": "3601"}, None)) as send:
+            with self.assertRaisesRegex(RuntimeError, "exceeds one hour"):
+                self.client.complete([], [])
+            send.assert_called_once()
+
+    @patch("mundane.client.time.sleep")
+    def test_setup_failures(self, sleep):
+        for error, reason, attempts in (
+            (TimeoutError(), "connection timed out", 3),
+            (ConnectionRefusedError(), "connection refused", 3),
+            (socket.gaierror(socket.EAI_AGAIN, "secret"), "temporary DNS", 3),
+            (socket.gaierror(socket.EAI_NONAME, "secret"), "DNS lookup failed", 1),
+        ):
+            with self.subTest(reason=reason), patch("socket.create_connection", side_effect=error) as connect:
+                with self.assertRaisesRegex(RuntimeError, reason):
+                    self.client.complete([], [])
+                self.assertEqual(connect.call_count, attempts)
+                self.assertEqual(connect.call_args.args[1], 10)
+        client = Client(Model("https://example.invalid/v1", "test"))
+        with patch("http.client.HTTPSConnection.connect", side_effect=ssl.SSLCertVerificationError()) as connect:
+            with self.assertRaisesRegex(RuntimeError, "certificate"):
+                client.complete([], [])
+            connect.assert_called_once()
+
+    @patch("mundane.client.time.sleep")
+    def test_timeout_exhaustion(self, sleep):
+        with patch.object(self.client.opener, "open", side_effect=TimeoutError) as send:
+            with self.assertRaisesRegex(RuntimeError, "timed out after 3"):
+                self.client.complete([], [])
+            self.assertEqual(send.call_count, 3)
+
+    def test_no_retry(self):
+        with patch.object(self.client.opener, "open",
+                          side_effect=URLError(ssl.SSLCertVerificationError())) as send:
+            with self.assertRaisesRegex(RuntimeError, "certificate"):
+                self.client.complete([], [])
+            self.assertEqual(send.call_count, 1)
+        client = Client(Model("http://localhost/v1", "test", retries=0))
+        with patch.object(client.opener, "open", side_effect=ConnectionResetError) as send:
+            with self.assertRaisesRegex(RuntimeError, "after 1"):
+                client.complete([], [])
+            self.assertEqual(send.call_count, 1)

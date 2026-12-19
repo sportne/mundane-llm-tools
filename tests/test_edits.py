@@ -1,0 +1,128 @@
+import io
+import os
+import tempfile
+import unittest
+from contextlib import redirect_stderr
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import patch
+
+from mundane.access import Access
+from mundane.tools.edits import EditFile, Edit, WriteFile, Write
+from mundane.tools.filesystem import chat_tools
+from mundane.tools.review import review_tools
+
+
+class EditTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = self.root = Path(tmp.name).resolve()
+        self.src = root / "src"
+        self.src.mkdir()
+        self.out = root / "out"
+        self.out.mkdir()
+        (root / "config").touch()
+        self.access = Access(root, (self.src,), (self.src, self.out), root / "config")
+        self.path = self.src / "a.txt"
+        self.path.write_bytes(b"one\r\ntwo\r\n")
+        self.diff = io.StringIO()
+        self.enterContext(redirect_stderr(self.diff))
+        self.enterContext(patch("sys.stdin.isatty", return_value=True))
+        self.enterContext(patch("sys.stderr.isatty", return_value=True))
+
+    def test_disabled_or_noninteractive_denies_even_direct_calls(self):
+        for mode, stdin, stderr in (("disabled", True, True), ("always", False, True),
+                                    ("always", True, False)):
+            access = replace(self.access, write_approval=mode)
+            with self.subTest(mode=mode, stdin=stdin, stderr=stderr), \
+                    patch("sys.stdin.isatty", return_value=stdin), \
+                    patch("sys.stderr.isatty", return_value=stderr), \
+                    patch("builtins.input", return_value="yes") as ask:
+                self.assertNotIn("edit_file", chat_tools(access))
+                self.assertNotIn("write_file", chat_tools(access))
+                with self.assertRaises(PermissionError):
+                    EditFile().execute(access, Edit("src/a.txt", "one", "changed"))
+                with self.assertRaises(PermissionError):
+                    WriteFile().execute(access, Write("out/new", "changed"))
+                ask.assert_not_called()
+        self.assertEqual(self.path.read_bytes(), b"one\r\ntwo\r\n")
+        self.assertFalse((self.out / "new").exists())
+
+    def test_never_skips_prompt_only(self):
+        access = replace(self.access, write_approval="never")
+        with patch("sys.stdin.isatty", return_value=False), patch("builtins.input") as ask:
+            self.assertIn("edit_file", chat_tools(access))
+            EditFile().execute(access, Edit("src/a.txt", "one", "changed"))
+            WriteFile().execute(access, Write("out/new", "new"))
+            for denied in (Write("other", "denied"), Write("out/new", "denied", True),
+                           Write("src/../other", "denied"), Write("src/.git/config", "denied")):
+                with self.assertRaises(PermissionError):
+                    WriteFile().execute(access, denied)
+            with self.assertRaises(ValueError):
+                WriteFile().execute(access, Write("src/a.txt", "changed"))
+            ask.assert_not_called()
+        self.assertEqual(self.path.read_bytes(), b"changed\r\ntwo\r\n")
+        self.assertEqual((self.out / "new").read_text(), "new")
+        self.assertFalse((self.root / "other").exists())
+
+    def test_approve_and_refuse(self):
+        self.assertIn("edit_file", chat_tools(self.access))
+        self.assertNotIn("edit_file", review_tools())
+        with patch("builtins.input", side_effect=["yes", "no", "yes"]):
+            EditFile().execute(self.access, Edit("src/a.txt", "one\ntwo", "one\nthree"))
+            self.assertEqual(self.path.read_bytes(), b"one\r\nthree\r\n")
+            self.assertIn("-two", self.diff.getvalue())
+            self.assertIn("+three", self.diff.getvalue())
+            proposal = Write("src/a.txt", "full", overwrite=True)
+            self.assertIn("declined", WriteFile().execute(self.access, proposal))
+            self.assertEqual(self.path.read_bytes(), b"one\r\nthree\r\n")
+            WriteFile().execute(self.access, proposal)
+            self.assertEqual(self.path.read_bytes(), b"full")
+
+    def test_ambiguous_missing_forbidden(self):
+        self.path.write_text("aaa")
+        with patch("builtins.input") as ask:
+            for target in ("aa", "", "absent"):
+                with self.assertRaises(ValueError):
+                    EditFile().execute(self.access, Edit("src/a.txt", target, "x"))
+            with self.assertRaises(PermissionError):
+                WriteFile().execute(self.access, Write("elsewhere", "x"))
+            ask.assert_not_called()
+
+    def test_stale(self):
+        def race():
+            self.path.write_text("newer")
+            return "yes"
+
+        with patch("builtins.input", side_effect=race):
+            with self.assertRaisesRegex(ValueError, "Stale"):
+                EditFile().execute(self.access, Edit("src/a.txt", "one", "new"))
+        self.assertEqual(self.path.read_text(), "newer")
+
+    def test_write_only(self):
+        target = self.out / "new"
+        with patch("builtins.input", return_value="yes") as ask:
+            WriteFile().execute(self.access, Write("out/new", "hello"))
+            with self.assertRaises(PermissionError):
+                WriteFile().execute(self.access, Write("out/new", "oops", True))
+            ask.assert_called_once()
+        self.assertEqual(target.read_text(), "hello")
+
+    def test_link_swapped_during_approval(self):
+        outside = self.root / "other"
+        outside.mkdir()
+
+        def swap():
+            self.out.rmdir()
+            if os.name == "nt":
+                import _winapi
+                _winapi.CreateJunction(str(outside), str(self.out))
+            else:
+                self.out.symlink_to(outside, target_is_directory=True)
+            return "yes"
+
+        with patch("builtins.input", side_effect=swap):
+            with self.assertRaises(PermissionError):
+                WriteFile().execute(self.access, Write("out/new", "hello"))
+        self.assertFalse((outside / "new").exists())

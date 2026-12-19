@@ -1,0 +1,65 @@
+"""Directory permissions shared by local tools."""
+
+from dataclasses import dataclass
+from pathlib import Path
+
+
+def relative_path(name: str) -> Path:
+    # Tool paths use forward slashes, including on Windows.
+    parts = name.split("/")
+    if (not name or "\\" in name or ":" in name or not name.isprintable()
+            or any(p in ("", "..") or p.lower() == ".git" for p in parts)
+            or any(p != "." and p.endswith((" ", ".")) for p in parts)):
+        raise PermissionError("Invalid workspace path.")
+    path = Path(name)
+    if path.anchor or any(Path(p).is_reserved() for p in parts):
+        raise PermissionError("Invalid workspace path.")
+    return path
+
+
+@dataclass(frozen=True)
+class Access:
+    workspace: Path
+    readable: tuple[Path, ...]
+    writable: tuple[Path, ...]
+    config: Path
+    trace: Path | None = None
+    write_approval: str = "always"
+
+    def relative_roots(self, roots):
+        if any(self.workspace.is_relative_to(root) for root in roots):
+            return ["."]
+        return [root.relative_to(self.workspace).as_posix() for root in roots
+                if root.is_relative_to(self.workspace)]
+
+    def _require_allowed(self, path, roots):
+        if not path.is_relative_to(self.workspace):
+            raise PermissionError("Outside workspace.")
+        if not any(path.is_relative_to(root) for root in roots):
+            raise PermissionError("Directory access denied.")
+
+    def _check(self, name, roots):
+        path = self.workspace / relative_path(name)
+        self._require_allowed(path, roots)
+        try:
+            resolved = path.resolve(strict=True)
+        except FileNotFoundError:
+            # For a new file verify the parent, including any junctions.
+            if path.is_symlink():
+                raise PermissionError("Broken link.")
+            resolved = path.parent.resolve(strict=True) / path.name
+        self._require_allowed(resolved, roots)
+        if resolved == self.trace:
+            raise PermissionError("Active trace is unavailable to tools.")
+        return resolved
+
+    def check_read(self, name: str) -> Path:
+        return self._check(name, self.readable)
+
+    def check_write(self, name: str) -> Path:
+        path = self._check(name, self.writable)
+        if path != self.workspace / relative_path(name):
+            raise PermissionError("Writes through links are forbidden.")
+        if path == self.config or (path.exists() and path.samefile(self.config)):
+            raise PermissionError("Cannot change active configuration.")
+        return path

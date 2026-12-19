@@ -1,0 +1,113 @@
+"""Build changes in memory and enforce the configured approval policy."""
+
+import difflib
+import sys
+from dataclasses import dataclass
+
+from . import Tool, text_file
+
+
+def writes_enabled(access):
+    if access.write_approval == "never":
+        return True
+    return access.write_approval == "always" and sys.stdin.isatty() and sys.stderr.isatty()
+
+
+def write_target(access, name):
+    if not writes_enabled(access):
+        raise PermissionError("File changes are disabled or require an interactive terminal.")
+    return access.check_write(name)
+
+
+def confirm(name, original, proposed):
+    def lines(text):
+        for line in text.splitlines(keepends=True):
+            # Show unusual line endings and prevent terminal control sequences.
+            clean = "".join(c if c.isprintable() or c in "\t\n" else repr(c)[1:-1] for c in line)
+            yield clean if clean.endswith("\n") else clean + "\n\\ No newline at end of file\n"
+
+    before = "/dev/null" if original is None else "a/" + name
+    diff = difflib.unified_diff(list(lines(original or "")), list(lines(proposed)),
+                                fromfile=before, tofile="b/" + name)
+    print(f"Proposed change to {name!r}:", file=sys.stderr)
+    sys.stderr.writelines(diff)
+    print("Apply this change? Type yes to approve: ", end="", file=sys.stderr, flush=True)
+    try:
+        return input().strip().lower() == "yes"
+    except EOFError:
+        return False
+
+
+def read_original(access, name, path):
+    if access.check_read(name) != path or path.stat().st_nlink != 1:
+        raise PermissionError("Cannot safely edit this file.")
+    return text_file(path)
+
+
+def apply_change(access, name, path, original, proposed):
+    if original == proposed:
+        return "No change needed."
+    if "\0" in proposed or len(proposed.encode("utf-8")) > 4_000_000:
+        raise ValueError("Expected UTF-8 text up to 4 MB.")
+    if access.write_approval == "always" and not confirm(name, original, proposed):
+        return "User declined. File unchanged. Do not repeat this request."
+    if write_target(access, name) != path:
+        raise PermissionError("Target changed. Request a new preview.")
+    if original is None:
+        with path.open("x", encoding="utf-8", newline="") as stream:
+            stream.write(proposed)
+    else:
+        if read_original(access, name, path) != original:
+            raise ValueError("Stale proposal. Re-read the file and request a new preview.")
+        path.write_text(proposed, encoding="utf-8", newline="")
+    return f"Saved {name}."
+
+
+@dataclass
+class Edit:
+    path: str
+    old_text: str
+    new_text: str
+
+
+class EditFile(Tool):
+    name = "edit_file"
+    description = "Replace one unique exact block of text after user approval. Omit line numbers."
+    input_model = Edit
+    writes = True
+
+    def execute(self, access, args):
+        path = write_target(access, args.path)
+        original = read_original(access, args.path, path)
+        old, new = args.old_text, args.new_text
+        if "\r\n" in original and "\n" not in original.replace("\r\n", ""):
+            old = old.replace("\r\n", "\n").replace("\n", "\r\n")
+            new = new.replace("\r\n", "\n").replace("\n", "\r\n")
+        index = original.find(old)
+        if not old or index < 0 or original.find(old, index + 1) >= 0:
+            raise ValueError("Expected exactly one match. Read the file and include more context.")
+        proposed = original.replace(old, new, 1)
+        return apply_change(access, args.path, path, original, proposed)
+
+
+@dataclass
+class Write:
+    path: str
+    content: str
+    overwrite: bool = False
+
+
+class WriteFile(Tool):
+    name = "write_file"
+    description = "Create a UTF-8 file in an existing directory. Set overwrite=true for full replacement."
+    input_model = Write
+    writes = True
+
+    def execute(self, access, args):
+        path = write_target(access, args.path)
+        original = None
+        if path.exists():
+            if not args.overwrite:
+                raise ValueError("File exists. Use edit_file or specify overwrite=true.")
+            original = read_original(access, args.path, path)
+        return apply_change(access, args.path, path, original, args.content)

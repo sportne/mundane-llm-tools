@@ -1,27 +1,34 @@
 """One synchronous conversation turn, including any native tool calls."""
 
 import json
-import sys
 import time
 
 from .context import next_message
 from .delegated import check_arguments, translate
+from .diagnostics import redact
+from .terminal import progress, tool_started, track_context
 from .tools import ARGUMENTS, unpack_call
 
 
-def progress(text):
-    print(text, file=sys.stderr, flush=True)
+def tool_activity(name, args, secrets):
+    path = getattr(args, "path", "")
+    if not path or path == ".":
+        return f"Running {name}..."
+    path = redact(path, secrets)
+    if len(path) > 120:
+        path = "..." + path[-117:]
+    return f"Running {name} {path!r}"
 
 
 def run_turn(client, messages, tools, context):
     client.diagnostics.turn += 1
+    track_context(client.model, messages, tools)
     schemas = [tool.schema() for tool in tools.values()]
     previous = None
     repeats = 0
     limit = client.model.max_rounds
     for step in range(1, limit + 1):
         client.diagnostics.round = step
-        progress(f"Waiting for model (round {step}/{limit})...")
         message = next_message(client, messages, [] if client.translator else schemas)
         calls = message.get("tool_calls") or []
         content = message.get("content")
@@ -61,7 +68,7 @@ def run_turn(client, messages, tools, context):
                 if client.translator:
                     automatic = tool.writes and context.write_approval == "never"
                     check_arguments(content, values, tool, require_exact=automatic)
-                progress(f"Running {tool.name}...")
+                tool_started(tool.name, tool_activity(tool.name, args, client.diagnostics.secrets))
                 result = tool.execute(context, args) or "(no results)"
             except (OSError, ValueError, RuntimeError) as error:
                 if isinstance(error, OSError) and error.filename:

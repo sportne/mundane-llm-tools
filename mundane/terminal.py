@@ -1,0 +1,218 @@
+"""CLI output with optional bottom rows and native terminal scrollback."""
+
+import os
+import sys
+import threading
+from contextlib import contextmanager
+from itertools import cycle
+
+
+_fixed = None
+_tool = None
+_context = None
+
+
+def terminal_size():
+    if sys.stderr.isatty():
+        try:
+            return os.get_terminal_size(sys.stderr.fileno())
+        except OSError:
+            pass
+    return os.terminal_size((0, 0))
+
+
+@contextmanager
+def fixed_layout(command):
+    """Use ordinary scrolling. Never switch screens or change line editing."""
+    global _fixed, _tool, _context
+    if not command or not sys.stdin.isatty() or not sys.stdout.isatty():
+        yield
+        return
+    width, height = terminal_size()
+    if width < 40 or height < 6:
+        yield
+        return
+    if os.name == "nt":
+        import ctypes
+        import msvcrt
+        console = ctypes.windll.kernel32
+        handle = ctypes.c_void_p(msvcrt.get_osfhandle(sys.stderr.fileno()))
+        mode = ctypes.c_ulong()
+        # ENABLE_VIRTUAL_TERMINAL_PROCESSING
+        if not (console.GetConsoleMode(handle, ctypes.byref(mode))
+                and console.SetConsoleMode(handle, mode.value | 4)):
+            yield
+            return
+    elif os.environ.get("TERM", "dumb") == "dumb":
+        yield
+        return
+    try:
+        _fixed = command
+        # Moving down stops at the bottom margin without erasing earlier output.
+        print("\x1b[999B\r", file=sys.stderr, end="", flush=True)
+        yield
+    finally:
+        _fixed = None
+        _tool = None
+        _context = None
+        if os.name == "nt":
+            console.SetConsoleMode(handle, mode.value)
+
+
+def progress(text):
+    print(text, file=sys.stderr, flush=True)
+
+
+def tool_started(name, message):
+    global _tool
+    if _fixed:
+        _tool = name
+    progress(message)
+
+
+def track_context(model, messages, tools):
+    """Follow the primary conversation as replies arrive or history is compacted."""
+    global _context
+    if _fixed:
+        schemas = [] if model.translator else [tool.schema() for tool in tools.values()]
+        _context = messages, schemas, model.context_window
+
+
+def context_percent():
+    # tokens also uses waiting() for rate limits.
+    from .tokens import estimate
+
+    if _context is None:
+        return 0
+    messages, schemas, window = _context
+    return min(100, 100 * estimate(messages, schemas) // window)
+
+
+def banner(rows=2, size=None):
+    """Insert a header without overwriting any history or setting scroll margins."""
+    if not _fixed:
+        return False
+    width, height = size or terminal_size()
+    if width < 40 or height < 6:
+        return False
+    meter = f"  CTX {context_percent():02d}%  "
+    space = width - 1 - len(meter)
+    title = f"  Mundane LLM Tools  |  {_fixed.title()}"
+    if _tool:
+        title += f"  |  Latest tool  {_tool}"
+    if len(title) > space:
+        title = f" Mundane | {_fixed.title()}"
+        if _tool:
+            title += f" | {_tool}"
+    title = title[:space].ljust(space) + meter
+    # Make room with normal newlines. Inserting at the top consumes a blank
+    # bottom row. Leave the cursor at the first reserved footer row.
+    position = height - rows + 1
+    print("\n" * rows + "\x1b[H\x1b[L\x1b[7m" + title + f"\x1b[0m\x1b[{position};1H",
+          end="", file=sys.stderr, flush=True)
+    return True
+
+
+def show_answer(text):
+    if sys.stdout.isatty():
+        # Model text must not be able to reposition the terminal cursor.
+        text = text.replace("\r\n", "\n")
+        text = "".join(c if c.isprintable() or c in "\t\n" else repr(c)[1:-1] for c in text)
+        text = f"\n{text}\n"
+    print(text, flush=True)
+
+
+def read_question(*, first=False):
+    if banner():
+        progress("Ready   /exit to finish" if first else "Ready")
+    elif first:
+        progress("Chat ready. Use /exit to finish.")
+    if not sys.stdin.isatty():
+        return input()
+    if sys.stdout.isatty():
+        return input("> ")
+    print("> ", file=sys.stderr, end="", flush=True)
+    return input()
+
+
+def discard_pending_input():
+    """Do not let a reply typed during a wait authorize an unseen edit."""
+    if os.name == "nt":
+        import ctypes
+        import msvcrt
+        handle = ctypes.c_void_p(msvcrt.get_osfhandle(sys.stdin.fileno()))
+        if not ctypes.windll.kernel32.FlushConsoleInputBuffer(handle):
+            raise OSError("Could not clear pending input. Edit cancelled.")
+    else:
+        import termios
+        try:
+            termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
+        except termios.error as error:
+            raise OSError("Could not clear pending input. Edit cancelled.") from error
+
+
+def read_approval(name):
+    sys.stderr.flush()
+    if banner():
+        progress("Type yes to apply, Enter to decline")
+        prompt = f"Apply {name!r}? "
+        if len(prompt) + 4 >= terminal_size().columns:
+            prompt = "Apply this change? "
+    else:
+        prompt = "Apply this change? Type yes to approve: "
+    discard_pending_input()
+    print(prompt, end="", file=sys.stderr, flush=True)
+    return input()
+
+
+@contextmanager
+def waiting(label, *, keep=False):
+    """Animate only while the main thread is blocked and no other output runs."""
+    stream = sys.stderr
+    width, height = terminal_size()
+    if width < 3:
+        progress(label + "...")
+        yield
+        return
+
+    # Leave the last column empty so a redraw cannot advance to the next row.
+    line = (" " + label)[:width - 2]
+    stop = threading.Event()
+    fixed = banner(size=(width, height))
+    if fixed:
+        paused = "[Input paused]" if _fixed == "chat" else "Review   Read only"
+        line += "\n" + paused
+
+    resized = False
+
+    def spin():
+        nonlocal resized
+        for frame in cycle("/-\\|"):
+            if stop.wait(0.15):
+                return
+            if terminal_size() != (width, height):
+                resized = True
+                return
+            # Change only the spinner cell. Keep the cursor on the bottom row.
+            update = "\x1b7\r\x1b[A" + frame + "\x1b8" if fixed else "\r" + frame + line
+            print(update, end="", file=stream, flush=True)
+
+    worker = threading.Thread(target=spin, daemon=True)
+    print("|" + line, end="", file=stream, flush=True)
+    try:
+        worker.start()
+        yield
+    finally:
+        stop.set()
+        if worker.is_alive():
+            worker.join()
+        if resized or terminal_size() != (width, height):
+            progress("")  # Avoid erasing history after the terminal reflows.
+        elif fixed:
+            # Clear the two temporary rows and remove the inserted header.
+            print(f"\r\x1b[2K\x1b[A\x1b[2K\x1b[H\x1b[M\x1b[{height - 2};1H",
+                  end="", file=stream, flush=True)
+        else:
+            print("\r" + " " * (len(line) + 1) + "\r", end="", file=stream, flush=True)
+    if keep:
+        progress(label + "...")

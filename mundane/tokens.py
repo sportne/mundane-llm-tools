@@ -1,9 +1,10 @@
 """Token estimates and one rolling minute of model usage for a synchronous CLI run."""
 
 import json
-import sys
 import time
 from collections import deque
+
+from .terminal import waiting
 
 
 def encoded(value):
@@ -61,9 +62,8 @@ class TokenBudget:
             delay = timestamp + 60 - now
             diagnostics.record("rate_limit_wait", body["model"], role=role,
                                delay=delay, tokens_per_minute=self.limit)
-            print(f"Shared token limit ({self.limit}/min). Waiting {delay:.1f}s...",
-                  file=sys.stderr, flush=True)
-            time.sleep(delay)
+            with waiting(f"Shared token limit ({self.limit}/min). Waiting {delay:.1f}s", keep=True):
+                time.sleep(delay)
 
         # No concurrent requests. On failure retain the estimated prompt charge.
         self.charges.append((time.monotonic(), prompt))

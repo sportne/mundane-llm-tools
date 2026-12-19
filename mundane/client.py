@@ -17,6 +17,7 @@ from urllib.request import Request
 from .diagnostics import Diagnostics
 from .delegated import instructions, translate
 from .network import SetupError, make_opener
+from .terminal import waiting
 from .tokens import TokenBudget
 from .tools import ARGUMENTS, unpack_call
 
@@ -89,9 +90,14 @@ class Client:
 
     def _send(self, body):
         request = Request(self.url, headers=self.headers)
+        activity = "Waiting for model"
+        if self.role == "translator":
+            activity = "Translating decision"
+        elif self.diagnostics.round:
+            activity += f" (round {self.diagnostics.round}/{self.model.max_rounds})"
         payload = send(self.opener, request, self.model.connect_timeout_seconds, self.model.retries,
                        self.diagnostics, self.model.name, self.role, model_body=body,
-                       budget=self.budget, context_window=self.model.context_window)
+                       budget=self.budget, context_window=self.model.context_window, activity=activity)
         try:
             choice = payload["choices"][0]
             message = choice["message"]
@@ -148,7 +154,7 @@ def failure_reason(source, error):
 
 
 def send(opener, request, connect_timeout, retries, diagnostics, label, role, *,
-         raw=False, model_body=None, budget=None, context_window=None):
+         raw=False, model_body=None, budget=None, context_window=None, activity=None):
     """Bound retries to the failed HTTP request. Never expose response error bodies."""
     # Service requests already carry any POST data. Only models need per-attempt budgeting.
     is_model = model_body is not None
@@ -163,7 +169,8 @@ def send(opener, request, connect_timeout, retries, diagnostics, label, role, *,
             request.data = json.dumps(outgoing).encode()
             diagnostics.record("request", label, role=role, body=outgoing)
         try:
-            with opener.open(request, timeout=connect_timeout) as response:
+            with (waiting(activity or f"Waiting for {label}"),
+                  opener.open(request, timeout=connect_timeout) as response):
                 if is_model:
                     payload = json.loads(response.read())
                     if budget:
@@ -201,9 +208,8 @@ def send(opener, request, connect_timeout, retries, diagnostics, label, role, *,
         if delay > 3600:
             raise RuntimeError(reason + ". Retry-After exceeds one hour. Try again later.")
         diagnostics.record("retry", label, role=role, reason=reason, delay=delay)
-        print(f"{reason}. Retrying in {delay:.2f}s ({attempt + 1}/{retries})...",
-              file=sys.stderr, flush=True)
-        time.sleep(delay)
+        with waiting(f"{reason}. Retrying in {delay:.2f}s ({attempt + 1}/{retries})", keep=True):
+            time.sleep(delay)
 
 
 def doctor(client):

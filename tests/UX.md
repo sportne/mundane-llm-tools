@@ -1,0 +1,123 @@
+# Trying the CLI without a model
+
+Run `python tests/fake_provider.py` from the repo root. It starts a loopback
+server and creates a temporary workspace with a small bug in `stock.py`.
+Run the printed chat command in a second terminal from the same checkout.
+Keep input and stderr attached to the terminal for approval prompts.
+
+The server follows a fixed sequence regardless of wording. Try these turns
+in order.
+
+1. Ask **Why does an order for the last 5 units fail?** Watch for the file
+   read and the explanation of the comparison.
+2. Ask **Please fix that comparison.** Check the diff, type `no` and verify
+   the file still uses `>`.
+3. Ask **Actually go ahead and fix it now.** Type `yes` and verify the
+   file now uses `>=`.
+4. Ask **Show me the updated file.** The server echoes the read result
+   with line numbers. Enter `/exit`.
+
+Stop the provider with Ctrl+C to remove the workspace. Restart it for a
+fresh script. To test cancellation, start with `--delay 60` and press
+Ctrl+C in chat while waiting for the first reply.
+
+## Custom sessions
+
+Save the following as `steps.json` and run
+`python tests/fake_provider.py --script steps.json`. Ask one question.
+Expect a retry, a file read and the actual tool result.
+
+```json
+[
+  {"status": 429, "retry_after": 2},
+  {"call": "read_file", "args": {"path": "stock.py"}},
+  {"echo": true, "delay": 1, "usage": 250}
+]
+```
+
+Each HTTP attempt consumes a step, including retries. `--context-limit N`
+rejects requests above N messages without advancing the script. An exhausted
+script returns HTTP 409. Use `text` for a fixed reply, `message` for a raw
+assistant message, `drop` for a lost connection or `malformed` for invalid
+JSON. Delays are in seconds and usage is the total token count.
+For two models, pass `--delegated` and script both models in request order.
+See [the CLI tests](test_cli.py) for examples.
+
+`--record PATH` creates a new JSONL file with request bodies. It omits
+HTTP headers, but prompts and file contents can be sensitive. Use disposable
+data and keep the recording out of Git. It survives provider shutdown.
+
+## Windows baseline
+
+We ran the real CLI in an interactive pseudoterminal on Windows with Python
+3.12.10. A second pass captured the live 80 × 24 console cells and cursor
+throughout chat, two-model chat and review. The images preserved wrapping
+and scrolling. Font and window styling depend on the terminal. The provider
+scripted the diagnosis and review report. Echo steps exposed raw tool results
+for inspection.
+
+- **Readability** suffered when progress and answers ran together. One
+  two-model read took five progress lines before a two-line answer. The
+  review finding started directly below the final wait message. By the
+  second approval prompt, both diffs filled most of the screen and the
+  original diagnosis had scrolled away. Try separating answers from
+  activity and keeping only the current wait visible in interactive use.
+
+- **Cancellation** responded immediately at the chat prompt. During a
+  60-second delayed reply, `Cancelled.` appeared only when the reply arrived.
+  This is the first issue to address for slow connections.
+- **Approvals** left the file unchanged on refusal and saved the approved
+  edit. Every CRLF line in the preview displayed a literal `\r`, including
+  unchanged context. A single line-ending notice would be easier to read
+  when all lines retain CRLF.
+- **Progress** explained the HTTP 429 and two-second wait. `Running read_file...`
+  gave no path. For a missing file, the tool returned
+  `Expected a regular text file up to 4 MB.` without saying it was missing.
+  The missing-config error also omitted the path it tried.
+- **Review** read the committed comparison even with the opposite edit in
+  the working copy. The request log confirmed which line the model received.
+  The subprocess test also checks that only the report reaches stdout.
+
+## After the terminal changes
+
+We repeated the same questions and provider scripts in an 80 × 24 console.
+The comparison used 12 pairs of screen captures and timed video replays
+rendered from the live console cells. The capture and encoding utilities
+are separate from the CLI and its tests.
+
+- **Chat** retained the HTTP 429 notice and named `stock.py` on each read
+  and edit. The spinner advanced on one row throughout the retry delay.
+  It cleared before the approval prompt. The diff showed CRLF once and
+  the readback reflected only the approved change.
+- **Two models** left one tool line above the answer. Four temporary
+  model and translation waits cleared as each request finished.
+- **Review** named the file in both Git calls. Blank lines separated the
+  report from activity above it and the completion notice below it.
+- **Scrolling** moved older output beyond the 24 visible rows during the
+  second approval. The prompt followed the output and reached the bottom
+  once the screen filled. The terminal controls scrollback history.
+  The recording did not test scrolling back manually.
+
+### Fixed layout prototype
+
+Append `--fixed` to the printed chat command and repeat the four turns in
+a fresh workspace. At 80 × 24, the recorded prompts started on row 24
+with status on row 23. Row 1 showed the command and latest tool. The
+two-model run showed both request types in the same status row. Review
+displayed its read-only state instead of a prompt.
+
+We replayed all three sessions and compared the video with the preceding
+line-oriented version. Independent reviews prompted a distinct paused
+state, an exit hint only on the first turn, and the filename in the
+approval prompt when it fits. The banner retains the latest tool at Ready.
+
+To check pending input, delay an edit by two seconds. Enter `yes` during
+the wait. Verify the preview still waits for approval, decline it and
+check the file. Repeat with only stdout redirected. Both checks passed in
+the Windows pseudoterminal. The redirected run uses the regular layout.
+
+The prototype relies on native line editing. The input row is inactive
+while waiting. Long lines can wrap and the terminal may retain repeated
+banners in history. A resize stops animation for that wait. The next
+prompt or wait redraws the layout. Manual scrollback and other operating
+systems were not verified by the Windows replay.

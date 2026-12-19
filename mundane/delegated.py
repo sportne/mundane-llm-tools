@@ -2,7 +2,6 @@
 
 import json
 import re
-import sys
 
 from .prompts import DELEGATED, TRANSLATE
 from .tools import ARGUMENTS
@@ -46,7 +45,6 @@ def translate(translator, message, schemas):
         has_request = bool(requests)
     prompt = [{"role": "system", "content": TRANSLATE},
               {"role": "user", "content": text}]
-    print("Translating decision...", file=sys.stderr, flush=True)
     try:
         reply = translator.complete(prompt, schemas)
     except RuntimeError as error:

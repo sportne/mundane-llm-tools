@@ -157,6 +157,7 @@ class DelegationTests(unittest.TestCase):
             self.assertEqual(messages[i][1:], [{"role": "user", "content": intent}])
 
     def test_approval_is_still_required(self):
+        self.enterContext(patch("mundane.terminal.discard_pending_input"))
         self.enterContext(patch("sys.stdin.isatty", return_value=True))
         proposal = 'REQUEST: edit_file {"path":"a.txt","old_text":"before","new_text":"after"}'
         for approval, expected in [("no", "before"), ("yes", "after")]:
@@ -239,6 +240,7 @@ class DelegationTests(unittest.TestCase):
         self.assertEqual((self.root / "new.txt").read_text(), args["content"])
 
     def test_interactive_edit_still_accepts_prose(self):
+        self.enterContext(patch("mundane.terminal.discard_pending_input"))
         replies = [response("In a.txt replace before with after."), response(calls=[self.change]),
                    response("ANSWER: Done"), response("ANSWER")]
         with patch("sys.stdin.isatty", return_value=True), \

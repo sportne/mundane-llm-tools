@@ -5,6 +5,7 @@ import sys
 from dataclasses import dataclass
 
 from . import Tool, text_file
+from ..terminal import read_approval
 
 
 def writes_enabled(access):
@@ -20,6 +21,10 @@ def write_target(access, name):
 
 
 def confirm(name, original, proposed):
+    def only_crlf(text):
+        rest = text.replace("\r\n", "")
+        return "\n" not in rest and "\r" not in rest
+
     def lines(text):
         for line in text.splitlines(keepends=True):
             # Show unusual line endings and prevent terminal control sequences.
@@ -27,13 +32,18 @@ def confirm(name, original, proposed):
             yield clean if clean.endswith("\n") else clean + "\n\\ No newline at end of file\n"
 
     before = "/dev/null" if original is None else "a/" + name
-    diff = difflib.unified_diff(list(lines(original or "")), list(lines(proposed)),
+    original = original or ""
+    ending = ""
+    if "\r\n" in proposed and only_crlf(original) and only_crlf(proposed):
+        original = original.replace("\r\n", "\n")
+        proposed = proposed.replace("\r\n", "\n")
+        ending = " (CRLF)"
+    diff = difflib.unified_diff(list(lines(original)), list(lines(proposed)),
                                 fromfile=before, tofile="b/" + name)
-    print(f"Proposed change to {name!r}:", file=sys.stderr)
+    print(f"Proposed change to {name!r}{ending}:", file=sys.stderr)
     sys.stderr.writelines(diff)
-    print("Apply this change? Type yes to approve: ", end="", file=sys.stderr, flush=True)
     try:
-        return input().strip().lower() == "yes"
+        return read_approval(name).strip().lower() == "yes"
     except EOFError:
         return False
 

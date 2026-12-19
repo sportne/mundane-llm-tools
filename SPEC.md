@@ -49,6 +49,11 @@ ambiguous, ask the model for more context. If the file changes while
 approval is pending, discard the proposal and show a fresh diff before
 writing.
 
+For a diff that keeps uniform Windows line endings, label the preview
+CRLF once. Keep mixed endings, line-ending changes, control characters
+and missing final newlines visible. Preview formatting never changes
+the bytes written.
+
 ### Review
 
 Run one noninteractive conversation with a predefined review prompt and a
@@ -117,9 +122,30 @@ round limit as a backstop.
 
 Show activity on stderr before model requests, tool calls, and compaction.
 Show completion or failure and make it clear when chat is ready for input.
-Use short descriptions such as `Reading src/parser.py at f891da0`. Keep
-credentials and full file contents out of progress messages. Streaming is
-optional.
+Include the target path for file tools. Escape control characters and keep
+credentials, search terms and file contents out of progress messages.
+
+In a terminal, animate one status line during HTTP requests, retry delays
+and token waits. Clear it before further output, including on failure.
+Retain tool activity and retry notices in normal scrollback. Separate
+answers and review reports with blank lines. Let the terminal handle
+scrolling and line editing. Redirected stderr gets plain progress lines
+and redirected stdout gets just the answers or report. Streaming is optional.
+
+### Optional fixed footer
+
+Prototype `--fixed` for chat and review on interactive terminals. Show
+Mundane, the command and the latest tool in a top banner. Reserve space
+on the right for `CTX 00%` through `CTX 100%`. Use the compaction token
+estimate for the primary model's current messages and tool definitions,
+divided by its full configured context window. Exclude separate translator
+requests and the rolling token budget. Recompute after compaction.
+Place status above the bottom prompt. Show when input is paused during requests.
+Keep answers, tool activity and full diffs in normal terminal history.
+Review stays read-only. Keep the existing layout by default and fall back
+to it for redirected streams or unsupported terminals. In either layout,
+discard pending terminal input after displaying a proposal and before
+asking for approval. If the input queue cannot be cleared, skip the write.
 
 ### Prompts and repository instructions
 
@@ -410,6 +436,14 @@ confirmation. Add delegated calling and the remote modules independently.
 Use `unittest`, scripted model responses, and temporary Git repositories
 so the following checks can run offline.
 
+- Drive the actual CLI against a test-only loopback Chat Completions server.
+  Script native and delegated turns, tool calls, usage, context limits,
+  latency, failures and retries. Capture stdout, stderr, exit status and
+  on-disk changes. Support manual replay with disposable data and optional
+  request logging. Never log HTTP headers. Scripted answers test delivery
+  and evidence flow, not a model's ability to discover a defect.
+- Check terminal-only prompts, edit previews, refusals, approvals, activity
+  during a wait and cancellation in an interactive session.
 - Review two commits with a conflicting working-tree edit. Verify the
   model sees committed content, writes are unavailable, and redirected
   output contains only the report.

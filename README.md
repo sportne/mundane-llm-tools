@@ -157,6 +157,24 @@ Chat reads the working copy of a permitted root `AGENTS.md`. Review reads
 the base commit's copy. Long conversations are summarized in memory.
 Set `context_window` to match your endpoint. Token counts are estimates.
 
+### Try the fixed layout
+
+Run `python -m mundane chat --fixed` or add `--fixed` to a review.
+The top banner shows the command, latest tool and estimated context use.
+`CTX 20%` means the current conversation uses about one fifth of the
+primary model's configured context window. Instructions and tools count
+from the start. The percentage can drop after compaction.
+
+Chat places the prompt below a status line at the bottom of the terminal. Wait for
+`Ready` to ask a question. While a request is running, input is paused.
+Approvals discard queued keystrokes in both layouts. Type `yes` after
+the prompt to apply an edit, or press Enter to decline.
+
+This prototype uses native terminal scrolling and line editing. Long
+input can wrap, and resizing can move the banner until the next redraw.
+Use an interactive ANSI terminal at least 40 columns wide and 6 rows high.
+Redirecting a stream selects the regular layout.
+
 ## Shared token limit
 
 Set `tokens_per_minute = 30000` under `[model]` to share 30,000 tokens
@@ -177,6 +195,11 @@ or raise the limit. HTTP 429 responses use the server's `Retry-After`
 when provided. Otherwise model requests wait a minute before retrying.
 
 ## Troubleshooting
+
+On a terminal, an animated line shows the current wait. Tool names,
+target paths and retry notices stay in the terminal history. Scroll back
+using your terminal's controls. Redirected stderr gets plain activity lines.
+Redirect stdout to save just the answers or review report.
 
 Use `--verbose` for model and tool timings. For chat or review, add
 `--trace src/session.jsonl` to create a new trace under a writable directory.
@@ -204,3 +227,8 @@ Run `python -m unittest discover -s tests -v` for offline tests. Network
 tests start a temporary HTTP server on the loopback interface. See the
 [specification](SPEC.md) for the full design and the [plan](PLAN.md)
 for implementation status.
+
+To try chat without a model or credentials, run `python tests/fake_provider.py`.
+In a second terminal at the repo root, run the chat command it prints.
+The [interactive walkthrough](tests/UX.md) covers edit approvals, slow
+replies and how to script other sessions.

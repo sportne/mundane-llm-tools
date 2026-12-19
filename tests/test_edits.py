@@ -30,6 +30,7 @@ class EditTests(unittest.TestCase):
         self.enterContext(redirect_stderr(self.diff))
         self.enterContext(patch("sys.stdin.isatty", return_value=True))
         self.enterContext(patch("sys.stderr.isatty", return_value=True))
+        self.discard = self.enterContext(patch("mundane.terminal.discard_pending_input"))
 
     def test_disabled_or_noninteractive_denies_even_direct_calls(self):
         for mode, stdin, stderr in (("disabled", True, True), ("always", False, True),
@@ -74,11 +75,37 @@ class EditTests(unittest.TestCase):
             self.assertEqual(self.path.read_bytes(), b"one\r\nthree\r\n")
             self.assertIn("-two", self.diff.getvalue())
             self.assertIn("+three", self.diff.getvalue())
+            self.assertNotIn(r"\r", self.diff.getvalue())
+            self.assertEqual(self.diff.getvalue().count("(CRLF)"), 1)
             proposal = Write("src/a.txt", "full", overwrite=True)
             self.assertIn("declined", WriteFile().execute(self.access, proposal))
             self.assertEqual(self.path.read_bytes(), b"one\r\nthree\r\n")
             WriteFile().execute(self.access, proposal)
             self.assertEqual(self.path.read_bytes(), b"full")
+
+    def test_pending_input_failure_skips_approval_and_write(self):
+        self.discard.side_effect = OSError("Cannot discard pending input")
+        with patch("builtins.input", return_value="yes") as ask, self.assertRaises(OSError):
+            EditFile().execute(self.access, Edit("src/a.txt", "one", "changed"))
+        ask.assert_not_called()
+        self.assertIn("+changed", self.diff.getvalue())
+        self.assertEqual(self.path.read_bytes(), b"one\r\ntwo\r\n")
+
+    def test_preview_keeps_mixed_endings_and_control_characters_visible(self):
+        for content in ("one\ntwo\n", "one\r\ntwo\n", "one\r\ntwo\x1b", "one\r\ntwo\rthree\r\n"):
+            with self.subTest(content=content), patch("builtins.input", return_value="no"):
+                self.diff.seek(0)
+                self.diff.truncate()
+                WriteFile().execute(self.access, Write("src/a.txt", content, True))
+                preview = self.diff.getvalue()
+                self.assertNotIn("\x1b", preview)
+                if "\x1b" in content:
+                    self.assertIn(r"\x1b", preview)
+                    self.assertIn("No newline at end of file", preview)
+                else:
+                    self.assertNotIn("(CRLF)", preview)
+                    self.assertIn(r"\r", preview)
+                self.assertEqual(self.path.read_bytes(), b"one\r\ntwo\r\n")
 
     def test_ambiguous_missing_forbidden(self):
         self.path.write_text("aaa")

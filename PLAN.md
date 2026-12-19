@@ -301,3 +301,49 @@ subprocess launches blocked. Scripted model calls covered reversed and
 ambiguous edits, protocol labels in file content, malformed probe calls
 and the final summary limit. A simulated Bitbucket POST verified that
 service response limits and HTTP errors still apply.
+
+## Milestone 4 — CLI user experience
+
+- [x] Add a test-only Chat Completions provider on loopback. Make scripted
+  sessions reproducible from the command line and record requests on demand.
+- [x] Exercise the CLI as a subprocess with temporary workspaces. Check
+  output streams, exit codes, request history and filesystem effects.
+- [x] Try the CLI interactively, including approvals, slow replies and Ctrl+C.
+  Record observations before changing the production user experience.
+
+Eight CLI tests bring the offline suite to 96 tests. The
+[interactive walkthrough and observations](tests/UX.md) cover the Windows
+session. The highest priority finding is delayed cancellation during a
+model request. The first pass only measured the existing behavior.
+
+### Terminal readability
+
+- [x] Separate final answers from activity and show safe file paths.
+- [x] Animate waits in place and preserve plain redirected output.
+- [x] Simplify uniform CRLF previews without masking line-ending changes.
+- [x] Run tests and replay native chat, delegated chat and review. Compare
+  the 80 × 24 captures and check animation, scrollback and prompt placement.
+
+All 102 offline tests passed on Windows with Python 3.12.10. The three
+scripted sessions passed. Compared 12 pairs of screen captures and checked
+the timed replays. See [observations](tests/UX.md) for the results and
+the tradeoffs of a fixed input area. The current CLI keeps normal scrolling.
+
+### Fixed footer prototype
+
+- [x] Try an opt-in two-row footer for chat and read-only review, using
+  native scrolling and line input. Preserve the default and piped output.
+- [x] Add a top banner naming the app, command and most recent tool.
+- [x] Keep approval separate from queued input. Test failure and fallback.
+- [x] Replay the same three sessions, compare video with the previous CLI,
+  and address independent code and UX review findings.
+
+All 109 offline tests passed on Windows. The three sessions and two
+delayed approval checks passed. The [walkthrough](tests/UX.md) records
+the behavior, independent review findings and remaining limitations.
+The fixed layout remains opt-in.
+
+- [x] Add the primary model's estimated context usage to the banner.
+  Verify native chat, delegated chat, review and compaction. With an
+  8,192-token window, the scripted compaction reduced the displayed
+  estimate from 33% to 12%.

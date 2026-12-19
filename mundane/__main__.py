@@ -4,12 +4,13 @@ from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 
-from .agent import progress, run_turn
+from .agent import run_turn
 from .client import Client, doctor
 from .config import load
 from .diagnostics import Diagnostics, open_trace
 from .delegated import instructions as delegated_instructions
 from .prompts import CHAT, REVIEW
+from .terminal import banner, fixed_layout, progress, read_question, show_answer, track_context
 from .tools import text_file
 from .tools.filesystem import chat_tools
 from .tools.git import Repository
@@ -28,6 +29,7 @@ def parse_args(argv):
     chat = commands.add_parser("chat", help="Chat about the working tree")
     chat.add_argument("--workspace", type=Path, default=Path.cwd())
     for command in (review, chat):
+        command.add_argument("--fixed", action="store_true", help="Try bottom status and input rows")
         command.add_argument("--trace", metavar="PATH", help="New JSONL file inside a writable workspace directory")
     for command in (review, doctor, chat):
         command.add_argument("--verbose", action="store_true", help="Show model and tool timings")
@@ -93,10 +95,12 @@ def chat(model, access, diagnostics, services):
     else:
         instructions += "\nProject guidance from AGENTS.md:\n" + guidance[:8000]
     messages = [system_message(model, instructions, tools)]
-    progress("Chat ready. Use /exit to finish.")
+    first = True
     while True:
+        track_context(model, messages, tools)
         try:
-            question = input("> " if sys.stdin.isatty() else "").strip()
+            question = read_question(first=first).strip()
+            first = False
         except EOFError:
             break
         if question in ("/exit", "/quit"):
@@ -112,7 +116,7 @@ def chat(model, access, diagnostics, services):
             progress(f"Turn failed: {error}")
             continue
         messages = turn
-        print(answer, flush=True)
+        show_answer(answer)
 
 
 def main(argv=None):
@@ -120,7 +124,7 @@ def main(argv=None):
     try:
         model, access, services = load(args)
         trace_file = open_trace(access, args.trace) if getattr(args, "trace", None) else nullcontext()
-        with trace_file as trace:
+        with trace_file as trace, fixed_layout(args.command if getattr(args, "fixed", False) else None):
             if trace:
                 access = replace(access, trace=Path(trace.name))
             diagnostics = Diagnostics(args.verbose, trace)
@@ -129,8 +133,9 @@ def main(argv=None):
             elif args.command == "chat":
                 chat(model, access, diagnostics, services)
             elif args.command == "review":
-                print(review(model, access, args.base, args.head, diagnostics))
+                show_answer(review(model, access, args.base, args.head, diagnostics))
                 progress("Review complete.")
+                banner(rows=1)
             else:
                 raise ValueError(f"Unsupported command: {args.command}")
     except KeyboardInterrupt:

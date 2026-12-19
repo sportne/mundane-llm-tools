@@ -1,0 +1,156 @@
+"""Black-box CLI sessions. No model credentials, installed package or live services."""
+
+import io
+import json
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+from fake_provider import EDIT, READ, STOCK, Provider
+from test_git import GitFixture
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def session(root, steps, *, command=("chat",), questions="", delegated=False, access="",
+            flags=(), context_limit=None, record=None):
+    """Run the installed Python interpreter against this checkout and one local script."""
+    with Provider(steps, context_limit=context_limit, record=record) as provider:
+        config = provider.write_config(root, delegated=delegated, access=access)
+        argv = [sys.executable, "-B", "-m", "mundane", *command, "--config", str(config), *flags]
+        if command[0] != "doctor":
+            argv.extend(["--workspace", str(root)])
+        thread = threading.Thread(target=provider.serve_forever, args=(0.02,), daemon=True)
+        thread.start()
+        try:
+            result = subprocess.run(argv, cwd=ROOT, input=questions, text=True, encoding="utf-8",
+                                    capture_output=True, timeout=20)
+        finally:
+            provider.shutdown()
+            thread.join()
+        return result, provider.requests
+
+
+class CliTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.file = self.root / "stock.py"
+        self.file.write_text(STOCK, encoding="utf-8")
+
+    def test_first_launch_and_doctor(self):
+        result = subprocess.run([sys.executable, "-B", "-m", "mundane", "doctor",
+                                 "--config", str(self.root / "missing.toml")],
+                                cwd=ROOT, capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("--config", result.stderr)
+        self.assertEqual(result.stdout, "")
+        result, requests = session(self.root, [{"call": "probe", "args": {"number": 42}}],
+                                   command=("doctor",))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("passed", result.stdout)
+        self.assertEqual(requests[0]["tools"][0]["function"]["name"], "probe")
+
+    def test_follow_up_and_usage(self):
+        record = io.StringIO()
+        steps = [{"call": "find_files", "args": {"pattern": "*.py"}, "usage": 2500},
+                 READ, {"text": "Exact stock fails."}, {"text": "Line 2."}]
+        result, requests = session(self.root, steps, questions="What fails?\nWhich line?\n/exit\n",
+                                   flags=("--tokens-per-minute", "12000"), record=record)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([json.loads(line) for line in record.getvalue().splitlines()], requests)
+        self.assertEqual(result.stdout, "Exact stock fails.\nLine 2.\n")
+        self.assertNotIn("\x1b", result.stderr)
+        self.assertIn("Running find_files", result.stderr)
+        self.assertIn("Running read_file", result.stderr)
+        self.assertIn("Waiting for model (round 1/20)...\n", result.stderr)
+        self.assertIn("stock.py", requests[1]["messages"][-1]["content"])
+        self.assertLess(requests[1]["max_tokens"], 9500)
+        self.assertIn("2:     return available > requested", requests[2]["messages"][-1]["content"])
+        self.assertEqual(requests[-1]["messages"][-2]["content"], "Exact stock fails.")
+
+    def test_delegated_clarification_and_read(self):
+        steps = [{"text": "Read something."}, {"text": "CLARIFY"},
+                 {"text": "Please read stock.py."}, READ,
+                 {"text": "ANSWER: See stock.py:2."}, {"text": "ANSWER"}]
+        result, requests = session(self.root, steps, questions="Inspect stock\n", delegated=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "See stock.py:2.\n")
+        self.assertIn("Requesting clarification", result.stderr)
+        self.assertEqual([r["model"] for r in requests], ["reason", "translator"] * 3)
+        for primary, translator in zip(requests[::2], requests[1::2]):
+            self.assertNotIn("tools", primary)
+            self.assertEqual(len(translator["messages"]), 2)
+        self.assertEqual(requests[3]["messages"][-1]["content"], "Please read stock.py.")
+        self.assertIn("available > requested", requests[4]["messages"][-1]["content"])
+
+    def test_piped_edit_policy(self):
+        access = 'writable_dirs=["."]\n'
+        denied, requests = session(self.root, [EDIT, {"echo": True}], questions="Fix it\n/exit\n",
+                                   access=access)
+        self.assertEqual(denied.returncode, 0, denied.stderr)
+        self.assertIn("Write tools unavailable", denied.stderr)
+        self.assertNotIn("edit_file", [t["function"]["name"] for t in requests[0]["tools"]])
+        self.assertIn("Tool unavailable", denied.stdout)
+        self.assertIn("available > requested", self.file.read_text())
+        result, _ = session(self.root, [EDIT, {"echo": True}], questions="Fix it\n",
+                            access=access + 'write_approval="never"\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Saved stock.py", result.stdout)
+        self.assertIn("available >= requested", self.file.read_text())
+
+    def test_provider_context_rejection(self):
+        steps = [{"text": "First"}, {"text": "Second"}, {"text": "Earlier notes"}, {"text": "Third"}]
+        result, requests = session(self.root, steps, questions="One\nTwo\nThree\n", context_limit=4)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "First\nSecond\nThird\n")
+        self.assertEqual(result.stderr.count("Summarizing"), 1)
+        self.assertEqual(len(requests[2]["messages"]), 6)
+        self.assertIn("Earlier notes", requests[-1]["messages"][1]["content"])
+        self.assertEqual(requests[-1]["messages"][-1]["content"], "Three")
+
+    def test_retries_do_not_replay_tools(self):
+        steps = [READ, {"drop": True}, {"status": 429, "retry_after": 1},
+                 {"text": "Recovered", "delay": 0.1}]
+        result, requests = session(self.root, steps, questions="Read stock.py\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "Recovered\n")
+        self.assertEqual(result.stderr.count("Retrying"), 2)
+        self.assertEqual(result.stderr.count("Running read_file"), 1)
+        self.assertIn("HTTP 429", result.stderr)
+        self.assertEqual(requests[1:], [requests[1]] * 3)
+
+    def test_bad_replies_fail_cleanly(self):
+        broken = {"message": {"role": "assistant", "tool_calls": [{"type": "function"}]}}
+        for steps, reason in (([broken], "Malformed tool call"), ([READ] * 3, "without progress"),
+                              ([{"malformed": True}], "invalid JSON")):
+            with self.subTest(reason=reason):
+                result, _ = session(self.root, steps, questions="Inspect\n", flags=("--retries", "0"))
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(reason, result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+                self.assertEqual(result.stdout, "")
+
+
+class ReviewCliTests(GitFixture):
+    def test_report_and_commit_evidence(self):
+        report = "head:src/file.txt:1 changed the value expected by src/caller.py:1."
+        steps = [{"call": "git_diff", "args": {"path": "src/file.txt"}},
+                 {"call": "git_read_file", "args": {"path": "src/file.txt", "revision": "head", "start": 1}},
+                 {"call": "git_read_file", "args": {"path": "src/caller.py", "revision": "head"}},
+                 {"text": report}]
+        result, requests = session(self.root, steps, command=("review", self.base, self.head))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, report + "\n")
+        self.assertIn("Review complete.", result.stderr)
+        self.assertIn("Running git_diff", result.stderr)
+        self.assertIn("Running git_read_file", result.stderr)
+        tools = {t["function"]["name"] for t in requests[0]["tools"]}
+        self.assertTrue(tools.isdisjoint({"write_file", "edit_file"}))
+        self.assertIn("+new", requests[1]["messages"][-1]["content"])
+        self.assertIn("1: new", requests[2]["messages"][-1]["content"])
+        self.assertIn("1: assert", requests[3]["messages"][-1]["content"])
+        self.assertNotIn("uncommitted", json.dumps(requests))

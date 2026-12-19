@@ -251,15 +251,14 @@ review tests again with every remote integration disabled.
 - [x] 2. Classify failures by cause and distinguish connection setup from
   possible delivery. Preserve token accounting and context recovery.
 - [x] 3. Add jitter to exponential backoff and respect longer server delays.
+- [x] 4. Evaluated connection reuse. Keep a fresh connection per attempt.
+  The small savings on the Ollama LAN did not justify managing idle sockets.
 - [x] 5. Exercise slow headers and bodies, dropped connections, incorrect
   lengths, malformed JSON, outages and rate limits on a loopback HTTP server.
 
 All 69 tests passed on Python 3.12.10. Loopback tests used real HTTP
 sockets with simulated retry sleeps. Unit tests simulated DNS errors,
 connection timeouts, refused connections and certificate failures.
-
-**Deferred until explicitly requested** — 4. Evaluate connection reuse as
-a separate effort. Keep opening a fresh connection per attempt for now.
 
 ## Tool execution safety
 

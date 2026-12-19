@@ -1,0 +1,52 @@
+"""Opt-in CLI diagnostics. Never record HTTP headers."""
+
+import json
+import re
+import sys
+from pathlib import Path
+
+
+def open_trace(access, name):
+    path = Path(name)
+    if path.is_absolute():
+        if not path.is_relative_to(access.workspace):
+            raise PermissionError("Trace must be inside the workspace.")
+        path = path.relative_to(access.workspace)
+    target = access.check_write(path.as_posix())
+    print("Warning: trace can contain source code and conversation text.", file=sys.stderr)
+    if target.exists():
+        raise FileExistsError("Trace file already exists.")
+    return target.open("x", encoding="utf-8")
+
+
+def redact(value, secrets):
+    if isinstance(value, dict):
+        return {k: redact(v, secrets) for k, v in value.items()
+                if k.lower() not in ("authorization", "private-token", "x-api-key")}
+    if isinstance(value, list):
+        return [redact(v, secrets) for v in value]
+    if not isinstance(value, str):
+        return value
+    for secret in secrets:
+        value = value.replace(secret, "[redacted]")
+    return re.sub(r"(?i)\b(authorization|private-token|x-api-key)\s*:\s*[^\r\n]*",
+                  "[redacted]", value)
+
+
+class Diagnostics:
+    def __init__(self, verbose=False, trace=None):
+        self.verbose = verbose
+        self.trace = trace
+        self.secrets = []
+        self.turn = 0
+        self.round = 0
+
+    def record(self, event, label, *, seconds=None, **data):
+        if self.verbose:
+            duration = "" if seconds is None else f" ({seconds:.2f}s)"
+            print(redact(f"{event} {label}{duration}", self.secrets), file=sys.stderr, flush=True)
+        if self.trace:
+            entry = {"event": event, "name": label, "turn": self.turn, "round": self.round, **data}
+            if seconds is not None:
+                entry["seconds"] = round(seconds, 3)
+            print(json.dumps(redact(entry, self.secrets)), file=self.trace, flush=True)

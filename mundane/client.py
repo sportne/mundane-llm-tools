@@ -1,0 +1,231 @@
+"""Synchronous, non-streaming Chat Completions with bounded retries."""
+
+import http.client
+import ipaddress
+import json
+import os
+import random
+import socket
+import ssl
+import sys
+import time
+from email.utils import parsedate_to_datetime
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
+from urllib.request import Request
+
+from .diagnostics import Diagnostics
+from .delegated import instructions, translate
+from .network import SetupError, make_opener
+from .tokens import TokenBudget
+
+
+def local_host(host):
+    if host in ("localhost", "::1", "127.0.0.1"):
+        return True
+    try:
+        address = ipaddress.IPv4Address(host)
+    except ValueError:
+        return False
+    return any(address in ipaddress.IPv4Network(block)
+               for block in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+
+
+class ContextTooLarge(RuntimeError):
+    pass
+
+
+class Client:
+    def __init__(self, model, diagnostics=None, role="reasoning", budget=None):
+        self.model = model
+        self.role = role
+        self.budget = budget
+        if budget is None and model.tokens_per_minute:
+            self.budget = TokenBudget(model.tokens_per_minute)
+        self.diagnostics = diagnostics or Diagnostics()
+        url = model.base_url
+        parts = urlsplit(url)
+        local = local_host(parts.hostname)
+        if (not parts.hostname or parts.username is not None or parts.query or parts.fragment
+                or "\\" in url or any(c.isspace() for c in url)
+                or (parts.scheme != "https" and not (
+                    parts.scheme == "http" and local and not model.api_key_env))):
+            raise ValueError("Use HTTPS or an unkeyed local HTTP endpoint without credentials.")
+        self.url = url.rstrip("/") + "/chat/completions"
+        self.opener = make_opener(model.timeout_seconds, local=local)
+        self.headers = {"Content-Type": "application/json"}
+        if model.api_key_env:
+            key = os.environ.get(model.api_key_env, "")
+            if not key:
+                raise ValueError(f"Missing model key variable {model.api_key_env}.")
+            if not key.isascii() or not key.isprintable() or any(c.isspace() for c in key):
+                raise ValueError("Invalid model key.")
+            self.headers["Authorization"] = "Bearer " + key
+            self.diagnostics.secrets.append(key)
+        self.translator = None
+        if model.translator:
+            self.translator = Client(model.translator, self.diagnostics, "translator", self.budget)
+
+    def complete(self, messages, tools, *, max_tokens=None):
+        body = {"model": self.model.name, "messages": messages, "stream": False}
+        if tools:
+            body["tools"] = tools
+        elif self.translator and max_tokens is None:
+            # Stop before a text model can continue into a simulated tool response.
+            body["stop"] = ["END_REQUEST", "\nTool result for "]
+        if max_tokens is not None:
+            body["max_tokens"] = max_tokens
+        started = time.monotonic()
+        try:
+            message = self._send(body)
+        except (RuntimeError, OSError, ValueError) as error:
+            self.diagnostics.record("request_failed", self.model.name,
+                                    seconds=time.monotonic() - started, role=self.role, error=str(error))
+            raise
+        self.diagnostics.record("response", self.model.name,
+                                seconds=time.monotonic() - started, role=self.role, message=message)
+        return message
+
+    def _send(self, body):
+        request = Request(self.url, headers=self.headers)
+        payload = send(self.opener, request, self.model.connect_timeout_seconds, self.model.retries,
+                       self.diagnostics, self.model.name, self.role, body=body, budget=self.budget,
+                       context_window=self.model.context_window)
+        try:
+            choice = payload["choices"][0]
+            message = choice["message"]
+        except (TypeError, KeyError, IndexError):
+            raise RuntimeError("Invalid Chat Completions response.") from None
+        if not isinstance(message, dict) or message.get("role") != "assistant":
+            raise RuntimeError("Expected an assistant message.")
+        if choice.get("finish_reason") not in (None, "stop", "tool_calls"):
+            raise RuntimeError("Model stopped before completing the response.")
+        return message
+
+
+def retry_delay(attempt, header="", *, rate_limited=False):
+    base = 2 ** attempt
+    delay = base + random.uniform(0, base * 0.25)
+    if header.isascii() and header.isdecimal():
+        return max(delay, float(header))
+    if header:
+        try:
+            return max(delay, parsedate_to_datetime(header).timestamp() - time.time())
+        except (TypeError, ValueError, OverflowError, OSError):
+            pass
+    return 60 if rate_limited else delay
+
+
+def failure_reason(source, error):
+    """Give a safe retry reason, or stop on permanent failures."""
+    setup = isinstance(error, SetupError)
+    if setup:
+        error = error.__cause__
+    elif isinstance(error, URLError):
+        error = error.reason
+    if isinstance(error, ssl.SSLCertVerificationError):
+        raise RuntimeError(f"{source} endpoint certificate verification failed.") from None
+    if isinstance(error, socket.gaierror):
+        if error.errno != socket.EAI_AGAIN:
+            raise RuntimeError(f"{source} endpoint DNS lookup failed.") from None
+        return f"{source} temporary DNS failure"
+    if isinstance(error, ConnectionRefusedError):
+        return f"{source} connection refused"
+    if setup:
+        if isinstance(error, TimeoutError):
+            return f"{source} connection timed out"
+        return f"{source} connection setup failed"
+    if isinstance(error, TimeoutError):
+        return f"{source} response timed out"
+    if isinstance(error, http.client.IncompleteRead):
+        return f"{source} incomplete response"
+    if isinstance(error, (json.JSONDecodeError, UnicodeError)):
+        return f"{source} invalid JSON response"
+    if isinstance(error, ConnectionResetError):
+        return f"{source} connection reset during request"
+    return f"{source} request interrupted"
+
+
+def send(opener, request, connect_timeout, retries, diagnostics, label, role, *,
+         raw=False, body=None, budget=None, context_window=None):
+    """Bound retries to the failed HTTP request. Never expose response error bodies."""
+    source = label if role == "service" else "Model"
+    for attempt in range(retries + 1):
+        after = ""
+        rate_limited = False
+        if body is not None:
+            outgoing = budget.prepare(body, diagnostics, role, context_window) if budget else body
+            request.data = json.dumps(outgoing).encode()
+            diagnostics.record("request", label, role=role, body=outgoing)
+        try:
+            with opener.open(request, timeout=connect_timeout) as response:
+                if body is not None:
+                    payload = json.loads(response.read())
+                    if budget:
+                        budget.settle(payload)
+                    return payload
+                data = response.read(4_000_001)
+                if len(data) > 4_000_000:
+                    raise RuntimeError(f"{label} response exceeds 4 MB.")
+                if getattr(response, "length", 0):
+                    raise http.client.IncompleteRead(data)
+                return data if raw else json.loads(data)
+        except HTTPError as error:
+            with error:
+                detail = b""
+                if error.code in (400, 422):
+                    try:
+                        detail = error.read(8192).lower()
+                    except (OSError, http.client.HTTPException):
+                        pass  # The status still applies if the error body was dropped.
+            if role in ("reasoning", "translator") and (error.code == 413 or any(term in detail for term in (
+                b"context_length_exceeded", b"context length", b"context window",
+                b"too many tokens", b"prompt is too long", b"input too long"
+            ))):
+                raise ContextTooLarge("Model rejected the context size.") from None
+            reason = f"{source} endpoint returned HTTP {error.code}"
+            if error.code not in (408, 429, 500, 502, 503, 504):
+                raise RuntimeError(reason) from None
+            after = (error.headers or {}).get("Retry-After", "").strip()
+            rate_limited = error.code == 429 and body is not None
+        except (SetupError, OSError, http.client.HTTPException, json.JSONDecodeError, UnicodeError) as error:
+            reason = failure_reason(source, error)
+        if attempt == retries:
+            raise RuntimeError(f"{reason} after {attempt + 1} attempt(s).") from None
+        delay = retry_delay(attempt, after, rate_limited=rate_limited)
+        if delay > 3600:
+            raise RuntimeError(reason + ". Retry-After exceeds one hour. Try again later.")
+        diagnostics.record("retry", label, role=role, reason=reason, delay=delay)
+        print(f"{reason}. Retrying in {delay:.2f}s ({attempt + 1}/{retries})...",
+              file=sys.stderr, flush=True)
+        time.sleep(delay)
+
+
+def doctor(client):
+    print("Checking model and native tool calling...", file=sys.stderr, flush=True)
+    tool = {"type": "function", "function": {
+        "name": "probe", "description": "Echo a diagnostic number.",
+        "parameters": {"type": "object", "properties": {"number": {"type": "integer"}},
+                       "required": ["number"], "additionalProperties": False}}}
+    messages = [{"role": "user", "content": "Call probe once with number 42."}]
+    if client.translator:
+        messages.insert(0, {"role": "system", "content": instructions([tool])})
+        response = client.complete(messages, [])
+        decision, call = translate(client.translator, response, [tool])
+        if decision != "call" or "42" not in response["content"]:
+            raise RuntimeError("Delegated probe failed to produce the requested tool call.")
+        answer = {"tool_calls": [call]}
+    else:
+        answer = client.complete(messages, [tool])
+    try:
+        call, = answer["tool_calls"]
+        function = call["function"]
+        args = json.loads(function["arguments"])
+        if (call["type"] == "function" and function["name"] == "probe"
+                and args == {"number": 42} and type(args["number"]) is int):
+            if client.translator:
+                return "Reasoning and translator models reachable. Delegated tool calling passed."
+            return "Model reachable. Native tool calling passed."
+    except (KeyError, ValueError, TypeError):
+        pass
+    raise RuntimeError("Model reachable, but native tool calling failed the probe.")

@@ -1,0 +1,74 @@
+"""Budget the model-visible history, keeping complete tool rounds together."""
+
+import sys
+
+from .client import ContextTooLarge
+from .prompts import SUMMARY
+from .tokens import encoded, estimate
+
+
+def request_window(model):
+    if model.tokens_per_minute:
+        return min(model.context_window, model.tokens_per_minute)
+    return model.context_window
+
+
+def compact(client, messages, tools, budget):
+    current = max(i for i, msg in enumerate(messages)
+                  if msg["role"] == "user" and msg.get("name") != "tool_result")
+    # Pin the current request and the most recent call with all its results.
+    last = max((i for i in range(current + 1, len(messages))
+                if messages[i]["role"] == "assistant"), default=current + 1)
+    older = messages[1:current] + messages[current + 1:last]
+    recent = [messages[current], *messages[last:]]
+    fixed = [messages[0], *recent]
+    room = budget - estimate(fixed, tools)
+    if not older or room < 128:
+        setting = "tokens_per_minute" if request_window(client.model) < client.model.context_window else "context_window"
+        raise ContextTooLarge(f"Task and recent results cannot fit. Increase {setting} or narrow the task.")
+
+    print("Summarizing earlier exchanges...", file=sys.stderr, flush=True)
+    transcript = encoded(older)
+    notes = ""
+    # Bound even a single large exchange. Only the summary request sees chunks.
+    while transcript:
+        prefix = "Earlier notes:\n" + notes + "\nTranscript:\n"
+        batch = [{"role": "system", "content": SUMMARY},
+                 {"role": "user", "content": prefix}]
+        space = budget - estimate(batch, [])
+        if space < 128:
+            raise ContextTooLarge("Too little context to summarize earlier exchanges.")
+        size = space * 2
+        batch[1]["content"] = prefix + transcript[:size]
+        while estimate(batch, []) > budget:
+            size //= 2
+            batch[1]["content"] = prefix + transcript[:size]
+        transcript = transcript[size:]
+        # Reasoning models can spend much of the output budget before emitting notes.
+        available = request_window(client.model) - estimate(batch, [])
+        result = client.complete(batch, [], max_tokens=min(2048, available))
+        notes = result.get("content")
+        if not isinstance(notes, str) or not notes.strip() or result.get("tool_calls"):
+            raise RuntimeError("Model failed to summarize the conversation.")
+
+    summary = {"role": "assistant", "content": "Earlier conversation summary:\n" + notes}
+    compacted = [messages[0], summary, *recent]
+    if estimate(compacted, tools) > budget:
+        raise ContextTooLarge("Summary and task exceed the available context or token budget.")
+    messages[:] = compacted
+
+
+def next_message(client, messages, tools):
+    window = request_window(client.model)
+    budget = window - min(window // 5, 2048)
+    if estimate(messages, tools) > budget:
+        compact(client, messages, tools, budget)
+    try:
+        return client.complete(messages, tools)
+    except ContextTooLarge:
+        compact(client, messages, tools, budget)
+        try:
+            return client.complete(messages, tools)
+        except ContextTooLarge:
+            raise ContextTooLarge("Model still rejected the context after compaction. "
+                                  "Check context_window or narrow the task.") from None

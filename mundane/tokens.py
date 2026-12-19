@@ -1,0 +1,77 @@
+"""Token estimates and one rolling minute of model usage for a synchronous CLI run."""
+
+import json
+import sys
+import time
+from collections import deque
+
+
+def encoded(value):
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def estimate(messages, tools):
+    # Approximate code-heavy text at three UTF-8 bytes per token.
+    return len(encoded([messages, tools]).encode()) // 3 + 6 * len(messages)
+
+
+def used_tokens(payload, prompt):
+    """Prefer provider counts, including generated reasoning and tool calls."""
+    usage = payload.get("usage") or {}
+    if not isinstance(usage, dict):
+        usage = {}
+    total = usage.get("total_tokens")
+    if type(total) is int and total > 0:
+        return total
+    inputs = usage.get("prompt_tokens", usage.get("input_tokens"))
+    outputs = usage.get("completion_tokens", usage.get("output_tokens"))
+    if type(inputs) is not int or inputs <= 0:
+        inputs = prompt
+    if type(outputs) is not int or outputs < 0:
+        outputs = estimate(payload.get("choices", []), [])
+    return inputs + outputs
+
+
+class TokenBudget:
+    def __init__(self, limit):
+        self.limit = limit
+        self.charges = deque()
+
+    def prepare(self, body, diagnostics, role, context_window):
+        """Wait for prompt and response room, then count this HTTP attempt."""
+        prompt = estimate(body["messages"], body.get("tools", []))
+        if "stop" in body:
+            prompt += len(encoded(body["stop"]).encode()) // 3
+        if prompt >= self.limit:
+            raise ValueError(f"Estimated prompt ({prompt} tokens) leaves no response room "
+                             f"at {self.limit} tokens per minute. Shorten the request or "
+                             "increase --tokens-per-minute.")
+
+        # Wait for useful response space instead of sending a nearly exhausted request.
+        maximum = min(body.get("max_tokens", self.limit), self.limit - prompt)
+        reserve = min(maximum, 2048, max(1, self.limit // 5))
+        now = time.monotonic()
+        while self.charges and self.charges[0][0] <= now - 60:
+            self.charges.popleft()
+        remaining = self.limit - sum(tokens for _, tokens in self.charges)
+        if remaining < prompt + reserve:
+            while remaining < prompt + reserve:
+                timestamp, tokens = self.charges.popleft()
+                remaining += tokens
+            delay = timestamp + 60 - now
+            diagnostics.record("rate_limit_wait", body["model"], role=role,
+                               delay=delay, tokens_per_minute=self.limit)
+            print(f"Shared token limit ({self.limit}/min). Waiting {delay:.1f}s...",
+                  file=sys.stderr, flush=True)
+            time.sleep(delay)
+
+        # No concurrent requests. On failure retain the estimated prompt charge.
+        self.charges.append((time.monotonic(), prompt))
+        if remaining >= context_window:
+            return body
+        return dict(body, max_tokens=min(maximum, remaining - prompt))
+
+    def settle(self, payload):
+        if isinstance(payload, dict):
+            timestamp, prompt = self.charges[-1]
+            self.charges[-1] = timestamp, used_tokens(payload, prompt)

@@ -1,4 +1,10 @@
-"""Scoped Git commands for review and working-tree inspection."""
+"""Run a fixed set of Git operations for working-tree chat and commit review.
+
+Resolve the executable once and construct argument lists here so model
+inputs stay separate from command options. Reviews pin both revisions to
+object IDs and read committed blobs directly. Historical paths are checked
+against permitted roots independently of the current checkout.
+"""
 
 import os
 import re

@@ -1,4 +1,10 @@
-"""Translate a text decision for the shared tool loop."""
+"""Ask a tool-capable model to interpret one text-only assistant response.
+
+The translator starts fresh with the latest response and allowed schemas.
+It can identify an answer, return ordered calls or ask for clarification.
+The primary retains the conversation, and the shared agent loop checks and
+executes calls. The reserved final round bypasses the translator.
+"""
 
 import json
 import re

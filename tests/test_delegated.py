@@ -1,3 +1,10 @@
+"""Exercise the boundary between the primary model and its translator.
+
+Script both endpoints and inspect their individual requests. Verify that
+the primary retains history, the translator sees one decision and the
+usual tool and permission checks apply to the calls it returns.
+"""
+
 import io
 import json
 import os

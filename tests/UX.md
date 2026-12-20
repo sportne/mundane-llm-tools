@@ -1,5 +1,10 @@
 # Trying the CLI without a model
 
+Use these scripted sessions to check the terminal experience with disposable
+files. The provider supplies the model's decisions. The CLI performs the
+actual reads, approvals, edits and retries. The later Windows observations
+record earlier runs for comparison.
+
 Run `python tests/fake_provider.py` from the repo root. It starts a loopback
 server and creates a temporary workspace with a small bug in `stock.py`.
 Run the printed chat command in a second terminal from the same checkout.

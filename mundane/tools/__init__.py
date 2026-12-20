@@ -1,4 +1,10 @@
-"""Tools declare a dataclass for exactly the arguments the model may supply."""
+"""Define the common contract between a model call and a Python tool.
+
+Each tool declares its arguments once as a dataclass. Schema generation
+and runtime checks use the same fields so the advertised inputs agree
+with what the tool accepts. Shared readers and paging helpers keep long
+results within a predictable size and tell the model how to continue.
+"""
 
 import json
 from dataclasses import MISSING, fields
@@ -61,8 +67,13 @@ def text_file(path):
 
 
 class Tool:
-    # Chat filters write tools by policy. Their implementations must also use
-    # write_target and apply_change to check the path and confirm each proposal.
+    """Use concrete str, int or bool fields to describe model-supplied data.
+
+    The caller supplies the trusted execution context separately. Mark
+    write tools so chat can filter them, then use write_target and
+    apply_change to enforce path and approval checks during execution.
+    """
+
     writes = False
 
     def schema(self):

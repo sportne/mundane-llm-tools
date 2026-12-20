@@ -1,4 +1,10 @@
-"""Synchronous Models and non-streaming Chat Completions with bounded retries."""
+"""Send model requests and share bounded HTTP retries with service readers.
+
+Client owns endpoint credentials and constructs non-streaming completions.
+Each attempt gets a fresh transfer. Retrying here keeps completed tool calls
+outside the retry loop. Doctor uses a synthetic integer argument to check
+tool calling without exposing a real tool or sending workspace data.
+"""
 
 import http.client
 import ipaddress

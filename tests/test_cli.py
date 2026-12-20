@@ -1,4 +1,9 @@
-"""Black-box CLI sessions. No model credentials, installed package or live services."""
+"""Run the CLI as a separate process against the loopback provider.
+
+Script native and delegated conversations, including retries, compaction
+and session restore. Compare the request sequence, output streams, exit
+status and files so a plausible scripted reply alone cannot pass a test.
+"""
 
 import io
 import json

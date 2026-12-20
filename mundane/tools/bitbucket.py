@@ -1,4 +1,10 @@
-"""Bitbucket Data Center repository and search APIs."""
+"""Read Bitbucket Data Center code, files and pull requests from chat.
+
+Search sends a project query in a POST body. File and pull request reads
+use repository routes. Keep server offsets separate from output line
+numbers so a caller can page through commits or changes and still resume
+a truncated result.
+"""
 
 from dataclasses import dataclass
 

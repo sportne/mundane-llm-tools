@@ -1,4 +1,10 @@
-"""Token estimates and one rolling minute of model usage for a synchronous CLI run."""
+"""Estimate model input size and account for one rolling minute of usage.
+
+The context meter and compaction use a local estimate. When throttling is
+enabled, primary and translator requests share one ledger across turns.
+Charge each HTTP attempt separately because a provider may have processed
+a request even if the connection dropped before the reply arrived.
+"""
 
 import json
 import time
@@ -34,6 +40,14 @@ def used_tokens(payload, prompt):
 
 
 class TokenBudget:
+    """Share a rolling 60-second budget across sequential model requests.
+
+    prepare() waits for response space and records the estimated prompt.
+    settle() updates that charge with reported usage or a local estimate.
+    Keep failed attempts until they expire. Only cancel_unsent() removes
+    the latest charge early, when cancellation preceded possible sending.
+    """
+
     def __init__(self, limit):
         self.limit = limit
         self.charges = deque()

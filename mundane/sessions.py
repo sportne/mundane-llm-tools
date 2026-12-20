@@ -1,4 +1,10 @@
-"""Explicit chat snapshots. Only the CLI chooses paths or restores history."""
+"""Save and restore explicit chat snapshots beside the resolved configuration.
+
+A snapshot keeps messages and tool results so a later chat can continue
+without replaying actions. The current system prompt and permissions stay
+in force. The model suggests a short label, while the CLI validates the
+history, chooses the filename and creates a new plaintext file.
+"""
 
 import json
 import os
@@ -116,6 +122,11 @@ def encode_snapshot(history):
 
 
 def valid_history(history):
+    """Check message order and require one result per native call.
+
+    Duplicate call IDs occur in provider responses. A list of pending IDs
+    lets each result satisfy exactly one call even when the IDs coincide.
+    """
     if not isinstance(history, list) or not history:
         return False
     pending = []  # Each call needs a result even when the provider reuses an ID.

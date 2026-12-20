@@ -1,3 +1,10 @@
+"""Exercise endpoint selection, authentication, probes and retry decisions.
+
+Script HTTP responses and failures at the opener so error cases and
+delays are deterministic. The response and call helpers also give other
+tests a consistent way to construct model replies.
+"""
+
 import io
 import json
 import os

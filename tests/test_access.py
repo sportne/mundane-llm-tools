@@ -1,3 +1,10 @@
+"""Check how trusted configuration becomes workspace permissions.
+
+Temporary directories separate the config location from the launch
+directory. Test missing grants, sibling paths and link escapes, then load
+the example with dummy credentials so configuration drift fails offline.
+"""
+
 import os
 import tempfile
 import tomllib

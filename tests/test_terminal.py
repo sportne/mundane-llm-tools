@@ -1,3 +1,10 @@
+"""Check the fixed terminal layout and its plain-output fallback.
+
+Simulate screen sizes, stream capabilities and interruptions. Inspect
+what the user would see, including context usage, escaped output and the
+approval prompt, without changing the test runner's console.
+"""
+
 import io
 import os
 import threading

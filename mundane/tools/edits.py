@@ -1,4 +1,10 @@
-"""Build changes in memory and enforce the configured approval policy."""
+"""Prepare and apply individual working-tree changes under the chat write policy.
+
+An edit replaces one exact match. A write creates a file or explicitly
+replaces its contents. Both prepare the new text in memory and recheck the
+target after any approval delay so a stale preview cannot authorize a
+different change.
+"""
 
 import difflib
 import signal
@@ -10,6 +16,12 @@ from ..terminal import progress, read_approval
 
 
 def writes_enabled(access):
+    """Check whether the approval policy allows writes in this terminal.
+
+    "never" means never ask for approval. "always" needs interactive
+    input and stderr for the prompt and diff. "disabled" blocks writes.
+    A True result still requires a writable directory and a checked target.
+    """
     if access.write_approval == "never":
         return True
     return access.write_approval == "always" and sys.stdin.isatty() and sys.stderr.isatty()
@@ -81,6 +93,11 @@ def write_change(path, name, proposed, *, create):
 
 
 def apply_change(access, name, path, original, proposed):
+    """Apply one proposal after any required preview and a fresh target check.
+
+    A person may edit the file while the diff is on screen. Reject a stale
+    proposal so approval applies only to the change the user saw.
+    """
     if original == proposed:
         return "No change needed."
     if "\0" in proposed or len(proposed.encode("utf-8")) > 4_000_000:

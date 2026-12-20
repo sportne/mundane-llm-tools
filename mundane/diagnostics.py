@@ -1,4 +1,10 @@
-"""Opt-in CLI diagnostics. Never record HTTP headers."""
+"""Record optional timing information and JSON Lines traces for a CLI run.
+
+Turn and round numbers connect model attempts to the tools they triggered.
+Trace files are created exclusively at permitted paths. Redaction handles
+known credentials and common authentication headers, but prompts, requested
+paths and tool results can still contain private information.
+"""
 
 import json
 import re

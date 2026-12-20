@@ -1,4 +1,9 @@
-"""Report optional Models metadata separately from live native tool probes."""
+"""Show the primary endpoint's model catalog for doctor and chat.
+
+Providers may omit capability metadata. Leave missing values unknown and
+keep them separate from the result of an explicit native probe. Listing
+alone stays cheap because it never asks a model to generate a response.
+"""
 
 from .client import doctor
 from .diagnostics import redact

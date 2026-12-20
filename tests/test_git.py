@@ -1,3 +1,10 @@
+"""Check Git execution and scope using disposable repositories.
+
+GitFixture creates two revisions, a rename across a read boundary and a
+conflicting working copy for other tests to reuse. Inspect command arguments
+and returned evidence to catch option parsing and revision mix-ups.
+"""
+
 import os
 import re
 import subprocess

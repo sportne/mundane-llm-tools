@@ -1,4 +1,9 @@
-"""Interactive CLI layout with native scrollback and a line-by-line fallback."""
+"""Present activity, approvals and answers without taking over scrollback.
+
+Supported interactive terminals reserve rows for status and input. Other
+sessions use plain lines. Keep progress on stderr so stdout can carry a
+report, and discard queued input before asking the user to approve a diff.
+"""
 
 import os
 import sys

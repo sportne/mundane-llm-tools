@@ -1,3 +1,11 @@
+"""Exercise commit reviews and check the schemas exposed to models.
+
+Script replies against a repository with conflicting uncommitted changes.
+Inspect the evidence sent to the model and how an incomplete review ends.
+The same fixture enables Git tools when checking registrations across
+chat, review and the optional services.
+"""
+
 import io
 import json
 import os

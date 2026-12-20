@@ -1,3 +1,10 @@
+"""Exercise working-tree chat with scripted model calls.
+
+Use a Git fixture for ignored paths, tool restrictions and follow-up
+questions, and a plain directory for discovery without Git. Inspect
+subprocess calls and files to check what the tools actually did.
+"""
+
 import io
 import json
 import unittest

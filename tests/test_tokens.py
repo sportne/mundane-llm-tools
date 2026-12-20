@@ -1,3 +1,10 @@
+"""Exercise the rolling token budget without waiting for real minutes.
+
+Advance a simulated clock across attempts, endpoints and chat commands.
+Check estimated and reported usage so retries remain charged, a history
+reset cannot erase usage and a wait ends when enough capacity returns.
+"""
+
 import io
 import json
 import tempfile

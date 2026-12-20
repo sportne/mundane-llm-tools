@@ -1,4 +1,10 @@
-"""Local commands entered at the chat prompt."""
+"""Handle slash commands locally before a chat line becomes a model turn.
+
+The menu and dispatcher share the command names. History commands update
+the caller's working copy, so a failed load or compaction leaves the prior
+conversation available. Saving and compaction can call the primary model
+without giving it tools or control over snapshot paths.
+"""
 
 from . import sessions
 from .context import compact, history_budget

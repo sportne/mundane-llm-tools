@@ -1,4 +1,10 @@
-"""Budget the model-visible history, keeping complete tool rounds together."""
+"""Fit the next primary request into the context window and token budget.
+
+Keep the current task and latest tool exchange together so the model can
+still associate evidence with the request that produced it. Summarize older
+messages in bounded chunks. If the server rejects a local estimate, compact
+and retry once with the same request settings.
+"""
 
 import sys
 
@@ -31,6 +37,13 @@ def split_history(messages):
 
 
 def compact(client, messages, tools, budget, *, manual=False, review=False):
+    """Replace older messages in place only after the summary fits.
+
+    Automatic compaction pins the current question and latest complete
+    exchange. Manual /compact runs between turns and can summarize all
+    history after the system prompt. Each summary chunk receives the
+    previous notes so one large turn can be processed in several requests.
+    """
     older, recent = (messages[1:], []) if manual else split_history(messages)
     summary = {"role": "assistant", "content": "Earlier conversation summary:\n"}
     compacted = [messages[0], summary, *recent]

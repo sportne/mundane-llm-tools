@@ -1,3 +1,11 @@
+"""Check slash-command input and the history changes it can trigger.
+
+Simulate editing and completing commands, including ambiguous saved names
+and buffered Escape sequences. Exercise snapshot validation and failures
+in temporary directories so recovery can be checked against the prior
+conversation and any files already saved.
+"""
+
 import io
 import json
 import os

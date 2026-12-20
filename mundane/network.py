@@ -1,4 +1,10 @@
-"""Interruptible urllib transfers with a separate connection timeout."""
+"""Run one interruptible urllib transfer with separate setup and read timeouts.
+
+A worker handles blocking I/O. The main thread can return on Ctrl+C and
+shut down a connected socket even during a proxy tunnel or TLS handshake.
+The transfer records when sending becomes possible so the token budget can
+distinguish an unsent request from one the provider may have received.
+"""
 
 import http.client
 import socket

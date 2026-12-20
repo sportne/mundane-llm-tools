@@ -1,4 +1,10 @@
-"""Loopback-only Models and scripted Chat Completions server for tests and manual sessions."""
+"""Serve scripted Models and Chat Completions responses on loopback.
+
+CLI tests and manual demos use the same server to exercise real HTTP
+requests without credentials or a running model. Each completion attempt
+can return a message, delay, fail or disconnect. Captured request bodies
+show which evidence reached each model and whether a retry repeated work.
+"""
 
 import argparse
 import json

@@ -1,3 +1,11 @@
+"""Keep stable model instructions together for chat, review and supporting tasks.
+
+The CLI adds workspace guidance and tool descriptions separately. The
+primary and translator have different jobs, and summaries and session names
+use their own instructions. Keeping these strings free of per-turn data
+also lets compatible providers reuse matching prompt prefixes.
+"""
+
 DELEGATED = """You can use the tools listed below to complete the user's task.
 Use plain text. To request one or more tools, give one line per action in order:
 REQUEST: tool_name {"argument": "value"}

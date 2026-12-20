@@ -1,4 +1,10 @@
-"""Read-only service clients. Only configured origins get a service credential."""
+"""Register configured service tools and send their authenticated requests.
+
+Each service binds its credential to one HTTPS base URL. Tool modules build
+relative routes and select useful response fields. This shared client
+handles transport, size limits and redaction so individual tools never
+need credentials in their argument schemas.
+"""
 
 import json
 import os

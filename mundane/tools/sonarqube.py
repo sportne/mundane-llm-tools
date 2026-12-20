@@ -1,4 +1,9 @@
-"""Read-only SonarQube Server analysis tools."""
+"""Read SonarQube Server analysis results for a project or component.
+
+Use project search to find keys, then inspect issues, quality gates,
+measures and rules. Branch and pull request selectors are mutually
+exclusive so a finding can be traced to a single analysis scope.
+"""
 
 from dataclasses import dataclass
 

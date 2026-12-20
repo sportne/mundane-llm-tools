@@ -3,13 +3,40 @@
 Review two Git commits or chat about a local directory. Chat asks before
 editing by default. Review reads committed snapshots and cannot edit files.
 
-Run from this checkout with Python 3.11 or newer. There are no packages to
-install. Use an OpenAI-compatible Chat Completions endpoint. Install Git
-for repository tools. Use repositories with trusted Git metadata and local
-helpers. Mundane resolves Git once from absolute PATH entries outside the
-configured writable directories. Windows requires `git.exe`.
+## Quick start
+
+Run from this checkout with Python 3.11+ and Git. There are no Python
+packages to install. To try chat without a model, follow the
+[scripted demo](tests/UX.md) using a disposable project.
+
+With Ollama running locally on port 11434, try a read-only chat about
+this checkout. List the installed models first.
+
+```sh
+python -m mundane doctor --config config.example.toml --list
+```
+
+Replace `MODEL_ID` below with a listed model that supports tool calls.
+The first command tests one harmless call. The second starts chat.
+
+```sh
+python -m mundane doctor --config config.example.toml --model MODEL_ID
+python -m mundane chat --config config.example.toml --model MODEL_ID
+```
+
+Ask “Read mundane/tools/edits.py. When does chat ask before writing?”
+Use `/tools` to see the available operations and `/exit` to leave.
+The example permits reads under the checkout and grants no write access.
+
+For another project or endpoint, [configure a workspace](#configure-a-workspace).
+See [Run](#run) for commit reviews and [Development](#development) for tests.
 
 ## Configure a workspace
+
+Use an OpenAI-compatible Chat Completions endpoint. Use repositories with
+trusted Git metadata and local helpers. Mundane resolves Git once from
+absolute PATH entries outside configured writable directories. Windows
+requires `git.exe`.
 
 Copy [config.example.toml](config.example.toml) for every supported field,
 or start with the shorter example below. Save it as `~/.mundane/config.toml`
@@ -37,7 +64,8 @@ paths inside both the selected workspace and the corresponding directory
 list. Omitting a list disables that access. Existing files require both
 read and write permission for edits. Omit `writable_dirs` for read-only use.
 
-Choose a chat write policy in `[access]`. It applies to both model modes.
+`write_approval` answers “When must I approve an edit?” It applies to both
+model modes. Use `"disabled"` to turn off writes entirely.
 
 | `write_approval` | Chat behavior |
 | --- | --- |
@@ -284,7 +312,9 @@ Use `--verbose` for model and tool timings. For chat or review, add
 `--trace src/session.jsonl` to create a new trace under a writable directory.
 Each event includes the turn and round. Model events identify the role.
 Relative trace paths start at the workspace root. **Traces can contain
-source code, prompts, and sensitive tool results.** Keep them out of Git.
+source code, prompts, and sensitive tool results.** A path requested by
+the model can appear in progress output and traces even if access is
+denied. Keep traces out of Git.
 They cannot be used to resume a session.
 
 For a slow model, try `--connect-timeout-seconds 10 --timeout-seconds 300`.
@@ -302,8 +332,9 @@ Use `--max-rounds` to change the default 20 model rounds per turn.
 
 ## Development
 
-See the [specification](SPEC.md) for current behavior and the [plan](PLAN.md)
-for implementation history. Run `python -m unittest discover -s tests -v`
+See the [specification](SPEC.md) for behavior, the [plan](PLAN.md) for
+open work and [history](HISTORY.md) for earlier decisions and results.
+Run `python -m unittest discover -s tests -v`
 for the offline suite. Network tests use temporary loopback servers.
 To check just the tool schemas, run
 `python -B -m unittest discover -s tests -p test_review.py -k test_schema -v`.

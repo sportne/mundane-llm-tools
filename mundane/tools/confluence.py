@@ -1,4 +1,10 @@
-"""Confluence Data Center page and text attachment reads."""
+"""Find Confluence pages and read their text and UTF-8 attachments.
+
+Search returns page identifiers. Page reads turn storage markup into text
+and list attachment names. Build each download path from a page ID and
+filename so the credential stays at the configured site. Reading an
+attachment never writes it to the workspace.
+"""
 
 from dataclasses import dataclass
 from html.parser import HTMLParser

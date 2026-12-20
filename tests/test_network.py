@@ -1,4 +1,9 @@
-"""Exercise urllib and http.client over real loopback sockets."""
+"""Exercise HTTP transfers over real loopback sockets.
+
+Local handlers stall, disconnect, redirect or send incomplete responses.
+These tests observe socket behavior that a mocked opener cannot show,
+including whether cancellation reaches the peer and a retry sends data.
+"""
 
 import _thread
 import io

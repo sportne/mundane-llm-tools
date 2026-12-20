@@ -1,4 +1,10 @@
-"""Directory permissions shared by local tools."""
+"""Check working-tree paths against the workspace and configured directories.
+
+The CLI chooses the workspace. The TOML file independently grants read and
+write access. A tool path must satisfy both boundaries, including after
+resolving links. Session storage and active traces have extra restrictions
+because they may contain material from other requests.
+"""
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,6 +25,13 @@ def relative_path(name: str) -> Path:
 
 @dataclass(frozen=True)
 class Access:
+    """Permissions for one invocation, with absolute roots from the trusted config.
+
+    A readable directory grants no write access and a writable directory
+    grants no read access. Creating a file needs a permitted write target.
+    Editing an existing file also requires the caller to check read access.
+    """
+
     workspace: Path
     readable: tuple[Path, ...]
     writable: tuple[Path, ...]
@@ -31,6 +44,12 @@ class Access:
         return self.config.parent / ".mundane-llm-tools"
 
     def relative_roots(self, roots):
+        """Express grants inside the workspace as paths for listings and Git.
+
+        A grant covering the workspace becomes ".". Disjoint grants vanish.
+        An empty result means no access, so callers must avoid unscoped Git
+        commands when the list is empty.
+        """
         if any(self.workspace.is_relative_to(root) for root in roots):
             return ["."]
         return [root.relative_to(self.workspace).as_posix() for root in roots
@@ -63,6 +82,7 @@ class Access:
         return self._check(name, self.readable)
 
     def check_write(self, name: str) -> Path:
+        """Return a permitted target. The edit tool separately enforces approval."""
         path = self._check(name, self.writable)
         if path != self.workspace / relative_path(name):
             raise PermissionError("Writes through links are forbidden.")

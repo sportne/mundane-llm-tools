@@ -1,4 +1,9 @@
-"""Decode terminal keystrokes for the fixed chat prompt."""
+"""Turn platform-specific terminal input into keys for the chat editor.
+
+Windows reports special keys in pairs. Unix terminals send escape sequences
+that can begin like a standalone Escape key. Preserve unrelated input during
+lookahead so pressing Escape leaves subsequent typing intact.
+"""
 
 import codecs
 import os

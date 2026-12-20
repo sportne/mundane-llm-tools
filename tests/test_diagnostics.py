@@ -1,3 +1,10 @@
+"""Verify the difference between user output and opt-in diagnostics.
+
+Run chat and review with synthetic credentials. Check timing events, trace
+contents and file permissions so enabling debugging preserves clean report
+output and does not expose the active trace to workspace tools.
+"""
+
 import io
 import json
 import os

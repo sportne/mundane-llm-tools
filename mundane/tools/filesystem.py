@@ -1,4 +1,10 @@
-"""Working-copy tools. All model paths are relative to the selected workspace."""
+"""Expose permitted working-tree operations to chat.
+
+Discovery uses Git's tracked and non-ignored file list when available and
+walks ordinary directories elsewhere. Direct reads still check their paths.
+The chat tool list reflects the workspace, Git availability and whether the
+current approval policy permits edits in this terminal.
+"""
 
 import os
 from dataclasses import dataclass

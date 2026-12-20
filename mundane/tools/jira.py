@@ -1,4 +1,9 @@
-"""Jira Data Center issue reads."""
+"""Look up Jira Data Center issues by JQL or issue key.
+
+Search returns a short list of candidates. A separate read retrieves
+selected details for one issue. Restricting the fields at the API keeps
+large issue records from filling the conversation during discovery.
+"""
 
 from dataclasses import dataclass
 

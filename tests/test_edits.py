@@ -1,3 +1,10 @@
+"""Test file changes against real temporary targets and simulated approvals.
+
+Compare previews and final contents for accepted, refused and ambiguous
+changes. Modify targets during approval to check that the original preview
+cannot authorize writing a different file or overwriting newer content.
+"""
+
 import io
 import os
 import tempfile

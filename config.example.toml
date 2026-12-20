@@ -1,3 +1,5 @@
+## Complete configuration example for Mundane. Start with local, read-only
+## chat and enable only the models and services you want to use.
 ## Copy to ~/.mundane/config.toml or pass --config FILE after the command.
 ## Choose your installed model and set the directories below before use.
 ## Lines starting with a single # are optional settings.

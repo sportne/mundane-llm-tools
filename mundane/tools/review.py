@@ -1,4 +1,9 @@
-"""The complete set of tools available to a review."""
+"""Define the complete read-only tool list for a two-commit review.
+
+Tools ask a scoped Repository for changes, files, searches and history.
+Keeping these registrations separate from chat keeps working-tree edits
+and service results out of a report about two specific snapshots.
+"""
 
 from dataclasses import dataclass
 

@@ -1,4 +1,9 @@
-"""Single-line chat input with a keyboard menu on fixed-layout terminals."""
+"""Edit a single chat line and select commands or saved sessions by keyboard.
+
+Keep the caret and current match visible in the space available above the
+prompt. Matching uses the same command normalization as dispatch so the
+selection shown to the user agrees with the line submitted on Enter.
+"""
 
 import sys
 import unicodedata

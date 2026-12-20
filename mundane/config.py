@@ -1,4 +1,10 @@
-"""Load the trusted user configuration once, before starting a command."""
+"""Load the selected TOML file and apply command-line model overrides.
+
+Directory settings follow the resolved file location so changing the launch
+directory cannot silently move the granted roots. Model discovery can run
+before a model is chosen. HTTP clients resolve credential variable names
+when they are constructed, and only chat receives service settings.
+"""
 
 import re
 import tomllib

@@ -1,4 +1,9 @@
-"""Exercise Ctrl+C during interactive chat with the loopback provider."""
+"""Interrupt real chat operations at reproducible points.
+
+Delay loopback replies or interrupt local operations to exercise Ctrl+C.
+Inspect the next request and the files on disk separately because dropping
+a cancelled turn must preserve edits that finished before the interruption.
+"""
 
 import _thread
 import io

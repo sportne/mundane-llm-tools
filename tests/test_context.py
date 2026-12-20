@@ -1,3 +1,10 @@
+"""Check what survives when a conversation must be shortened.
+
+Constrain the local budget or simulate a provider rejecting the request.
+Inspect the summary inputs, preserved task and retry count to catch lost
+review evidence and avoid replacing history with an unusable summary.
+"""
+
 import io
 import json
 import unittest

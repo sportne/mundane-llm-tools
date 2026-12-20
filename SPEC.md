@@ -1,11 +1,15 @@
 # Mundane LLM Tools
 
-Draft specification · Python 3.11+ · Standard library only
+This specification describes the CLI, the boundaries on model actions
+and the behavior to verify when changing the code. See the
+[quick start](README.md#quick-start) to run it and the [plan](PLAN.md)
+for known gaps. Mundane uses Python 3.11+ and the standard library.
 
 Mundane is a terminal assistant for reviewing and changing code. A developer
 can ask questions, approve edits, or run a review between two commits and
-redirect the findings to a file. Chat and standalone commands use the same
-conversation loop, model client, and tools.
+redirect the findings to a file. Chat and review share a conversation
+loop and model client. Each command selects its own allowed tools.
+Doctor probes the endpoint separately.
 
 Keep the implementation and its specification in this repository. The earlier
 projects are references. Running Mundane requires no sibling checkouts, Python
@@ -13,7 +17,7 @@ packages from those projects, or installation step.
 
 ## Using the assistant
 
-Run the proposed commands from the Mundane checkout after configuring a
+Run these commands from the Mundane checkout after configuring a
 model. Replace the example hashes with the base and head commits to review.
 
 ```sh
@@ -46,8 +50,8 @@ is independent of chat approvals. Review and doctor never gain write tools.
 For a small change, prefer `edit_file(path, old_text, new_text)`. Require
 one exact match for a nonempty `old_text`. If the match is missing or
 ambiguous, ask the model for more context. If the file changes while
-approval is pending, discard the proposal and show a fresh diff before
-writing.
+approval is pending, reject the stale edit. The model must read the file
+again and submit a new proposal to obtain a fresh preview.
 
 For a diff that keeps uniform Windows line endings, label the preview
 CRLF once. Keep mixed endings, line-ending changes, control characters
@@ -103,8 +107,8 @@ there were no models to probe.
 
 ### Debugging
 
-- `--verbose` adds model names, tool names, timings, and failure details
-  to stderr.
+- `--verbose` adds event names, model or tool labels and available timings
+  to stderr. Retry and error messages also appear without this flag.
 - `--trace PATH` explicitly requests a new JSON Lines file of model
   requests, responses, and tool activity, including delegated calls.
   Require a permitted write location and refuse to overwrite an existing
@@ -156,9 +160,10 @@ credentials, search terms and file contents out of progress messages.
 In a terminal, animate one status line during HTTP requests, retry delays
 and token waits. Clear it before further output, including on failure.
 Retain tool activity and retry notices in normal scrollback. Separate
-answers and review reports with blank lines. Let the terminal handle
-scrolling and line editing. Redirected stderr gets plain progress lines
-and redirected stdout gets just the answers or report. Streaming is optional.
+answers and review reports with blank lines. Keep native terminal scrollback.
+The fixed prompt handles line editing. Redirected stderr gets plain progress
+lines and redirected stdout gets just the answers or report. Model requests
+use non-streaming responses.
 
 ### Interactive layout
 
@@ -240,9 +245,11 @@ the files may contain private code and conversation text.
 Keep built-in prompts together in `mundane/prompts.py`, including review,
 translation, and compaction. Load one optional `AGENTS.md` at the workspace
 root if readable. Chat uses the working copy. Review uses the base commit
-so a proposed change cannot rewrite its own review instructions. Do not
-search parent directories. Project guidance may describe conventions and
-review priorities. It cannot change permissions, tools, or configuration.
+so a proposed change cannot rewrite its own review instructions. A review
+restricted to subdirectories skips root guidance. Include at most 8,000
+characters. Do not search parent directories. Project guidance may describe
+conventions and review priorities. It cannot change permissions, tools, or
+configuration.
 
 ### Model interaction
 
@@ -256,7 +263,7 @@ timeouts and report endpoint errors clearly.
   per action, followed by a single `END_REQUEST` for the whole batch, or
   an `ANSWER`. Accept ordinary prose and imperfect formatting. The
   primary model acts as the sole assistant with the full managed
-  conversation. The second model starts fresh each round with its
+  conversation. The second model starts fresh each investigation round with its
   own instructions, allowed tools and only the latest primary response.
   The translator interprets that response. It returns one or more ordered
   native calls, marks the primary text as the answer, or requests
@@ -513,13 +520,16 @@ in both sections. Local Git operations need no service token.
   and identify the missing variable. For a service with a missing token,
   warn and disable only its tools. A 401 or 403 should identify the service
   and status without printing request headers or retrying with other keys.
-- Bind credentials to the configured HTTPS endpoint. Reject cross-origin
-  redirects, including attachment downloads. An endpoint override must
+- Bind credentials to the configured HTTPS endpoint. Refuse HTTP redirects,
+  including attachment downloads. An endpoint override must
   never silently carry a key to another origin. Allow unauthenticated
   local HTTP as in the first example.
-- Keep credential handling in the HTTP client. Omit secrets from prompts,
-  tool results, errors, traces, and Git subprocess environments. Use the
-  same authentication rules for `doctor` as for normal model requests.
+- Keep authentication in the HTTP clients. Keep authorization headers out
+  of prompts and traces. Redact configured credentials in diagnostics,
+  snapshots and service results. Files and user input can contain other
+  secrets and may reach the model. Limit readable roots accordingly.
+  Git receives a small allowlist of environment variables. Use the same
+  authentication rules for `doctor` as for normal model requests.
 
 ### Directory permissions
 
@@ -532,15 +542,22 @@ no access of that kind.
 
 - **Read** requires a path inside both the workspace and a readable directory.
   Apply this to listing, metadata, discovery, search, file contents, and
-  repository instructions. Omit forbidden paths from results and diagnostics.
+  repository instructions. Exclude out-of-scope entries from discovery.
+  A denied read returns an error without file contents.
 - **Write** requires a path inside both the workspace and a writable directory.
   Creating a file requires write permission. Changing an existing file also
-  requires read permission to preview the diff. The same write boundary
-  applies to trace files and any local attachment downloads.
+  requires read permission to check the current contents. The same write
+  boundary applies to trace files. Attachments stay in memory unless
+  a separate file tool saves the text.
 - **Git** must enforce the same read scope on working-tree and historical
   paths. Restrict status, log, diff, search, and revision reads at the source.
   Never expose the forbidden side of a rename or follow a committed symlink.
   Refuse an operation if it cannot be scoped reliably.
+
+**Known diagnostic limitation.** Activity output can show a model-supplied
+path before the tool checks access. The request and its arguments can
+also appear in an opt-in trace, even when the read or write is denied.
+See the [open question about path visibility](PLAN.md#open-questions-and-verification-gaps).
 
 Use one path check before access and recheck immediately before a write.
 Resolve traversal, symlinks, junctions, and existing ancestors of new paths.
@@ -552,10 +569,9 @@ commands does not grant tools access to those paths.
 
 ## Delivery and acceptance
 
-Build the local chat and review path first, including compaction and write
-confirmation. Add delegated calling and the remote modules independently.
-Use `unittest`, scripted model responses, and temporary Git repositories
-so the following checks can run offline.
+Run `python -m unittest discover -s tests -v` from the checkout. Scripted
+model responses and temporary Git repositories keep the following checks
+independent of live endpoints and credentials.
 
 - Drive the actual CLI against a test-only loopback Chat Completions server.
   Script native and delegated turns, tool calls, usage, context limits,
@@ -594,6 +610,6 @@ so the following checks can run offline.
   verify the exact headers for each client, no authentication for an
   unkeyed model, and no credential forwarding on a cross-origin redirect.
 
-Out of scope for the first version are a database, a web
+Out of scope are a database, a web
 interface, user accounts, arbitrary shell execution, repository indexing,
 plugin discovery, and a separate workflow engine.

@@ -1,4 +1,10 @@
-"""GitLab v4 project reads."""
+"""Search GitLab projects and inspect files and merge requests in chat.
+
+Encode a project ID or namespace path for GitLab's v4 API. File reads
+include their ref and line numbers. Merge request details, commits and
+changed files share a project and request ID so the model can relate
+the discussion of a change to the affected source.
+"""
 
 from dataclasses import dataclass
 

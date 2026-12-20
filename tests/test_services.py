@@ -1,3 +1,10 @@
+"""Check the five optional integrations using sample API responses.
+
+Capture outbound requests to verify routes, parameters and authentication.
+Distinct dummy tokens make credential mix-ups visible. Exercise missing
+configuration and service errors without needing access to a private site.
+"""
+
 import io
 import json
 import os

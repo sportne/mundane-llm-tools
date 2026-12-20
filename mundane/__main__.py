@@ -1,3 +1,10 @@
+"""Start chat, a two-commit review or an endpoint check from the command line.
+
+This is where trusted configuration, repository guidance and command-specific
+tools come together. Chat owns its conversation across turns. Review builds
+one task from committed revisions. Doctor needs no workspace access.
+"""
+
 import argparse
 import sys
 from contextlib import nullcontext
@@ -85,6 +92,11 @@ def system_message(model, text, tools):
 
 
 def chat(model, access, diagnostics, services):
+    """Own the session history and commit each turn after displaying its answer.
+
+    Commands and turns receive a shallow copy of the list. They may replace
+    or append messages, so existing message objects must remain unchanged.
+    """
     client = Client(model, diagnostics)
     tools = chat_tools(access)
     if services:

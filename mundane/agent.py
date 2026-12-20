@@ -1,4 +1,10 @@
-"""One synchronous conversation turn, including any native tool calls."""
+"""Run a chat question or a commit review through the same sequence of rounds.
+
+Native models return calls directly. In delegated mode a translator supplies
+the calls and the primary sees plain-text results. Both paths run the same
+tools in order, detect repeated outcomes and reserve the last round for an
+answer based on evidence already gathered.
+"""
 
 import json
 import re
@@ -22,7 +28,12 @@ def tool_activity(name, args, secrets):
 
 
 def execute_tool(tool, context, raw, call_id, diagnostics):
-    """Return the argument key for repeat detection and the model-visible result."""
+    """Run one call and return its repeat-detection key and text result.
+
+    The caller unpacks the envelope first so a malformed call stops the
+    turn. Bad arguments, denied access and tool failures become feedback
+    the model can use. Ctrl+C escapes immediately to stop the batch.
+    """
     started = time.monotonic()
     key = raw
     try:
@@ -45,6 +56,11 @@ def execute_tool(tool, context, raw, call_id, diagnostics):
 
 
 def finish_turn(client, messages, schemas, base_prompt, review):
+    """Ask for an answer using the evidence so far, with tools disabled.
+
+    Work on a copy so the next turn keeps its ordinary system prompt.
+    Copy back any compaction and the answer after validation succeeds.
+    """
     progress("Final round. Answering from available evidence.")
     history = [{"role": "system", "content": base_prompt}, *messages[1:]]
     message = next_message(client, history, schemas, review=review, final=True)
@@ -62,6 +78,13 @@ def finish_turn(client, messages, schemas, base_prompt, review):
 
 
 def run_turn(client, messages, tools, context, *, base_prompt, review=False):
+    """Advance the caller's working history by one user request.
+
+    A reasoning response, its optional translation and all resulting calls
+    count as one round. A clarification also consumes a round. Stop on an
+    answer, repeated identical outcomes or the reserved final round.
+    Chat can discard this history on cancellation. Completed writes persist.
+    """
     client.diagnostics.turn += 1
     track_context(client.model, messages, tools)
     schemas = [tool.schema() for tool in tools.values()]

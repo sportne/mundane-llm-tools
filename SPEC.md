@@ -28,7 +28,7 @@ Git executable. A local or private OpenAI-compatible endpoint supplies the model
 ### Chat
 
 Start a simple prompt, accept follow-up questions, and keep the conversation
-in memory until exit. A user can ask why a test fails, inspect the relevant
+in memory unless explicitly saved. A user can ask why a test fails, inspect the relevant
 code, then ask for a fix. Permitted reads run automatically. The trusted
 `[access].write_approval` setting controls chat writes in both model modes.
 
@@ -150,6 +150,35 @@ Keep answers, tool activity and full diffs in normal terminal history.
 Review stays read-only. In either layout, discard pending terminal input
 after displaying a proposal and before asking for approval. If the input
 queue cannot be cleared, skip the write.
+
+### Chat commands and sessions
+
+In fixed chat, typing `/` filters a menu above the prompt. Up and Down
+move the selection, Tab completes it, Enter accepts it and Escape cancels.
+`/load` opens a second list with the same keys and a session name prefix.
+Line-by-line chat accepts complete commands and lists names for bare
+`/load`. Keep commands out of model turns and approval prompts. Reject
+unknown commands locally. Use `//` to send text starting with a slash.
+
+- `/help` and `/tools` list commands and currently available tools.
+- `/context` reports estimated use and limits. `/compact` summarizes
+  completed history with the primary model and reports the change.
+- `/clearctx` starts fresh with current instructions and tools. Keep
+  terminal scrollback, saved files and rate limits.
+- `/save` asks the primary model without tools for a short name. Limit
+  the filename prefix to 19 safe characters, fall back to `session`,
+  append local date and time and never overwrite an existing file.
+- `/load NAME` replaces history only after validating the snapshot. Keep
+  the current system prompt, tools and permissions. Never replay calls.
+- `/exit` and `/quit` exit without automatically saving.
+
+Use versioned plaintext JSON files in `.mundane-llm-tools/` beside the
+resolved configuration file. This is application storage for explicit
+chat commands. Exclude it from workspace file tools and create a local
+`.gitignore` on first save to avoid accidental commits. Save conversation
+messages including summaries and tool results, excluding the system
+prompt and configuration. Redact known credentials. Warn users that
+the files may contain private code and conversation text.
 
 ### Prompts and repository instructions
 
@@ -410,7 +439,7 @@ in both sections. Local Git operations need no service token.
 The user selects a trusted configuration file. Resolve relative directory
 entries against its parent directory, independent of where the CLI starts.
 Absolute directories are also valid. Each entry covers its descendants.
-Reject malformed entries and unresolved roots. Deny every local file
+Reject malformed entries and unresolved roots. Deny every workspace file
 operation outside its allowed directories. A missing or empty list grants
 no access of that kind.
 
@@ -431,7 +460,8 @@ Resolve traversal, symlinks, junctions, and existing ancestors of new paths.
 Reject escapes before requesting approval. Neither a workspace selection,
 a model request, nor user confirmation can expand the configured roots.
 Keep the active configuration protected from tool writes. The CLI reading
-its own configuration does not grant tools access to that file.
+its own configuration and managing adjacent snapshots on explicit user
+commands does not grant tools access to those paths.
 
 ## Delivery and acceptance
 
@@ -476,6 +506,6 @@ so the following checks can run offline.
   verify the exact headers for each client, no authentication for an
   unkeyed model, and no credential forwarding on a cross-origin redirect.
 
-Out of scope for the first version are saved sessions, a database, a web
+Out of scope for the first version are a database, a web
 interface, user accounts, arbitrary shell execution, repository indexing,
 plugin discovery, and a separate workflow engine.

@@ -116,8 +116,34 @@ the wait. Verify the preview still waits for approval, decline it and
 check the file. Repeat with only stdout redirected. Both checks passed in
 the Windows pseudoterminal. The redirected run uses the regular layout.
 
-The fixed layout relies on native line editing. The input row is inactive
-while waiting. Long lines can wrap and the terminal may retain repeated
+The fixed layout uses single-line editing with a command picker in chat.
+The input row is inactive while waiting. The terminal may retain repeated
 banners in history. A resize stops animation for that wait. The next
 prompt or wait redraws the layout. Manual scrollback and other operating
 systems were not verified by the Windows replay.
+
+## Commands and session picker
+
+Use this script with `python tests/fake_provider.py --script steps.json --delay 0.55`.
+
+```json
+[
+  {"call": "read_file", "args": {"path": "stock.py"}},
+  {"text": "stock.py:2 uses >. With five units in stock, a request for five fails."},
+  {"text": "stock-review"},
+  {"text": "Use >= instead of > and add a test for an exact match."},
+  {"text": "stock-fix"},
+  {"text": "The exact-stock case fails because stock.py:2 uses >."},
+  {"text": "The exact-stock case fails at stock.py:2. The user is reviewing the comparison."}
+]
+```
+
+1. Type `/`, move down past the fifth option, move up and press Esc.
+2. Ask **Why does exact stock fail?** Type `/s`, Tab and Enter.
+3. Ask **How would you fix it?** Save again. Check for two distinct names.
+4. Type `/cl`, Tab and Enter. The context meter should return to its starting value.
+5. Type `/l` and Tab. Filter with `stock-`, move down and back up, then
+   type `r`. Press Tab to complete the review name and Enter to load it.
+6. Ask **What was the problem?** Check that the file read is not repeated.
+7. Type `/c`, Down, Tab and Enter to compact. Compare the reported estimate
+   with `/context`, then exit with `/exit`.

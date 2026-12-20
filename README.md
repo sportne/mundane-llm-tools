@@ -147,7 +147,7 @@ python -m mundane review a31bc42 f891da0 --workspace C:/Projects/example > revie
 - **Chat** accepts one question per line. Try “Find the callers of
   can_fulfill” and then “Show me the tests for the exact-stock case.”
   With default settings review the diff before typing `yes`. Any other response
-  declines it. Use `/exit` to discard the conversation.
+  declines it. Use `/save` to keep the conversation before `/exit`.
 - **Review** takes a base and head commit ID or simple local ref. Replace
   the example hashes and use the repository root as the workspace. Findings
   go to stdout and progress to stderr. A completed review exits zero even
@@ -156,6 +156,39 @@ python -m mundane review a31bc42 f891da0 --workspace C:/Projects/example > revie
 Chat reads the working copy of a permitted root `AGENTS.md`. Review reads
 the base commit's copy. Long conversations are summarized in memory.
 Set `context_window` to match your endpoint. Token counts are estimates.
+
+### Chat commands
+
+Type `/` in the fixed prompt to browse commands. Type more letters to
+filter, use ↑ and ↓ to move, Tab to complete, Enter to accept and Esc
+to cancel. Type `//` to start a regular question with a slash.
+
+| Command | Action |
+| --- | --- |
+| `/help` | List the commands. |
+| `/tools` | Show the tools available in this chat. |
+| `/context` | Show estimated token use, the context window and any rate limit. |
+| `/compact` | Ask the primary model to summarize the conversation. Compare estimated use before and after. |
+| `/clearctx` | Clear the conversation. Keep project instructions, tools, scrollback and saved files. |
+| `/save` | Save a new snapshot. The primary model suggests a short name and the CLI adds local date and time. |
+| `/load` | Choose a saved name with the same keys. Loading replaces the current conversation. |
+| `/exit`, `/quit` | End chat without automatically saving. |
+
+With line-by-line input, enter commands in full. Run `/load` to list
+sessions and paste a complete command such as `/load stock-review-20260401-120000`.
+
+Snapshots live in `.mundane-llm-tools/` beside the resolved TOML file,
+normally `~/.mundane/.mundane-llm-tools/`. Configs in the same directory
+share the list. Loading uses the current workspace, instructions, tools and
+permissions. Previous tool results describe the workspace at the time of
+the conversation. Check the files again before relying on those results.
+
+**Keep snapshots private.** The JSON files contain plaintext messages,
+summaries and tool results, which can include source code and sensitive
+data. Known credentials are redacted. On first save the CLI creates a
+`.gitignore` in the session directory if one is missing.
+Only load trusted sessions. The next question sends restored history to
+the configured model.
 
 ### Interactive layout
 
@@ -174,8 +207,10 @@ Use `python -m mundane chat --no-fixed` or add `--no-fixed` to a review
 for line-by-line output. Mundane uses that layout automatically when
 any stream is redirected, the terminal lacks ANSI support, or the window
 is smaller than 40 columns by 6 rows at startup. Both layouts use native
-scrolling and line editing. Long input can wrap, and resizing can move
-the banner until the next redraw.
+scrollback. Fixed chat scrolls long input horizontally and supports
+Left, Right, Home, End, Backspace, Delete and Ctrl+U to clear the line.
+Resizing can move the banner until the next prompt. Line-by-line chat
+and edit approvals use the terminal's regular input.
 
 ## Shared token limit
 

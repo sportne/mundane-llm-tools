@@ -357,3 +357,20 @@ All 112 offline tests passed. Windows pseudoterminal sessions confirmed
 that two-model chat and review show the banner and context meter by
 default and omit both with `--no-fixed`. Tests also checked small terminals
 and redirected streams.
+
+### Chat commands and saved sessions
+
+- [x] Dispatch chat commands locally and reuse model limits for manual
+  compaction and session naming.
+- [x] Save and validate opt-in JSON snapshots beside the active config.
+  Restore history without replaying tools or replacing permissions.
+- [x] Add keyboard selection and completion for commands and saved names.
+  Preserve simple line input for redirected and unsupported terminals.
+- [x] Test error handling and session continuity. Record a scripted
+  terminal walkthrough with the fake provider.
+
+All 122 offline tests passed on Windows. The [scripted walkthrough](tests/UX.md#commands-and-session-picker)
+exercised scrolling, cancellation, two saves, filtering, loading the older
+snapshot and compaction. The recorded requests confirmed the restored
+tool history. Separate CLI processes verified that loading uses current
+project guidance. Unix key decoding has unit coverage only.

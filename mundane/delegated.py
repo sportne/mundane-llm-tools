@@ -6,6 +6,7 @@ import re
 from .prompts import DELEGATED, TRANSLATE
 
 
+STOP = ["END_REQUEST", "\nTool result for "]
 CLARIFY = "No tool ran. Give unambiguous requests with all required arguments or a final ANSWER."
 
 

@@ -3,6 +3,7 @@
 import sys
 
 from .client import ContextTooLarge
+from .delegated import STOP
 from .prompts import FINAL_ANSWER, REVIEW_SUMMARY, SUMMARY
 from .tokens import encoded, estimate
 
@@ -70,22 +71,28 @@ def compact(client, messages, tools, budget, *, manual=False, review=False):
     messages[:] = compacted
 
 
-def next_message(client, messages, tools, *, review=False, final=False):
+def next_message(client, messages, schemas, *, review=False, final=False):
     budget = history_budget(client.model)
-    # Keep the original task and latest tool results pinned during compaction.
-    # Only the outgoing request needs the reminder after the evidence.
+    tools = schemas
+    stop = None
     suffix = []
     if final:
+        # Only the outgoing request needs the reminder after the evidence.
+        tools = []
         suffix = [{"role": "user", "content": FINAL_ANSWER}]
         budget -= estimate(suffix, [])
+    elif client.translator:
+        # The primary already has tool descriptions in its system prompt.
+        tools = []
+        stop = STOP
     if estimate(messages, tools) > budget:
         compact(client, messages, tools, budget, review=review)
     try:
-        return client.complete(messages + suffix, tools)
+        return client.complete(messages + suffix, tools, stop=stop)
     except ContextTooLarge:
         compact(client, messages, tools, budget, review=review)
         try:
-            return client.complete(messages + suffix, tools)
+            return client.complete(messages + suffix, tools, stop=stop)
         except ContextTooLarge:
             raise ContextTooLarge("Model still rejected the context after compaction. "
                                   "Check context_window or narrow the task.") from None

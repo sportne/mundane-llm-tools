@@ -9,17 +9,18 @@ import socket
 import ssl
 import sys
 import time
+from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request
 
 from .diagnostics import Diagnostics
-from .delegated import instructions, translate
+from .delegated import STOP, instructions, translate
 from .network import SetupError, Transfer, make_opener
 from .terminal import waiting
 from .tokens import TokenBudget
-from .tools import ARGUMENTS, unpack_call
+from .tools import ARGUMENTS, Tool, unpack_call
 
 
 def local_host(host):
@@ -82,13 +83,12 @@ class Client:
             models.setdefault(name, entry)
         return list(models.values())
 
-    def complete(self, messages, tools, *, max_tokens=None, model_name=None):
+    def complete(self, messages, tools, *, stop=None, max_tokens=None, model_name=None):
         body = {"model": model_name or self.model.name, "messages": messages, "stream": False}
         if tools:
             body["tools"] = tools
-        elif self.translator and max_tokens is None:
-            # Stop before a text model can continue into a simulated tool response.
-            body["stop"] = ["END_REQUEST", "\nTool result for "]
+        if stop:
+            body["stop"] = stop
         if max_tokens is not None:
             body["max_tokens"] = max_tokens
         started = time.monotonic()
@@ -240,29 +240,38 @@ def send(opener, request, connect_timeout, retries, diagnostics, label, role, *,
             time.sleep(delay)
 
 
+@dataclass
+class ProbeArgs:
+    number: int
+
+
+class Probe(Tool):
+    name = "probe"
+    description = "Echo a diagnostic number."
+    input_model = ProbeArgs
+
+
 def doctor(client, *, model_name=None):
     """Check the configured workflow or probe one discovered model directly."""
     delegated = client.translator and model_name is None
     if model_name is None:
         print("Checking model and native tool calling...", file=sys.stderr, flush=True)
-    tool = {"type": "function", "function": {
-        "name": "probe", "description": "Echo a diagnostic number.",
-        "parameters": {"type": "object", "properties": {"number": {"type": "integer"}},
-                       "required": ["number"], "additionalProperties": False}}}
+    probe = Probe()
+    schemas = [probe.schema()]
     messages = [{"role": "user", "content": "Call probe once with number 42."}]
     if delegated:
-        messages.insert(0, {"role": "system", "content": instructions([tool])})
-        response = client.complete(messages, [])
-        decision, calls = translate(client.translator, response, [tool])
+        messages.insert(0, {"role": "system", "content": instructions(schemas)})
+        response = client.complete(messages, [], stop=STOP)
+        decision, calls = translate(client.translator, response, schemas)
         if decision != "calls":
             raise RuntimeError("Delegated probe failed to produce the requested tool call.")
     else:
-        calls = client.complete(messages, [tool], model_name=model_name).get("tool_calls")
+        calls = client.complete(messages, schemas, model_name=model_name).get("tool_calls")
     try:
         call, = calls
         _, name, raw = unpack_call(call)
-        args = ARGUMENTS.decode(raw)
-        if name == "probe" and args == {"number": 42} and type(args["number"]) is int:
+        args = probe.validate(ARGUMENTS.decode(raw))
+        if name == probe.name and args.number == 42:
             if delegated:
                 return "Reasoning and translator models reachable. Delegated tool calling passed."
             return "Model reachable. Native tool calling passed."

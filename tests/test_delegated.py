@@ -291,7 +291,9 @@ class DelegationTests(unittest.TestCase):
                     doctor(client)
             bad = call("probe", {"number": 42}, id="")
             good = call("probe", {"number": 42})
-            for calls in ([bad], [good, good], [call("probe", {"number": 41})]):
+            for calls in ([bad], [good, good], [call("probe", {"number": 41})],
+                          [call("other", {"number": 42})], [call("probe", {"number": 42.0})],
+                          [call("probe", {"number": 42, "extra": 1})]):
                 with patch.object(client.translator, "complete", return_value={"tool_calls": calls}):
                     with self.assertRaisesRegex(RuntimeError, "probe"):
                         doctor(client)

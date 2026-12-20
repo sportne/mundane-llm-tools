@@ -74,6 +74,18 @@ class CliTests(unittest.TestCase):
         self.assertEqual(turns[2]["model"], "reason")
         self.assertEqual([m["content"] for m in turns[2]["messages"][1:]], ["First", "one", "Second"])
 
+    def test_delegated_probe_uses_protocol_only_on_primary(self):
+        steps = [{"text": "Please call probe with forty-two."},
+                 {"call": "probe", "args": {"number": 42}}]
+        result, requests = session(self.root, steps, command=("doctor",), delegated=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        primary, translator = requests
+        self.assertIn("END_REQUEST", primary["stop"])
+        self.assertNotIn("tools", primary)
+        self.assertNotIn("stop", translator)
+        probe, = translator["tools"]
+        self.assertEqual(probe["function"]["parameters"]["properties"], {"number": {"type": "integer"}})
+
     def test_probe_all_uses_native_calls_and_continues_after_failure(self):
         models = [{"id": "first", "capabilities": ["tools"]}, {"id": "first"},
                   {"id": "second"}, {"id": "third"}]
@@ -224,6 +236,27 @@ class CliTests(unittest.TestCase):
         self.assertEqual(requests[3]["messages"][-1]["content"], "Please read stock.py.")
         self.assertIn("available > requested", requests[4]["messages"][-1]["content"])
 
+    def test_delegated_final_request_and_follow_up(self):
+        (self.root / "AGENTS.md").write_text("Keep the project guidance.")
+        steps = [{"text": "Read stock.py."}, READ, {"text": "The marker is END_REQUEST."},
+                 {"text": "ANSWER: Done."}, {"text": "ANSWER"}]
+        result, requests = session(self.root, steps, delegated=True, questions="Read it\nNext\n",
+                                   flags=("--max-rounds", "2", "--tokens-per-minute", "30000"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        first, translation, final, follow_up, answer = requests
+        self.assertIn("max_tokens", first)
+        self.assertEqual(first["stop"], ["END_REQUEST", "\nTool result for "])
+        self.assertIn("Available tools:", first["messages"][0]["content"])
+        for request in (translation, final, answer):
+            self.assertNotIn("stop", request)
+        self.assertNotIn("tools", final)
+        self.assertNotIn("Available tools:", final["messages"][0]["content"])
+        self.assertIn("Keep the project guidance.", final["messages"][0]["content"])
+        self.assertEqual(follow_up["messages"][0], first["messages"][0])
+        self.assertEqual(follow_up["stop"], first["stop"])
+        self.assertEqual(follow_up["messages"][-2]["content"], "The marker is END_REQUEST.")
+        self.assertNotIn("final round", str(follow_up["messages"]))
+
     def test_delegated_prose_batch_checks_each_call_and_returns_results_in_order(self):
         (self.root / "notes").mkdir()
         text = "Fix stock.py, create notes/check.txt with OK, and read it back."
@@ -299,6 +332,27 @@ class CliTests(unittest.TestCase):
         self.assertEqual(len(requests[2]["messages"]), 6)
         self.assertIn("Earlier notes", requests[-1]["messages"][1]["content"])
         self.assertEqual(requests[-1]["messages"][-1]["content"], "Three")
+
+    def test_delegated_investigation_retry_preserves_tool_protocol(self):
+        # The second turn has four messages. Only its compacted retry fits.
+        steps = [{"text": "ANSWER: First"}, {"text": "ANSWER"}, {"text": "Earlier notes"},
+                 {"text": "ANSWER: Second"}, {"text": "ANSWER"}]
+        result, requests = session(self.root, steps, questions="One\nTwo\n",
+                                   delegated=True, context_limit=3)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "First\nSecond\n")
+        first, _, rejected, summary, retry, _ = requests
+        self.assertEqual(summary["model"], "reason")
+        self.assertNotIn("stop", summary)
+        self.assertNotIn("tools", summary)
+        self.assertIn("Available tools:", first["messages"][0]["content"])
+        for request in (rejected, retry):
+            self.assertEqual(request["model"], "reason")
+            self.assertNotIn("tools", request)
+            self.assertEqual(request["stop"], ["END_REQUEST", "\nTool result for "])
+            self.assertEqual(request["messages"][0], first["messages"][0])
+            self.assertEqual(request["messages"][-1]["content"], "Two")
+        self.assertIn("Earlier notes", retry["messages"][1]["content"])
 
     def test_compaction_keeps_each_batch_with_all_its_results(self):
         earlier = [call("get_file_info", {"path": "stock.py"}, "size"),
@@ -406,6 +460,8 @@ class ReviewCliTests(GitFixture):
                 for request in (rejected, summary, final):
                     self.assertEqual(request["model"], "reason")
                     self.assertNotIn("tools", request)
+                    self.assertNotIn("stop", request)
+                    self.assertNotIn("Available tools:", request["messages"][0]["content"])
                 self.assertIn("open questions", summary["messages"][0]["content"])
                 self.assertIn("+new", summary["messages"][1]["content"])
                 self.assertIn("final round", final["messages"][-1]["content"])

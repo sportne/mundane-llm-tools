@@ -70,6 +70,13 @@ class ClientTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "probe"):
                 doctor(self.client)
 
+    def test_stop_strings_are_independent_of_output_limit(self):
+        with patch.object(self.client.opener, "open", return_value=response("done")) as send:
+            self.client.complete([], [], max_tokens=128, stop=["END_REQUEST"])
+        body = json.loads(send.call_args.args[0].data)
+        self.assertEqual(body["max_tokens"], 128)
+        self.assertEqual(body["stop"], ["END_REQUEST"])
+
     def test_discovery_before_selecting_a_model(self):
         tmp = self.enterContext(tempfile.TemporaryDirectory())
         config = Path(tmp) / "test.toml"

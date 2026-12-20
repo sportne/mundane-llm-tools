@@ -5,7 +5,7 @@ import re
 import time
 
 from .context import next_message
-from .delegated import has_tool_request, instructions, translate
+from .delegated import has_tool_request, translate
 from .diagnostics import redact
 from .terminal import progress, tool_started, track_context
 from .tools import ARGUMENTS, unpack_call
@@ -21,13 +21,33 @@ def tool_activity(name, args, secrets):
     return f"Running {name} {path!r}"
 
 
-def finish_turn(client, messages, schemas, review):
+def execute_tool(tool, context, raw, call_id, diagnostics):
+    """Return the argument key for repeat detection and the model-visible result."""
+    started = time.monotonic()
+    key = raw
+    try:
+        if tool is None:
+            raise ValueError("Tool unavailable for this command.")
+        values = ARGUMENTS.decode(raw)
+        key = json.dumps(values, sort_keys=True)
+        args = tool.validate(values)
+        tool_started(tool.name, tool_activity(tool.name, args, diagnostics.secrets))
+        result = tool.execute(context, args) or "(no results)"
+    except (OSError, ValueError, RuntimeError) as error:
+        if isinstance(error, OSError) and error.filename:
+            error = "File operation failed. Check the path and permissions."
+        result = f"Tool error: {error}"
+        progress("Tool request failed.")
+    diagnostics.record("tool", tool.name if tool is not None else "unavailable",
+                       seconds=time.monotonic() - started, call_id=call_id,
+                       arguments=raw, result=result)
+    return key, result
+
+
+def finish_turn(client, messages, schemas, base_prompt, review):
     progress("Final round. Answering from available evidence.")
-    history = messages.copy()
-    if client.translator:
-        text = history[0]["content"].removesuffix("\n\n" + instructions(schemas))
-        history[0] = {"role": "system", "content": text}
-    message = next_message(client, history, [], review=review, final=True)
+    history = [{"role": "system", "content": base_prompt}, *messages[1:]]
+    message = next_message(client, history, schemas, review=review, final=True)
 
     content = message.get("content")
     if isinstance(content, str) and client.translator:
@@ -41,7 +61,7 @@ def finish_turn(client, messages, schemas, review):
     return content
 
 
-def run_turn(client, messages, tools, context, *, review=False):
+def run_turn(client, messages, tools, context, *, base_prompt, review=False):
     client.diagnostics.turn += 1
     track_context(client.model, messages, tools)
     schemas = [tool.schema() for tool in tools.values()]
@@ -50,7 +70,7 @@ def run_turn(client, messages, tools, context, *, review=False):
     limit = client.model.max_rounds
     for step in range(1, limit):
         client.diagnostics.round = step
-        message = next_message(client, messages, [] if client.translator else schemas, review=review)
+        message = next_message(client, messages, schemas, review=review)
         calls = message.get("tool_calls") or []
         content = message.get("content")
         if client.translator:
@@ -76,25 +96,7 @@ def run_turn(client, messages, tools, context, *, review=False):
             messages[-1]["tool_calls"] = calls
         for call in calls:
             call_id, name, raw = unpack_call(call)
-            started = time.monotonic()
-            key = raw
-            try:
-                if name not in tools:
-                    raise ValueError("Tool unavailable for this command.")
-                tool = tools[name]
-                values = ARGUMENTS.decode(raw)
-                key = json.dumps(values, sort_keys=True)
-                args = tool.validate(values)
-                tool_started(tool.name, tool_activity(tool.name, args, client.diagnostics.secrets))
-                result = tool.execute(context, args) or "(no results)"
-            except (OSError, ValueError, RuntimeError) as error:
-                if isinstance(error, OSError) and error.filename:
-                    error = "File operation failed. Check the path and permissions."
-                result = f"Tool error: {error}"
-                progress("Tool request failed.")
-            client.diagnostics.record("tool", name if name in tools else "unavailable",
-                                      seconds=time.monotonic() - started, call_id=call_id,
-                                      arguments=raw, result=result)
+            key, result = execute_tool(tools.get(name), context, raw, call_id, client.diagnostics)
             current = (name, key, result)
             repeats = repeats + 1 if current == previous else 0
             previous = current
@@ -108,4 +110,4 @@ def run_turn(client, messages, tools, context, *, review=False):
             else:
                 messages.append({"role": "tool", "tool_call_id": call_id, "content": result})
     client.diagnostics.round = limit
-    return finish_turn(client, messages, schemas, review)
+    return finish_turn(client, messages, schemas, base_prompt, review)

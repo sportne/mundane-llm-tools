@@ -74,7 +74,8 @@ def review(model, access, base, head, diagnostics):
         task += "\nRepository guidance from base AGENTS.md:\n" + guidance
     tools = review_tools()
     messages = [system_message(model, REVIEW, tools), {"role": "user", "content": task}]
-    return scope + run_turn(Client(model, diagnostics), messages, tools, repo, review=True)
+    client = Client(model, diagnostics)
+    return scope + run_turn(client, messages, tools, repo, base_prompt=REVIEW, review=True)
 
 
 def system_message(model, text, tools):
@@ -125,7 +126,7 @@ def chat(model, access, diagnostics, services):
                 if question.startswith("//"):
                     question = question[1:]
                 turn.append({"role": "user", "content": question})
-                answer = run_turn(client, turn, tools, access)
+                answer = run_turn(client, turn, tools, access, base_prompt=instructions)
                 show_answer(answer)
             messages = turn
         except KeyboardInterrupt:

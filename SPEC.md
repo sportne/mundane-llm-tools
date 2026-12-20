@@ -151,11 +151,16 @@ Review stays read-only. In either layout, discard pending terminal input
 after displaying a proposal and before asking for approval. If the input
 queue cannot be cleared, skip the write.
 
-In interactive chat, Ctrl+C during a turn or a command cancels that work
-and returns to the prompt. Keep completed turns and discard the unfinished
-exchange. File changes already applied stay on disk. At the idle prompt,
-Ctrl+C exits. Keep exit status 130 for interrupted noninteractive runs,
-review and doctor.
+In interactive chat, Ctrl+C during a turn or command returns to the prompt.
+Commit changes to conversation history only when the command or answer
+output finishes. Keep earlier turns intact on cancellation, even during
+manual compaction, loading or clearing history.
+
+File changes already applied stay on disk. Allow cancellation during a
+preview or approval. Once the final file write starts, finish writing and
+closing the file before handling Ctrl+C. Report the saved path in that case.
+At the idle prompt, Ctrl+C exits. Keep exit status 130 for interrupted
+noninteractive runs, review and doctor.
 
 ### Chat commands and sessions
 
@@ -279,10 +284,16 @@ extra rounds and must never repeat completed tools.
 
 Keep the foreground responsive to Ctrl+C while connecting, reading a
 response, backing off or waiting for the token budget. On cancellation,
-shut down the connected socket and discard any late response. Do not
-retry, run tools or update history from a cancelled request. Retain
-estimated charges for attempts already sent. A server may continue
-processing a request after the client disconnects.
+shut down the connected socket, including during proxy negotiation or
+the TLS handshake. DNS and TCP connection attempts can finish in the
+background. Close a late connection before sending the request. Discard
+late responses without retrying, running tools or updating history.
+Release the current prompt estimate if cancellation precedes connection
+setup completion. Retain it once transmission may have begun, and keep
+all earlier charges. A server may continue processing a request after
+the client disconnects. On Windows, a blocked read may last until the
+peer closes its end or the socket times out. Never wait for that read
+before returning to chat.
 
 Use the standard library for model and service requests. Share the retry
 loop. Only model requests consume the token budget. Apply the service

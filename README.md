@@ -203,6 +203,8 @@ Chat places the prompt below a status line at the bottom of the terminal. Wait f
 `Ready` to ask a question. While a request is running, input is paused.
 Press Ctrl+C during a turn or command to cancel it and return to chat.
 Earlier turns stay in context. Edits already applied remain on disk.
+If you press Ctrl+C during a file write, Mundane finishes the write
+and reports the saved path before returning to chat.
 At the idle prompt, Ctrl+C exits. A provider may continue processing
 an interrupted request.
 Approvals discard queued keystrokes in both layouts. Type `yes` after
@@ -228,8 +230,9 @@ The budget covers input and output, including translator calls, summaries,
 and retries. A new chat turn keeps the same budget. Mundane estimates each
 prompt and its tools, reserves room for a reply, and reports any wait on
 stderr. It uses the server's usage totals when available. Failed attempts
-retain their estimated input charge. These estimates can differ from a
-provider's accounting.
+retain their estimated input charge. Cancelling during connection setup
+releases the current estimate. Once sending may have started, the
+estimate stays in the budget until it expires.
 
 When the budget is tight, Mundane can shorten the allowed response or
 summarize older history. If a single request cannot fit, narrow the task

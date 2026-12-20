@@ -417,3 +417,23 @@ returned to chat within half a second during a 60-second model delay.
 The recorded follow-up retained the first exchange and omitted the
 cancelled one. Tests also covered interrupted connection setup, partial
 response bodies, translation, saving, compaction and token waits.
+
+### Cancellation review follow-up
+
+- [x] Protect the final file write from Ctrl+C and report completed edits.
+- [x] Commit history only after commands and answer output finish.
+- [x] Disconnect during proxy and TLS setup. Release the token estimate
+  when cancellation definitely precedes sending the model request.
+- [x] Verify each disconnect and use a valid delegated edit in the fake
+  provider tests. Exercise late interrupts and rerun the offline suite.
+
+All 142 offline tests passed on Windows. A simulated Ctrl+C immediately
+after truncation left the complete edit on disk and returned to chat.
+In a separate fake-provider run, the next request arrived 47 ms after
+cancellation. The provider attempted to return an edit after 1.5 seconds.
+With automatic writes enabled, the file stayed unchanged and a later
+request contained only the completed exchanges and the new question.
+
+Loopback peers observed shutdown during both proxy CONNECT and the TLS
+handshake. On Windows, a peer that kept its end open after shutdown
+held the worker in a read until it closed. Chat remained responsive.

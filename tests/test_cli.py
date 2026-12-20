@@ -52,8 +52,12 @@ class CliTests(unittest.TestCase):
         self.assertEqual(second.returncode, 0, second.stderr)
         self.assertIn("stock.py:2", second.stdout)
         self.assertNotIn("Running read_file", second.stderr)
-        self.assertNotIn("How would you fix it?", str(requests))
         self.assertEqual(len(requests), 2)
+        messages = requests[0]["messages"]
+        self.assertEqual([m["content"] for m in messages if m["role"] == "user"],
+                         ["Why does exact stock fail?", "What was the problem?"])
+        result, = [m["content"] for m in messages if m["role"] == "tool"]
+        self.assertIn("return available > requested", result)
 
     def test_scripted_rate_limit_example(self):
         result, requests = session(self.root, example_steps("retry"), questions="Read stock.py\n")

@@ -17,8 +17,9 @@ python -m mundane review a31bc42 f891da0 --workspace C:/Projects/example > revie
   With a translator configured it also checks the two-model handoff.
 - **Chat** accepts one question per line. Try “Find the callers of
   can_fulfill” and then “Show me the tests for the exact-stock case.”
-  With default settings review the diff before typing `yes`. Any other response
-  declines it. Use `/save` to keep the conversation before `/exit`.
+  With default settings review the diff before typing `yes`. Mundane
+  ignores case and surrounding whitespace. Any other reply declines the
+  edit. Use `/save` to keep the conversation before `/exit`.
 - **Review** takes a base and head commit ID or simple local ref. Replace
   the example hashes and use the repository root as the workspace. Findings
   go to stdout and progress to stderr. A completed review exits zero even

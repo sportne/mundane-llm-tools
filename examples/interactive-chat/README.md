@@ -14,23 +14,29 @@ def can_fulfill(available, requested):
 ```
 
 Copy [config.toml](config.toml) to `my-app/.mundane/config.toml` and set
-your model ID. In a trusted project with no other settings, launch chat.
+your model ID. From `my-app`, select just that file for this walkthrough.
 
 ```sh
-python -m mundane chat
+python -m mundane chat --config .mundane/config.toml
 ```
 
 | Setting | Effective value |
 | --- | --- |
-| Lookup | `~/.mundane/config.toml` if present, then `my-app/.mundane/config.toml` |
+| Config | Only `my-app/.mundane/config.toml` |
 | Workspace and read grant | `my-app`, including its working files |
 | Write grant | `my-app/src` only, with a preview and approval for each change |
 | Outside scope | The sibling Mundane checkout and paths outside `my-app` |
 | Saved conversations | `my-app/.mundane/.mundane-llm-tools/` |
 
-The sample replaces both grant lists. Home credentials, a translator and
-services can still be inherited. Use `python -m mundane chat --config .mundane/config.toml`
-to load only the sample. In both cases `.` means `my-app`.
+**To include home settings**, run `python -m mundane chat` in a trusted
+project. Mundane reads `~/.mundane/config.toml` first if present, then
+`my-app/.mundane/config.toml`. The sample replaces both grant lists and
+`.` still means `my-app`. Other settings, including a translator and
+services, can carry over.
+
+If the home model uses an API key, keep `--config .mundane/config.toml`
+for this example. Mundane blocks inheriting a key when the endpoint
+changes, and the sample's local HTTP endpoint cannot use a key.
 
 **From the Mundane checkout** you can reach the same project without
 setting `PYTHONPATH`. Copy the sample to `my-app/chat.toml`. This explicit file
@@ -65,7 +71,8 @@ Check that the preview contains only this change.
 +    return available >= requested
 ```
 
-Type `yes` after the approval prompt to apply it. Anything else declines.
+Type `yes` after the approval prompt to apply it. Capitalization and
+surrounding whitespace are ignored. Press Enter to decline.
 If the edit tools are missing, check that stdin and stderr are terminals.
 Ask “Read the updated file. What does can_fulfill(5, 5) return now?”
 Expect `True`. The tool reads the source. No Python code runs from chat.

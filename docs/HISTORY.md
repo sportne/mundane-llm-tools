@@ -579,3 +579,17 @@ test added during that run passed separately. PowerShell and Git Bash
 both launched chat from a separate project and reviewed a real committed
 diff through the loopback provider. Local documentation links and anchors
 were checked. No changes to the runtime or its dependencies were needed.
+
+## Example review fixes
+
+- [x] Verify the delegated sample limits reads to `src` and offers no write
+  tools. Test removal of a home write grant that covers the workspace's `src`.
+- [x] Check the original question and file contents in the first model
+  request after restoring the earlier snapshot.
+- [x] Lead the chat walkthrough with an isolated config. Explain keyed home
+  models and the handling of case and whitespace in approval replies.
+
+All 199 offline tests passed on Windows. Temporary changes confirmed the
+tests fail for broader reads, broader writes, an omitted write override
+and a skipped snapshot load. A temporary keyed home config confirmed that
+the standalone sample loads without inheriting the home key.

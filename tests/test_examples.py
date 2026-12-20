@@ -77,17 +77,24 @@ class ChatExamples(unittest.TestCase):
 
     def test_delegated_read_only_chat(self):
         steps = [{"text": "Read src/stock.py."}, {"call": "read_file", "args": {"path": "src/stock.py"}},
+                 {"text": "Read notes.txt."}, {"call": "read_file", "args": {"path": "notes.txt"}},
                  {"text": "ANSWER: Equality fails."}, {"text": "ANSWER"}]
         with running_provider(steps) as provider:
             settings = sample("delegated-chat", self.config, provider)
+            self.assertEqual(settings["access"]["readable_dirs"], ["src"])
+            self.assertEqual(settings["access"]["writable_dirs"], [])
             result = launch(self.project, self.home, "chat", "--config", ".mundane/config.toml",
                             questions="Why does exact stock fail?\n")
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual([r["model"] for r in provider.requests],
-                             [settings["model"]["name"], settings["translator"]["name"]] * 2)
+                             [settings["model"]["name"], settings["translator"]["name"]] * 3)
+            tools = {t["function"]["name"] for t in provider.requests[1]["tools"]}
+            self.assertTrue(tools.isdisjoint({"write_file", "edit_file"}))
             self.assertEqual(provider.requests[1]["messages"][1:],
                              [{"role": "user", "content": "Read src/stock.py."}])
             self.assertIn("return available > requested", provider.requests[2]["messages"][-1]["content"])
+            self.assertIn("Directory access denied", provider.requests[4]["messages"][-1]["content"])
+            self.assertNotIn("private notes", str(provider.requests))
             self.assertEqual(result.stdout.strip(), "Equality fails.")
 
     def test_three_distinct_directories(self):
@@ -96,7 +103,8 @@ class ChatExamples(unittest.TestCase):
         with running_provider([*steps, {"echo": True}]) as provider:
             home = self.home / ".mundane"
             home.mkdir(parents=True)
-            provider.write_config(home, access='writable_dirs=["."]\nwrite_approval="never"\n')
+            # Without the override, the home grant must allow edits even with piped input.
+            provider.write_config(home, access='writable_dirs=["../my-app/src"]\nwrite_approval="never"\n')
             sample("project-overrides", cwd / ".mundane/config.toml", provider)
             self.config.parent.mkdir()
             self.config.write_text("invalid TOML", encoding="utf-8")

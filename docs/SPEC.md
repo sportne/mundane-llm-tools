@@ -49,8 +49,10 @@ code, then ask for a fix. Permitted reads run automatically. The trusted
 | `"never"` | Apply permitted writes without prompting, including in piped chat. |
 | `"disabled"` | Disable both write tools regardless of directory permissions. |
 
-Reject other values. Omit unavailable tools and enforce the policy again
-at execution. A refusal applies to that proposal and leaves the file unchanged.
+Reject other settings. Omit unavailable tools and enforce the policy again
+at execution. For an approval prompt, trim surrounding whitespace and
+accept only `yes`, ignoring case. Any other reply declines that proposal
+and leaves the file unchanged.
 All modes retain directory and file safety checks. Explicit CLI trace output
 is independent of chat approvals. Review and doctor never gain write tools.
 
@@ -609,6 +611,10 @@ do not grant tools access to those paths.
 Exercise example configs and scripted sessions against the loopback
 provider with temporary projects and no external credentials. Check the
 tool requests, file changes and committed evidence behind the answers.
+For delegated chat, verify a permitted read, a denied read and the absence
+of write tools. Test a local override that clears a home write grant inside
+the workspace. After loading a snapshot, check that the next model request
+includes the original question and tool result and excludes later turns.
 
 Run `python -m unittest discover -s tests -v` from the checkout. Scripted
 model responses and temporary Git repositories keep the following checks

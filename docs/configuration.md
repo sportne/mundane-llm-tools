@@ -43,7 +43,9 @@ Only launch with automatic discovery in directories you trust. Local settings
 can change endpoints, credential variable names, permissions and approvals.
 Use `--config FILE` to load only a trusted file. CLI model flags apply last.
 Changing a keyed endpoint in a local override requires explicitly specifying
-the credential variable in the same table.
+the credential variable in the same table. To switch from a keyed home
+model to an unkeyed local HTTP model, use `--config FILE` with a complete
+standalone configuration that omits `api_key_env`.
 
 Leaving out a service, translator or model key locally keeps the home
 setting. To run without one of them, use `--config FILE` with a standalone

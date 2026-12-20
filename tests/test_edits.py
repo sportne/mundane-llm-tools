@@ -77,7 +77,7 @@ class EditTests(unittest.TestCase):
     def test_approve_and_refuse(self):
         self.assertIn("edit_file", chat_tools(self.access))
         self.assertNotIn("edit_file", review_tools())
-        with patch("builtins.input", side_effect=["yes", "no", "yes"]):
+        with patch("builtins.input", side_effect=["  YeS  ", "no", "yes"]):
             EditFile().execute(self.access, Edit("src/a.txt", "one\ntwo", "one\nthree"))
             self.assertEqual(self.path.read_bytes(), b"one\r\nthree\r\n")
             self.assertIn("-two", self.diff.getvalue())

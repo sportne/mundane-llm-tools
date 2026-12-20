@@ -33,7 +33,6 @@ def parse_args(argv):
     review = commands.add_parser("review", help="Review two local Git commits")
     review.add_argument("base")
     review.add_argument("head")
-    review.add_argument("--workspace", type=Path, default=Path.cwd())
     doctor = commands.add_parser("doctor", help="Check model connectivity and tool calling")
     discovery = doctor.add_mutually_exclusive_group()
     discovery.add_argument("--list", dest="list_models", action="store_true",
@@ -41,16 +40,19 @@ def parse_args(argv):
     discovery.add_argument("--probe-all", action="store_true",
                            help="Test native tool calling on every listed model (may incur charges)")
     chat = commands.add_parser("chat", help="Chat about the working tree")
-    chat.add_argument("--workspace", type=Path, default=Path.cwd())
     for command in (review, chat):
+        command.add_argument("--workspace", type=Path, default=Path.cwd(),
+                             help="Project root for tool paths and Git (default: launch directory). "
+                                  "Does not change config lookup or grant permissions.")
         command.add_argument("--fixed", action=argparse.BooleanOptionalAction, default=True,
                              help="Use the fixed layout on supported terminals (default). "
                                   "Use --no-fixed for line-by-line output.")
         command.add_argument("--trace", metavar="PATH", help="New JSONL file inside a writable workspace directory")
     for command in (review, doctor, chat):
         command.add_argument("--verbose", action="store_true", help="Show model and tool timings")
-        command.add_argument("--config", type=Path, default=Path.home() / ".mundane/config.toml",
-                             help="TOML file (default: ~/.mundane/config.toml)")
+        command.add_argument("--config", type=Path,
+                             help="Use only this TOML file. Default: ~/.mundane/config.toml "
+                                  "with overrides from ./.mundane/config.toml.")
         command.add_argument("--model", dest="name")
         command.add_argument("--base-url")
         command.add_argument("--context-window", type=int)

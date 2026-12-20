@@ -1,14 +1,14 @@
-"""Load the selected TOML file and apply command-line model overrides.
+"""Load home settings, launch-directory overrides and command-line options.
 
-Directory settings follow the resolved file location so changing the launch
-directory cannot silently move the granted roots. Model discovery can run
-before a model is chosen. HTTP clients resolve credential variable names
-when they are constructed, and only chat receives service settings.
+Both default files interpret relative grants from the launch directory.
+An explicit file bypasses discovery. HTTP clients look up credential
+variables only after settings have been combined.
 """
 
 import re
 import tomllib
 from dataclasses import dataclass, replace
+from pathlib import Path
 
 from .access import Access
 
@@ -46,16 +46,61 @@ def roots(table, key, parent):
         not isinstance(n, str) or not n.strip() for n in names
     ):
         raise ValueError(f"{key} must be a list of directory names.")
-    return tuple(directory(parent / name) for name in names)
+    paths = [Path(name) for name in names]
+    if any(path.anchor and not path.is_absolute() for path in paths):
+        raise ValueError(f"Use absolute or relative paths in {key}.")
+    return tuple(directory(parent / path) for path in paths)
+
+
+def merge(settings, overrides):
+    """Merge TOML tables by field. A list replaces the entire inherited list."""
+    if "base_url" in overrides and overrides["base_url"] != settings.get("base_url"):
+        for key in ("api_key_env", "token_env"):
+            if settings.get(key) and key not in overrides:
+                raise ValueError(f"Set {key} alongside the new base_url to avoid forwarding credentials.")
+    for key, value in overrides.items():
+        if isinstance(value, dict) and isinstance(settings.get(key), dict):
+            merge(settings[key], value)
+        else:
+            settings[key] = value
+
+
+def read_settings(explicit):
+    """Return merged settings, loaded file paths and the base for relative grants."""
+    launch = Path.cwd()
+    home = Path.home() / ".mundane" / "config.toml"
+    local = launch / ".mundane" / "config.toml"
+    candidates = [explicit.expanduser().absolute()] if explicit else [home, local]
+    settings = {}
+    files = []
+    for candidate in candidates:
+        if not explicit:
+            try:
+                candidate.lstat()
+            except FileNotFoundError:
+                continue
+        try:
+            path = candidate.resolve(strict=True)
+            if path in files:
+                continue
+            with path.open("rb") as stream:
+                data = tomllib.load(stream)
+        except (OSError, RuntimeError, ValueError):
+            raise ValueError(f"Cannot read TOML configuration {candidate}. Check --config.") from None
+        files.append(path)
+        access = data.get("access", {})
+        if not isinstance(access, dict):
+            raise ValueError(f"Invalid [access] settings in {candidate}.")
+        merge(settings, data)
+    if not files:
+        raise ValueError(f"No configuration found at {home} or {local}. Check --config.")
+    # Standalone configs keep their existing file-relative paths.
+    base = files[0].parent if explicit and candidates[0] not in (home, local) else launch
+    return settings, files, base
 
 
 def load(args):
-    try:
-        path = args.config.expanduser().resolve(strict=True)
-        with path.open("rb") as stream:
-            data = tomllib.load(stream)
-    except (OSError, tomllib.TOMLDecodeError, UnicodeError):
-        raise ValueError("Cannot read TOML configuration. Check --config.") from None
+    data, files, base = read_settings(args.config)
 
     discover = args.command == "doctor" and (args.list_models or args.probe_all)
     model = load_model(data.get("model", {}), "model", args, discover=discover)
@@ -63,8 +108,6 @@ def load(args):
         translator = load_model(data["translator"], "translator")
         model = replace(model, translator=translator)
     access = data.get("access", {})
-    if not isinstance(access, dict):
-        raise ValueError("Invalid [access] settings.")
     unknown = access.keys() - {"readable_dirs", "writable_dirs", "write_approval"}
     if unknown:
         raise ValueError(f"Unknown [access] settings: {', '.join(sorted(unknown))}.")
@@ -76,9 +119,9 @@ def load(args):
     if args.command not in ("chat", "review"):
         raise ValueError(f"Unsupported command: {args.command}")
     permissions = Access(directory(args.workspace),
-                         roots(access, "readable_dirs", path.parent),
-                         roots(access, "writable_dirs", path.parent), path,
-                         write_approval=approval)
+                         roots(access, "readable_dirs", base),
+                         roots(access, "writable_dirs", base),
+                         files[-1], write_approval=approval, inherited_configs=tuple(files[:-1]))
     return model, permissions, data.get("services", {}) if args.command == "chat" else {}
 
 

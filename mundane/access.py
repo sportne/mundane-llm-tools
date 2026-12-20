@@ -1,6 +1,6 @@
 """Check working-tree paths against the workspace and configured directories.
 
-The CLI chooses the workspace. The TOML file independently grants read and
+The CLI chooses the workspace. The merged settings independently grant read and
 write access. A tool path must satisfy both boundaries, including after
 resolving links. Session storage and active traces have extra restrictions
 because they may contain material from other requests.
@@ -38,6 +38,7 @@ class Access:
     config: Path
     trace: Path | None = None
     write_approval: str = "always"
+    inherited_configs: tuple[Path, ...] = ()
 
     @property
     def session_dir(self):
@@ -56,7 +57,8 @@ class Access:
                 if root.is_relative_to(self.workspace)]
 
     def _require_allowed(self, path, roots):
-        if path.is_relative_to(self.session_dir):
+        if any(path.is_relative_to(config.parent / ".mundane-llm-tools")
+               for config in (self.config, *self.inherited_configs)):
             raise PermissionError("Saved sessions are unavailable to tools.")
         if not path.is_relative_to(self.workspace):
             raise PermissionError("Outside workspace.")
@@ -86,6 +88,10 @@ class Access:
         path = self._check(name, self.writable)
         if path != self.workspace / relative_path(name):
             raise PermissionError("Writes through links are forbidden.")
-        if path == self.config or (path.exists() and path.samefile(self.config)):
-            raise PermissionError("Cannot change active configuration.")
+        # A new override could change permissions on the next invocation.
+        if path.name.lower() == "config.toml" and path.parent.name.lower() == ".mundane":
+            raise PermissionError("Cannot write a Mundane configuration file.")
+        for config in (self.config, *self.inherited_configs):
+            if path == config or (path.exists() and path.samefile(config)):
+                raise PermissionError("Cannot change active configuration.")
         return path

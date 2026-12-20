@@ -229,8 +229,9 @@ unknown commands locally. Use `//` to send text starting with a slash.
 - `/exit` and `/quit` exit without automatically saving.
 
 Use versioned plaintext JSON files in `.mundane-llm-tools/` beside the
-resolved configuration file. This is application storage for explicit
-chat commands. Exclude it from workspace file tools and create a local
+last loaded, resolved configuration file. This is application storage for
+explicit chat commands. Exclude session directories beside both loaded
+files from workspace file tools and create a local
 `.gitignore` on first save to avoid accidental commits. Save conversation
 messages including summaries and tool results, excluding the system
 prompt and configuration. Redact known credentials without changing
@@ -434,18 +435,29 @@ inputs and allowed tools to `run_turn`. Review is the first example.
 
 ## Configuration
 
-Read TOML with `tomllib`. Reject unknown keys in `[access]` and name them
-in the error. Use a user-level file by default and allow an
-explicit `--config` path. Read credentials from environment variables.
+Read trusted TOML with `tomllib`. For all commands, load the home file
+`~/.mundane/config.toml` and then the launch directory's
+`.mundane/config.toml`. Skip missing defaults and load the same file once.
+Fail if neither exists or a present file is unreadable or malformed.
+An explicit `--config FILE` selects only that file. Never search ancestors
+or use `--workspace` to select configuration.
+
+Merge nested tables by field, including each service. Replace lists
+as a unit. An empty list revokes the inherited grant. Apply CLI flags
+last. Reject unknown keys in `[access]` and name them in the error.
+Changing a `base_url` with inherited credentials requires setting the
+corresponding `api_key_env` or `token_env` explicitly in the override.
+Both files must be trusted because either can grant access or configure
+an endpoint. Read credentials from environment variables.
+
 Keep [config.example.toml](config.example.toml) complete and usable with
 one local model, read-only access and optional integrations commented out.
-Show absolute project paths for a user-level file. Resolve relative paths
-from the directory containing the TOML file. Test the example with the
+Show both absolute and relative grants. Test the example with the
 default approval policy and initialize its optional clients offline with
 dummy credentials.
 
-This example assumes the configuration file sits beside the `project`
-directory. The assistant can read the whole project and propose changes
+This example assumes Mundane starts in the parent of `project` and uses
+a default config. The assistant can read the whole project and propose changes
 only under `src` and `tests`.
 
 ```toml
@@ -533,9 +545,12 @@ in both sections. Local Git operations need no service token.
 
 ### Directory permissions
 
-The user selects a trusted configuration file. Resolve relative directory
-entries against its parent directory, independent of where the CLI starts.
-Absolute directories are also valid. Each entry covers its descendants.
+Accept absolute directory entries. Resolve relative entries in either
+default file against the launch directory, including when explicitly
+selecting that default file. A standalone custom config uses its resolved
+parent directory. Each grant covers its descendants. Model paths always
+start at the workspace root. Reject absolute model paths and any `..`
+component before looking up a target.
 Reject malformed entries and unresolved roots. Deny every workspace file
 operation outside its allowed directories. A missing or empty list grants
 no access of that kind.
@@ -563,7 +578,8 @@ Use one path check before access and recheck immediately before a write.
 Resolve traversal, symlinks, junctions, and existing ancestors of new paths.
 Reject escapes before requesting approval. Neither a workspace selection,
 a model request, nor user confirmation can expand the configured roots.
-Keep the active configuration protected from tool writes. The CLI reading
+Protect all loaded files from tool writes, including hard links. Block
+creation of new `.mundane/config.toml` overrides by tools. The CLI reading
 its own configuration and managing adjacent snapshots on explicit user
 commands does not grant tools access to those paths.
 

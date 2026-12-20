@@ -531,3 +531,16 @@ doctor and chat with the example configuration. Chat read the requested
 source file without offering write tools. Comparing all 46 Python syntax
 trees with docstrings removed showed no changes to executable code or prompt
 constants. The example TOML parsed to the same values.
+
+## Layered configuration and path safety
+
+- [x] Merge home settings and launch-directory overrides by field. Replace
+  lists, isolate explicit files and apply CLI model flags last.
+- [x] Resolve relative grants in both defaults from the launch directory.
+  Keep workspace checks independent and protect both configs from writes.
+- [x] Document credential handling, path bases, approval and session locations.
+
+All 180 offline tests passed on Windows. A separate loopback CLI run used
+an override in the launch directory and a different workspace. The model
+read and wrote permitted files. Two traversal attempts and a write outside
+the writable subtree failed. The session was saved beside the local file.

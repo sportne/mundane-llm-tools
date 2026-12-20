@@ -39,9 +39,9 @@ absolute PATH entries outside configured writable directories. Windows
 requires `git.exe`.
 
 Copy [config.example.toml](config.example.toml) for every supported field,
-or start with the shorter example below. Save it as `~/.mundane/config.toml`
-or use `--config FILE` after the command. Change the model name and paths
-to match your machine. The directories must exist.
+or start with the shorter example below. Save it as `~/.mundane/config.toml`.
+Change the model name and paths to match your machine. The directories
+must exist.
 
 ```toml
 [model]
@@ -59,10 +59,45 @@ writable_dirs = ["C:/Projects/example/src"]
 write_approval = "always"
 ```
 
-Relative directory entries resolve from the TOML file. Tools can only use
-paths inside both the selected workspace and the corresponding directory
-list. Omitting a list disables that access. Existing files require both
-read and write permission for edits. Omit `writable_dirs` for read-only use.
+### Local overrides
+
+Mundane reads `~/.mundane/config.toml`, then `.mundane/config.toml` in the
+directory where you started it. Either file can stand alone. Local fields
+override matching home fields. Omitted fields inherit their values. Lists
+replace inherited lists, so this local file makes a project read-only.
+
+```toml
+[access]
+readable_dirs = ["."]
+writable_dirs = []
+```
+
+Only launch with automatic discovery in directories you trust. Local settings
+can change endpoints, credential variable names, permissions and approvals.
+Use `--config FILE` to load only a trusted file. CLI model flags apply last.
+Changing a keyed endpoint in a local override requires explicitly specifying
+the credential variable in the same table.
+
+### Workspace and directory permissions
+
+For both default files, `.` means the **launch directory**. Relative entries
+such as `src` start there too. Absolute paths stay fixed. A separate custom
+file passed with `--config` keeps its paths relative to that file.
+
+**Upgrading an existing home config?** Check any relative grants. They
+previously started in `~/.mundane`. Use absolute paths to keep permissions
+fixed regardless of where you launch the CLI.
+
+`--workspace` sets the project root for tool paths and Git operations. It
+defaults to the launch directory. It does not change config discovery.
+Tools can access only paths inside **both** the workspace and a corresponding
+grant. Editing an existing file requires read and write access.
+
+For example, launch from `C:/Projects` with `readable_dirs = ["."]`,
+`writable_dirs = ["app/src"]` and `--workspace C:/Projects/app`. The model
+can read `app` and write only under `app/src`. It requests `src/main.py`.
+It cannot use `../other` to reach a sibling project. If you launch from
+an unrelated checkout, grant the target project by absolute path.
 
 `write_approval` answers “When must I approve an edit?” It applies to both
 model modes. Use `"disabled"` to turn off writes entirely.
@@ -236,8 +271,9 @@ to cancel. The counter shows your position among the matches. For example,
 With line-by-line input, enter commands in full. Run `/load` to list
 sessions and paste a complete command such as `/load stock-review-20260401-120000`.
 
-Snapshots live in `.mundane-llm-tools/` beside the resolved TOML file,
-normally `~/.mundane/.mundane-llm-tools/`. Configs in the same directory
+Snapshots live in `.mundane-llm-tools/` beside the last loaded TOML file.
+A local override selects the local session list. With only the home file,
+that list lives in `~/.mundane/.mundane-llm-tools/`. Configs in the same directory
 share the list. Loading uses the current workspace, instructions, tools and
 permissions. Delegated mode converts saved native calls and results to text
 without replaying them or changing the saved file.

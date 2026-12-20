@@ -6,8 +6,8 @@ describes behavior and the [README](README.md) covers daily use.
 
 ## Current work
 
-The [documentation pass](HISTORY.md#documentation-pass) is complete.
-No implementation task is currently scheduled.
+The [layered configuration and path checks](HISTORY.md#layered-configuration-and-path-safety)
+are complete. No implementation task is currently scheduled.
 
 ## Open questions and verification gaps
 

@@ -1,6 +1,8 @@
 ## Complete configuration example for Mundane. Start with local, read-only
 ## chat and enable only the models and services you want to use.
-## Copy to ~/.mundane/config.toml or pass --config FILE after the command.
+## Copy to ~/.mundane/config.toml. Settings in ./.mundane/config.toml
+## override it by field. Lists replace inherited lists. Trust both files.
+## Use --config FILE to load one file in isolation.
 ## Choose your installed model and set the directories below before use.
 ## Lines starting with a single # are optional settings.
 
@@ -18,11 +20,10 @@ retries = 2                      # Extra attempts, from 0 to 5.
 # api_key_env = "MUNDANE_MODEL_API_KEY"
 
 [access]
-## All directories must exist. Relative paths start at this file's directory.
-## With ~/.mundane/config.toml, use absolute paths such as ["C:/Projects/app"]
-## for reads and ["C:/Projects/app/src"] for approved edits.
-## With this file at the project root, "." reads the project and ["./src"]
-## in writable_dirs would allow edits under src.
+## Both default files resolve "." and "src" from the launch directory.
+## Other explicit --config files use their own directory. All roots must exist.
+## --workspace limits access further. For a project elsewhere, try
+## ["C:/Projects/app"] for reads and ["C:/Projects/app/src"] for edits.
 readable_dirs = ["."]
 writable_dirs = []               # Read-only until you add directories.
 write_approval = "always"        # "never" skips approval. "disabled" blocks edits.

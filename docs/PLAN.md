@@ -6,16 +6,12 @@ describes behavior and the [README](../README.md) covers daily use.
 
 ## Current work
 
-The [compaction budget and evidence review](HISTORY.md#compaction-budget-and-evidence-review)
+The [interactive history review](HISTORY.md#interactive-history-review)
 is complete. No implementation task is currently scheduled.
 
 ## Open questions and verification gaps
 
-- Consider automatically saving interactive chat history and exposing a
-  read-only tool to retrieve evidence removed by compaction. Decide what
-  to retain, how to scope retrieval to trusted sessions, how current
-  directory permissions apply and how users can disable or delete history.
-  Saving remains explicit with `/save` for now.
+- Automatic resumption and search across sessions remain out of scope.
 - Windows of 250k, 500k and 1M tokens were exercised on loopback. Verify
   summary quality and supported output limits on a provider serving those
   context sizes. Keep one rolling summary alongside original messages.

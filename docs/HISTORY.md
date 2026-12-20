@@ -662,3 +662,35 @@ With the same live Ollama setup, both examples used two summary requests.
 Chat retained the read-only scope, case ID and gaps to recheck. Review
 preserved the before and after comparison and cited `head:stock.py:201`.
 The model's claim about order frequency had no supporting evidence.
+
+## Searchable interactive history
+
+- [x] Add opt-in JSON Lines recording for completed interactive turns.
+  Keep the original exchanges across compaction. Default retention is
+  30 days with cleanup on enabled chat startup.
+- [x] Register `search_history` for the current chat only. Bound the
+  excerpts, support literal search, role filters and paging, and exclude
+  previous search results. Keep named snapshots independent.
+- [x] Check manual and mid-turn compaction, native and delegated recall,
+  cancellation, write failures, redaction, retention and session isolation.
+
+All 227 offline tests passed on Windows. Two scripted interactive chats
+used the live Ollama `qwen3.8:27b` model with a 16,384-token app window.
+Each read a synthetic file that was then replaced. The ticket on line
+127 was absent from the post-compaction input. The model recovered the
+exact ticket from turn 1, message 3 in both runs. When the question did
+not specify a tool, it chose history search on its own and issued two
+lookups in one round. These checks establish recall for those examples
+only.
+
+## Interactive history review
+
+- [x] Record completed rounds without prevalidating later calls. Warn and
+  continue when an expired log is locked. Redact JSON-escaped credentials.
+- [x] Keep working-tree paths, source line numbers and matches on long
+  Unicode lines. Exclude earlier lookup requests from the search results.
+
+All 232 offline tests passed on Windows. A live Ollama repeat with
+`qwen3.8:27b` recovered `OAK-35814` after file replacement and compaction.
+The model chose `search_history` without being prompted to use it. The
+excerpt identified `notes.txt` line 127, turn 1, message 3.

@@ -135,6 +135,39 @@ Configure each endpoint's `api_key_env` independently. CLI model overrides
 apply to the primary model. Running two large models on one Ollama server
 can add substantial latency if each request must reload a model.
 
+## Interactive history
+
+To let the assistant look up details from before compaction, add this
+section to your trusted config. Recording is off by default.
+
+```toml
+[history]
+enabled = true
+retention_days = 30
+```
+
+Mundane announces recording at startup. Only chat with terminal input
+records turns. Piped input, `review` and `doctor` do not create history.
+Logs are plaintext UTF-8 JSON Lines in `.mundane-llm-tools/sessions/`
+beside the last loaded configuration file. A launch-directory override
+can put the logs inside your project even when the home file enabled
+recording.
+
+Logs may contain private code, messages, tool arguments and service
+responses. Mundane redacts known credentials and creates a local
+`.gitignore`. Keep the directory private. Logs are application data,
+independent of tool write permissions.
+
+Each enabled interactive startup removes Mundane history logs older than
+`retention_days` in that directory, based on last modification time.
+Mundane warns about locked logs and tries again on the next enabled startup.
+The default is 30 days. Use a positive integer. Setting `enabled = false`
+stops recording and cleanup. To remove old history immediately, close
+chat and delete the relevant `chat-*.jsonl` files in that directory.
+Named `/save` snapshots are separate and do not expire.
+
+See [searching earlier turns](interactive.md#searching-earlier-turns).
+
 ## Context and reply limits
 
 Set `compaction_buffer_percent` in `[model]` to an integer from 1 to 99.

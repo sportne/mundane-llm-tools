@@ -54,6 +54,7 @@ class Access:
     trace: Path | None = None
     write_approval: str = "always"
     default_configs: tuple[Path, ...] = ()
+    history_days: int = 0  # Zero means no automatic chat history.
 
     @property
     def session_dir(self):

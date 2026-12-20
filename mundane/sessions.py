@@ -82,9 +82,7 @@ def snapshot_message(message, secrets):
     return saved
 
 
-def save(directory, client, messages):
-    history = [snapshot_message(m, client.diagnostics.secrets) for m in messages[1:]]
-    data = encode_snapshot(history)
+def prepare_directory(directory):
     directory.mkdir(mode=0o700, exist_ok=True)
     check_directory(directory)
     # A project-local config can put the session folder in a Git worktree.
@@ -93,6 +91,12 @@ def save(directory, client, messages):
             ignore.write("*\n")
     except FileExistsError:
         pass
+
+
+def save(directory, client, messages):
+    history = [snapshot_message(m, client.diagnostics.secrets) for m in messages[1:]]
+    data = encode_snapshot(history)
+    prepare_directory(directory)
     progress("Saving plaintext history including tool results. Asking for a name...")
     prefix = suggest_name(client, history)
     stem = f"{prefix}-{datetime.now():%Y%m%d-%H%M%S}"

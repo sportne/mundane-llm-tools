@@ -36,6 +36,9 @@ def redact(value, secrets):
     if not isinstance(value, str):
         return value
     for secret in secrets:
+        # Tool arguments and delegated requests can contain JSON inside text.
+        if '"' in secret or "\\" in secret:
+            value = value.replace(json.dumps(secret)[1:-1], "[redacted]")
         value = value.replace(secret, "[redacted]")
     return re.sub(r"(?i)\b(authorization|private-token|x-api-key)\s*:\s*[^\r\n]*",
                   "[redacted]", value)

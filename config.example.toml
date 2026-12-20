@@ -30,6 +30,11 @@ readable_dirs = ["."]
 writable_dirs = []               # Read-only until you add directories.
 write_approval = "always"        # "never" skips approval. "disabled" blocks edits.
 
+[history]
+## Interactive chat only. Logs can contain private code and conversation text.
+enabled = false                  # Save completed turns and enable search_history.
+retention_days = 30              # Clean up expired logs on enabled chat startup.
+
 ## Optional two-model mode. Uncomment the translator section for a text-only
 ## primary model. The translator needs native tool calling. Leave api_key_env
 ## commented for local HTTP. For a keyed translator, change base_url to HTTPS.

@@ -77,7 +77,7 @@ def finish_turn(client, messages, schemas, base_prompt, review):
     return content
 
 
-def run_turn(client, messages, tools, context, *, base_prompt, review=False):
+def run_turn(client, messages, tools, context, *, base_prompt, review=False, history=None):
     """Advance the caller's working history by one user request.
 
     A reasoning response, its optional translation and all resulting calls
@@ -117,6 +117,7 @@ def run_turn(client, messages, tools, context, *, base_prompt, review=False):
         messages.append({"role": "assistant", "content": content})
         if not client.translator:
             messages[-1]["tool_calls"] = calls
+        completed = []
         for call in calls:
             call_id, name, raw = unpack_call(call)
             key, result = execute_tool(tools.get(name), context, raw, call_id, client.diagnostics)
@@ -127,10 +128,14 @@ def run_turn(client, messages, tools, context, *, base_prompt, review=False):
                 result += "\nRepeated result. Try another approach or finish."
             if repeats >= 2:
                 raise RuntimeError("Stopped after three identical tool calls without progress.")
+            if history:
+                completed.append((call_id, name, raw, result))
             if client.translator:
                 messages.append({"role": "user", "name": "tool_result",
                                  "content": f"Tool result for {name}:\n{result}"})
             else:
                 messages.append({"role": "tool", "tool_call_id": call_id, "content": result})
+        if history:
+            history.record_round(content, completed)
     client.diagnostics.round = limit
     return finish_turn(client, messages, schemas, base_prompt, review)

@@ -39,8 +39,9 @@ restricted set of tools using the existing implementations.
 ### Chat
 
 Start a simple prompt, accept follow-up questions, and keep the conversation
-in memory unless explicitly saved. A user can ask why a test fails, inspect the relevant
-code, then ask for a fix. Permitted reads run automatically. The trusted
+in memory by default. Support named snapshots and optional interactive
+history. A user can ask why a test fails, inspect the relevant code, then
+ask for a fix. Permitted reads run automatically. The trusted
 `[access].write_approval` setting controls chat writes in both model modes.
 
 | Setting | Behavior |
@@ -235,7 +236,7 @@ unknown commands locally. Use `//` to send text starting with a slash.
   For a delegated primary model, render saved native calls and their
   matching results as text in memory. Leave the original snapshot intact.
   Native mode accepts previously saved text exchanges as they are.
-- `/exit` and `/quit` exit without automatically saving.
+- `/exit` and `/quit` exit without creating a named snapshot.
 
 Use versioned plaintext JSON files in `.mundane-llm-tools/` beside the
 last loaded, resolved configuration file. This is application storage for
@@ -250,6 +251,39 @@ writing it and check the same rules before restoring it. Require UTF-8
 text and one result per tool call, including calls with repeated IDs.
 Support text parts in native tool-call messages. Warn users that
 the files may contain private code and conversation text.
+
+### Optional interactive history
+
+`[history]` accepts `enabled` (boolean, default false) and `retention_days`
+(positive integer, default 30). Only interactive chat with terminal input
+can record or search. Warn at startup that logs contain plaintext. Store
+private, uniquely named UTF-8 JSON Lines logs in `sessions/` inside the
+reserved snapshot directory. On enabled chat startup, remove expired
+history logs there by last modification time. Warn and continue when a
+log cannot be removed. Leave named snapshots alone.
+
+Record each successful turn after displaying its answer. Keep original
+user messages, assistant replies, tool calls and tool output even when
+automatic or manual compaction replaces them. Record completed tool rounds
+without changing call validation or execution order. Redact known credentials,
+including JSON-escaped quotes and backslashes in tool arguments.
+Exclude system instructions, hidden reasoning, summaries, search results
+and cancelled or failed turns. Assign turn and message numbers. Report a
+failed append and keep the displayed answer in the active conversation.
+
+Expose `search_history` only for the active log and earlier completed tool
+rounds from the current turn. Preserve calls in the log but exclude earlier
+history queries and their accompanying assistant text from search hits.
+No path, session selection, cross-session search or
+automatic resume. Return bounded, paginated excerpts with surrounding text,
+turn, message, role and tool name. Use case-insensitive literal matching
+on a single line, optional user, assistant or tool filtering and a one-based
+match offset. Limit the excerpt page to 3,000 characters plus the paging
+hint. Keep the working-tree path and source line number on file excerpts,
+including matches late in a long line. Treat hits as historical evidence.
+Verify current state with the ordinary permission-checked tools.
+Start fresh on `/clearctx` or successful `/load`. Loading restores only
+the chosen snapshot into the conversation. Never reopen an earlier log.
 
 ### Prompts and repository instructions
 
@@ -458,6 +492,7 @@ it was never shown.
 | Module | Operations |
 | --- | --- |
 | Filesystem | List directories, find and inspect files, search text, read ranges, create, edit or overwrite text files |
+| Chat history | Search earlier messages and tool results in this interactive chat when enabled |
 | Git | Status, log, diff, read and search files at a revision |
 | GitLab | Search code, read files and merge requests |
 | Bitbucket | Search code, read files and pull requests |
@@ -660,7 +695,8 @@ Protect all loaded files from tool writes, including hard links. Block
 creation of new `.mundane/config.toml` overrides by tools. Protect both
 default targets even when missing, including through a linked parent or
 when `--config` selects another file. The CLI can read its own configuration
-and manage adjacent snapshots on explicit user commands. These operations
+and manage adjacent snapshots on explicit user commands. When enabled,
+it can also maintain its own interactive history logs. These operations
 do not grant tools access to those paths.
 
 ## Delivery and acceptance

@@ -16,13 +16,15 @@ from .agent import run_turn
 from .client import Client, doctor
 from .config import load
 from .diagnostics import Diagnostics, open_trace
+from .history import History
 from .models import show_models
 from .delegated import instructions as delegated_instructions
-from .prompts import CHAT, REVIEW
+from .prompts import CHAT, HISTORY, REVIEW
 from .terminal import banner, fixed_layout, progress, read_question, show_answer, track_context
 from .tools import text_file
 from .tools.filesystem import chat_tools
 from .tools.git import Repository
+from .tools.history import SearchHistory
 from .tools.review import review_tools
 from .tools.remote import service_tools
 
@@ -97,7 +99,7 @@ def system_message(model, text, tools):
     return {"role": "system", "content": text}
 
 
-def chat(model, access, diagnostics, services):
+def chat(model, access, diagnostics, services, history=None):
     """Own the session history and commit each turn after displaying its answer.
 
     Commands and turns receive a shallow copy of the list. They may replace
@@ -108,6 +110,9 @@ def chat(model, access, diagnostics, services):
     if services:
         tools.update(service_tools(services, diagnostics))
     instructions = CHAT + f"\nReadable roots: {access.relative_roots(access.readable)}"
+    if history:
+        tools["search_history"] = SearchHistory(history)
+        instructions += "\n" + HISTORY
     writable = access.relative_roots(access.writable) if any(t.writes for t in tools.values()) else []
     instructions += f"\nWritable roots: {writable}"
     if writable:
@@ -138,14 +143,21 @@ def chat(model, access, diagnostics, services):
             # Commands and automatic compaction can both replace history.
             turn = messages.copy()
             if command:
-                if not commands.run(question, client, turn, tools, access.session_dir):
+                if not commands.run(question, client, turn, tools, access.session_dir, history=history):
                     break
             else:
                 if question.startswith("//"):
                     question = question[1:]
                 turn.append({"role": "user", "content": question})
-                answer = run_turn(client, turn, tools, access, base_prompt=instructions)
+                if history:
+                    history.begin(question)
+                answer = run_turn(client, turn, tools, access, base_prompt=instructions, history=history)
                 show_answer(answer)
+                if history:
+                    try:
+                        history.commit(answer)
+                    except (OSError, ValueError) as error:
+                        progress(f"Could not record this turn: {error}")
             messages = turn
         except KeyboardInterrupt:
             if not sys.stdin.isatty():
@@ -174,7 +186,15 @@ def main(argv=None):
                 else:
                     print(doctor(client))
             elif args.command == "chat":
-                chat(model, access, diagnostics, services)
+                history = None
+                if access.history_days and sys.stdin.isatty():
+                    progress("History enabled. Saving plaintext chat and tool results on disk.")
+                    history = History(access, diagnostics.secrets)
+                try:
+                    chat(model, access, diagnostics, services, history)
+                finally:
+                    if history:
+                        history.reset()
             elif args.command == "review":
                 show_answer(review(model, access, args.base, args.head, diagnostics))
                 progress("Review complete.")

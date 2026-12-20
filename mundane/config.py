@@ -125,6 +125,18 @@ def read_settings(explicit, *, discover, chat):
     return settings, config, base, tuple(p.resolve() for p in defaults)
 
 
+def history_days(settings):
+    if not isinstance(settings, dict) or settings.keys() - {"enabled", "retention_days"}:
+        raise ValueError("Invalid [history] settings. Use enabled and retention_days.")
+    enabled = settings.get("enabled", False)
+    days = settings.get("retention_days", 30)
+    if type(enabled) is not bool:
+        raise ValueError("history.enabled must be a boolean.")
+    if type(days) is not int or days < 1:
+        raise ValueError("history.retention_days must be a positive integer.")
+    return days if enabled else 0
+
+
 def load(args):
     discover = args.command == "doctor" and (args.list_models or args.probe_all)
     data, config, base, defaults = read_settings(args.config, discover=discover, chat=args.command == "chat")
@@ -146,7 +158,8 @@ def load(args):
     permissions = Access(directory(args.workspace, "--workspace"),
                          roots(access, "readable_dirs", base),
                          roots(access, "writable_dirs", base),
-                         config, write_approval=approval, default_configs=defaults)
+                         config, write_approval=approval, default_configs=defaults,
+                         history_days=history_days(data.get("history", {})) if args.command == "chat" else 0)
     return model, permissions, data.get("services", {}) if args.command == "chat" else {}
 
 

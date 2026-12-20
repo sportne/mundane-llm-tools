@@ -9,6 +9,7 @@ on each call. The [configuration guide](configuration.md) explains grants.
 | Explore files | `list_directory`, `find_files`, `get_file_info`, `read_file`, `search_text` | `git_read_file`, `git_search` at base or head |
 | Inspect Git | `git_status`, `git_diff` for working-tree and staged changes | `git_changed_files`, `git_diff`, `git_history` between pinned commits |
 | Change files | `edit_file` and `write_file` if permitted | Unavailable |
+| Look up earlier chat evidence | `search_history` when [interactive history](configuration.md#interactive-history) is enabled | Unavailable |
 | Query remote services | Configured services with tokens | Unavailable |
 
 Chat uses Git's file list in a checkout and skips ignored files during
@@ -16,6 +17,15 @@ discovery. An explicit read of an ignored file can still succeed inside
 a readable grant. Keep secrets outside those grants. Session directories
 are excluded independently. Review reads committed versions even when the
 working tree has changed.
+
+`search_history` searches the current session for literal text, ignoring
+case. For example, `{"query":"migration_ticket","role":"tool","start":1}`
+returns excerpts of matching tool output with turn and message numbers.
+Omit `role` to search all roles or choose `user`, `assistant` or `tool`.
+Pages start at match 1. File excerpts include the original working-tree
+path and line number. The tool accepts no path or session name. Earlier
+history queries and results are excluded so a guess in a lookup cannot
+become evidence in a later search.
 
 To extend these lists, follow [adding a tool](../examples/adding-a-tool/README.md)
 or [building a mode](../examples/adding-a-mode/README.md).

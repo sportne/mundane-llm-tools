@@ -68,7 +68,7 @@ to cancel. The counter shows your position among the matches. For example,
 | `/clearctx` | Clear the conversation. Keep project instructions, tools, scrollback and saved files. |
 | `/save` | Save a new snapshot. The primary model suggests a short name and the CLI adds local date and time. |
 | `/load` | Choose a saved name with the same keys. Loading replaces the current conversation. |
-| `/exit`, `/quit` | End chat without automatically saving. |
+| `/exit`, `/quit` | End chat without creating a named snapshot. |
 
 With line-by-line input, enter commands in full. Run `/load` to list
 sessions and paste a complete command such as `/load stock-review-20260401-120000`.
@@ -89,6 +89,24 @@ data. Known credentials are redacted. On first save the CLI creates a
 exclude all `.mundane-llm-tools` directories, even after you switch configs.
 Only load trusted sessions. The next question sends restored history to
 the configured model.
+
+## Searching earlier turns
+
+With [interactive history](configuration.md#interactive-history) enabled,
+you can ask “What was the exact migration ticket in the first version of
+`notes.txt`?” After compaction, the assistant can call `search_history`
+to find the original excerpt. Mention a distinctive identifier if a
+first search misses. To check today's contents, ask it to read the file
+again.
+
+Recording starts with the first completed turn. During a long turn the
+assistant can also search results from earlier tool rounds in that turn. Cancelled
+turns are discarded. Any edits already applied still stand.
+
+`/compact` keeps the log searchable. `/clearctx`, a successful `/load`
+or a new chat starts a separate log. None of these commands deletes the
+previous log. Use `/save` and `/load` to resume a conversation. Only the
+snapshot's active messages are restored, without the old search log.
 
 ## Compaction
 

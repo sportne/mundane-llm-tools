@@ -35,7 +35,7 @@ def normalize(text):
     return text.rstrip()
 
 
-def run(question, client, messages, tools, directory):
+def run(question, client, messages, tools, directory, *, history=None):
     command, _, argument = question.partition(" ")
     if command not in COMMANDS or (argument and command != "/load"):
         raise ValueError("Unknown command or argument. Use /help or // for a literal slash.")
@@ -55,14 +55,18 @@ def run(question, client, messages, tools, directory):
         del messages[1:]
         reset_tool()
         progress("Conversation cleared.")
+        if history:
+            history.reset()
     elif command == "/load":
         if argument:
-            history = sessions.load(directory, argument)
+            restored = sessions.load(directory, argument)
             if client.model.translator:
-                history = sessions.text_history(history)
-            messages[1:] = history
+                restored = sessions.text_history(restored)
+            messages[1:] = restored
             reset_tool()
             progress(f"Loaded {argument}.")
+            if history:
+                history.reset()
         else:
             names = sessions.saved_names(directory)
             progress("\n".join("/load " + name for name in names) or "No saved sessions.")

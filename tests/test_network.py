@@ -1,11 +1,12 @@
 """Exercise urllib and http.client over real loopback sockets."""
 
+import _thread
 import io
 import threading
 import unittest
 from contextlib import redirect_stderr
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.request import Request
 
 from mundane.client import Client, send
@@ -38,6 +39,15 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self.end_headers()
             self.wfile.write(data[:5])
+            if action == "cancel body":
+                _thread.interrupt_main()
+                self.connection.settimeout(3)
+                try:
+                    if not self.connection.recv(1):
+                        self.server.wait.set()
+                except ConnectionError:
+                    self.server.wait.set()
+                return
             if action == "truncated":
                 return
             if action == "slow body":
@@ -69,6 +79,36 @@ class NetworkTests(unittest.TestCase):
         for _ in range(2):
             self.assertEqual(client.complete([], [])["content"], "ok")
         self.sleep.assert_not_called()
+
+    def test_cancel_during_connect_never_sends_a_request(self):
+        client = Client(Model(self.url, "test"))
+        connected = threading.Event()
+        closed = threading.Event()
+        sock = Mock()
+        sock.close.side_effect = closed.set
+
+        def delayed_connect(*args, **kwargs):
+            _thread.interrupt_main()
+            connected.wait(3)
+            return sock
+
+        with patch("socket.create_connection", side_effect=delayed_connect):
+            with self.assertRaises(KeyboardInterrupt):
+                client.complete([], [])
+            connected.set()
+            self.assertTrue(closed.wait(1))
+        sock.sendall.assert_not_called()
+        self.sleep.assert_not_called()
+
+    def test_cancel_during_body_disconnects_without_retry(self):
+        client = Client(Model(self.url, "test"))
+        self.server.actions = ["cancel body", "ok"]
+        with self.assertRaises(KeyboardInterrupt):
+            client.complete([], [])
+        self.assertTrue(self.server.wait.wait(1))
+        self.assertEqual(self.server.actions, ["ok"])
+        self.sleep.assert_not_called()
+        self.assertEqual(client.complete([], [])["content"], "ok")
 
     def test_header_and_body_timeouts_retry(self):
         client = Client(Model(self.url, "test", timeout_seconds=0.1))

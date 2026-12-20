@@ -16,7 +16,7 @@ from urllib.request import Request
 
 from .diagnostics import Diagnostics
 from .delegated import instructions, translate
-from .network import SetupError, make_opener
+from .network import SetupError, interruptible, make_opener
 from .terminal import waiting
 from .tokens import TokenBudget
 from .tools import ARGUMENTS, unpack_call
@@ -153,6 +153,34 @@ def failure_reason(source, error):
     return f"{source} request interrupted"
 
 
+def read_response(opener, request, connect_timeout, is_model, label):
+    try:
+        with opener.open(request, timeout=connect_timeout) as response:
+            if is_model:
+                return response.read()
+            data = response.read(4_000_001)
+            if len(data) > 4_000_000:
+                raise RuntimeError(f"{label} response exceeds 4 MB.")
+            if getattr(response, "length", 0):
+                raise http.client.IncompleteRead(data)
+            return data
+    except HTTPError as error:
+        with error:
+            if is_model and error.code == 413:
+                raise ContextTooLarge("Model rejected the context size.") from None
+            if is_model and error.code in (400, 422):
+                try:
+                    detail = error.read(8192).lower()
+                except (OSError, http.client.HTTPException):
+                    detail = b""  # Retain the status if the body was dropped.
+                if any(term in detail for term in (
+                    b"context_length_exceeded", b"context length", b"context window",
+                    b"too many tokens", b"prompt is too long", b"input too long"
+                )):
+                    raise ContextTooLarge("Model rejected the context size.") from None
+        raise
+
+
 def send(opener, request, connect_timeout, retries, diagnostics, label, role, *,
          raw=False, model_body=None, budget=None, context_window=None, activity=None):
     """Bound retries to the failed HTTP request. Never expose response error bodies."""
@@ -169,32 +197,14 @@ def send(opener, request, connect_timeout, retries, diagnostics, label, role, *,
             request.data = json.dumps(outgoing).encode()
             diagnostics.record("request", label, role=role, body=outgoing)
         try:
-            with (waiting(activity or f"Waiting for {label}"),
-                  opener.open(request, timeout=connect_timeout) as response):
-                if is_model:
-                    payload = json.loads(response.read())
-                    if budget:
-                        budget.settle(payload)
-                    return payload
-                data = response.read(4_000_001)
-                if len(data) > 4_000_000:
-                    raise RuntimeError(f"{label} response exceeds 4 MB.")
-                if getattr(response, "length", 0):
-                    raise http.client.IncompleteRead(data)
-                return data if raw else json.loads(data)
+            with waiting(activity or f"Waiting for {label}"):
+                data = interruptible(request, lambda: read_response(
+                    opener, request, connect_timeout, is_model, label))
+            payload = data if raw else json.loads(data)
+            if is_model and budget:
+                budget.settle(payload)
+            return payload
         except HTTPError as error:
-            with error:
-                detail = b""
-                if is_model and error.code in (400, 422):
-                    try:
-                        detail = error.read(8192).lower()
-                    except (OSError, http.client.HTTPException):
-                        pass  # The status still applies if the error body was dropped.
-            if is_model and (error.code == 413 or any(term in detail for term in (
-                b"context_length_exceeded", b"context length", b"context window",
-                b"too many tokens", b"prompt is too long", b"input too long"
-            ))):
-                raise ContextTooLarge("Model rejected the context size.") from None
             reason = f"{source} endpoint returned HTTP {error.code}"
             if error.code not in (408, 429, 500, 502, 503, 504):
                 raise RuntimeError(reason) from None

@@ -139,7 +139,10 @@ def valid_history(history):
             calls = message["tool_calls"]
             if not isinstance(calls, list) or not calls or not isinstance(content, (str, type(None))):
                 return False
-            pending = [unpack_call(call)[0] for call in calls]
+            try:
+                pending = [unpack_call(call)[0] for call in calls]
+            except RuntimeError:
+                return False
         elif role not in ("user", "assistant") or not isinstance(content, str):
             return False
         elif message.keys() != {"role", "content"}:
@@ -182,6 +185,6 @@ def load(directory, name):
             # Check round-trip safety. JSON escapes can hide invalid UTF-8.
             encode_snapshot(data["messages"])
             return data["messages"]
-    except (KeyError, TypeError, ValueError, RuntimeError):
+    except (KeyError, TypeError, ValueError, RecursionError):
         pass
     raise ValueError("Invalid or unsupported saved session.")

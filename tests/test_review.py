@@ -1,16 +1,38 @@
 import io
 import json
+import os
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import replace
 from unittest.mock import patch
 
 from mundane.__main__ import main
-from mundane.tools.review import ReadFile
+from mundane.diagnostics import Diagnostics
+from mundane.tools.filesystem import chat_tools
+from mundane.tools.remote import service_tools
+from mundane.tools.review import ReadFile, review_tools
 from test_client import call, response
 from test_git import GitFixture
+from test_services import SETTINGS, TOKENS
 
 
 class ReviewTests(GitFixture):
+    def test_schema_for_every_registered_tool(self):
+        access = replace(self.access, writable=(self.root,), write_approval="never")
+        chat = chat_tools(access)
+        self.assertIn("edit_file", chat)
+        self.assertIn("git_status", chat)
+        with patch.dict(os.environ, TOKENS):
+            services = service_tools(SETTINGS, Diagnostics())
+        self.assertTrue(chat.keys().isdisjoint(services))
+        for tools in (chat, review_tools(), services):
+            for name, tool in tools.items():
+                with self.subTest(tool=name):
+                    self.assertRegex(name, r"^[a-z][a-z0-9_]*\Z")
+                    schema = tool.schema()["function"]
+                    self.assertEqual(schema["name"], name)
+                    self.assertFalse(schema["parameters"]["additionalProperties"])
+
     def review(self, responses, root=".", head=None, rounds=10, window=32768):
         config = self.root / "config.toml"
         config.write_text('[model]\nname="test"\nbase_url="http://localhost/v1"\n'

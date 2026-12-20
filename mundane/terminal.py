@@ -76,7 +76,11 @@ def tool_started(name, message):
 
 
 def track_context(model, messages, tools):
-    """Follow the primary conversation as replies arrive or history is compacted."""
+    """Track ordinary primary history by reference, including in-place compaction.
+
+    Bind each new turn copy and rebind the committed history at the chat prompt.
+    The temporary answer-only request never replaces the tracked conversation.
+    """
     global _context
     if _fixed:
         schemas = [] if model.translator else [tool.schema() for tool in tools.values()]

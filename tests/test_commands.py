@@ -204,7 +204,9 @@ class SessionTests(unittest.TestCase):
         name = "example-20260401-120000"
         path = self.directory / (name + ".json")
         before = list(self.messages)
-        for history in (self.messages, [], [{"role": "assistant", "tool_calls": [1]}],
+        malformed = [{"role": "assistant", "content": None, "tool_calls": [{}]}]
+        self.assertFalse(sessions.valid_history(malformed))
+        for history in (self.messages, [], malformed, [{"role": "assistant", "tool_calls": [1]}],
                         [{"role": "assistant", "content": "\ud800"}],
                         [{"role": "tool", "content": "x"}, self.messages[-1]]):
             path.write_text(json.dumps({"version": 1, "messages": history}), encoding="utf-8")

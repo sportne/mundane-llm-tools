@@ -113,7 +113,16 @@ for each turn. HTTP retries stay within the current round.
 3. Return its answer or obtain tool calls using the configured mode below.
 4. Validate each call against the allowed tools and arguments, check
    permissions, execute it, and return the result or error to the reasoning
-   model. Repeat until it answers or reaches the configured round limit.
+   model. Repeat until it answers or enters the final round.
+
+Reserve the last configured round of each chat turn and review for the
+primary model to answer from the evidence already available. Disable tools
+and skip translation in that round. Ask for any remaining uncertainty or
+incomplete work. Reject an empty answer or another tool request and report
+the turn as incomplete. Keep this instruction out of later turns and saved
+sessions. A limit of one makes the entire turn answer-only. Accept ordinary
+HTTP examples such as `Request: GET /health` in answers. Reject a request
+for a named tool or an explicit tool call with JSON arguments.
 
 Detect consecutive identical calls with the same arguments and unchanged
 results, including errors. Warn the model on repetition. If it repeats the
@@ -158,7 +167,9 @@ manual compaction, loading or clearing history.
 
 File changes already applied stay on disk. Allow cancellation during a
 preview or approval. Once the final file write starts, finish writing and
-closing the file before handling Ctrl+C. Report the saved path in that case.
+closing the file before handling Ctrl+C. Report the saved path on success.
+If the write also fails, warn that the file may be incomplete and honor
+cancellation before any further model request or tool call.
 At the idle prompt, Ctrl+C exits. Keep exit status 130 for interrupted
 noninteractive runs, review and doctor.
 
@@ -185,6 +196,9 @@ unknown commands locally. Use `//` to send text starting with a slash.
   date and time and never overwrite an existing file.
 - `/load NAME` replaces history only after validating the snapshot. Keep
   the current system prompt, tools and permissions. Never replay calls.
+  For a delegated primary model, render saved native calls and their
+  matching results as text in memory. Leave the original snapshot intact.
+  Native mode accepts previously saved text exchanges as they are.
 - `/exit` and `/quit` exit without automatically saving.
 
 Use versioned plaintext JSON files in `.mundane-llm-tools/` beside the
@@ -247,7 +261,11 @@ When space runs low, ask the reasoning model to summarize older exchanges.
 Preserve the task, constraints, decisions, evidence references, edits, and
 unresolved questions. Keep the current request and recent exchanges intact.
 Keep tool calls together with their results. A long single review must be
-able to compact completed tool rounds before it finishes.
+able to compact completed tool rounds before it finishes. For review,
+summarize the investigation across batches. Keep verified findings with
+their source locations and consequences, checks already made, unresolved
+questions, next checks and coverage gaps. Distinguish repository claims
+from verified evidence and tentative concerns from confirmed regressions.
 Limit the final summary to the smaller of the generation allowance and
 the estimated space left after the summary label, message overhead, tools
 and preserved history. Check the assembled history before replacing it.

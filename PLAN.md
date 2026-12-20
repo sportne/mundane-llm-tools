@@ -437,3 +437,48 @@ request contained only the completed exchanges and the new question.
 Loopback peers observed shutdown during both proxy CONNECT and the TLS
 handshake. On Windows, a peer that kept its end open after shutdown
 held the worker in a read until it closed. Chat remained responsive.
+
+### Finish bounded reviews
+
+Both live reviews of `043aa46..d6055fb` read all four patch pages and
+reached the 20-round limit without a report. Native mode made 36 Git
+calls in 9m 31s. Delegated mode made 18 in 27m 40s. Each produced a
+report when explicitly asked to finish from its existing evidence.
+
+- [x] Reserve the last round of chat and review for the primary model
+  to answer from existing evidence. Disable tools and skip translation.
+- [x] Keep findings, evidence, remaining questions and coverage gaps
+  through review compaction.
+- [x] Preserve Ctrl+C if an approved write fails before it finishes.
+- [x] Check both modes with the loopback provider and run the offline suite.
+
+Keep the final reminder after the evidence in the outgoing request. A
+six-round native Ollama trial with the reminder in the system prompt
+returned an empty answer. Keep the reminder out of stored chat history.
+
+All 146 offline tests passed on Windows. In both modes, the fake provider
+rejected the last request once for size. The retry kept the review notes,
+original commit IDs and latest tool result, with no tools or translator.
+An interrupted write that also raised an I/O error stopped the turn and
+left the next request free of the cancelled exchange.
+
+With the reminder after the evidence, live six-round reviews of the same
+commits both returned reports. Qwen ran natively in 7m 07s and with Gemma
+translating in 8m 01s. Each used a 600-second timeout. The last request
+had no tools and went to Qwen alone. Both reports overstated coverage.
+Native mode retrieved diffs for 12 of 14 files. Delegated mode retrieved
+the whole patch but only the first page of `mundane/client.py`.
+
+### Regression tests across features
+
+- [x] Check answer classification and loading sessions across model modes.
+- [x] Retry after a completed edit, cancel a batch and interrupt approval.
+- [x] Follow every diff page and compact a round with several tool results.
+- [x] Fail a snapshot write and preserve token charges across history commands.
+- [x] Exercise HTTP redirects between two loopback servers.
+
+All 157 offline tests passed on Windows. Eleven new tests cover ten
+scenarios. The fake provider reproduced two issues before the fixes.
+Mundane now accepts HTTP examples in final answers and renders native tool
+history as text when loading it in delegated mode. The cross-mode test
+also saves the converted conversation and reopens it in native mode.

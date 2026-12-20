@@ -81,6 +81,9 @@ model to restate the request before it can write.
 Each new chat message starts a turn. A review is a single turn. A pair
 of model requests counts as one round. Clarification consumes a round.
 Set `max_rounds` in `[model]` or override it with `--max-rounds 30`.
+The last round is reserved for an answer from the primary model using the
+evidence gathered so far. It has no tools and skips translation. The default
+of 20 allows up to 19 rounds of investigation. A limit of 1 disables tools.
 
 Configure each endpoint's `api_key_env` independently. CLI model overrides
 apply to the primary model. Running two large models on one Ollama server
@@ -181,7 +184,9 @@ sessions and paste a complete command such as `/load stock-review-20260401-12000
 Snapshots live in `.mundane-llm-tools/` beside the resolved TOML file,
 normally `~/.mundane/.mundane-llm-tools/`. Configs in the same directory
 share the list. Loading uses the current workspace, instructions, tools and
-permissions. Previous tool results describe the workspace at the time of
+permissions. Delegated mode converts saved native calls and results to text
+without replaying them or changing the saved file.
+Previous tool results describe the workspace at the time of
 the conversation. Check the files again before relying on those results.
 
 **Keep snapshots private.** The JSON files contain plaintext messages,
@@ -205,6 +210,8 @@ Press Ctrl+C during a turn or command to cancel it and return to chat.
 Earlier turns stay in context. Edits already applied remain on disk.
 If you press Ctrl+C during a file write, Mundane finishes the write
 and reports the saved path before returning to chat.
+If the write fails, check the file for partial changes. Cancellation
+still stops the turn.
 At the idle prompt, Ctrl+C exits. A provider may continue processing
 an interrupted request.
 Approvals discard queued keystrokes in both layouts. Type `yes` after

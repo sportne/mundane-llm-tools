@@ -136,7 +136,7 @@ class FixedLayoutTests(unittest.TestCase):
     def test_wait_clears_both_rows_and_restores_layout_on_interrupt(self):
         with self.assertRaises(KeyboardInterrupt), fixed_layout("chat"), waiting("Working"):
             raise KeyboardInterrupt
-        self.assertIn("Working\n[Input paused]", self.screen.getvalue())
+        self.assertIn("Working\n[Input paused]  Ctrl+C to cancel", self.screen.getvalue())
         self.assertIn("\r\x1b[2K\x1b[A\x1b[2K", self.screen.getvalue())
         self.assertTrue(self.screen.getvalue().endswith("\x1b[H\x1b[M\x1b[22;1H"))
         with waiting("Back"):

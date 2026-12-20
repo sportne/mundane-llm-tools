@@ -108,24 +108,27 @@ def chat(model, access, diagnostics, services):
             break
         if not question:
             continue
-        if question.startswith("//"):
-            question = question[1:]
-        elif question.startswith("/"):
-            try:
+        command = question.startswith("/") and not question.startswith("//")
+        try:
+            if command:
                 if not commands.run(question, client, messages, tools, access.session_dir):
                     break
-            except (ValueError, RuntimeError, OSError) as error:
-                if not sys.stdin.isatty():
-                    raise
-                progress(f"Command failed: {error}")
-            continue
-        turn = messages + [{"role": "user", "content": question}]
-        try:
+                continue
+            if question.startswith("//"):
+                question = question[1:]
+            # Commit only completed turns, including any automatic compaction.
+            turn = messages + [{"role": "user", "content": question}]
             answer = run_turn(client, turn, tools, access)
+        except KeyboardInterrupt:
+            if not sys.stdin.isatty():
+                raise
+            progress("Cancelled. Back to chat.")
+            continue
         except (RuntimeError, ValueError, OSError) as error:
             if not sys.stdin.isatty():
                 raise
-            progress(f"Turn failed: {error}")
+            action = "Command" if command else "Turn"
+            progress(f"{action} failed: {error}")
             continue
         messages = turn
         show_answer(answer)

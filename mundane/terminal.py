@@ -186,7 +186,7 @@ def waiting(label, *, keep=False):
     stop = threading.Event()
     fixed = banner(size=(width, height))
     if fixed:
-        paused = "[Input paused]" if _fixed == "chat" else "Review   Read only"
+        paused = "[Input paused]  Ctrl+C to cancel" if _fixed == "chat" else "Review   Read only"
         line += "\n" + paused
 
     resized = False

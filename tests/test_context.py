@@ -16,7 +16,7 @@ from mundane.client import Client, ContextTooLarge
 from mundane.config import Model
 from mundane.context import compact, history_budget, next_message, take_batch
 from mundane.delegated import STOP
-from mundane.sessions import text_history
+from mundane.snapshots import text_history
 from mundane.tokens import estimate
 from fake_provider import running_provider
 from test_client import call, response

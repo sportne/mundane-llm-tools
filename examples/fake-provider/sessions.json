@@ -3,7 +3,6 @@
   {"text": "stock.py:2 uses >. With five units in stock, a request for five fails."},
   {"text": "stock-review"},
   {"text": "Use >= instead of > and add a test for an exact match."},
-  {"text": "stock-fix"},
   {"text": "The exact-stock case fails because stock.py:2 uses >."},
   {"text": "The exact-stock case fails at stock.py:2. The user is reviewing the comparison."}
 ]

@@ -8,19 +8,18 @@ selection shown to the user agrees with the line submitted on Enter.
 import sys
 import unicodedata
 
-from .commands import COMMANDS, normalize
+from .commands import COMMANDS, SESSION_COMMANDS, normalize
 from .keyboard import keyboard
-from .sessions import saved_names
 from .terminal import banner, terminal_size
 
 
 def choices(text, names):
     if text.startswith("/load "):
         prefix = text[6:]
-        matches = [name for name in names if name.startswith(prefix)]
+        matches = [(name, label) for name, label in names if name.startswith(prefix)]
         # A collision suffix can make one complete name a prefix of another.
-        matches.sort(key=lambda name: name != prefix)
-        return [("/load " + name, name) for name in matches]
+        matches.sort(key=lambda item: item[0] != prefix)
+        return [("/load " + name, label) for name, label in matches]
     return [(name, f"{name:11} {description}") for name, description in COMMANDS.items()
             if name.startswith(text)]
 
@@ -80,6 +79,10 @@ def close_menu(height, rows):
 
 
 def menu_lines(query, options, selected, rows, width):
+    if query.startswith(("/rename ", "/delete ")):
+        command = query.partition(" ")[0]
+        hint = "New name" if command == "/rename" else "Exact name of an inactive session"
+        return [""] * (rows - 1) + [f"  {hint}", "Enter  Accept    Esc  Cancel"]
     first = max(0, selected - rows + 1)
     lines = []
     for i, (_, label) in enumerate(options[first:first + rows], first):
@@ -99,7 +102,7 @@ def draw(text, cursor, lines, width, height):
     write(f"\x1b[{height-len(lines)};1H\x1b[J{footer}\r\n> {visible}\x1b[{offset+3}G")
 
 
-def read_line(directory):
+def read_line(session_choices):
     width, height = terminal_size()
     rows = min(5, height - 4)
     text = ""
@@ -117,7 +120,7 @@ def read_line(directory):
             menu = active
             if query.startswith("/load ") and names is None:
                 try:
-                    names = saved_names(directory)
+                    names = session_choices()
                 except (OSError, ValueError, RuntimeError):
                     names = []
             options = []
@@ -138,11 +141,11 @@ def read_line(directory):
             if k in ("\t", "\n", "\r"):
                 if options:
                     text = options[selected][0]
-                    if text == "/load":
+                    if text in SESSION_COMMANDS:
                         text += " "
                     cursor = len(text)
                     selected = 0
-                    if k == "\t" or text == "/load ":
+                    if k == "\t" or text.endswith(" "):
                         continue
                 elif k == "\t":
                     continue

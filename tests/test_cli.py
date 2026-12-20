@@ -14,6 +14,7 @@ import unittest
 from pathlib import Path
 
 from fake_provider import EDIT, READ, STOCK, example_steps, running_provider
+from mundane.session_store import metadata
 from test_client import call
 from test_git import GitFixture
 
@@ -40,22 +41,27 @@ class CliTests(unittest.TestCase):
         self.file = self.root / "stock.py"
         self.file.write_text(STOCK, encoding="utf-8")
 
+    def saved(self):
+        path, = (self.root / ".mundane-llm-tools/sessions").glob("*/metadata.json")
+        info = metadata(path.parent)
+        return info.name, path.parent / info.context
+
     def test_scripted_session_picker_example(self):
         steps = example_steps("sessions")
         questions = "Why does exact stock fail?\n/save\nHow would you fix it?\n/save\n/clearctx\n/load\n"
-        first, _ = session(self.root, steps[:5], questions=questions)
+        first, _ = session(self.root, steps[:4], questions=questions)
         self.assertEqual(first.returncode, 0, first.stderr)
-        self.assertIn("/load stock-fix-", first.stderr)
-        snapshot, = (self.root / ".mundane-llm-tools").glob("stock-review-*.json")
-        questions = f"/load {snapshot.stem}\nWhat was the problem?\n/compact\n/context\n/exit\n"
-        second, requests = session(self.root, steps[5:], questions=questions)
+        self.assertIn("/load stock-review-", first.stderr)
+        name, _ = self.saved()
+        questions = f"/load {name}\nWhat was the problem?\n/compact\n/context\n/exit\n"
+        second, requests = session(self.root, steps[4:], questions=questions)
         self.assertEqual(second.returncode, 0, second.stderr)
         self.assertIn("stock.py:2", second.stdout)
         self.assertNotIn("Running read_file", second.stderr)
         self.assertEqual(len(requests), 2)
         messages = requests[0]["messages"]
         self.assertEqual([m["content"] for m in messages if m["role"] == "user"],
-                         ["Why does exact stock fail?", "What was the problem?"])
+                         ["Why does exact stock fail?", "How would you fix it?", "What was the problem?"])
         result, = [m["content"] for m in messages if m["role"] == "tool"]
         self.assertIn("return available > requested", result)
 
@@ -170,16 +176,16 @@ class CliTests(unittest.TestCase):
         self.assertEqual(naming["max_tokens"], 512)
         self.assertNotIn("tools", naming)
         self.assertEqual(naming["messages"][-1]["content"], "Read stock\nStock fails.")
-        path, = (self.root / ".mundane-llm-tools").glob("*.json")
-        self.assertEqual((path.parent / ".gitignore").read_text(encoding="utf-8").strip(), "*")
-        self.assertRegex(path.stem, r"^stock-review-with-a-\d{8}-\d{6}$")
-        self.assertIn("/load " + path.stem, result.stderr)
+        name, path = self.saved()
+        self.assertEqual((self.root / ".mundane-llm-tools/.gitignore").read_text(encoding="utf-8").strip(), "*")
+        self.assertRegex(name, r"^stock-review-with-a-\d{8}-\d{6}$")
+        self.assertIn("/load " + name, result.stderr)
         history = json.loads(path.read_text(encoding="utf-8"))["messages"]
         self.assertEqual(history, requests[1]["messages"][1:] +
                          [{"role": "assistant", "content": "Stock fails."}])
         (self.root / "AGENTS.md").write_text("New instructions.", encoding="utf-8")
         result, requests = session(self.root, [{"text": "Line 2."}],
-                                   questions=f"/load {path.stem}\nWhere?\n")
+                                   questions=f"/load {name}\nWhere?\n")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(len(requests), 1)
         self.assertIn("New instructions.", requests[0]["messages"][0]["content"])
@@ -193,14 +199,12 @@ class CliTests(unittest.TestCase):
         result, _ = session(self.root, [{"message": batch}, {"text": "Inspected."}, {"text": "native"}],
                             questions="Check stock\n/save\n")
         self.assertEqual(result.returncode, 0, result.stderr)
-        directory = self.root / ".mundane-llm-tools"
-        original, = directory.glob("native-*.json")
-        before = original.read_bytes()
-        steps = [{"text": "ANSWER: Line 2."}, {"text": "ANSWER"}, {"text": "delegated"}]
+        name, original = self.saved()
+        steps = [{"text": "ANSWER: Line 2."}, {"text": "ANSWER"}]
         result, requests = session(self.root, steps, delegated=True,
-                                   questions=f"/load {original.stem}\nWhich line?\n/save\n")
+                                   questions=f"/load {name}\nWhich line?\n/save\n")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual([r["model"] for r in requests], ["reason", "translator", "reason"])
+        self.assertEqual([r["model"] for r in requests], ["reason", "translator"])
         history = requests[0]["messages"][1:-1]
         self.assertTrue(all(m["role"] in ("user", "assistant") and isinstance(m["content"], str)
                             and "tool_calls" not in m and "tool_call_id" not in m for m in history))
@@ -211,9 +215,9 @@ class CliTests(unittest.TestCase):
         self.assertIn("get_file_info", history[3]["content"])
         self.assertIn("bytes", history[3]["content"])
         self.assertNotIn("Running ", result.stderr)
-        self.assertEqual(original.read_bytes(), before)
-        saved, = directory.glob("delegated-*.json")
-        result, requests = session(self.root, [{"text": "Yes."}], questions=f"/load {saved.stem}\nStill here?\n")
+        saved, path = self.saved()
+        self.assertEqual((saved, path.parent), (name, original.parent))
+        result, requests = session(self.root, [{"text": "Yes."}], questions=f"/load {saved}\nStill here?\n")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(requests[0]["messages"][1:1 + len(history)], history)
         self.assertNotIn("Running ", result.stderr)

@@ -146,25 +146,30 @@ enabled = true
 retention_days = 30
 ```
 
-Mundane announces recording at startup. Only chat with terminal input
-records turns. Piped input, `review` and `doctor` do not create history.
-Logs are plaintext UTF-8 JSON Lines in `.mundane-llm-tools/sessions/`
-beside the last loaded configuration file. A launch-directory override
-can put the logs inside your project even when the home file enabled
-recording.
+Mundane announces recording at startup. Only interactive chat with
+terminal input automatically saves completed turns and manual compactions.
+You can continue the conversation with `/load` or `chat --resume`.
+With piped input or recording disabled, use `/save` each time you want to
+update the saved context. Review and doctor never record sessions.
 
-Logs may contain private code, messages, tool arguments and service
-responses. Mundane redacts known credentials and creates a local
-`.gitignore`. Keep the directory private. Logs are application data,
-independent of tool write permissions.
+Each conversation has a private directory under
+`.mundane-llm-tools/sessions/` beside the last loaded configuration file.
+A launch-directory override can put it inside your project even when
+the home file enabled recording. Plaintext files may contain code,
+messages, tool arguments and service responses. Mundane redacts known
+credentials and creates a local `.gitignore`. Keep the directory private.
+Tool write permissions are independent of session storage.
 
-Each enabled interactive startup removes Mundane history logs older than
-`retention_days` in that directory, based on last modification time.
-Mundane warns about locked logs and tries again on the next enabled startup.
-The default is 30 days. Use a positive integer. Setting `enabled = false`
-stops recording and cleanup. To remove old history immediately, close
-chat and delete the relevant `chat-*.jsonl` files in that directory.
-Named `/save` snapshots are separate and do not expire.
+On enabled interactive startup, inactive sessions expire after
+`retention_days` since their last update. The default is 30 days.
+Use a positive integer. `/save` keeps a conversation and its recorded
+history until you explicitly delete it. Locked sessions are skipped.
+Older standalone `chat-*.jsonl` logs expire by modification time.
+Disabling recording also stops cleanup. To remove a stored session
+yourself, use `/delete NAME` after leaving it with `/clearctx`.
+If file cleanup fails after a session leaves the list, its remaining
+files stay on disk until cleanup succeeds on a later recording-enabled
+interactive startup.
 
 See [searching earlier turns](interactive.md#searching-earlier-turns).
 

@@ -136,10 +136,10 @@ def show_answer(text):
     print(text, flush=True)
 
 
-def read_question(session_dir, *, first=False):
+def read_question(session_choices, *, first=False):
     if banner():
         from .menu import read_line
-        return read_line(session_dir)
+        return read_line(session_choices)
     if first:
         progress("Chat ready. Use /exit to finish.")
     if not sys.stdin.isatty():
@@ -164,6 +164,18 @@ def discard_pending_input():
             termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
         except termios.error as error:
             raise OSError("Could not clear pending input. Edit cancelled.") from error
+
+
+def confirm_delete(name):
+    if not sys.stdin.isatty() or not sys.stderr.isatty():
+        raise ValueError("Deletion requires an interactive terminal.")
+    progress(f"Delete {name} and its recorded history?")
+    discard_pending_input()
+    print("Type yes to delete: ", end="", file=sys.stderr, flush=True)
+    try:
+        return input().strip() == "yes"
+    except EOFError:
+        return False
 
 
 def read_approval(name):

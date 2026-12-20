@@ -16,7 +16,7 @@ from .agent import run_turn
 from .client import Client, doctor
 from .config import load
 from .diagnostics import Diagnostics, open_trace
-from .history import History
+from .sessions import Session
 from .models import show_models
 from .delegated import instructions as delegated_instructions
 from .prompts import CHAT, HISTORY, REVIEW
@@ -42,6 +42,7 @@ def parse_args(argv):
     discovery.add_argument("--probe-all", action="store_true",
                            help="Test native tool calling on every listed model (may incur charges)")
     chat = commands.add_parser("chat", help="Chat about the working tree")
+    chat.add_argument("--resume", action="store_true", help="Continue the most recent compatible chat")
     for command in (review, chat):
         command.add_argument("--workspace", type=Path, default=Path.cwd(),
                              help="Project root for tool paths and Git (default: launch directory). "
@@ -99,13 +100,14 @@ def system_message(model, text, tools):
     return {"role": "system", "content": text}
 
 
-def chat(model, access, diagnostics, services, history=None):
+def chat(model, access, diagnostics, services, session, resume):
     """Own the session history and commit each turn after displaying its answer.
 
-    Commands and turns receive a shallow copy of the list. They may replace
-    or append messages, so existing message objects must remain unchanged.
+    Model turns use a shallow copy so cancellation can discard partial
+    results. Commands switch the working context and session together.
     """
     client = Client(model, diagnostics)
+    history = session.history
     tools = chat_tools(access)
     if services:
         tools.update(service_tools(services, diagnostics))
@@ -128,11 +130,13 @@ def chat(model, access, diagnostics, services, history=None):
     else:
         instructions += "\nProject guidance from AGENTS.md:\n" + guidance[:8000]
     messages = [system_message(model, instructions, tools)]
+    if resume:
+        commands.restore(session, client, messages)
     first = True
     while True:
         track_context(model, messages, tools)
         try:
-            question = commands.normalize(read_question(access.session_dir, first=first))
+            question = commands.normalize(read_question(session.choices, first=first))
             first = False
         except EOFError:
             break
@@ -140,25 +144,23 @@ def chat(model, access, diagnostics, services, history=None):
             continue
         command = question.startswith("/") and not question.startswith("//")
         try:
-            # Commands and automatic compaction can both replace history.
-            turn = messages.copy()
             if command:
-                if not commands.run(question, client, turn, tools, access.session_dir, history=history):
+                if not commands.run(question, client, messages, tools, session):
                     break
-            else:
-                if question.startswith("//"):
-                    question = question[1:]
-                turn.append({"role": "user", "content": question})
-                if history:
-                    history.begin(question)
-                answer = run_turn(client, turn, tools, access, base_prompt=instructions, history=history)
-                show_answer(answer)
-                if history:
-                    try:
-                        history.commit(answer)
-                    except (OSError, ValueError) as error:
-                        progress(f"Could not record this turn: {error}")
+                continue
+            if question.startswith("//"):
+                question = question[1:]
+            turn = messages.copy()
+            turn.append({"role": "user", "content": question})
+            if history:
+                history.begin(question, session.turns + 1)
+            answer = run_turn(client, turn, tools, access, base_prompt=instructions, history=history)
+            show_answer(answer)
             messages = turn
+            try:
+                session.completed(question, answer, messages)
+            except (OSError, ValueError, RuntimeError) as error:
+                progress(f"Could not record this turn: {error}")
         except KeyboardInterrupt:
             if not sys.stdin.isatty():
                 raise
@@ -186,15 +188,14 @@ def main(argv=None):
                 else:
                     print(doctor(client))
             elif args.command == "chat":
-                history = None
-                if access.history_days and sys.stdin.isatty():
+                automatic = bool(access.history_days and sys.stdin.isatty())
+                if automatic:
                     progress("History enabled. Saving plaintext chat and tool results on disk.")
-                    history = History(access, diagnostics.secrets)
+                session = Session(access, diagnostics.secrets, automatic=automatic)
                 try:
-                    chat(model, access, diagnostics, services, history)
+                    chat(model, access, diagnostics, services, session, args.resume)
                 finally:
-                    if history:
-                        history.reset()
+                    session.reset()
             elif args.command == "review":
                 show_answer(review(model, access, args.base, args.head, diagnostics))
                 progress("Review complete.")

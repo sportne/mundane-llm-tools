@@ -39,13 +39,14 @@ python tests/fake_provider.py --script examples/fake-provider/sessions.json --de
 ```
 
 Launch the printed command in B. Keep the server running while you
-try these steps. The snapshots are plaintext files under the temporary
-workspace's `.mundane-llm-tools/` and disappear when the server stops.
+try these steps. The session files are plaintext under the temporary
+workspace's `.mundane-llm-tools/sessions/` and disappear when the server stops.
 
 1. Ask “Why does exact stock fail?” Enter `/save`. Expect a name beginning
    with `stock-review-`.
-2. Ask “How would you fix it?” Enter `/save` again. Expect `stock-fix-`.
-3. Enter `/clearctx`. Use `/load` to select the **stock-review** snapshot.
+2. Ask “How would you fix it?” Enter `/save` again. Expect the same
+   name and no second naming request.
+3. Enter `/clearctx`. Use `/load` to select the **stock-review** conversation.
    In line mode, paste the full `/load` command from the list.
 4. Ask “What was the problem?” The comparison should come back without
    another file read. Try `/compact`, `/context` and `/exit`.

@@ -65,24 +65,52 @@ to cancel. The counter shows your position among the matches. For example,
 | `/models` | List models as in `doctor --list`. Keep the selected model and conversation unchanged. |
 | `/context` | Show estimated token use, the context window and any rate limit. |
 | `/compact` | Ask the primary model to summarize the conversation. Compare estimated use before and after. |
-| `/clearctx` | Clear the conversation. Keep project instructions, tools, scrollback and saved files. |
-| `/save` | Save a new snapshot. The primary model suggests a short name and the CLI adds local date and time. |
-| `/load` | Choose a saved name with the same keys. Loading replaces the current conversation. |
-| `/exit`, `/quit` | End chat without creating a named snapshot. |
+| `/clearctx` | Start fresh. Keep stored chats, project instructions, tools and terminal scrollback. |
+| `/save` | Name this conversation and keep it indefinitely. Later saves update it in place. |
+| `/load` | Pick a compatible session, most recent first. `[kept]` marks sessions exempt from expiration. |
+| `/rename NAME` | Change the current stored name. This leaves retention unchanged. |
+| `/delete NAME` | Delete an inactive session and its history. Type `yes` to confirm at the terminal. |
+| `/exit`, `/quit` | End chat. |
+
+### Continue a conversation
+
+Plain `chat` starts fresh. Add `--resume` to continue the most recently
+updated compatible conversation. If it is busy, close the other chat or
+start fresh and choose a different conversation with `/load`. Use the same
+command to choose a readable session if damaged metadata prevents Mundane
+from determining which session was most recent.
+
+```sh
+python -m mundane chat --workspace C:/Projects/example --resume
+```
 
 With line-by-line input, enter commands in full. Run `/load` to list
-sessions and paste a complete command such as `/load stock-review-20260401-120000`.
+sessions and paste a command such as `/load stock-review-20260401-120000`.
+To shorten the name, enter `/rename stock-review`. Use 1-64 lowercase
+letters, digits and hyphens, starting with a letter or digit. To delete
+the current conversation, first leave it with `/clearctx`.
 
-Snapshots live in `.mundane-llm-tools/` beside the last loaded TOML file.
-A local override selects the local session list. With only the home file,
-that list lives in `~/.mundane/.mundane-llm-tools/`. Configs in the same directory
-share the list. Loading uses the current workspace, instructions, tools and
-permissions. Delegated mode converts saved native calls and results to text
-without replaying them or changing the saved file.
-Previous tool results describe the workspace at the time of
-the conversation. Check the files again before relying on those results.
+**By default, run `/save` again to keep later turns.** The first save
+asks the primary model for a short name and adds a timestamp. With
+[interactive history](configuration.md#interactive-history) enabled,
+Mundane automatically saves completed turns and manual compactions.
+Use `/save` once to keep the conversation beyond the retention period.
+Piped chat always requires explicit saves.
 
-**Keep snapshots private.** The JSON files contain plaintext messages,
+Sessions live in `.mundane-llm-tools/sessions/` beside the last loaded
+TOML file. A local override selects local storage. With only the home file,
+storage lives in `~/.mundane/.mundane-llm-tools/sessions/`. Resume from
+the same workspace with read access covering the original scope.
+Mundane uses current instructions, tools, models and permissions.
+Delegated mode converts native calls and results to text without replaying
+them. Verify files again before relying on an earlier result.
+
+Older named snapshots appear as `[legacy]`. Only select trusted snapshots
+with `/load` because they lack workspace and permission records. The
+next save imports the conversation and leaves the original file in place.
+Deleting the imported session leaves that original available for import.
+
+**Keep sessions private.** The files contain plaintext messages,
 summaries and tool results, which can include source code and sensitive
 data. Known credentials are redacted. On first save the CLI creates a
 `.gitignore` in the session directory if one is missing. File and Git tools
@@ -103,10 +131,10 @@ Recording starts with the first completed turn. During a long turn the
 assistant can also search results from earlier tool rounds in that turn. Cancelled
 turns are discarded. Any edits already applied still stand.
 
-`/compact` keeps the log searchable. `/clearctx`, a successful `/load`
-or a new chat starts a separate log. None of these commands deletes the
-previous log. Use `/save` and `/load` to resume a conversation. Only the
-snapshot's active messages are restored, without the old search log.
+`/compact` keeps recorded exchanges searchable. `/load` and `--resume`
+reconnect the selected session to its own log. `/clearctx` detaches that
+log. The model can only search the current chat. Earlier standalone logs
+and turns from periods with recording disabled are unavailable to search.
 
 ## Compaction
 
@@ -129,8 +157,9 @@ can use the omission markers to identify what to recheck. Reviews keep
 unique results intact for summarization.
 
 `/compact` runs between turns and can replace the entire conversation
-after the system prompt with notes. Use `/save` first if you need the
-exact wording later. A short chat may already be smaller than its summary.
+after the system prompt with notes. If you need the exact wording later,
+enable recording before those turns or keep a separate copy. A short
+chat may already be smaller than its summary.
 In that case Mundane keeps the original.
 
 By default, automatic compaction starts when the next input would exceed

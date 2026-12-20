@@ -694,3 +694,35 @@ All 232 offline tests passed on Windows. A live Ollama repeat with
 `qwen3.8:27b` recovered `OAK-35814` after file replacement and compaction.
 The model chose `search_history` without being prompted to use it. The
 excerpt identified `notes.txt` line 127, turn 1, message 3.
+
+## Unified chat sessions
+
+- [x] Store working context and recorded exchanges under one stable ID.
+  Commit them together and protect active sessions from competing writers.
+- [x] Make `/save` name and keep the conversation indefinitely. Continue it
+  with `/load` or `chat --resume` under current permissions. Import trusted
+  legacy snapshots on the next save and preserve the originals.
+- [x] Update the picker, `/rename`, `/delete`, `/clearctx`, retention,
+  [interactive guide](interactive.md#continue-a-conversation) and examples.
+
+All 244 offline tests passed on Windows. A separate fake-provider check
+ran chat in two Python processes with simulated terminal input. The first
+read a temporary file, compacted, saved and exited. After the file was
+removed, `--resume` restored the summary. `search_history` recovered the
+omitted ticket from the original tool result. The picker showed one kept
+session with two turns.
+
+## Unified chat session review
+
+- [x] Keep the newest committed context and log when a rename follows an
+  interrupted save. Wait for brief session list updates while refusing
+  competing writers on the same chat.
+- [x] Move a session out of the picker before deleting its files. Verify
+  that an open history file on Windows leaves the original session intact
+  and that interrupted cleanup resumes on the next enabled startup.
+- [x] Continue turn numbering after importing a legacy snapshot. Explain
+  how to select a chat if metadata damage blocks `--resume`. Show name
+  prompts for `/rename` and `/delete` without completing partial deletions.
+
+All 250 offline tests passed on Windows, including the fake-provider
+restart, compaction, retrieval and isolation checks.

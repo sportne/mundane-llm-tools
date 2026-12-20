@@ -21,7 +21,7 @@ from mundane.config import Model, load
 from mundane.context import next_message
 from mundane.diagnostics import Diagnostics
 from mundane.models import show_models
-from mundane.sessions import encode_snapshot
+from mundane.snapshots import encode_snapshot
 from mundane.tokens import estimate
 from test_client import call, response
 from test_context import history

@@ -80,9 +80,18 @@ Expect `True`. The tool reads the source. No Python code runs from chat.
 ## Save and resume
 
 Enter `/save`, note the suggested name with its timestamp, then `/exit`.
-Relaunch with the same config. Enter `/load` and choose the saved name
-or paste the full command printed in line mode. Ask “What did we change?”
-The prior messages return without replaying the edit. Check the file again
-if it may have changed. The standalone `chat.toml` stores snapshots in
-`my-app/.mundane-llm-tools/`. Snapshots contain plaintext conversation
-and tool results. [More on sessions](../../docs/interactive.md#chat-commands).
+From `my-app`, continue the most recent compatible chat.
+
+```sh
+python -m mundane chat --config .mundane/config.toml --resume
+```
+
+To choose an older session, start chat without `--resume` and use `/load`.
+Ask “What did we change?” The prior messages return without replaying the
+edit. Check the file again if it may have changed. With the sample config,
+enter `/save` again to keep the latest turns under the same name.
+
+If you started from the checkout, repeat that launch command with
+`--resume`. The standalone `chat.toml` stores plaintext conversations and
+tool results in `my-app/.mundane-llm-tools/sessions/`.
+[More on sessions](../../docs/interactive.md#chat-commands).

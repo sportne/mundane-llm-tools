@@ -2,69 +2,38 @@
 
 Capture each round while the agent still has the full tool output. Stage
 the current turn in memory until its answer is displayed, so a cancelled
-turn does not become searchable. Only the current open file is ever read.
-Named snapshots are independent and remain the only way to resume a chat.
+turn does not become searchable. Read only the bytes committed by the
+active session. An interrupted save may leave an uncommitted tail, which
+the next successful append replaces.
 """
 
 import json
 import os
-import re
-import secrets
-import stat
-import time
 
 from .diagnostics import redact
-from .sessions import check_directory, prepare_directory
-from .terminal import progress
-
-
-LOG_NAME = re.compile(r"chat-[0-9a-f]{32}\.jsonl")
-
-
-def remove_expired(directory, days):
-    """An old log may still be open in another chat. Retry it at next startup."""
-    cutoff = int(time.time()) - days * 86400
-    for path in directory.iterdir():
-        if not LOG_NAME.fullmatch(path.name):
-            continue
-        try:
-            info = path.lstat()
-            if stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_mtime < cutoff:
-                path.unlink()
-        except FileNotFoundError:
-            continue
-        except OSError as error:
-            progress(f"Could not clean up history log {path.name}: {error}")
+from .session_store import check_file
 
 
 class History:
-    def __init__(self, access, credentials):
-        prepare_directory(access.session_dir)
-        self.directory = access.session_dir / "sessions"
-        self.directory.mkdir(mode=0o700, exist_ok=True)
-        check_directory(self.directory)
-        remove_expired(self.directory, access.history_days)
+    def __init__(self, credentials):
         self.credentials = credentials
-        self.file = None
+        self.attach(None)
+
+    def attach(self, path, boundary=0, count=0):
+        self.path = path
+        self.boundary = boundary
+        self.count = count
         self.pending = []
-        self.turn = 0
-        self.count = 0
 
-    def reset(self):
-        if self.file is not None:
-            self.file.close()
-            self.file = None
-        self.pending.clear()
-        self.turn = self.count = 0
-
-    def begin(self, question):
+    def begin(self, question, turn):
+        self.turn = turn
         self.pending.clear()
         self.record("user", question)
 
     def record(self, role, content, **details):
         self.pending.append({
             "id": self.count + len(self.pending) + 1,
-            "turn": self.turn + 1,
+            "turn": self.turn,
             "role": role,
             "content": redact(content, self.credentials),
             **redact(details, self.credentials),
@@ -83,32 +52,66 @@ class History:
             if name != "search_history":
                 self.record("tool", result, name=name, tool_call_id=call_id)
 
-    def commit(self, answer):
+    def append(self, path, answer):
+        """Stage bytes on disk. Only publishing the context commits them."""
         self.record("assistant", answer)
-        if self.file is None:
-            check_directory(self.directory)
-            path = self.directory / f"chat-{secrets.token_hex(16)}.jsonl"
-            self.file = open(path, "x+b", opener=lambda p, flags: os.open(p, flags, 0o600))
-        start = self.file.seek(0, os.SEEK_END)
         try:
+            check_file(path)
+            file = path.open("r+b")
+        except FileNotFoundError:
+            if self.boundary:
+                raise
+            file = open(path, "xb", opener=lambda p, flags: os.open(p, flags, 0o600))
+        with file:
+            if file.seek(0, os.SEEK_END) < self.boundary:
+                raise ValueError("Truncated session history.")
+            file.seek(self.boundary)
+            file.truncate()
             for entry in self.pending:
                 line = json.dumps(entry, ensure_ascii=False) + "\n"
-                self.file.write(line.encode("utf-8"))
-            self.file.flush()
-        except BaseException:
-            self.file.truncate(start)
-            raise
-        self.turn += 1
-        self.count += len(self.pending)
-        self.pending.clear()
+                file.write(line.encode("utf-8"))
+            return file.tell(), self.count + len(self.pending)
 
     def searchable(self):
-        if self.file is not None:
-            self.file.seek(0)
-            for line in self.file:
-                yield json.loads(line)
+        if self.boundary:
+            yield from entries(self.path, self.boundary)
         # A long turn can compact before its final answer. Leave the current
         # question and search requests out so a query cannot match itself.
         for entry in self.pending:
             if entry["role"] == "tool":
                 yield entry
+
+
+def entries(path, boundary):
+    check_file(path)
+    with path.open("rb") as file:
+        while file.tell() < boundary:
+            line = file.readline()
+            if not line.endswith(b"\n") or file.tell() > boundary:
+                raise ValueError("Incomplete session history.")
+            try:
+                entry = json.loads(line.decode("utf-8"))
+                if b"\\u" in line:
+                    # Escaped surrogates can decode to text that cannot be sent.
+                    json.dumps(entry, ensure_ascii=False).encode("utf-8")
+                if (entry["role"] in ("user", "assistant", "tool")
+                        and isinstance(entry["content"], str)
+                        and isinstance(entry.get("name", ""), str)
+                        and isinstance(entry["id"], int) and isinstance(entry["turn"], int)
+                        and all(isinstance(c["name"], str) and isinstance(c["arguments"], str)
+                                for c in entry.get("calls", []))):
+                    yield entry
+                    continue
+            except (ValueError, KeyError, TypeError, RecursionError):
+                pass
+            raise ValueError("Invalid session history.")
+
+
+def validate_log(path, info):
+    count = 0
+    for entry in entries(path, info.boundary):
+        count += 1
+        if entry["id"] != count or not 1 <= entry["turn"] <= info.turns:
+            raise ValueError("Invalid session history numbering.")
+    if count != info.count:
+        raise ValueError("Invalid session history length.")

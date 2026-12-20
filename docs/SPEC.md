@@ -39,10 +39,11 @@ restricted set of tools using the existing implementations.
 ### Chat
 
 Start a simple prompt, accept follow-up questions, and keep the conversation
-in memory by default. Support named snapshots and optional interactive
-history. A user can ask why a test fails, inspect the relevant code, then
-ask for a fix. Permitted reads run automatically. The trusted
-`[access].write_approval` setting controls chat writes in both model modes.
+in memory by default. Support [resumable sessions](#chat-commands-and-sessions)
+with optional automatic recording. A user can ask why a test fails,
+inspect the relevant code, then ask for a fix. Permitted reads run
+automatically. The trusted `[access].write_approval` setting controls chat
+writes in both model modes.
 
 | Setting | Behavior |
 | --- | --- |
@@ -210,57 +211,122 @@ noninteractive runs, review and doctor.
 
 ### Chat commands and sessions
 
+A session is one continuing conversation. `/save` names it and keeps it
+indefinitely. `/load` continues that same session. See the
+[interactive guide](interactive.md#chat-commands) for examples.
+
 In fixed chat, typing `/` filters a menu above the prompt. Up and Down
 move the selection, Tab completes it, Enter accepts it and Escape cancels.
 Cancel even when ordinary typing immediately follows Escape. Show the
 position and number of results. Match commands using the same whitespace
-rules as execution. Prefer a complete saved name over longer prefix matches.
-`/load` opens a second list with the same keys and a session name prefix.
-Line-by-line chat accepts complete commands and lists names for bare
-`/load`. Keep commands out of model turns and approval prompts. Reject
-unknown commands locally. Use `//` to send text starting with a slash.
+rules as execution. Keep commands out of model turns and approval prompts.
+Reject unknown commands locally. Use `//` to send text starting with a slash.
 
 - `/help` and `/tools` list commands and currently available tools.
 - `/models` shows the same list as `doctor --list` without changing the
   conversation or the selected models.
 - `/context` reports estimated use and limits. `/compact` summarizes
   completed history with the primary model and reports the change.
-- `/clearctx` starts fresh with current instructions and tools. Keep
-  terminal scrollback, saved files and rate limits.
-- `/save` asks the primary model for a name with tools disabled. Allow
-  up to 512 output tokens, including reasoning. Limit the filename prefix
-  to 19 safe characters and use `session` if naming fails. Append local
-  date and time and never overwrite an existing file.
-- `/load NAME` replaces history only after validating the snapshot. Keep
-  the current system prompt, tools and permissions. Never replay calls.
-  For a delegated primary model, render saved native calls and their
-  matching results as text in memory. Leave the original snapshot intact.
-  Native mode accepts previously saved text exchanges as they are.
-- `/exit` and `/quit` exit without creating a named snapshot.
+- `/save` keeps the current nonempty conversation, including its recorded
+  history, until explicitly deleted. On first save ask the primary model
+  for a short name with tools disabled and a 512-token limit. Keep the
+  existing 19-character safe name, timestamp and collision handling.
+  Fall back to `session` if naming fails. Repeating `/save` updates the
+  same session without another naming request.
+- `/load` lists compatible automatic and kept sessions together, newest
+  activity first. Show name, last activity, turn count and a visible
+  kept marker. Reuse the existing prefix completion and navigation keys.
+  In line mode print the choices. `/load NAME` resumes an exact selection.
+  Prefer an exact name over longer matches. Never guess between sessions.
+- `/clearctx` starts a fresh conversation and detaches the old history.
+  Keep stored sessions, current instructions, tools, scrollback and rate
+  limits. `/exit` and `/quit` leave retention unchanged.
+- `/rename NAME` changes the current stored session's name without
+  changing its identity or retention. Accept 1-64 lowercase ASCII letters,
+  digits and hyphens, starting with a letter or digit. Require a unique
+  name. `/delete NAME` requires an exact selection and confirmation with
+  `yes` on an interactive terminal. Refuse to delete an active
+  session. Both commands operate locally.
 
-Use versioned plaintext JSON files in `.mundane-llm-tools/` beside the
-last loaded, resolved configuration file. This is application storage for
-explicit chat commands. Reserve the directory name `.mundane-llm-tools`
-throughout the workspace, even after a configuration change. Exclude it
-from file operations, discovery and Git tools, including committed snapshots.
-On first save create a local `.gitignore` to avoid accidental commits.
-Save messages including summaries and tool results, excluding the system
-prompt and configuration. Redact known credentials without changing
-message roles or protocol labels. Validate the redacted snapshot before
-writing it and check the same rules before restoring it. Require UTF-8
-text and one result per tool call, including calls with repeated IDs.
-Support text parts in native tool-call messages. Warn users that
-the files may contain private code and conversation text.
+Plain `chat` starts fresh. `python -m mundane chat --resume` explicitly
+selects the most recently active compatible session using the same rules
+as `/load`. Report the selection. If none exists, say so. Never silently
+switch to a different session when the chosen one is busy or damaged.
+If unreadable metadata prevents determining the latest session, suggest
+starting chat and selecting a trusted session explicitly with `/load`.
+
+### Session storage and resumption
+
+Use one application-generated ID per conversation. Store its files under
+`.mundane-llm-tools/sessions/<id>/` beside the last loaded, resolved config.
+Names are display labels and never determine filesystem paths.
+
+| File | Contents |
+| --- | --- |
+| `metadata.json` | Version, ID, name, times, turn count, workspace, read scope, retention, active context file and committed history boundary |
+| `context.json` or `context-2.json` | Working context with summaries and recent messages |
+| `history.jsonl` | Original recorded exchanges, including evidence removed by compaction |
+| `.lock` | Operating system lock held by the active writer |
+
+With `[history].enabled = true` and terminal input, start storage on the
+first completed turn. Derive a provisional name from the redacted first
+question without a model call. Update the same session after each completed
+turn and successful `/compact`.
+
+With history disabled or input piped, remind users on save or load that
+they must run `/save` again to keep later turns. Only `/save` persists
+context in these modes. Leave existing logs untouched and disable search.
+Review and doctor never create or resume chat sessions.
+
+Restore the saved working context directly. Reconnect the same session's
+recorded history when enabled and continue its numbering. Loading alone
+never calls a model, repeats a tool, or recomputes a summary. Use current
+instructions, tools, credentials, permissions and model settings. Allow
+model changes. For delegated mode render native calls and matching results
+as text. Native mode accepts previous text exchanges. Apply the current
+context budget on the next turn.
+
+Require the same resolved workspace and continued read access to the
+recorded scope. Refuse a narrower scope before exposing stored content.
+Never restore write grants or approvals. Allow only one writer per session.
+Lock and validate the target before switching. On failure or cancellation,
+keep the current conversation and its search history. Release the old
+session on a successful switch, clear or exit. Wait for brief changes to
+the session list, but report a busy conversation immediately. Check the
+committed metadata before both saving and renaming.
+
+Write the next context to the inactive file, then atomically replace
+metadata to commit the new context and log together. Remove the previous
+context after success. Ignore any uncommitted log tail and replace it on
+the next append. Manual compaction leaves the original exchanges intact.
+
+Keep old named JSON snapshots available for explicit `/load`. Warn that
+they lack scope metadata and require a trusted selection. Validate before
+loading. On the next automatic or explicit save, import the snapshot as
+a kept session under its existing name. Preserve the original file and
+avoid duplicate entries in the picker. Exclude legacy files from `--resume`.
+Never guess which standalone log belongs to a snapshot.
+
+Reserve `.mundane-llm-tools` throughout the workspace, even after a config
+change. Exclude it from file operations, discovery and Git tools. Create
+a local `.gitignore`. Keep session files private and warn about plaintext
+code and conversation content. Reject unsafe links and invalid session
+data. Redact known credentials without changing message roles or protocol
+labels. Validate UTF-8, supported versions and one result per native call,
+including repeated IDs, before saving and restoring context. Support text
+parts in native tool-call messages. Exclude the system prompt and secrets.
 
 ### Optional interactive history
 
 `[history]` accepts `enabled` (boolean, default false) and `retention_days`
 (positive integer, default 30). Only interactive chat with terminal input
-can record or search. Warn at startup that logs contain plaintext. Store
-private, uniquely named UTF-8 JSON Lines logs in `sessions/` inside the
-reserved snapshot directory. On enabled chat startup, remove expired
-history logs there by last modification time. Warn and continue when a
-log cannot be removed. Leave named snapshots alone.
+can automatically record or search. On enabled chat startup, remove only
+inactive, unkept sessions past the retention period since their last
+activity. Expire context and history together. Never expire kept sessions
+or delete active, locked or unrecognized data. Warn and continue on a
+cleanup failure. For deletion and expiration, move the complete session
+out of the picker before removing individual files. Retry unfinished
+removals on the next enabled interactive startup.
 
 Record each successful turn after displaying its answer. Keep original
 user messages, assistant replies, tool calls and tool output even when
@@ -274,16 +340,14 @@ failed append and keep the displayed answer in the active conversation.
 Expose `search_history` only for the active log and earlier completed tool
 rounds from the current turn. Preserve calls in the log but exclude earlier
 history queries and their accompanying assistant text from search hits.
-No path, session selection, cross-session search or
-automatic resume. Return bounded, paginated excerpts with surrounding text,
+The model cannot select paths or sessions, resume a chat or search other
+conversations. Return bounded, paginated excerpts with surrounding text,
 turn, message, role and tool name. Use case-insensitive literal matching
 on a single line, optional user, assistant or tool filtering and a one-based
 match offset. Limit the excerpt page to 3,000 characters plus the paging
 hint. Keep the working-tree path and source line number on file excerpts,
 including matches late in a long line. Treat hits as historical evidence.
 Verify current state with the ordinary permission-checked tools.
-Start fresh on `/clearctx` or successful `/load`. Loading restores only
-the chosen snapshot into the conversation. Never reopen an earlier log.
 
 ### Prompts and repository instructions
 
@@ -647,7 +711,7 @@ in both sections. Local Git operations need no service token.
   local HTTP as in the first example.
 - Keep authentication in the HTTP clients. Keep authorization headers out
   of prompts and traces. Redact configured credentials in diagnostics,
-  snapshots and service results. Files and user input can contain other
+  session files and service results. Files and user input can contain other
   secrets and may reach the model. Limit readable roots accordingly.
   Git receives a small allowlist of environment variables. Use the same
   authentication rules for `doctor` as for normal model requests.
@@ -695,9 +759,9 @@ Protect all loaded files from tool writes, including hard links. Block
 creation of new `.mundane/config.toml` overrides by tools. Protect both
 default targets even when missing, including through a linked parent or
 when `--config` selects another file. The CLI can read its own configuration
-and manage adjacent snapshots on explicit user commands. When enabled,
-it can also maintain its own interactive history logs. These operations
-do not grant tools access to those paths.
+and manage adjacent session storage on explicit commands or when
+automatic recording is enabled. These operations do not grant model
+tools filesystem access to those paths.
 
 ## Delivery and acceptance
 
@@ -706,8 +770,10 @@ provider with temporary projects and no external credentials. Check the
 tool requests, file changes and committed evidence behind the answers.
 For delegated chat, verify a permitted read, a denied read and the absence
 of write tools. Test a local override that clears a home write grant inside
-the workspace. After loading a snapshot, check that the next model request
-includes the original question and tool result and excludes later turns.
+the workspace. After loading a session, check that the next model request
+includes the last committed context and excludes unrelated turns. Confirm
+that the resumed session can retrieve its own compacted evidence and
+continues under the same ID. Test that kept sessions survive cleanup.
 
 Run `python -m unittest discover -s tests -v` from the checkout. Scripted
 model responses and temporary Git repositories keep the following checks

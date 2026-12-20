@@ -16,7 +16,7 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from mundane import commands, keyboard, menu, sessions
+from mundane import commands, keyboard, menu, sessions, snapshots
 from mundane.access import Access
 from mundane.config import Model
 
@@ -26,9 +26,8 @@ class MenuTests(unittest.TestCase):
         screen = io.StringIO()
         with (patch("mundane.menu.keyboard", return_value=nullcontext(iter(keys))),
               patch("mundane.menu.terminal_size", return_value=(80, 24)),
-              patch("mundane.menu.saved_names", return_value=names),
               patch("sys.stderr", screen)):
-            result = menu.read_line(Path("."))
+            result = menu.read_line(lambda: [(n, n) for n in names])
         return result, screen.getvalue()
 
     def test_navigation_filters_completion_and_escape(self):
@@ -50,13 +49,20 @@ class MenuTests(unittest.TestCase):
         self.assertEqual(self.submit(["/", "l", "\r", "\r"], names)[0], "/load stock-1")
         self.assertIn("No matching sessions", self.submit(["/", "l", "\r", "\r"])[1])
 
+    def test_session_name_prompts_never_complete_a_partial_delete(self):
+        for command, hint in (("/rename", "New name"), ("/delete", "Exact name")):
+            submitted, screen = self.submit(command + "\t  top\t\r", ["topic"])
+            self.assertEqual(commands.normalize(submitted), command + " top")
+            self.assertIn(hint, screen)
+            self.assertNotIn("No matching commands", screen)
+
     def test_position_and_hints_fit_when_scrolling(self):
         options = menu.choices("/", [])
         for rows, width in ((5, 80), (2, 40)):
             lines = menu.menu_lines("/", options, 5, rows, width)
             self.assertEqual(len(lines), rows + 1)
             self.assertTrue(lines[-2].startswith("> /models"))
-            self.assertIn("6/10", lines[-1])
+            self.assertIn("6/12", lines[-1])
             self.assertIn("Esc", lines[-1])
             self.assertLess(len(lines[-1]), width)
 
@@ -109,6 +115,8 @@ class SessionTests(unittest.TestCase):
         self.directory = self.access.session_dir
         self.client = Mock(model=Model("url", "test", context_window=8192))
         self.client.diagnostics.secrets = ["hidden-key"]
+        self.session = sessions.Session(self.access, self.client.diagnostics.secrets, automatic=False)
+        self.addCleanup(self.session.reset)
         self.messages = [{"role": "system", "content": "private prompt"},
                          {"role": "user", "content": "hello"},
                          {"role": "assistant", "content": "hidden-key"}]
@@ -133,12 +141,13 @@ class SessionTests(unittest.TestCase):
         self.client.complete.side_effect = OSError("offline")
         with patch("mundane.sessions.datetime") as clock:
             clock.now.return_value = datetime(2026, 4, 1, 12)
-            first = sessions.save(self.directory, self.client, self.messages)
-            second = sessions.save(self.directory, self.client, self.messages)
+            first = self.session.save(self.messages, client=self.client)
+            self.session.reset()
+            second = self.session.save(self.messages, client=self.client)
         self.assertEqual(first, "session-20260401-120000")
         self.assertEqual(second, first + "-1")
         self.assertNotIn("hidden-key", str(self.client.complete.call_args))
-        self.assertEqual(sessions.load(self.directory, first)[-1]["content"], "[redacted]")
+        self.assertEqual(self.session.load(self.client, first)[-1]["content"], "[redacted]")
         self.assertEqual(self.messages[-1]["content"], "hidden-key")
         for check in (self.access.check_read, self.access.check_write):
             with self.assertRaises(PermissionError):
@@ -156,8 +165,8 @@ class SessionTests(unittest.TestCase):
             {"role": "tool", "tool_call_id": "same", "content": "second"},
             {"role": "user", "name": "tool_result", "content": "hidden-key"},
         ]
-        name = sessions.save(self.directory, self.client, self.messages)
-        history = sessions.load(self.directory, name)
+        name = self.session.save(self.messages, client=self.client)
+        history = self.session.load(self.client, name)
         self.assertNotIn("hidden-key", str(history))
         self.assertNotIn("hidden-key", str(self.client.complete.call_args))
         self.assertEqual(history[0]["role"], "user")
@@ -166,18 +175,18 @@ class SessionTests(unittest.TestCase):
         self.assertEqual([m["content"] for m in history[2:4]], ["first", "second"])
         self.assertEqual(history[4]["name"], "tool_result")
         self.assertIs(self.messages[2]["content"], parts)
-        self.assertFalse(sessions.valid_history(history[:2] + history[3:]))
+        self.assertFalse(snapshots.valid_history(history[:2] + history[3:]))
         del self.messages[3]
         with self.assertRaises(ValueError):
-            sessions.save(self.directory, self.client, self.messages)
+            self.session.save(self.messages, client=self.client)
         self.client.complete.assert_called_once()
-        self.assertEqual(sessions.saved_names(self.directory), [name])
+        self.assertEqual(list(dict(self.session.choices())), [name])
 
     def test_unencodable_or_unsupported_history_fails_before_naming(self):
         for content in ("\ud800", [{"type": "text", "text": 42}]):
             self.messages[-1]["content"] = content
             with self.assertRaises(ValueError):
-                sessions.save(self.directory, self.client, self.messages)
+                self.session.save(self.messages, client=self.client)
         self.client.complete.assert_not_called()
         self.assertFalse(self.directory.exists())
 
@@ -185,8 +194,9 @@ class SessionTests(unittest.TestCase):
         self.client.complete.return_value = {"content": "stock"}
         clock = self.enterContext(patch("mundane.sessions.datetime"))
         clock.now.return_value = datetime(2026, 4, 1, 12)
-        first = sessions.save(self.directory, self.client, self.messages)
-        original = self.directory / (first + ".json")
+        first = self.session.save(self.messages, client=self.client)
+        folder = self.session.root / self.session.info.id
+        original = folder / self.session.info.context
         before = original.read_bytes()
 
         def failing_open(*args, **kwargs):
@@ -201,10 +211,11 @@ class SessionTests(unittest.TestCase):
             return stream
 
         for failure in (OSError("disk full"), KeyboardInterrupt()):
-            with self.subTest(failure=failure), patch("mundane.sessions.open", failing_open):
+            with self.subTest(failure=failure), patch("mundane.session_store.open", failing_open):
                 with self.assertRaises(type(failure)):
-                    sessions.save(self.directory, self.client, self.messages)
-                self.assertEqual(list(self.directory.glob("*.json")), [original])
+                    self.session.save(self.messages, client=self.client)
+                self.assertEqual(list(folder.glob("context*.json")), [original])
+                self.assertEqual(self.session.info.name, first)
                 self.assertEqual(original.read_bytes(), before)
 
     def test_invalid_session_or_failed_compaction_keeps_history(self):
@@ -213,19 +224,19 @@ class SessionTests(unittest.TestCase):
         path = self.directory / (name + ".json")
         before = list(self.messages)
         malformed = [{"role": "assistant", "content": None, "tool_calls": [{}]}]
-        self.assertFalse(sessions.valid_history(malformed))
+        self.assertFalse(snapshots.valid_history(malformed))
         for history in (self.messages, [], malformed, [{"role": "assistant", "tool_calls": [1]}],
                         [{"role": "assistant", "content": "\ud800"}],
                         [{"role": "tool", "content": "x"}, self.messages[-1]]):
             path.write_text(json.dumps({"version": 1, "messages": history}), encoding="utf-8")
             with self.assertRaises(ValueError):
-                commands.run("/load " + name, self.client, self.messages, {}, self.directory)
+                commands.run("/load " + name, self.client, self.messages, {}, self.session)
             self.assertEqual(self.messages, before)
         with self.assertRaises(ValueError):
-            sessions.load(self.directory, "../" + name)
+            self.session.load(self.client, "../" + name)
         self.client.complete.return_value = {"content": ""}
         with self.assertRaises(RuntimeError):
-            commands.run("/compact", self.client, self.messages, {}, self.directory)
+            commands.run("/compact", self.client, self.messages, {}, self.session)
         self.assertEqual(self.messages, before)
 
     def test_no_save_or_load_through_directory_link(self):
@@ -237,8 +248,8 @@ class SessionTests(unittest.TestCase):
         else:
             self.directory.symlink_to(other, target_is_directory=True)
         with self.assertRaises(ValueError):
-            sessions.save(self.directory, self.client, self.messages)
+            self.session.save(self.messages, client=self.client)
         with self.assertRaises(ValueError):
-            sessions.load(self.directory, "stock-20260401-120000")
+            self.session.load(self.client, "stock-20260401-120000")
         self.client.complete.assert_not_called()
         self.assertEqual(list(other.iterdir()), [])

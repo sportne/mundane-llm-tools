@@ -6,12 +6,18 @@ describes behavior and the [README](../README.md) covers daily use.
 
 ## Current work
 
-The [interactive history review](HISTORY.md#interactive-history-review)
-is complete. No implementation task is currently scheduled.
+The [unified chat session review](HISTORY.md#unified-chat-session-review) is complete.
+No implementation task is currently scheduled.
 
 ## Open questions and verification gaps
 
-- Automatic resumption and search across sessions remain out of scope.
+- Discuss local and SSH execution later. Keep the same tools and arguments
+  visible to the agent while the CLI runs on one machine and dispatches
+  tools locally or over SSH to another. Consider running filesystem and
+  Git tools remotely while network tools such as Jira stay local. Discuss
+  how to enforce workspace permissions on the execution host.
+- Keep branching, cross-session search and implicit resume on startup
+  out of scope. Use `/clearctx` for a fresh session.
 - Windows of 250k, 500k and 1M tokens were exercised on loopback. Verify
   summary quality and supported output limits on a provider serving those
   context sizes. Keep one rolling summary alongside original messages.

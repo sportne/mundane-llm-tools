@@ -1,23 +1,22 @@
-"""Save and restore explicit chat snapshots beside the resolved configuration.
+"""Continue one chat across turns, compaction, saves and restarts.
 
-A snapshot keeps messages and tool results so a later chat can continue
-without replaying actions. The current system prompt and permissions stay
-in force. The model suggests a short label, while the CLI validates the
-history, chooses the filename and creates a new plaintext file.
+Keep the active writer and the searchable history together. A load
+validates its target before replacing either. Automatic recording and
+explicit naming are independent choices for the same conversation.
 """
 
-import json
-import os
 import re
+import secrets
+import time
+from dataclasses import replace
 from datetime import datetime
 
+from . import session_store as store
 from .diagnostics import redact
+from .history import History, validate_log
 from .prompts import SESSION_NAME
+from .snapshots import encode_snapshot, read_snapshot, snapshot_message, text_history
 from .terminal import progress
-from .tools import unpack_call
-
-
-NAME = re.compile(r"[a-z0-9-]{1,19}-(\d{8}-\d{6})(?:-\d+)?", re.ASCII)
 
 
 def suggest_name(client, history):
@@ -43,163 +42,219 @@ def suggest_name(client, history):
     return prefix[:19].rstrip("-") or "session"
 
 
-def check_directory(directory):
-    if directory.resolve(strict=True) != directory or not directory.is_dir():
-        raise ValueError("Expected a regular session directory.")
-
-
-def saved_names(directory):
-    if not directory.exists():
-        return []
-    check_directory(directory)
-    names = [p.stem for p in directory.glob("*.json")
-             if NAME.fullmatch(p.stem) and p.is_file() and not p.is_symlink()]
-    return sorted(names, key=lambda name: NAME.fullmatch(name)[1], reverse=True)
-
-
-def snapshot_message(message, secrets):
-    """Redact data, keeping protocol labels such as user and function intact."""
-    if not isinstance(message, dict) or "content" not in message:
-        raise ValueError("Invalid conversation message.")
-    saved = message.copy()
-    content = message["content"]
-    if isinstance(content, list):
-        # Native tool calls may carry text parts instead of one string.
-        if not all(isinstance(part, dict) and part.get("type") == "text"
-                   and isinstance(part.get("text"), str) for part in content):
-            raise ValueError("Unsupported message content in session.")
-        content = "".join(part["text"] for part in content)
-    saved["content"] = redact(content, secrets)
-    if "tool_call_id" in message:
-        saved["tool_call_id"] = redact(message["tool_call_id"], secrets)
-    if "tool_calls" in message:
-        if not isinstance(message["tool_calls"], list):
-            raise ValueError("Invalid tool calls in session.")
-        saved["tool_calls"] = []
-        for call in message["tool_calls"]:
-            unpack_call(call)
-            saved["tool_calls"].append({**redact(call, secrets), "type": "function"})
-    return saved
-
-
-def prepare_directory(directory):
-    directory.mkdir(mode=0o700, exist_ok=True)
-    check_directory(directory)
-    # A project-local config can put the session folder in a Git worktree.
-    try:
-        with (directory / ".gitignore").open("x", encoding="utf-8") as ignore:
-            ignore.write("*\n")
-    except FileExistsError:
-        pass
-
-
-def save(directory, client, messages):
-    history = [snapshot_message(m, client.diagnostics.secrets) for m in messages[1:]]
-    data = encode_snapshot(history)
-    prepare_directory(directory)
-    progress("Saving plaintext history including tool results. Asking for a name...")
-    prefix = suggest_name(client, history)
+def unique_name(prefix, names):
     stem = f"{prefix}-{datetime.now():%Y%m%d-%H%M%S}"
-    check_directory(directory)
-    for number in range(100):
-        name = stem if not number else f"{stem}-{number}"
-        path = directory / (name + ".json")
-        try:
-            file = open(path, "xb", opener=lambda p, flags: os.open(p, flags, 0o600))
-        except FileExistsError:
-            continue
-        try:
-            with file:
-                file.write(data)
-        except BaseException:
-            path.unlink(missing_ok=True)
-            raise
-        return name
-    raise FileExistsError("Could not create a unique session filename.")
+    name = stem
+    number = 0
+    while name in names:
+        number += 1
+        name = f"{stem}-{number}"
+    return name
 
 
-def encode_snapshot(history):
-    if not valid_history(history):
-        raise ValueError("Invalid conversation history.")
-    data = {"version": 1, "messages": history}
-    return json.dumps(data, ensure_ascii=False, allow_nan=False, indent=2).encode("utf-8")
+class Session:
+    def __init__(self, access, credentials, *, automatic):
+        self.access = access
+        self.base = access.session_dir
+        self.root = self.base / "sessions"
+        self.credentials = credentials
+        self.history = History(credentials) if automatic else None
+        self.lock = None
+        self.reset()
+        if automatic:
+            self.prepare()
+            store.cleanup(self.root, access.history_days)
 
+    def prepare(self):
+        store.prepare_directory(self.base)
+        self.root.mkdir(mode=0o700, exist_ok=True)
+        store.check_directory(self.root)
 
-def valid_history(history):
-    """Check message order and require one result per native call.
+    def reset(self):
+        if self.lock:
+            self.lock.close()
+        self.lock = self.info = None
+        self.legacy = ""
+        self.turns = 0
+        self.first_question = ""
+        if self.history:
+            self.history.attach(None)
 
-    Duplicate call IDs occur in provider responses. A list of pending IDs
-    lets each result satisfy exactly one call even when the IDs coincide.
-    """
-    if not isinstance(history, list) or not history:
-        return False
-    pending = []  # Each call needs a result even when the provider reuses an ID.
-    for message in history:
-        if not isinstance(message, dict):
-            return False
-        role = message.get("role")
-        content = message.get("content")
-        if role == "tool":
-            if message.keys() != {"role", "content", "tool_call_id"}:
-                return False
-            call_id = message.get("tool_call_id")
-            if not isinstance(content, str) or call_id not in pending:
-                return False
-            pending.remove(call_id)
-        elif pending:
-            return False
-        elif role == "assistant" and "tool_calls" in message:
-            if message.keys() != {"role", "content", "tool_calls"}:
-                return False
-            calls = message["tool_calls"]
-            if not isinstance(calls, list) or not calls or not isinstance(content, (str, type(None))):
-                return False
-            try:
-                pending = [unpack_call(call)[0] for call in calls]
-            except RuntimeError:
-                return False
-        elif role not in ("user", "assistant") or not isinstance(content, str):
-            return False
-        elif message.keys() != {"role", "content"}:
-            if role != "user" or message.get("name") != "tool_result" or len(message) != 3:
-                return False
-    return not pending and history[-1]["role"] == "assistant"
+    def available(self, *, strict=False):
+        return sorted((i for i in store.stored(self.root, strict=strict) if i.compatible(self.access)),
+                      key=lambda i: i.updated, reverse=True)
 
+    def choices(self):
+        items = sorted(store.stored(self.root), key=lambda i: i.updated, reverse=True)
+        choices = [(i.name, i.label()) for i in items if i.compatible(self.access)]
+        imported = {i.legacy for i in items}
+        for name in sorted(store.legacy_names(self.base), reverse=True):
+            if name not in imported:
+                choices.append((name, f"{name} [legacy]"))
+        return choices
 
-def text_history(history):
-    """Render validated native rounds for a primary model that only accepts text."""
-    messages = []
-    pending = {}
-    for message in history:
-        if message.get("tool_calls"):
-            lines = [message["content"]] if message["content"] else []
-            for call in message["tool_calls"]:
-                call_id, name, arguments = unpack_call(call)
-                pending.setdefault(call_id, []).append(name)
-                lines.append(f"Called {name} {arguments}")
-            messages.append({"role": "assistant", "content": "\n".join(lines)})
-        elif message["role"] == "tool":
-            name = pending[message["tool_call_id"]].pop(0)
-            messages.append({"role": "user", "name": "tool_result",
-                             "content": f"Tool result for {name}:\n{message['content']}"})
+    def find(self, name):
+        matches = [i for i in self.available() if i.name == name]
+        if len(matches) > 1:
+            raise ValueError("Ambiguous session name.")
+        return matches[0] if matches else None
+
+    def load(self, client, name=None, *, announce=None):
+        """Finish validation and any interruptible output before detaching."""
+        if name is None:
+            items = self.available(strict=True)
+            if not items:
+                raise ValueError("No compatible sessions to resume.")
+            info = items[0]
         else:
-            messages.append(message)
-    return messages
+            info = self.find(name)
+        if not info:
+            if not store.LEGACY_NAME.fullmatch(name) or name not in dict(self.choices()):
+                raise ValueError("No compatible session with that name.")
+            progress("Legacy snapshot has no workspace or permission record. Only load trusted files.")
+            path = self.base / (name + ".json")
+            store.check_file(path)
+            messages = read_snapshot(path)
+            if client.model.translator:
+                messages = text_history(messages)
+            if announce:
+                announce(name)
+            self.reset()
+            self.legacy = name
+            self.turns = sum(m["role"] == "user" and not m.get("name") for m in messages)
+            return messages
 
+        directory = self.root / info.id
+        same = self.info and self.info.id == info.id
+        lock = self.lock if same else store.open_session(directory)
+        try:
+            store.check_current(directory, info)
+            path = directory / info.context
+            store.check_file(path)
+            messages = read_snapshot(path)
+            if client.model.translator:
+                messages = text_history(messages)
+            log = directory / "history.jsonl"
+            if info.boundary:
+                store.check_file(log)
+                if log.stat().st_size < info.boundary:
+                    raise ValueError("Truncated session history.")
+                if self.history:
+                    validate_log(log, info)
+            if announce:
+                announce(info.name)
+        except BaseException:
+            if not same:
+                lock.close()
+            raise
+        if not same:
+            self.reset()
+        self.lock, self.info, self.turns = lock, info, info.turns
+        if self.history:
+            self.history.attach(log, info.boundary, info.count)
+        return messages
 
-def load(directory, name):
-    if not NAME.fullmatch(name):
-        raise ValueError("Use /load with a saved session name.")
-    check_directory(directory)
-    path = directory / (name + ".json")
-    if path.resolve(strict=True) != path or not path.is_file() or path.stat().st_nlink != 1:
-        raise ValueError("Expected a regular session file.")
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        if data["version"] == 1:
-            # Check round-trip safety. JSON escapes can hide invalid UTF-8.
-            encode_snapshot(data["messages"])
-            return data["messages"]
-    except (KeyError, TypeError, ValueError, RecursionError):
-        pass
-    raise ValueError("Invalid or unsupported saved session.")
+    def completed(self, question, answer, messages):
+        if not self.turns:
+            self.first_question = redact(question, self.credentials)
+        self.turns += 1
+        if self.history:
+            self.save(messages, answer=answer)
+
+    def publish_named(self, directory, info, prefix):
+        # Serialize only name allocation, never the model request.
+        with store.acquire(self.root, wait=True):
+            items = list(store.stored(self.root))
+            names = {i.name for i in items if i.id != info.id}
+            if prefix:
+                names.update(store.legacy_names(self.base))
+                info = replace(info, name=unique_name(prefix, names))
+            elif info.name in names or any(i.legacy == info.legacy for i in items):
+                raise ValueError("Session already imported. Load it again.")
+            store.publish(directory, info)
+        return info
+
+    def save(self, messages, *, client=None, answer=None):
+        """A client means explicit /save. Automatic saves never call a model."""
+        history = [snapshot_message(m, self.credentials) for m in messages[1:]]
+        data = encode_snapshot(history)
+        self.prepare()
+        now = time.time_ns()
+        info = self.info or store.Info(
+            id=secrets.token_hex(16), name=self.legacy, legacy=self.legacy, kept=bool(self.legacy),
+            created=now, updated=now, turns=self.turns, workspace=str(self.access.workspace), readable=[])
+        prefix = ""
+        if client and not info.kept:
+            progress("Saving plaintext history including tool results. Asking for a name...")
+            prefix = suggest_name(client, history)
+            info = replace(info, kept=True)
+        elif not info.name:
+            prefix = re.sub("[^a-z0-9]+", "-", self.first_question.lower()).strip("-")
+            prefix = prefix[:19].rstrip("-") or "chat"
+
+        store.check_directory(self.root)
+        directory = self.root / info.id
+        if not self.info:
+            directory.mkdir(mode=0o700)
+        lock = self.lock or store.acquire(directory)
+        try:
+            if self.info:
+                store.check_current(directory, self.info)
+            log = directory / "history.jsonl"
+            if answer is not None:
+                boundary, count = self.history.append(log, answer)
+                info = replace(info, boundary=boundary, count=count)
+            # Alternate slots so publishing metadata is the only commit point.
+            first, second = store.CONTEXTS
+            slot = second if self.info and self.info.context == first else first
+            store.atomic_write(directory / slot, data)
+            roots = self.access.relative_roots(self.access.readable)
+            info = replace(info, context=slot, updated=time.time_ns(), turns=self.turns,
+                           readable=[str(self.access.workspace / p) for p in roots])
+            if prefix or not self.info:
+                info = self.publish_named(directory, info, prefix)
+            else:
+                store.publish(directory, info)
+        except BaseException:
+            if not self.info:
+                lock.close()
+                store.discard_unpublished(directory)
+            raise
+        previous = self.info
+        self.info, self.lock = info, lock
+        if self.history:
+            self.history.attach(log, info.boundary, info.count)
+        if previous:
+            try:
+                (directory / previous.context).unlink(missing_ok=True)
+            except OSError as error:
+                progress(f"Could not remove previous context: {error}")
+        return info.name
+
+    def rename(self, name):
+        if not self.info:
+            raise ValueError("Save or load a session first.")
+        if redact(name, self.credentials) != name:
+            raise ValueError("Choose a name without credentials.")
+        if not store.LABEL.fullmatch(name):
+            raise ValueError("Use 1-64 lowercase letters, digits or hyphens, starting with a letter or digit.")
+        with store.acquire(self.root, wait=True):
+            if name in store.legacy_names(self.base) or any(i.name == name for i in store.stored(self.root)):
+                raise ValueError("Session name already in use.")
+            directory = self.root / self.info.id
+            store.check_current(directory, self.info)
+            info = replace(self.info, name=name)
+            store.publish(directory, info)
+            self.info = info
+
+    def delete(self, name, confirm):
+        info = self.find(name)
+        if not info:
+            raise ValueError("Select an exact stored session name.")
+        if self.info and info.id == self.info.id:
+            raise ValueError("Use /clearctx before deleting the active session.")
+        if confirm(name):
+            store.remove_session(self.root, info)
+            progress(f"Deleted {name}.")
+        else:
+            progress("Deletion cancelled.")

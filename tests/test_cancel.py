@@ -201,7 +201,7 @@ class CancellationTests(unittest.TestCase):
         steps = [{"text": s} for s in ("First answer", "late-name", "late summary", "Done")]
         requests = self.chat("First\n/save\n/compact\nNext\n/exit\n", steps, {2, 3})
         self.assertEqual(self.err.getvalue().count("Cancelled. Back to chat."), 2)
-        self.assertFalse(list((self.root / ".mundane-llm-tools").glob("*.json")))
+        self.assertFalse(list((self.root / ".mundane-llm-tools").rglob("metadata.json")))
         self.assertEqual([m["content"] for m in requests[-1]["messages"][1:]],
                          ["First", "First answer", "Next"])
 

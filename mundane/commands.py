@@ -1,15 +1,14 @@
 """Handle slash commands locally before a chat line becomes a model turn.
 
 The menu and dispatcher share the command names. History commands update
-the caller's working copy, so a failed load or compaction leaves the prior
-conversation available. Saving and compaction can call the primary model
-without giving it tools or control over snapshot paths.
+the conversation only after validation. A failed load or compaction leaves
+the prior conversation available. Saving and compaction can call the
+primary model without giving it tools or control over session paths.
 """
 
-from . import sessions
 from .context import compact, history_budget
 from .models import show_models
-from .terminal import progress, reset_tool
+from .terminal import confirm_delete, progress, reset_tool
 from .tokens import estimate
 
 
@@ -20,24 +19,44 @@ COMMANDS = {
     "/clearctx": "Clear conversation history",
     "/tools": "List available tools",
     "/models": "List models on the primary endpoint",
-    "/save": "Save this conversation",
-    "/load": "Choose a saved session",
+    "/save": "Name and keep this conversation",
+    "/load": "Continue a conversation",
+    "/rename": "Rename this stored session (/rename NAME)",
+    "/delete": "Delete an inactive session (/delete NAME)",
     "/exit": "Leave chat",
     "/quit": "Leave chat",
 }
 
 
+SESSION_COMMANDS = ("/load", "/rename", "/delete")
+
+
 def normalize(text):
-    """Keep the space that opens the session picker."""
+    """Keep the space that opens a session picker or name prompt."""
     text = text.lstrip()
-    if text.startswith("/load "):
-        return "/load " + text[6:].strip()
+    command, space, argument = text.partition(" ")
+    if command in SESSION_COMMANDS:
+        return command + space + argument.strip()
     return text.rstrip()
 
 
-def run(question, client, messages, tools, directory, *, history=None):
+def save_reminder(session):
+    if not session.history:
+        progress("Automatic recording is off. Use /save again to keep later turns.")
+
+
+def restore(session, client, messages, name=None):
+    def announce(selected):
+        progress(f"Loaded {selected}.")
+        save_reminder(session)
+
+    messages[1:] = session.load(client, name, announce=announce)
+    reset_tool()
+
+
+def run(question, client, messages, tools, session):
     command, _, argument = question.partition(" ")
-    if command not in COMMANDS or (argument and command != "/load"):
+    if command not in COMMANDS or (argument and command not in SESSION_COMMANDS):
         raise ValueError("Unknown command or argument. Use /help or // for a literal slash.")
     if command in ("/exit", "/quit"):
         return False
@@ -52,30 +71,28 @@ def run(question, client, messages, tools, directory, *, history=None):
     elif command == "/models":
         show_models(client, output=progress)
     elif command == "/clearctx":
+        progress("Conversation cleared.")
+        session.reset()
         del messages[1:]
         reset_tool()
-        progress("Conversation cleared.")
-        if history:
-            history.reset()
     elif command == "/load":
         if argument:
-            restored = sessions.load(directory, argument)
-            if client.model.translator:
-                restored = sessions.text_history(restored)
-            messages[1:] = restored
-            reset_tool()
-            progress(f"Loaded {argument}.")
-            if history:
-                history.reset()
+            restore(session, client, messages, argument)
         else:
-            names = sessions.saved_names(directory)
-            progress("\n".join("/load " + name for name in names) or "No saved sessions.")
+            lines = [f"{label}\n  /load {name}" for name, label in session.choices()]
+            progress("\n".join(lines) or "No saved sessions.")
+    elif command == "/rename":
+        session.rename(argument)
+        progress(f"Renamed session to {argument}.")
+    elif command == "/delete":
+        session.delete(argument, confirm_delete)
     elif command == "/save":
         if len(messages) == 1:
             progress("Nothing to save yet.")
         else:
-            name = sessions.save(directory, client, messages)
+            name = session.save(messages, client=client)
             progress(f"Saved {name}.")
+            save_reminder(session)
     elif command in ("/context", "/compact"):
         model = client.model
         schemas = [] if model.translator else [tool.schema() for tool in tools.values()]
@@ -87,8 +104,13 @@ def run(question, client, messages, tools, directory, *, history=None):
                 progress(f"Shared limit {model.tokens_per_minute:,} tokens per minute.")
         elif len(messages) == 1:
             progress("Nothing to compact yet.")
-        elif compact(client, messages, schemas, history_budget(model), manual=True):
-            progress(f"Compacted from ~{used:,} to ~{estimate(messages, schemas):,} tokens.")
         else:
-            progress("Summary did not reduce context. Kept the original conversation.")
+            compacted = messages.copy()
+            if compact(client, compacted, schemas, history_budget(model), manual=True):
+                progress(f"Compacted from ~{used:,} to ~{estimate(compacted, schemas):,} tokens.")
+                if session.history:
+                    session.save(compacted)
+                messages[:] = compacted
+            else:
+                progress("Summary did not reduce context. Kept the original conversation.")
     return True

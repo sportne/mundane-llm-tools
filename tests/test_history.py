@@ -20,7 +20,9 @@ from mundane.access import Access
 from mundane.config import history_days
 from mundane.diagnostics import Diagnostics
 from mundane.history import History
-from mundane.sessions import encode_snapshot
+from mundane.sessions import Session
+from mundane.session_store import metadata
+from mundane.snapshots import encode_snapshot
 from mundane.tools.history import Search, SearchHistory
 from test_client import call
 
@@ -37,7 +39,7 @@ class HistoryTests(unittest.TestCase):
         self.enterContext(redirect_stdout(io.StringIO()))
         (self.root / "stock.py").write_text("ticket = 'SPRUCE-67204'\n", encoding="utf-8")
 
-    def chat(self, questions, steps, *, enabled=True, interactive=True, delegated=False, **options):
+    def chat(self, questions, steps, *, enabled=True, interactive=True, delegated=False, resume=False, **options):
         with running_provider(steps, **options) as provider:
             config = provider.write_config(self.root, delegated=delegated)
             if enabled:
@@ -46,13 +48,20 @@ class HistoryTests(unittest.TestCase):
             stream = io.StringIO(questions + "/exit\n")
             stream.isatty = lambda: interactive
             with patch("sys.stdin", stream):
-                code = main(["chat", "--no-fixed", "--config", str(config), "--workspace", str(self.root)])
+                args = ["chat", "--no-fixed", "--config", str(config), "--workspace", str(self.root)]
+                code = main(args + (["--resume"] if resume else []))
             self.assertEqual(code, 0, self.err.getvalue())
             self.assertFalse(provider.steps, self.err.getvalue())
             return provider.requests
 
+    def commit(self, history, answer):
+        self.logs.mkdir(parents=True)
+        path = self.logs / "history.jsonl"
+        boundary, count = history.append(path, answer)
+        history.attach(path, boundary, count)
+
     def records(self):
-        path, = self.logs.glob("*.jsonl")
+        path, = self.logs.rglob("*.jsonl")
         return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
     def test_opt_in_and_terminal_required(self):
@@ -67,6 +76,67 @@ class HistoryTests(unittest.TestCase):
                          {"retention_days": -2}, {"directory": "elsewhere"}):
             with self.assertRaises(ValueError):
                 history_days(settings)
+
+    def test_resume_compacted_session_and_continue_its_history(self):
+        self.chat("Read stock.py\n/compact\n/save\n/save\n",
+                  [READ, {"text": "Read."}, {"text": "Notes"}, {"text": "Stock review"}])
+        path, = self.logs.glob("*/metadata.json")
+        info = metadata(path.parent)
+        self.assertTrue(info.kept)
+        self.assertTrue(info.name.startswith("stock-review-"))
+        self.assertEqual(info.turns, 1)
+        requests = self.chat("What ticket?\n", [LOOKUP, {"text": "Found."}], resume=True)
+        self.assertEqual(len(requests), 2)
+        self.assertIn("Earlier conversation summary", str(requests[0]))
+        self.assertNotIn("SPRUCE", str(requests[0]))
+        self.assertIn("SPRUCE-67204", requests[1]["messages"][-1]["content"])
+        self.assertEqual([m["id"] for m in self.records()], list(range(1, 8)))
+        self.assertEqual(metadata(path.parent).turns, 2)
+        self.assertEqual(metadata(path.parent).id, info.id)
+        requests = self.chat(f"/load {info.name}\nContinue\n/clearctx\nFind\n",
+                             [{"text": "OK"}, LOOKUP, {"text": "Nothing."}])
+        self.assertEqual(requests[0]["messages"][-2]["content"], "Found.")
+        self.assertIn("(no lines)", requests[-1]["messages"][-1]["content"])
+        self.assertEqual(metadata(path.parent).turns, 3)
+        self.assertEqual(len(list(self.logs.glob("*/metadata.json"))), 2)
+
+    def test_recording_off_preserves_log_and_requires_explicit_save(self):
+        self.chat("Read stock.py\n", [READ, {"text": "Read."}])
+        path, = self.logs.glob("*/metadata.json")
+        original = metadata(path.parent)
+        log = path.parent / "history.jsonl"
+        before = log.read_bytes()
+        requests = self.chat("Unsaved\n", [{"text": "Transient"}], interactive=False, resume=True)
+        self.assertNotIn("search_history", str(requests))
+        self.assertEqual(metadata(path.parent), original)
+        requests = self.chat("Keep me\n/save\n", [{"text": "Manual"}, {"text": "Stock"}],
+                             enabled=False, resume=True)
+        self.assertNotIn("Transient", str(requests))
+        self.assertEqual(log.read_bytes(), before)
+        requests = self.chat("Find ticket\n", [LOOKUP, {"text": "OK"}], resume=True)
+        self.assertIn("Manual", str(requests[0]))
+        self.assertIn("SPRUCE", requests[-1]["messages"][-1]["content"])
+        self.assertEqual(self.records()[-1]["turn"], 3)
+        self.assertTrue(metadata(path.parent).kept)
+
+    def test_import_legacy_on_first_write_without_replaying_it(self):
+        self.access.session_dir.mkdir()
+        snapshot = self.access.session_dir / "legacy-20260101-000000.json"
+        original = encode_snapshot([{"role": "user", "content": "old"},
+                                    {"role": "assistant", "content": "prior answer"}])
+        snapshot.write_bytes(original)
+        self.chat(f"/load {snapshot.stem}\n", [], enabled=False)
+        self.assertFalse(self.logs.exists())
+        self.chat(f"/load {snapshot.stem}\nNext\n", [{"text": "New answer"}])
+        self.assertEqual(snapshot.read_bytes(), original)
+        self.assertEqual([row["turn"] for row in self.records()], [2, 2])
+        session = Session(self.access, [], automatic=False)
+        self.assertEqual(len(session.choices()), 1)
+        self.assertTrue(session.available()[0].kept)
+        self.assertEqual(session.available()[0].name, snapshot.stem)
+        requests = self.chat("Again\n", [{"text": "Done"}], resume=True)
+        self.assertIn("prior answer", str(requests[0]))
+        self.assertIn("New answer", str(requests[0]))
 
     def test_recall_after_manual_compaction(self):
         requests = self.chat("Read stock.py\n/compact\nFind that reference\n",
@@ -105,7 +175,7 @@ class HistoryTests(unittest.TestCase):
                 self.chat("Inspect\n", [{"message": batch}], enabled=enabled)
                 run.assert_called_once()
                 self.assertEqual(run.call_args.args[0].name, "read_file")
-        self.assertFalse(list(self.logs.glob("*.jsonl")))
+        self.assertFalse(list(self.logs.rglob("*.jsonl")))
 
     def test_escaped_credentials_do_not_survive_in_tool_arguments(self):
         secret = 'private"key\\part'
@@ -149,7 +219,7 @@ class HistoryTests(unittest.TestCase):
             self.assertIn("(no lines)", requests[-1]["messages"][-1]["content"])
         requests = self.chat("Look again\n", [LOOKUP, {"text": "Nothing."}])
         self.assertIn("(no lines)", requests[-1]["messages"][-1]["content"])
-        self.assertEqual(len(list(self.logs.glob("*.jsonl"))), 5)
+        self.assertEqual(len(list(self.logs.rglob("*.jsonl"))), 5)
         self.assertTrue(snapshot.exists())
 
     def test_failed_load_preserves_history_and_cancelled_turn_is_discarded(self):
@@ -161,16 +231,15 @@ class HistoryTests(unittest.TestCase):
         self.assertNotIn("Discard", str(self.records()))
 
     def test_write_failure_keeps_the_answer_and_leaves_no_partial_turn(self):
-        commit = History.commit
+        append = History.append
 
-        def fail_second_turn(history, answer):
+        def fail_second_turn(history, path, answer):
+            result = append(history, path, answer)
             if answer == "Second":
-                with patch.object(history.file, "write", side_effect=OSError("Disk full")):
-                    commit(history, answer)
-            else:
-                commit(history, answer)
+                raise OSError("Disk full")
+            return result
 
-        with patch.object(History, "commit", fail_second_turn):
+        with patch.object(History, "append", fail_second_turn):
             requests = self.chat("One\nTwo\nThree\n", [{"text": x} for x in ("First", "Second", "Third")])
         self.assertIn("Disk full", self.err.getvalue())
         self.assertEqual(requests[-1]["messages"][-2]["content"], "Second")
@@ -192,14 +261,13 @@ class HistoryTests(unittest.TestCase):
         except OSError:
             self.skipTest("Directory symlinks unavailable")
         with self.assertRaises(ValueError):
-            History(self.access, [])
+            Session(self.access, [], automatic=True)
         self.assertEqual(list(target.iterdir()), [])
 
     def test_bounded_literal_search_and_redaction(self):
-        history = History(self.access, ["key-123"])
-        self.addCleanup(history.reset)
-        history.begin("key-123\n" + "x" * 1500 + "ABC.*\n" + "abc.*\n" * 250)
-        history.commit("Authorization: private\nabc.*")
+        history = History(["key-123"])
+        history.begin("key-123\n" + "x" * 1500 + "ABC.*\n" + "abc.*\n" * 250, 1)
+        self.commit(history, "Authorization: private\nabc.*")
         tool = SearchHistory(history)
         data = str(self.records())
         self.assertNotIn("key-123", data)
@@ -218,13 +286,12 @@ class HistoryTests(unittest.TestCase):
             tool.validate({"query": "abc", "path": "other.jsonl"})
 
     def test_search_keeps_file_and_line_on_long_unicode_matches(self):
-        history = History(self.access, [])
-        self.addCleanup(history.reset)
-        history.begin("Compare")
+        history = History([])
+        history.begin("Compare", 1)
         for path, value in [("one.py", "OLD"), ("two.py", "NEW")]:
             content = f"working tree:{path}\n1: first\n2: second\n3: " + "ß" * 500 + f" KEY={value}"
             history.record("tool", content, name="read_file")
-        history.commit("Done")
+        self.commit(history, "Done")
         result = SearchHistory(history).execute(self.access, Search("key="))
         for path, value in [("one.py", "OLD"), ("two.py", "NEW")]:
             self.assertIn(f"working tree:{path}", result)
@@ -239,7 +306,7 @@ class HistoryTests(unittest.TestCase):
         with patch.object(Path, "unlink", side_effect=PermissionError("locked")):
             self.chat("New chat\n", [{"text": "Ready"}])
         self.assertIn("locked", self.err.getvalue())
-        self.assertEqual(len(list(self.logs.glob("*.jsonl"))), 2)
+        self.assertEqual(len(list(self.logs.rglob("*.jsonl"))), 2)
 
     def test_retention_removes_only_expired_log_files(self):
         self.logs.mkdir(parents=True)
@@ -250,7 +317,7 @@ class HistoryTests(unittest.TestCase):
         for path in (expired, keep):
             path.touch()
             os.utime(path, (1, 1))
-        History(self.access, [])
+        Session(self.access, [], automatic=True)
         self.assertFalse(expired.exists())
         self.assertTrue(current.exists())
         self.assertTrue(keep.exists())

@@ -59,9 +59,8 @@ class ChatExamples(unittest.TestCase):
             first = launch(self.project, self.home, "chat", questions="Inspect stock\n/save\n/exit\n")
             self.assertEqual(first.returncode, 0, first.stderr)
             self.assertIn("bytes", provider.requests[1]["messages"][-1]["content"])
-            snapshot, = (self.config.parent / ".mundane-llm-tools").glob("*.json")
-            second = launch(self.project, self.home, "chat", "--config", ".mundane/config.toml",
-                            questions=f"/load {snapshot.stem}\nWhat did we check?\n")
+            second = launch(self.project, self.home, "chat", "--config", ".mundane/config.toml", "--resume",
+                            questions="What did we check?\n")
             self.assertEqual(second.returncode, 0, second.stderr)
             self.assertIn("Stock source", [m["content"] for m in provider.requests[-1]["messages"]])
 

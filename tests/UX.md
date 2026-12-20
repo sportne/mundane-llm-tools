@@ -18,8 +18,34 @@ in order.
    with line numbers. Enter `/exit`.
 
 Stop the provider with Ctrl+C to remove the workspace. Restart it for a
-fresh script. To test cancellation, start with `--delay 60` and press
-Ctrl+C in chat while waiting for the first reply.
+fresh script.
+
+## Cancelling a turn
+
+Start the provider with `python tests/fake_provider.py --script steps.json`
+using the following script. Add `--record requests.jsonl` to inspect
+the messages sent after cancellation.
+
+```json
+[
+  {"text": "I remember PINE-47."},
+  {"delay": 60, "call": "edit_file", "args": {"path": "stock.py", "old_text": " > ", "new_text": " >= "}},
+  {"text": "PINE-47 is still here."}
+]
+```
+
+1. Ask **Remember PINE-47** and wait for the first answer.
+2. Request a fix. Press Ctrl+C while the spinner is running. Expect
+   `Cancelled. Back to chat.` and a fresh prompt without an approval.
+3. Ask **What code?** The third recorded request should include the
+   first exchange and this question. Check that the cancelled request
+   is absent and `stock.py` is unchanged.
+
+On Windows, the prompt returned within half a second during the 60-second
+delay. We also cancelled a 429 backoff, a shared token wait, `/compact`
+and a line-by-line `/save`. A separate replay allowed a delayed edit
+response to arrive after cancellation with automatic writes enabled.
+The file stayed unchanged and the next turns succeeded.
 
 ## Custom sessions
 
@@ -63,9 +89,8 @@ for inspection.
   original diagnosis had scrolled away. Try separating answers from
   activity and keeping only the current wait visible in interactive use.
 
-- **Cancellation** responded immediately at the chat prompt. During a
-  60-second delayed reply, `Cancelled.` appeared only when the reply arrived.
-  This is the first issue to address for slow connections.
+- **Cancellation** originally waited for the delayed reply. The
+  [cancellation replay](#cancelling-a-turn) covers the fix.
 - **Approvals** left the file unchanged on refusal and saved the approved
   edit. Every CRLF line in the preview displayed a literal `\r`, including
   unchanged context. A single line-ending notice would be easier to read

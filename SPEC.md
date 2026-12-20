@@ -151,6 +151,12 @@ Review stays read-only. In either layout, discard pending terminal input
 after displaying a proposal and before asking for approval. If the input
 queue cannot be cleared, skip the write.
 
+In interactive chat, Ctrl+C during a turn or a command cancels that work
+and returns to the prompt. Keep completed turns and discard the unfinished
+exchange. File changes already applied stay on disk. At the idle prompt,
+Ctrl+C exits. Keep exit status 130 for interrupted noninteractive runs,
+review and doctor.
+
 ### Chat commands and sessions
 
 In fixed chat, typing `/` filters a menu above the prompt. Up and Down
@@ -270,6 +276,13 @@ compact or fail clearly instead of waiting forever. A wait consumes no
 extra rounds and must never repeat completed tools.
 
 ### Slow and interrupted connections
+
+Keep the foreground responsive to Ctrl+C while connecting, reading a
+response, backing off or waiting for the token budget. On cancellation,
+shut down the connected socket and discard any late response. Do not
+retry, run tools or update history from a cancelled request. Retain
+estimated charges for attempts already sent. A server may continue
+processing a request after the client disconnects.
 
 Use the standard library for model and service requests. Share the retry
 loop. Only model requests consume the token budget. Apply the service

@@ -12,7 +12,7 @@ the optional service integrations can then be built independently.
 ## Keep the code easy to follow
 
 - Use Python 3.11+, the standard library, and the Git executable. Run from
-  the checkout with `python -m mundane`. Use synchronous calls throughout.
+  the checkout with `python -m mundane`. Keep turns and tool calls sequential.
 - Start with ordinary functions, dataclasses, lists, and dictionaries.
   Keep one module per subject. Create files as each step needs them.
 - Register tool instances by name in a plain dictionary for each command.
@@ -402,3 +402,18 @@ All 129 offline tests passed. With `max_tokens=512`, Ollama's `qwen3.8:27b`
 suggested `stock-order-bug` before compaction and `stock-operator-fix`
 afterward. Loading each snapshot in a new process restored its saved
 messages exactly.
+
+### Cancel active chat work
+
+- [x] Keep Ctrl+C responsive during a blocking HTTP attempt. Keep retries,
+  tool execution, token accounting and conversation updates on the main thread.
+- [x] Return to the interactive prompt with earlier turns intact. Preserve
+  charges during an interrupted rate-limit wait.
+- [x] Use the fake provider to check cancellation, late tool calls and a
+  successful follow-up. Verify terminal behavior and run the offline suite.
+
+All 136 offline tests passed on Windows. The [terminal replay](tests/UX.md#cancelling-a-turn)
+returned to chat within half a second during a 60-second model delay.
+The recorded follow-up retained the first exchange and omitted the
+cancelled one. Tests also covered interrupted connection setup, partial
+response bodies, translation, saving, compaction and token waits.

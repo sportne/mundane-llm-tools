@@ -201,6 +201,10 @@ from the start. The percentage can drop after compaction.
 
 Chat places the prompt below a status line at the bottom of the terminal. Wait for
 `Ready` to ask a question. While a request is running, input is paused.
+Press Ctrl+C during a turn or command to cancel it and return to chat.
+Earlier turns stay in context. Edits already applied remain on disk.
+At the idle prompt, Ctrl+C exits. A provider may continue processing
+an interrupted request.
 Approvals discard queued keystrokes in both layouts. Type `yes` after
 the prompt to apply an edit, or press Enter to decline.
 

@@ -7,7 +7,6 @@ search log agree before and after a restart.
 
 import io
 import os
-import tempfile
 import threading
 import unittest
 from contextlib import redirect_stderr
@@ -19,11 +18,12 @@ from mundane import commands
 from mundane.access import Access
 from mundane.sessions import Session
 from mundane.session_store import acquire, metadata, publish
+from scratch import scratch_workspace
 
 
 class SessionTests(unittest.TestCase):
     def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.root = self.enterContext(scratch_workspace())
         self.access = Access(self.root, (self.root,), (), self.root / "config.toml", history_days=30)
         self.err = self.enterContext(redirect_stderr(io.StringIO()))
         self.client = Mock()

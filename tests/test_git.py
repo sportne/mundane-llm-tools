@@ -9,22 +9,21 @@ import io
 import os
 import re
 import subprocess
-import tempfile
 import unittest
 from contextlib import chdir, redirect_stderr
 from dataclasses import replace
-from pathlib import Path
 from unittest.mock import patch
 
 from mundane.access import Access
 from mundane.diagnostics import open_trace
 from mundane.tools.filesystem import chat_tools
 from mundane.tools.git import Repository, WorkingTree, find_git
+from scratch import scratch_workspace
 
 
 class DiscoveryTests(unittest.TestCase):
     def test_absolute_entries_only_and_no_writable_candidates(self):
-        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        root = self.enterContext(scratch_workspace())
         writable = root / "writable"
         trusted = root / "trusted"
         name = "git.exe" if os.name == "nt" else "git"
@@ -40,7 +39,7 @@ class DiscoveryTests(unittest.TestCase):
             self.assertEqual(find_git([writable]), str(trusted / name))
 
     def test_rejects_resolved_target_in_writable_root(self):
-        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        root = self.enterContext(scratch_workspace())
         folder = root / "writable"
         folder.mkdir()
         (folder / ("git.exe" if os.name == "nt" else "git")).touch(mode=0o755)
@@ -63,9 +62,7 @@ class GitFixture(unittest.TestCase):
             env={k: v for k, v in os.environ.items() if not k.startswith("GIT_")}).strip()
 
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name).resolve()
+        self.root = self.enterContext(scratch_workspace())
         src = self.root / "src"
         src.mkdir()
         self.git("init", "-q")

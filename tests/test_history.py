@@ -8,7 +8,6 @@ that search restored it, or that a new session is isolated.
 import io
 import json
 import os
-import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -24,6 +23,7 @@ from mundane.sessions import Session
 from mundane.session_store import metadata
 from mundane.snapshots import encode_snapshot
 from mundane.tools.history import Search, SearchHistory
+from scratch import scratch_workspace
 from test_client import call
 
 
@@ -32,7 +32,7 @@ LOOKUP = {"call": "search_history", "args": {"query": "ticket", "role": "tool"}}
 
 class HistoryTests(unittest.TestCase):
     def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.root = self.enterContext(scratch_workspace())
         self.access = Access(self.root, (self.root,), (), self.root / "config.toml", history_days=30)
         self.logs = self.access.session_dir / "sessions"
         self.err = self.enterContext(redirect_stderr(io.StringIO()))

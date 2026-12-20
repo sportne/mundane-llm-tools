@@ -7,24 +7,21 @@ cannot authorize writing a different file or overwriting newer content.
 
 import io
 import os
-import tempfile
 import unittest
 from contextlib import redirect_stderr
 from dataclasses import replace
-from pathlib import Path
 from unittest.mock import patch
 
 from mundane.access import Access
 from mundane.tools.edits import EditFile, Edit, WriteFile, Write
 from mundane.tools.filesystem import chat_tools
 from mundane.tools.review import review_tools
+from scratch import scratch_workspace
 
 
 class EditTests(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        root = self.root = Path(tmp.name).resolve()
+        root = self.root = self.enterContext(scratch_workspace())
         self.src = root / "src"
         self.src.mkdir()
         self.out = root / "out"

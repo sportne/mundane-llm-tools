@@ -2,14 +2,16 @@
 
 Run the commands below from the Mundane checkout in terminal A. Start
 one script at a time. Leave it running and open terminal B in the same
-checkout. Stop it with Ctrl+C in A to remove its temporary workspace.
+checkout. Stop it with Ctrl+C in A to remove its temporary workspace
+under `.scratch/`. An explicit `--record` file outside it is kept.
 Restart for a fresh sequence. No model, credentials or installation needed.
 
 For **chat**, copy the full printed `python -m mundane chat ...` command
 into B. It selects a temporary config and workspace, ignoring home and
 local defaults. The config grants reads and writes only inside that
 workspace, including `stock.py`. The default approval policy requires a
-terminal and a separate `yes` for each edit. No tool can edit the checkout.
+terminal and a separate `yes` for each edit. The tools cannot edit
+anything outside the disposable workspace.
 
 ## Investigate and approve an edit
 

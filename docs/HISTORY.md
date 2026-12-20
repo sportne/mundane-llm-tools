@@ -973,3 +973,17 @@ Ubuntu skipped three Windows-only tests. All applicable tests passed.
 Live SSH checks verified both fixes, including an ignored name, a visible
 name, and a denied write beneath the replacement file. The worker also
 rejected hard-link and traversal attempts and accepted a permitted write.
+
+## Development workspace cleanup
+
+Tests, the fake provider and one-off benchmarks now share
+[scratch_workspace](../tests/scratch.py). Each run owns its temporary
+files under the checkout's ignored `.scratch/` directory. Git discovery
+stops at the boundary set by `GIT_CEILING_DIRECTORIES`. A test can still
+create its own repository inside its workspace.
+
+On Windows and Ubuntu, verified cleanup after a 100-file status check,
+a simulated Ctrl+C in the fake provider and a 620-file unstaged diff.
+The provider kept the explicit recording outside its workspace. The full
+diff exceeded the Windows command-line limit. Scoping it to either of
+two 310-file directories worked. Ubuntu handled all three scopes.

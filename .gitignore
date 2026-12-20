@@ -3,6 +3,7 @@ __pycache__/
 *.py[cod]
 .venv/
 .mundane-llm-tools/
+/.scratch/
 
 # Per-project settings and the diagnostic files used in the walkthroughs.
 /.mundane/config.toml

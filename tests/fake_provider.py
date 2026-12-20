@@ -8,13 +8,14 @@ show which evidence reached each model and whether a retry repeated work.
 
 import argparse
 import json
-import tempfile
 import threading
 import time
 from collections import deque
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+from scratch import scratch_workspace
 
 
 READ = {"call": "read_file", "args": {"path": "stock.py"}}
@@ -153,9 +154,8 @@ def main():
         parser.error(str(error))
     if not isinstance(steps, list) or not all(isinstance(s, dict) for s in steps):
         parser.error("Expected a JSON array of step objects.")
-    with tempfile.TemporaryDirectory(prefix="mundane-demo-") as tmp, Provider(
+    with scratch_workspace() as root, Provider(
             steps, port=args.port, delay=args.delay, context_limit=args.context_limit) as server:
-        root = Path(tmp)
         (root / "stock.py").write_text(STOCK, encoding="utf-8")
         config = server.write_config(root, delegated=args.delegated, access='writable_dirs=["."]\n')
         if args.record:

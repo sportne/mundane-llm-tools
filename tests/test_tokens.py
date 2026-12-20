@@ -7,11 +7,9 @@ reset cannot erase usage and a wait ends when enough capacity returns.
 
 import io
 import json
-import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from email.utils import formatdate
-from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError
 
@@ -23,6 +21,7 @@ from mundane.diagnostics import Diagnostics
 from mundane.models import show_models
 from mundane.snapshots import encode_snapshot
 from mundane.tokens import estimate
+from scratch import scratch_workspace
 from test_client import call, response
 from test_context import history
 
@@ -46,8 +45,8 @@ class TokenTests(unittest.TestCase):
         self.now += delay
 
     def test_config(self):
-        tmp = self.enterContext(tempfile.TemporaryDirectory())
-        config = Path(tmp) / "test.toml"
+        tmp = self.enterContext(scratch_workspace())
+        config = tmp / "test.toml"
         base = '[model]\nbase_url="http://localhost/v1"\nname="test"\n'
         args = ["doctor", "--config", str(config)]
         config.write_text(base + "tokens_per_minute = 40000")
@@ -105,7 +104,7 @@ class TokenTests(unittest.TestCase):
         self.assertEqual(list(client.budget.charges), [(1010, 450), (1060, 1)])
 
     def test_history_commands_keep_the_rolling_budget(self):
-        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        root = self.enterContext(scratch_workspace())
         config = root / "config.toml"
         config.write_text('[model]\nbase_url="http://localhost/v1"\nname="test"\ntokens_per_minute=10000\n')
         saved = root / ".mundane-llm-tools" / "old-20260401-120000.json"

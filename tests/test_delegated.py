@@ -8,10 +8,8 @@ usual tool and permission checks apply to the calls it returns.
 import io
 import json
 import os
-import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
-from pathlib import Path
 from unittest.mock import patch
 
 from mundane.__main__ import main
@@ -20,6 +18,7 @@ from mundane.config import Model
 from mundane.context import compact
 from mundane.delegated import translate
 from mundane.tools.edits import EditFile
+from scratch import scratch_workspace
 from test_client import call, response
 from test_git import GitFixture
 
@@ -123,9 +122,7 @@ class DelegatedReview(GitFixture):
 
 class DelegationTests(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = self.enterContext(scratch_workspace())
         self.file = self.root / "a.txt"
         self.file.write_text("before")
         self.change = call("edit_file", {"path": "a.txt", "old_text": "before", "new_text": "after"})

@@ -924,6 +924,15 @@ tools filesystem access to those paths.
 
 ## Delivery and acceptance
 
+Keep disposable test, demo and benchmark files in the checkout's ignored
+`.scratch/` directory. Each invocation owns a separate run directory
+and gives tools a workspace inside it. Keep subprocess temporary files
+outside that workspace but inside the run. Stop Git discovery at the run
+directory so a plain fixture stays independent of the enclosing checkout.
+Clean up only that run on normal exit, exception or Ctrl+C. Leave explicit
+outputs such as `--record` files at the paths chosen by the developer.
+Live SSH workers keep their existing host-side cleanup rules.
+
 Exercise example configs and scripted sessions against the loopback
 provider with temporary projects and no external credentials. Check the
 tool requests, file changes and committed evidence behind the answers.

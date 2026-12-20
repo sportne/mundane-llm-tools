@@ -20,8 +20,14 @@ from .git import WorkingTree
 
 
 def in_git(access):
-    root = access.workspace
-    return any((p / ".git").exists() for p in (root, *root.parents))
+    # Respect Git's discovery boundary for workspaces nested in a checkout.
+    ceilings = os.environ.get("GIT_CEILING_DIRECTORIES", "").split(os.pathsep)
+    for folder in (access.workspace, *access.workspace.parents):
+        if folder != access.workspace and str(folder) in ceilings:
+            break
+        if (folder / ".git").exists():
+            return True
+    return False
 
 
 def scope(access, path):

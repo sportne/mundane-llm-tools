@@ -9,16 +9,15 @@ conversation and any files already saved.
 import io
 import json
 import os
-import tempfile
 import unittest
 from contextlib import nullcontext
 from datetime import datetime
-from pathlib import Path
 from unittest.mock import Mock, patch
 
 from mundane import commands, keyboard, menu, sessions, snapshots
 from mundane.access import Access
 from mundane.config import Model
+from scratch import scratch_workspace
 
 
 class MenuTests(unittest.TestCase):
@@ -110,7 +109,7 @@ class MenuTests(unittest.TestCase):
 
 class SessionTests(unittest.TestCase):
     def setUp(self):
-        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        root = self.enterContext(scratch_workspace())
         self.access = Access(root, (root,), (root,), root / "config.toml")
         self.directory = self.access.session_dir
         self.client = Mock(model=Model("url", "test", context_window=8192))

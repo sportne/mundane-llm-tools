@@ -10,7 +10,6 @@ import io
 import json
 import signal
 import sys
-import tempfile
 import threading
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -19,6 +18,7 @@ from unittest.mock import patch
 
 from fake_provider import DEMO, EDIT, STOCK, Handler, example_steps, running_provider
 from mundane.__main__ import main
+from scratch import scratch_workspace
 from test_client import call
 
 
@@ -29,7 +29,7 @@ EDITED = STOCK.replace("available > requested", "available >= requested")
 
 class CancellationTests(unittest.TestCase):
     def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.root = self.enterContext(scratch_workspace())
         self.stock = self.root / "stock.py"
         self.stock.write_text(STOCK, encoding="utf-8")
         self.out = self.enterContext(redirect_stdout(io.StringIO()))

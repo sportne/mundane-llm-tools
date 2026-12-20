@@ -6,7 +6,6 @@ the example with dummy credentials so configuration drift fails offline.
 """
 
 import os
-import tempfile
 import tomllib
 import unittest
 from contextlib import chdir
@@ -21,6 +20,7 @@ from mundane.config import Model, load
 from mundane.diagnostics import open_trace
 from mundane.tools.filesystem import chat_tools
 from mundane.tools.remote import service_tools
+from scratch import scratch_workspace
 
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "config.example.toml"
@@ -36,7 +36,7 @@ def link_directory(target, link):
 
 class LayeredConfigTests(unittest.TestCase):
     def setUp(self):
-        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        root = self.enterContext(scratch_workspace())
         self.home = root / "home/.mundane/config.toml"
         self.project = root / "project"
         self.local = self.project / ".mundane/config.toml"
@@ -266,9 +266,7 @@ class LayeredConfigTests(unittest.TestCase):
 
 class AccessTests(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name).resolve()
+        self.root = self.enterContext(scratch_workspace())
         for name in ("read", "read-sibling", "write"):
             (self.root / name).mkdir()
         self.config = self.root / "config.toml"

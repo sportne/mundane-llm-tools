@@ -6,18 +6,17 @@ describes behavior and the [README](../README.md) covers daily use.
 
 ## Current work
 
-Keep [filename-only operations](SPEC.md#directory-permissions) scoped
-to readable directories. Avoid per-file authorization in listings, find
-and status. Check each content request and write independently. Verify
-with the [permission tests](../tests/test_access.py), [Git tests](../tests/test_git.py)
-and [SSH tests](../tests/test_ssh.py). The [benchmark results](HISTORY.md#reduced-filename-checks)
-compare both versions locally and over SSH. The [follow-up tests](HISTORY.md#git-permission-review-follow-up)
-cover replaced directories and literal names in Git ignore checks.
+Focus on reviewing and simplifying existing code. Trace each operation
+from its caller to its tests. Keep straightforward, explicit steps when
+they make the next change easier to understand. Remove code that has
+no clear purpose. Prefer a regression test before changing behavior.
+
+Next, review the Windows limit on large unstaged diffs. Check how often
+it affects real work before adding batching. Preserve the approved path
+list and the [permission checks](SPEC.md#directory-permissions).
 
 ## Open questions and verification gaps
 
-- Defer batching large unstaged diffs on Windows. If the approved paths
-  exceed the command-line limit, keep asking for a narrower scope.
 - Keep branching, cross-session search and implicit resume on startup
   out of scope. Use `/clearctx` for a fresh session.
 - Windows of 250k, 500k and 1M tokens were exercised on loopback. Verify
@@ -44,7 +43,8 @@ cover replaced directories and literal names in Git ignore checks.
   and authenticated HTTP code. Keep endpoint paths and response parsing
   explicit in each service module. Revisit duplication when a second
   implementation shows exactly what should be shared.
-- Put tests beside the work in `tests/`. Run
+- Put tests beside the work in `tests/`. Use a [disposable workspace](development.md#disposable-workspaces)
+  for tests, demos and benchmarks. Verify cleanup on success and interruption. Run
   `python -m unittest discover -s tests -v` after each step. Use temporary
   directories, real local Git repositories, and scripted HTTP responses.
   Tests may use loopback. No external network, running model or credentials

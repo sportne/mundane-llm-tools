@@ -15,6 +15,31 @@ In a second terminal at the repo root, run the chat command it prints.
 The [interactive walkthrough](../tests/UX.md) covers edit approvals, slow
 replies and how to script other sessions.
 
+## Disposable workspaces
+
+Tests and the fake provider use [scratch_workspace](../tests/scratch.py).
+In a test, use `root = self.enterContext(scratch_workspace())`. For a
+one-off benchmark run from the checkout, use the same helper.
+
+```python
+from tests.scratch import scratch_workspace
+
+with scratch_workspace() as root:
+    (root / "sample.txt").write_text("benchmark input", encoding="utf-8")
+    # Run the benchmark against root and print the results here.
+```
+
+Each call creates `.scratch/run-…/work`. Temporary files from child
+processes go in the enclosing run directory. The helper temporarily sets
+the process's temp directory and `GIT_CEILING_DIRECTORIES`. Use separate
+processes for parallel runs. Create a Git fixture with `git init` in
+`root` when needed.
+
+Exiting the block removes its run directory, including on Ctrl+C. A
+forced process kill may leave that directory behind. Check `.scratch/`
+for the specific run before removing anything. Keep intentional results
+outside the run directory.
+
 ## Following a turn
 
 Start with `test_follow_up_and_usage` in [test_cli.py](../tests/test_cli.py).

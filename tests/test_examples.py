@@ -8,7 +8,6 @@ import io
 import os
 import subprocess
 import sys
-import tempfile
 import tomllib
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -17,6 +16,7 @@ from unittest.mock import patch
 
 from fake_provider import STOCK, example_steps, running_provider
 from mundane.__main__ import main
+from scratch import scratch_workspace
 from test_git import GitFixture
 from test_ssh import LOCAL
 
@@ -46,7 +46,7 @@ def sample(name, destination, provider):
 
 class ChatExamples(unittest.TestCase):
     def setUp(self):
-        base = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        base = self.enterContext(scratch_workspace())
         self.home = base / "home"
         self.project = base / "my-app"
         self.config = self.project / ".mundane/config.toml"

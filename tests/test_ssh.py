@@ -11,12 +11,10 @@ import os
 import shlex
 import subprocess
 import sys
-import tempfile
 import unittest
 import zipfile
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from dataclasses import replace
-from pathlib import Path
 from unittest.mock import patch
 
 from fake_provider import EDIT, READ, STOCK, running_provider
@@ -27,6 +25,7 @@ from mundane.sessions import Session
 from mundane.ssh import Worker, approve_proposal, connect
 from mundane.ssh_transport import Channel, Disconnected, LAUNCHER, archive, encode, ssh_command
 from mundane.workspace import WorkspaceError
+from scratch import scratch_workspace
 from test_client import call
 from test_git import GitFixture
 
@@ -47,7 +46,7 @@ def execute(workspace, name, **values):
 
 class TransportTests(unittest.TestCase):
     def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.root = self.enterContext(scratch_workspace())
 
     def test_fixed_command_and_archive(self):
         config = settings(self.root)
@@ -162,7 +161,7 @@ class TransportTests(unittest.TestCase):
 
 class WorkerTests(unittest.TestCase):
     def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.root = self.enterContext(scratch_workspace())
         self.remote = self.root / "remote project"
         self.remote.mkdir()
         self.stock = self.remote / "stock.py"

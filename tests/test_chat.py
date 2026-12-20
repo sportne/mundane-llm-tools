@@ -9,13 +9,12 @@ import io
 import json
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from mundane.__main__ import main
 from mundane.access import Access
 from mundane.tools.filesystem import chat_tools
+from scratch import scratch_workspace
 from test_client import call, response
 from test_git import GitFixture
 
@@ -97,8 +96,7 @@ class ChatTests(GitFixture):
 
 class DiscoveryTests(unittest.TestCase):
     def test_non_git_discovery(self):
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+        with scratch_workspace() as root:
             (root / "read").mkdir()
             (root / "read/allowed.txt").write_text("visible")
             (root / "outside.txt").write_text("forbidden")

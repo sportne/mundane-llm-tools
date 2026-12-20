@@ -9,12 +9,12 @@ import io
 import json
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
 from fake_provider import EDIT, READ, STOCK, example_steps, running_provider
 from mundane.session_store import metadata
+from scratch import scratch_workspace
 from test_client import call
 from test_git import GitFixture
 
@@ -37,7 +37,7 @@ def session(root, steps, *, command=("chat",), questions="", delegated=False, ac
 
 class CliTests(unittest.TestCase):
     def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.root = self.enterContext(scratch_workspace())
         self.file = self.root / "stock.py"
         self.file.write_text(STOCK, encoding="utf-8")
 

@@ -8,10 +8,8 @@ configuration and service errors without needing access to a private site.
 import io
 import json
 import os
-import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
-from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
@@ -19,6 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 from mundane.__main__ import main
 from mundane.diagnostics import Diagnostics
 from mundane.tools.remote import service_tools
+from scratch import scratch_workspace
 from test_client import call, response
 
 
@@ -217,8 +216,8 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(service_tools({}, Diagnostics()), {})
 
     def test_chat_opt_in(self):
-        tmp = self.enterContext(tempfile.TemporaryDirectory())
-        cfg = Path(tmp) / "config.toml"
+        tmp = self.enterContext(scratch_workspace())
+        cfg = tmp / "config.toml"
         cfg.write_text('[model]\nname="assistant"\nbase_url="http://localhost/v1"\n'
                        '[services.jira]\nbase_url="https://jira.invalid"\ntoken_env="JIRA"')
         replies = [response(calls=[call("read_jira_issue", {"issue_key": "Q-1"})]),
@@ -227,7 +226,7 @@ class ServiceTests(unittest.TestCase):
         with patch("urllib.request.OpenerDirector.open", side_effect=replies) as send:
             with patch("builtins.input", side_effect=["Read Q-1", "/exit"]):
                 with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
-                    code = main(["chat", "--workspace", tmp, "--config", str(cfg)])
+                    code = main(["chat", "--workspace", str(tmp), "--config", str(cfg)])
         self.assertEqual(code, 0)
         first, remote, last = [c.args[0] for c in send.call_args_list]
         self.assertIn(b"read_jira_issue", first.data)

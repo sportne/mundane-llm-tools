@@ -10,11 +10,9 @@ import json
 import os
 import socket
 import ssl
-import tempfile
 import unittest
 from contextlib import redirect_stderr
 from http.client import IncompleteRead
-from pathlib import Path
 from unittest.mock import patch
 from urllib.error import URLError
 from urllib.error import HTTPError
@@ -23,6 +21,7 @@ from mundane.__main__ import parse_args
 from mundane.client import Client, doctor, retry_delay
 from mundane.config import Model, load, load_model
 from mundane.models import show_models
+from scratch import scratch_workspace
 
 
 def response(content=None, calls=None, finish="stop"):
@@ -47,8 +46,8 @@ class ClientTests(unittest.TestCase):
         self.client = Client(Model("http://localhost/v1", "test", timeout_seconds=63))
 
     def test_timeout_configuration(self):
-        tmp = self.enterContext(tempfile.TemporaryDirectory())
-        path = Path(tmp) / "config.toml"
+        tmp = self.enterContext(scratch_workspace())
+        path = tmp / "config.toml"
         path.write_text('[model]\nname="a"\nbase_url="http://localhost"\n'
                         'connect_timeout_seconds=5\ntimeout_seconds=300\n'
                         '[translator]\nname="b"\nbase_url="https://second.invalid"\n'
@@ -85,8 +84,8 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(body["stop"], ["END_REQUEST"])
 
     def test_discovery_before_selecting_a_model(self):
-        tmp = self.enterContext(tempfile.TemporaryDirectory())
-        config = Path(tmp) / "test.toml"
+        tmp = self.enterContext(scratch_workspace())
+        config = tmp / "test.toml"
         config.write_text('[model]\nbase_url="http://localhost/v1"\n')
         args = ["doctor", "--config", str(config)]
         for flag in ("--list", "--probe-all"):

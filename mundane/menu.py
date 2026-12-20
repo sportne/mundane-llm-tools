@@ -1,75 +1,43 @@
 """Single-line chat input with a keyboard menu on fixed-layout terminals."""
 
-import codecs
-import os
 import sys
 import unicodedata
-from contextlib import contextmanager
 
-from .commands import COMMANDS
+from .commands import COMMANDS, normalize
+from .keyboard import keyboard
 from .sessions import saved_names
 from .terminal import banner, terminal_size
 
 
-def windows_key():
-    import msvcrt
-
-    key = msvcrt.getwch()
-    if key in ("\0", "\xe0"):
-        return {"H": "up", "P": "down", "K": "left", "M": "right",
-                "G": "home", "O": "end", "S": "delete"}.get(msvcrt.getwch(), "")
-    if "\ud800" <= key <= "\udbff":
-        key = (key + msvcrt.getwch()).encode("utf-16", "surrogatepass").decode("utf-16", "replace")
-    return key
-
-
-def unix_key():
-    import select
-
-    fd = sys.stdin.fileno()
-    key = os.read(fd, 1)
-    if not key:
-        raise EOFError
-    if key == b"\x1b":
-        sequence = b""
-        while len(sequence) < 12 and select.select([fd], [], [], 0.05)[0]:
-            sequence += os.read(fd, 1)
-            if len(sequence) > 1 and 64 <= sequence[-1] <= 126:
-                break
-        if not sequence:
-            return "\x1b"
-        return {b"[A": "up", b"[B": "down", b"[C": "right", b"[D": "left",
-                b"[H": "home", b"[F": "end", b"[3~": "delete"}.get(sequence, "")
-    decode = codecs.getincrementaldecoder(sys.stdin.encoding)(errors="replace")
-    while not (char := decode.decode(key)):
-        key = os.read(fd, 1)
-        if not key:
-            raise EOFError
-    return char
-
-
-@contextmanager
-def keyboard():
-    if os.name == "nt":
-        yield windows_key
-    else:
-        import termios
-        import tty
-
-        fd = sys.stdin.fileno()
-        previous = termios.tcgetattr(fd)
-        try:
-            tty.setcbreak(fd, termios.TCSANOW)
-            yield unix_key
-        finally:
-            termios.tcsetattr(fd, termios.TCSADRAIN, previous)
-
-
 def choices(text, names):
     if text.startswith("/load "):
-        return [("/load " + name, name) for name in names if name.startswith(text[6:])]
+        prefix = text[6:]
+        matches = [name for name in names if name.startswith(prefix)]
+        # A collision suffix can make one complete name a prefix of another.
+        matches.sort(key=lambda name: name != prefix)
+        return [("/load " + name, name) for name in matches]
     return [(name, f"{name:11} {description}") for name, description in COMMANDS.items()
             if name.startswith(text)]
+
+
+def edit(text, cursor, key):
+    if key == "\x15":
+        return "", 0
+    if key in ("\x08", "\x7f") and cursor:
+        return text[:cursor-1] + text[cursor:], cursor - 1
+    if key == "delete":
+        return text[:cursor] + text[cursor+1:], cursor
+    if key == "left":
+        return text, max(0, cursor - 1)
+    if key == "right":
+        return text, min(len(text), cursor + 1)
+    if key == "home":
+        return text, 0
+    if key == "end":
+        return text, len(text)
+    if len(key) == 1 and key.isprintable():
+        return text[:cursor] + key + text[cursor:], cursor + 1
+    return text, cursor
 
 
 def visible_input(text, cursor, width):
@@ -95,24 +63,32 @@ def write(text):
     print(text, file=sys.stderr, end="", flush=True)
 
 
+def open_menu(width, height, rows):
+    # Remove the old header and make room using normal scrollback.
+    write(f"\x1b[{height-1};1H\x1b[J\x1b[H\x1b[M\x1b[{height-2};1H")
+    banner(rows=rows + 2, size=(width, height))
+
+
 def close_menu(height, rows):
     # Shift the transcript back down underneath the banner.
     write(f"\x1b[{height-rows-1};1H\x1b[J\x1b[2;1H\x1b[{rows}L")
 
 
-def draw(text, cursor, options, selected, rows, width, height):
+def menu_lines(query, options, selected, rows, width):
+    first = max(0, selected - rows + 1)
     lines = []
-    if rows:
-        first = max(0, selected - rows + 1)
-        for i, (_, label) in enumerate(options[first:first + rows], first):
-            lines.append(("> " if i == selected else "  ") + label)
-        if not lines:
-            lines.append("  No matching sessions" if text.startswith("/load ") else "  No matching commands")
-        lines = [""] * (rows - len(lines)) + lines
-        lines.append("Up/Down  Select    Tab  Complete    Enter  Accept    Esc  Cancel"
-                     if width >= 66 else "Up/Down   Tab   Enter   Esc")
-    else:
-        lines.append("Ready   / commands")
+    for i, (_, label) in enumerate(options[first:first + rows], first):
+        lines.append(("> " if i == selected else "  ") + label)
+    if not lines:
+        lines.append("  No matching sessions" if query.startswith("/load ") else "  No matching commands")
+    position = f"{selected+1}/{len(options)}   " if options else ""
+    hints = "Up/Down  Select    Tab  Complete    Enter  Accept    Esc  Cancel"
+    if len(position + hints) >= width:
+        hints = "Up/Down  Tab  Enter  Esc"
+    return [""] * (rows - len(lines)) + lines + [position + hints]
+
+
+def draw(text, cursor, lines, width, height):
     visible, offset = visible_input(text, cursor, width - 4)
     footer = "\r\n".join(line[:width-1] for line in lines)
     write(f"\x1b[{height-len(lines)};1H\x1b[J{footer}\r\n> {visible}\x1b[{offset+3}G")
@@ -125,24 +101,27 @@ def read_line(directory):
     cursor = selected = 0
     menu = False
     names = None
-    with keyboard() as key:
+    with keyboard() as keys:
         while True:
-            active = text.startswith("/") and not text.startswith("//")
+            query = normalize(text)
+            active = query.startswith("/") and not query.startswith("//")
             if active and not menu:
-                # Remove the old header and make room using normal scrollback.
-                write(f"\x1b[{height-1};1H\x1b[J\x1b[H\x1b[M\x1b[{height-2};1H")
-                banner(rows=rows + 2, size=(width, height))
+                open_menu(width, height, rows)
             elif menu and not active:
                 close_menu(height, rows)
             menu = active
-            if text.startswith("/load ") and names is None:
+            if query.startswith("/load ") and names is None:
                 try:
                     names = saved_names(directory)
                 except (OSError, ValueError, RuntimeError):
                     names = []
-            options = choices(text, names or []) if menu else []
-            draw(text, cursor, options, selected, rows if menu else 0, width, height)
-            k = key()
+            options = []
+            lines = ["Ready   / commands"]
+            if menu:
+                options = choices(query, names or [])
+                lines = menu_lines(query, options, selected, rows, width)
+            draw(text, cursor, lines, width, height)
+            k = next(keys)
             if k == "\x03":
                 raise KeyboardInterrupt
             if k in ("\x04", "\x1a"):
@@ -166,23 +145,8 @@ def read_line(directory):
                     close_menu(height, rows)
                 write(f"\x1b[{height-1};1H\x1b[JReady\r\n> {text}\r\n")
                 return text
-            if k == "\x15" or (k == "\x1b" and menu):
-                text = ""
-                cursor = 0
-            elif k in ("\x08", "\x7f") and cursor:
-                text = text[:cursor-1] + text[cursor:]
-                cursor -= 1
-            elif k == "delete":
-                text = text[:cursor] + text[cursor+1:]
-            elif k == "left":
-                cursor = max(0, cursor - 1)
-            elif k == "right":
-                cursor = min(len(text), cursor + 1)
-            elif k == "home":
-                cursor = 0
-            elif k == "end":
-                cursor = len(text)
-            elif len(k) == 1 and k.isprintable():
-                text = text[:cursor] + k + text[cursor:]
-                cursor += 1
+            if k == "\x1b" and menu:
+                text, cursor = "", 0
+            else:
+                text, cursor = edit(text, cursor, k)
             selected = 0

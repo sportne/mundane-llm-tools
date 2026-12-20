@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from mundane import commands, menu, sessions
+from mundane import commands, keyboard, menu, sessions
 from mundane.access import Access
 from mundane.config import Model
 
@@ -16,7 +16,7 @@ from mundane.config import Model
 class MenuTests(unittest.TestCase):
     def submit(self, keys, names=()):
         screen = io.StringIO()
-        with (patch("mundane.menu.keyboard", return_value=nullcontext(iter(keys).__next__)),
+        with (patch("mundane.menu.keyboard", return_value=nullcontext(iter(keys))),
               patch("mundane.menu.terminal_size", return_value=(80, 24)),
               patch("mundane.menu.saved_names", return_value=names),
               patch("sys.stderr", screen)):
@@ -37,8 +37,38 @@ class MenuTests(unittest.TestCase):
         result, screen = self.submit(keys, names)
         self.assertEqual(result, "/load stock-2")
         self.assertIn("> stock-2", screen)
+        self.assertIn("2/2   Up/Down", screen)
         self.assertEqual(self.submit(["/", "l", "\r", "\r"], names)[0], "/load stock-1")
         self.assertIn("No matching sessions", self.submit(["/", "l", "\r", "\r"])[1])
+
+    def test_position_and_hints_fit_when_scrolling(self):
+        options = menu.choices("/", [])
+        for rows, width in ((5, 80), (2, 40)):
+            lines = menu.menu_lines("/", options, 5, rows, width)
+            self.assertEqual(len(lines), rows + 1)
+            self.assertTrue(lines[-2].startswith("> /save"))
+            self.assertIn("6/9", lines[-1])
+            self.assertIn("Esc", lines[-1])
+            self.assertLess(len(lines[-1]), width)
+
+    def test_exact_session_name_wins_after_tab_or_typing(self):
+        name = "stock-20260401-120000"
+        names = [name + "-1", name]
+        for keys in ("/load " + name + "\r", ["/", "l", "\t", "down", "\t", "\r"]):
+            self.assertEqual(self.submit(keys, names)[0], "/load " + name)
+        self.assertEqual(self.submit(list("/load " + name) + ["down", "\r"], names)[0],
+                         "/load " + name + "-1")
+
+    def test_picker_and_dispatch_agree_on_spaces(self):
+        for command in ("/exit", "/clearctx", "/save"):
+            text = "  " + command + " "
+            submitted, screen = self.submit(text + "\r")
+            self.assertEqual(submitted, commands.normalize(text))
+            self.assertNotIn("No matching commands", screen)
+        submitted, screen = self.submit(" /load   stock \r", ["stock"])
+        self.assertEqual(submitted, "/load stock")
+        self.assertNotIn("No matching", screen)
+        self.assertEqual(self.submit(" //clearctx \r")[0].strip(), "//clearctx")
 
     def test_long_input(self):
         self.assertEqual(menu.visible_input("1234界56", 5, 5), ("234界", 5))
@@ -48,9 +78,19 @@ class MenuTests(unittest.TestCase):
         with (patch("sys.stdin", encoding="utf-8"),
               patch("select.select", side_effect=[([1], [], []), ([1], [], []), ([], [], [])]),
               patch("os.read", side_effect=[b"\x1b", b"[", b"B", b"\x1b", b"\xc3", b"\xa9"])):
-            self.assertEqual(menu.unix_key(), "down")
-            self.assertEqual(menu.unix_key(), "\x1b")
-            self.assertEqual(menu.unix_key(), "é")
+            keys = keyboard.unix_keys()
+            self.assertEqual(next(keys), "down")
+            self.assertEqual(next(keys), "\x1b")
+            self.assertEqual(next(keys), "é")
+
+    def test_unix_escape_preserves_buffered_typing_and_handles_eof(self):
+        with (patch("sys.stdin", encoding="utf-8"),
+              patch("select.select", return_value=([1], [], [])),
+              patch("os.read", side_effect=[bytes([c]) for c in b"/cl\x1bhi\r\x1b["] + [b""])):
+            keys = keyboard.unix_keys()
+            self.assertEqual(self.submit(keys)[0], "hi")
+            with self.assertRaises(EOFError):
+                next(keys)
 
 
 class SessionTests(unittest.TestCase):

@@ -19,6 +19,14 @@ COMMANDS = {
 }
 
 
+def normalize(text):
+    """Keep the space that opens the session picker."""
+    text = text.lstrip()
+    if text.startswith("/load "):
+        return "/load " + text[6:].strip()
+    return text.rstrip()
+
+
 def run(question, client, messages, tools, directory):
     command, _, argument = question.partition(" ")
     if command not in COMMANDS or (argument and command != "/load"):
@@ -39,10 +47,10 @@ def run(question, client, messages, tools, directory):
         progress("Conversation cleared.")
     elif command == "/load":
         if argument:
-            history = sessions.load(directory, argument.strip())
+            history = sessions.load(directory, argument)
             messages[1:] = history
             reset_tool()
-            progress(f"Loaded {argument.strip()}.")
+            progress(f"Loaded {argument}.")
         else:
             names = sessions.saved_names(directory)
             progress("\n".join("/load " + name for name in names) or "No saved sessions.")

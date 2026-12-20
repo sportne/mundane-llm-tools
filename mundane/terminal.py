@@ -23,7 +23,7 @@ def terminal_size():
 
 @contextmanager
 def fixed_layout(command):
-    """Use ordinary scrolling. Never switch screens or change line editing."""
+    """Use ordinary scrolling without switching screens."""
     global _fixed, _tool, _context
     if not command or not sys.stdin.isatty() or not sys.stdout.isatty():
         yield
@@ -127,10 +127,11 @@ def show_answer(text):
     print(text, flush=True)
 
 
-def read_question(*, first=False):
+def read_question(session_dir, *, first=False):
     if banner():
-        progress("Ready   /exit to finish" if first else "Ready")
-    elif first:
+        from .menu import read_line
+        return read_line(session_dir)
+    if first:
         progress("Chat ready. Use /exit to finish.")
     if not sys.stdin.isatty():
         return input()

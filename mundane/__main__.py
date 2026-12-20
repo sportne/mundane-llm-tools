@@ -102,7 +102,7 @@ def chat(model, access, diagnostics, services):
     while True:
         track_context(model, messages, tools)
         try:
-            question = read_question(first=first).strip()
+            question = read_question(access.session_dir, first=first).strip()
             first = False
         except EOFError:
             break

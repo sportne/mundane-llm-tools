@@ -3,6 +3,7 @@ import os
 import threading
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -45,7 +46,7 @@ class TerminalTests(unittest.TestCase):
         stdin = io.StringIO("question\n")
         stdin.isatty = lambda: True
         with patch("sys.stdin", stdin), redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
-            self.assertEqual(read_question(), "question")
+            self.assertEqual(read_question(Path(".")), "question")
         self.assertEqual(out.getvalue(), "")
         self.assertEqual(err.getvalue(), "> ")
 
@@ -117,17 +118,19 @@ class FixedLayoutTests(unittest.TestCase):
         self.assertTrue(titles[1].endswith("CTX 100%  "))
 
     def test_input_and_approval(self):
-        with fixed_layout("chat"), patch("builtins.input", side_effect=["hello", "next", "yes"]):
-            self.assertEqual(read_question(first=True), "hello")
+        with (fixed_layout("chat"), patch("builtins.input", return_value="yes") as approval,
+              patch("mundane.menu.read_line", side_effect=["hello", "next"]) as editor):
+            self.assertEqual(read_question(Path("."), first=True), "hello")
             tool_started("read_file", "Reading stock.py")
-            self.assertEqual(read_question(), "next")
+            self.assertEqual(read_question(Path(".")), "next")
             with patch("mundane.terminal.discard_pending_input") as discard:
                 tool_started("edit_file", "Editing stock.py")
                 self.assertEqual(read_approval("stock.py"), "yes")
                 discard.assert_called_once()
+                approval.assert_called_once()
+                self.assertEqual(editor.call_count, 2)
         self.assertIn("Mundane LLM Tools  |  Chat  |  Latest tool  read_file", self.screen.getvalue())
         self.assertIn("Latest tool  edit_file", self.screen.getvalue())
-        self.assertEqual(self.screen.getvalue().count("/exit"), 1)
         self.assertIn("Type yes to apply, Enter to decline\nApply 'stock.py'? ", self.screen.getvalue())
 
     def test_wait_clears_both_rows_and_restores_layout_on_interrupt(self):
@@ -149,7 +152,7 @@ class FixedLayoutTests(unittest.TestCase):
     def test_small_terminal_uses_normal_prompt(self):
         self.size.return_value = os.terminal_size((32, 10))
         with fixed_layout("chat"), patch("builtins.input", return_value="hello"):
-            self.assertEqual(read_question(first=True), "hello")
+            self.assertEqual(read_question(Path("."), first=True), "hello")
         self.assertEqual(self.screen.getvalue(), "Chat ready. Use /exit to finish.\n")
 
     def test_fallback_still_discards_queued_approval(self):

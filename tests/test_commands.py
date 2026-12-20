@@ -1,14 +1,56 @@
+import io
 import json
 import os
 import tempfile
 import unittest
+from contextlib import nullcontext
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from mundane import commands, sessions
+from mundane import commands, menu, sessions
 from mundane.access import Access
 from mundane.config import Model
+
+
+class MenuTests(unittest.TestCase):
+    def submit(self, keys, names=()):
+        screen = io.StringIO()
+        with (patch("mundane.menu.keyboard", return_value=nullcontext(iter(keys).__next__)),
+              patch("mundane.menu.terminal_size", return_value=(80, 24)),
+              patch("mundane.menu.saved_names", return_value=names),
+              patch("sys.stderr", screen)):
+            result = menu.read_line(Path("."))
+        return result, screen.getvalue()
+
+    def test_navigation_filters_completion_and_escape(self):
+        result, screen = self.submit(["/", "c", "down", "\t", "\r"])
+        self.assertEqual(result, "/compact")
+        self.assertIn("> /compact", screen)
+        self.assertEqual(self.submit(["/", "up", "\r"])[0], "/quit")
+        self.assertEqual(self.submit(["/", "up", "\x1b", "a", "c", "left", "b", "\r"])[0], "abc")
+        self.assertEqual(self.submit(["/", "/", "a", "\r"])[0], "//a")
+
+    def test_session_picker(self):
+        names = ["stock-1", "unrelated", "stock-2"]
+        keys = ["/", "l", "\t", "s", "down", "\t", "\r"]
+        result, screen = self.submit(keys, names)
+        self.assertEqual(result, "/load stock-2")
+        self.assertIn("> stock-2", screen)
+        self.assertEqual(self.submit(["/", "l", "\r", "\r"], names)[0], "/load stock-1")
+        self.assertIn("No matching sessions", self.submit(["/", "l", "\r", "\r"])[1])
+
+    def test_long_input(self):
+        self.assertEqual(menu.visible_input("1234界56", 5, 5), ("234界", 5))
+        self.assertEqual(menu.visible_input("abcd", 1, 3), ("abc", 1))
+
+    def test_unix_keys(self):
+        with (patch("sys.stdin", encoding="utf-8"),
+              patch("select.select", side_effect=[([1], [], []), ([1], [], []), ([], [], [])]),
+              patch("os.read", side_effect=[b"\x1b", b"[", b"B", b"\x1b", b"\xc3", b"\xa9"])):
+            self.assertEqual(menu.unix_key(), "down")
+            self.assertEqual(menu.unix_key(), "\x1b")
+            self.assertEqual(menu.unix_key(), "é")
 
 
 class SessionTests(unittest.TestCase):

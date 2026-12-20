@@ -110,28 +110,27 @@ def chat(model, access, diagnostics, services):
             continue
         command = question.startswith("/") and not question.startswith("//")
         try:
+            # Commands and automatic compaction can both replace history.
+            turn = messages.copy()
             if command:
-                if not commands.run(question, client, messages, tools, access.session_dir):
+                if not commands.run(question, client, turn, tools, access.session_dir):
                     break
-                continue
-            if question.startswith("//"):
-                question = question[1:]
-            # Commit only completed turns, including any automatic compaction.
-            turn = messages + [{"role": "user", "content": question}]
-            answer = run_turn(client, turn, tools, access)
+            else:
+                if question.startswith("//"):
+                    question = question[1:]
+                turn.append({"role": "user", "content": question})
+                answer = run_turn(client, turn, tools, access)
+                show_answer(answer)
+            messages = turn
         except KeyboardInterrupt:
             if not sys.stdin.isatty():
                 raise
             progress("Cancelled. Back to chat.")
-            continue
         except (RuntimeError, ValueError, OSError) as error:
             if not sys.stdin.isatty():
                 raise
             action = "Command" if command else "Turn"
             progress(f"{action} failed: {error}")
-            continue
-        messages = turn
-        show_answer(answer)
 
 
 def main(argv=None):

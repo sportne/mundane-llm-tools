@@ -1,11 +1,12 @@
 """Build changes in memory and enforce the configured approval policy."""
 
 import difflib
+import signal
 import sys
 from dataclasses import dataclass
 
 from . import Tool, text_file
-from ..terminal import read_approval
+from ..terminal import progress, read_approval
 
 
 def writes_enabled(access):
@@ -54,6 +55,26 @@ def read_original(access, name, path):
     return text_file(path)
 
 
+def write_change(path, name, proposed, *, create):
+    # Tools run on the main thread. Defer Ctrl+C only from open through close
+    # so it cannot leave an approved file truncated or partially written.
+    cancelled = False
+
+    def cancel(signum, frame):
+        nonlocal cancelled
+        cancelled = True
+
+    previous = signal.signal(signal.SIGINT, cancel)
+    try:
+        with path.open("x" if create else "w", encoding="utf-8", newline="") as stream:
+            stream.write(proposed)
+    finally:
+        signal.signal(signal.SIGINT, previous)
+    if cancelled:
+        progress(f"Saved {name!r} before cancellation.")
+        raise KeyboardInterrupt
+
+
 def apply_change(access, name, path, original, proposed):
     if original == proposed:
         return "No change needed."
@@ -63,13 +84,9 @@ def apply_change(access, name, path, original, proposed):
         return "User declined. File unchanged. Do not repeat this request."
     if write_target(access, name) != path:
         raise PermissionError("Target changed. Request a new preview.")
-    if original is None:
-        with path.open("x", encoding="utf-8", newline="") as stream:
-            stream.write(proposed)
-    else:
-        if read_original(access, name, path) != original:
-            raise ValueError("Stale proposal. Re-read the file and request a new preview.")
-        path.write_text(proposed, encoding="utf-8", newline="")
+    if original is not None and read_original(access, name, path) != original:
+        raise ValueError("Stale proposal. Re-read the file and request a new preview.")
+    write_change(path, name, proposed, create=original is None)
     return f"Saved {name}."
 
 

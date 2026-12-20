@@ -14,14 +14,26 @@ on each call. The [configuration guide](configuration.md) explains grants.
 
 Chat uses Git's file list in a checkout and skips ignored files during
 discovery. An explicit read of an ignored file can still succeed inside
-a readable grant. Keep secrets outside those grants.
+a readable grant. Keep secrets outside those grants. Read permissions
+protect file contents sent to the model. Write permissions control which
+files the tools may change. Filenames can still appear in messages,
+activity output and traces.
 
-Local and SSH tools exclude `.git` and `.mundane-llm-tools`. Chat also
-excludes the active local trace and regular files with multiple hard links,
-even if both names are inside the grant. Git discovery, status and unstaged
-diffs check tracked and non-ignored files first. On Windows, a reparse
-point such as a junction stops the operation. Try a narrower `path` if
-you encounter a junction or Git's argument list is too long.
+Local and SSH tools exclude `.git` and `.mundane-llm-tools`. Inside
+readable directories, listings, find and Git status can show names of
+unreadable files, including hard links and the active local trace.
+On Windows, a reparse point such as a junction stops live Git operations
+in that scope.
+
+Git may inspect working files internally to detect changes. Mundane
+checks each path before returning contents in reads, searches or
+unstaged patches. Status can therefore show a change with no corresponding
+patch. Seeing a name never grants permission to edit the file.
+
+For large projects, give `git_status` or `git_diff` a narrower `path` when
+you know the relevant directory or Git's argument list is too long.
+For `find_files`, a specific pattern such as `settings.toml` skips individual
+checks on nonmatching files. The directory and junction checks still apply.
 
 A staged diff reads the index. You can ask for the staged version of a
 file inside a readable directory even if its working copy is hard-linked.

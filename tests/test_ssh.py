@@ -368,10 +368,12 @@ class WorkerTests(unittest.TestCase):
         config.access["write_approval"] = "never"
         with connect(config, MODEL) as ws:
             self.assertFalse(ws.guidance)
+            self.assertIn("alias.txt", execute(ws, "list_directory"))
+            self.assertIn("alias.txt", execute(ws, "find_files", pattern="*.txt"))
             for tool in ("read_file", "get_file_info"):
-                with self.assertRaisesRegex(ValueError, "Hard-linked"):
+                with self.assertRaisesRegex(ValueError, "Directory access denied"):
                     execute(ws, tool, path="alias.txt")
-            with self.assertRaisesRegex(ValueError, "Hard-linked"):
+            with self.assertRaisesRegex(ValueError, "Directory access denied"):
                 execute(ws, "write_file", path="alias.txt", content="changed", overwrite=True)
             self.assertNotIn("private marker", execute(ws, "search_text", query="marker"))
         self.assertEqual(private.read_text(), "private marker")
@@ -419,7 +421,7 @@ class WorkerTests(unittest.TestCase):
         config = settings(self.remote)
         config.access["write_approval"] = "never"
         with connect(config, MODEL) as ws:
-            with self.assertRaisesRegex(ValueError, "configuration"):
+            with self.assertRaisesRegex(ValueError, "Directory access denied"):
                 execute(ws, "write_file", path="settings/config.toml", content="bad")
             self.assertFalse((link / "config.toml").exists())
 
@@ -444,7 +446,44 @@ class WorkerTests(unittest.TestCase):
             execute(ws, "read_file", path="stock.py")
 
 
-class ReviewTests(GitFixture):
+class GitWorkspaceTests(GitFixture):
+    def test_chat_shows_names_but_only_forwards_permitted_contents(self):
+        folder = self.root / "src/work"
+        folder.mkdir()
+        for name in ("visible", "hidden"):
+            (folder / name).write_text("old")
+        self.git("add", "src/work")
+        (folder / "visible").write_bytes(b"public change\n")
+        (folder / "hidden").write_bytes(b"private marker\n")
+        (self.root / "private").hardlink_to(folder / "hidden")
+        steps = [
+            {"call": "git_status", "args": {"path": "src/work"}},
+            {"call": "list_directory", "args": {"path": "src/work"}},
+            {"call": "find_files", "args": {"pattern": "hidden"}},
+            {"call": "git_diff", "args": {"path": "src/work"}},
+            {"call": "search_text", "args": {"query": "marker", "path": "src/work"}},
+            {"call": "read_file", "args": {"path": "src/work/hidden"}},
+        ]
+        for flags in ([], ["--ssh"]):
+            with (self.subTest(flags=flags), running_provider(steps + [{"text": "OK"}]) as provider,
+                  redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()),
+                  patch("sys.stdin", io.StringIO("Inspect changes\n")),
+                  patch("mundane.ssh.ssh_command", return_value=LOCAL)):
+                config = provider.write_config(self.root, access='[ssh]\nhost="example-host"\n')
+                args = ["chat", "--config", str(config), "--workspace", str(self.root), *flags]
+                self.assertEqual(main(args), 0)
+                replies = [m["content"] for m in provider.requests[-1]["messages"] if m["role"] == "tool"]
+                status, listing, found, diff, search, read = replies
+                self.assertIn("src/work/visible", status)
+                self.assertIn("src/work/hidden", status)
+                self.assertIn("hidden", listing)
+                self.assertIn("src/work/hidden", found)
+                self.assertIn("+public change", diff)
+                self.assertNotIn("hidden", diff)
+                self.assertNotIn("hidden", search)
+                self.assertIn("Directory access denied", read)
+                self.assertNotIn("private marker", str(replies))
+
     def test_review_cli_sends_same_pinned_evidence_to_provider(self):
         steps = [{"call": "git_diff", "args": {"path": "src/file.txt"}}, {"text": "Reviewed"}]
         runs = []

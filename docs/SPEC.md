@@ -846,6 +846,12 @@ in both sections. Local Git operations need no service token.
 
 ### Directory permissions
 
+Two guarantees apply to both local and SSH tools. Never send file contents
+to the model without read permission. Never write a file without write
+permission. Trusted tools may inspect files internally to do their work.
+Directory listings, file discovery and Git status may show names of
+files that the model cannot read or change. A name grants no access.
+
 Accept absolute directory entries. For local workspaces, resolve relative
 entries in either default file against the launch directory, even when
 selecting the default through another spelling or alias. A standalone
@@ -855,47 +861,50 @@ host. Each grant covers its descendants. Model paths always start at the
 workspace root. Reject absolute model paths and any `..` component before
 looking up a target.
 Reject malformed entries and unresolved roots. Directory errors identify
-the setting or `--workspace` and the attempted path. Deny every workspace file
-operation outside its allowed directories. A missing or empty list grants
-no access of that kind.
+the setting or `--workspace` and the attempted path. A missing or empty
+list grants no access of that kind.
 
 - **Read** requires a path inside both the workspace and a readable directory.
-  Apply this to listing, metadata, discovery, search, file contents, and
-  repository instructions. Exclude out-of-scope entries from discovery.
-  A denied read returns an error without file contents.
+  Check content in direct reads, search results, patches, repository
+  instructions and errors. A denied read returns no file contents.
 - **Write** requires a path inside both the workspace and a writable directory.
   Creating a file requires write permission. Changing an existing file also
   requires read permission to check the current contents. The same write
   boundary applies to local trace files. Attachments stay in memory unless
   a separate file tool saves the text.
-- **Git** must enforce the same read scope on working-tree and historical
-  paths. Restrict status, log, diff, search, and revision reads at the source.
-  Never expose the forbidden side of a rename or follow a committed symlink.
-  Refuse an operation if it cannot be scoped reliably. Check live Git scopes
-  for Windows reparse points, including directory junctions. Refuse the
-  operation if one is present in the requested scope. Check tracked and
-  non-ignored names using Git's spelling, which can differ from the
-  checkout on Windows. Exclude the active local trace from working-tree
-  Git operations, including status and unstaged diffs. Scope staged and
-  committed paths against the read grants independently of the checkout,
-  even for a single named file.
+- **Git** scopes commands to the readable directories. Check live Git
+  scopes for Windows reparse points, including directory junctions.
+  Refuse the operation if one is present. Disable rename detection to keep
+  the forbidden side of a rename out of scope.
+- **Filename-only operations** check the requested scope. Keep Git's
+  path restrictions and ignore rules, and exclude reserved names. List
+  immediate entries without following links. Recursive discovery matches
+  the pattern before checking for a regular file and skips symbolic
+  links. Return workspace-relative Git
+  status without checking read permission for each changed file.
+- **Unstaged diff** requests names first, then requests patches only for
+  permitted literal paths. If none qualify, return an empty result.
+  Check deleted paths against grants and existing ancestors.
+- **Staged and committed reads** use the read grants independently of
+  the checkout, even for a single named file. Never follow a committed
+  symlink.
 
-**Known diagnostic limitation.** Activity output can show a model-supplied
-path before the tool checks access. The request and its arguments can
-also appear in an opt-in trace, even when the read or write is denied.
-See the [open question about path visibility](PLAN.md#open-questions-and-verification-gaps).
+Activity output and opt-in traces can show a model-supplied path even
+when the read or write is denied.
 
-Use one path check before access and recheck immediately before a write.
+Reuse checked directories only within one discovery call. Check the
+complete path before returning file contents, including search hits,
+and recheck immediately before a write.
 Resolve traversal, symlinks, junctions, and existing ancestors of new paths.
 Compare exact path components before and after resolution. Distinct
 directories whose names fold to the same case must stay separate, including
 when calculating the roots passed to Git.
 Block `.git` and `.mundane-llm-tools` components in requested and resolved
 tool paths, ignoring case. Git itself still uses repository metadata.
-Require a single hard link for regular working files. Even when both names
-are permitted, deny direct reads, metadata and edits, and omit such files
-from discovery, status and unstaged diffs. Apply this to project guidance
-too. Staged and committed blobs have independent content.
+Deny direct reads, metadata and edits for the active trace and regular
+working files with multiple hard links, even when both names are in scope.
+Exclude their contents from search, unstaged diffs and project guidance.
+Staged and committed blobs have independent content.
 
 The checks assume a trusted team workspace. They do not lock directories
 against another process replacing a path between validation and open.

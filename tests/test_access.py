@@ -10,7 +10,7 @@ import tempfile
 import tomllib
 import unittest
 from contextlib import chdir
-from dataclasses import fields
+from dataclasses import fields, replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -410,25 +410,49 @@ class AccessTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             open_trace(restricted, granted / "trace.jsonl")
 
-    def test_hard_links_are_not_tool_files_even_with_both_names_in_scope(self):
+    def test_listing_a_name_grants_no_access_to_its_contents(self):
         _, access = self.settings('readable_dirs=["read"]\nwritable_dirs=["read"]')
         folder = self.root / "read"
-        original = folder / "one.txt"
-        original.write_text("private marker")
-        (folder / "two.txt").hardlink_to(original)
-        (folder / "ordinary.txt").write_text("ordinary")
-        for name in ("one.txt", "two.txt"):
+        access = replace(access, trace=folder / "trace")
+        for name in ("ordinary", "trace", "linked", ".mundane-llm-tools"):
+            (folder / name).write_text("private marker" if name != "ordinary" else "ordinary")
+        (folder / "alias").hardlink_to(folder / "linked")
+        (folder / "sub").mkdir()
+        (folder / ".git").mkdir()
+        link_directory(self.root / "write", folder / "outside")
+        (self.root / "write/secret").write_text("private marker")
+        tools = chat_tools(access)
+
+        def run(name, **args):
+            tool = tools[name]
+            return tool.execute(access, tool.validate(args))
+
+        with patch.object(Access, "check_read", autospec=True, side_effect=Access.check_read) as read:
+            listing = run("list_directory", path="read")
+            read.assert_called_once_with(access, "read")
+        self.assertEqual([line.rstrip("/") for line in listing.splitlines()],
+                         ["alias", "linked", "ordinary", "outside", "sub", "trace"])
+        self.assertEqual(run("find_files", pattern="*").splitlines(),
+                         ["read/alias", "read/linked", "read/ordinary", "read/trace"])
+        for name in ("alias", "linked", "trace", "outside/secret"):
             for check in (access.check_read, access.check_write):
                 with self.subTest(name=name, check=check.__name__), self.assertRaises(PermissionError):
                     check("read/" + name)
-        tools = chat_tools(access)
-        for name, args in [("list_directory", {"path": "read"}), ("find_files", {"pattern": "*"}),
-                           ("search_text", {"query": "marker"})]:
-            tool = tools[name]
-            result = tool.execute(access, tool.validate(args))
-            self.assertNotIn("one.txt", result)
-            self.assertNotIn("two.txt", result)
-        self.assertEqual(access.check_read("read/ordinary.txt"), folder / "ordinary.txt")
+        self.assertNotIn("private marker", run("search_text", query="marker"))
+        self.assertIn("ordinary", run("search_text", query="ordinary"))
+
+    def test_plain_find_checks_directories_but_not_each_match(self):
+        _, access = self.settings('readable_dirs=["read"]')
+        folder = self.root / "read"
+        (folder / "sub").mkdir()
+        (folder / "sub/keep.txt").touch()
+        (folder / "sub/skip.py").touch()
+        (folder / "ignored.txt").touch()
+        find = chat_tools(access)["find_files"]
+        with patch.object(Access, "check_read", autospec=True, side_effect=Access.check_read) as read:
+            result = find.execute(access, find.validate({"pattern": "read/sub/*.txt"}))
+        self.assertEqual(result, "read/sub/keep.txt")
+        self.assertEqual([call.args[1] for call in read.call_args_list], ["read", "read/sub"])
 
     def test_resolved_git_metadata_is_protected(self):
         _, access = self.settings('readable_dirs=["read"]\nwritable_dirs=["read"]')

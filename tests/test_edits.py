@@ -63,7 +63,8 @@ class EditTests(unittest.TestCase):
             self.assertIn("edit_file", chat_tools(access))
             EditFile().execute(access, Edit("src/a.txt", "one", "changed"))
             WriteFile().execute(access, Write("out/new", "new"))
-            for denied in (Write("other", "denied"), Write("out/new", "denied", True),
+            for denied in (Write("other", "denied"), Write("out/new", "denied"),
+                           Write("out/new", "denied", True),
                            Write("src/../other", "denied"), Write("src/.git/config", "denied")):
                 with self.assertRaises(PermissionError):
                     WriteFile().execute(access, denied)

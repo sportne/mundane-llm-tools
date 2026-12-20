@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 from .access import Access, directory, roots
-from .tools import ARGUMENTS
+from .tools import ARGUMENTS, tool_error
 from .workspace import prepare
 
 
@@ -73,10 +73,7 @@ def serve(request):
             args = tool.validate(request["arguments"])
             result = tool.execute(workspace.context, args)
         except (OSError, ValueError, RuntimeError) as error:
-            if isinstance(error, OSError) and error.filename:
-                send(error="File operation failed. Check the path and permissions.")
-            else:
-                send(error=str(error))
+            send(error=tool_error(error))
         else:
             send(result=result)
 

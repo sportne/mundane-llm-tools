@@ -95,29 +95,69 @@ class WorkingTree:
                     if stat.S_ISDIR(info.st_mode):
                         pending.append(entry.path)
 
-    def working_files(self, paths):
-        """Return discoverable files and names to exclude from live Git output."""
+    def working_files(self, paths, matches=None):
+        """List existing files by name. A match grants no access to its contents."""
         self.check_worktree(paths)
         args = ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *pathspecs(paths)]
-        # Use Git's exact spellings. The index and checkout can disagree on
-        # case, and Git's icase matching misses some Unicode equivalents.
         names = os.fsdecode(self._invoke(args))
-        visible, excluded = [], []
+        directories = {}
         for name in sorted(set(names.split("\0")) - {""}):
+            if matches is not None and not matches(name):
+                continue
+            if not name.isprintable():
+                continue
+            parent, _, leaf = name.rpartition("/")
             try:
-                if self.access.check_read(name).is_file():
-                    visible.append(name)
-            except (FileNotFoundError, NotADirectoryError):
-                continue  # Git still needs to report deleted files.
+                if parent not in directories:
+                    directories[parent] = self.access.check_read(parent or ".")
+                if stat.S_ISREG((directories[parent] / leaf).lstat().st_mode):
+                    yield name
             except (OSError, RuntimeError, ValueError):
-                excluded.append(name)
-        return visible, excluded
+                continue
+
+    def allowed_change(self, name):
+        # Git can report a deletion after the whole directory is gone.
+        try:
+            self.access.check_read(name, deleted=True)
+            return True
+        except (OSError, RuntimeError, ValueError):
+            return False
+
+    def status(self, paths):
+        self.check_worktree(paths)
+        args = ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all",
+                "--ignore-submodules=all", "--", *pathspecs(paths)]
+        # Porcelain names start at the repository root, even in a subdirectory.
+        prefix = ""
+        if not (self.workspace / ".git").exists():
+            prefix = self.run("prefix").removesuffix("\n")
+        lines = []
+        for record in os.fsdecode(self._invoke(args)).split("\0"):
+            if not record:
+                continue
+            if len(record) < 4 or record[2] != " " or not record[3:].startswith(prefix):
+                raise ValueError("Unexpected Git status output.")
+            name = record[3 + len(prefix):]
+            if name.isprintable():
+                lines.append(record[:3] + name)
+        return "\n".join(lines)
+
+    def working_diff(self, paths, staged):
+        args = ["diff", "--no-ext-diff", "--no-textconv", "--no-renames",
+                "--ignore-submodules=all", "--relative"]
+        if staged:
+            args.append("--cached")
+        else:
+            self.check_worktree(paths)
+            changes = self._invoke([*args, "--name-only", "-z", "--", *pathspecs(paths)])
+            paths = [name for name in os.fsdecode(changes).split("\0")
+                     if name and self.allowed_change(name)]
+            if not paths:
+                return ""  # An empty pathspec would ask for the entire patch.
+        return self._invoke([*args, "--", *pathspecs(paths)]).decode("utf-8", errors="replace")
 
     def run(self, operation, *, paths=(), ref="", oid="", query="", commits=()):
-        if operation in ("status", "unstaged"):
-            _, excluded = self.working_files(paths)
-            paths = pathspecs(paths) + [":(exclude,literal)" + name for name in excluded]
-        elif operation in ("staged", "changed", "patch", "search", "history"):
+        if operation in ("changed", "patch", "search", "history"):
             paths = pathspecs(paths)
         stdin = b""
         attributes = None
@@ -126,12 +166,9 @@ class WorkingTree:
                 args = ["check-ignore", "-z", "--stdin"]
                 stdin = ("\0".join(paths) + "\0").encode()
             case "status":
-                args = ["status", "--short", "--no-renames", "--untracked-files=all",
-                        "--ignore-submodules=all", "--", *paths]
+                return self.status(paths)
             case "unstaged" | "staged":
-                flags = ["--cached"] if operation == "staged" else []
-                args = ["diff", "--no-ext-diff", "--no-textconv", "--no-renames",
-                        "--ignore-submodules=all", "--relative", *flags, "--", *paths]
+                return self.working_diff(paths, staged=operation == "staged")
             case "prefix":
                 args = ["rev-parse", "--show-prefix"]
             case "resolve":

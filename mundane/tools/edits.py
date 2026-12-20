@@ -160,6 +160,7 @@ class WriteFile(Tool):
         original = None
         if path.exists():
             if not args.overwrite:
+                access.check_read(args.path)
                 raise ValueError("File exists. Use edit_file or specify overwrite=true.")
             original = read_original(access, args.path, path)
         return apply_change(access, args.path, path, original, args.content)

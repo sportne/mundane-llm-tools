@@ -91,9 +91,122 @@ class GitFixture(unittest.TestCase):
 class GitTests(GitFixture):
     def live_output(self, tree, operation):
         if operation == "files":
-            visible, _ = tree.working_files(tree.roots)
-            return "\n".join(visible)
+            return "\n".join(tree.working_files(tree.roots))
         return tree.run(operation, paths=tree.roots)
+
+    def test_find_checks_directories_but_not_each_match(self):
+        find = chat_tools(self.access)["find_files"]
+        for pattern in ("caller.py", "src/*.py"):
+            with self.subTest(pattern=pattern), patch.object(
+                Access, "check_read", autospec=True, side_effect=Access.check_read
+            ) as read:
+                result = find.execute(self.access, find.validate({"pattern": pattern}))
+                self.assertEqual(result, "src/caller.py")
+                self.assertEqual({call.args[1] for call in read.call_args_list}, {"src"})
+
+    def test_git_rechecks_directories_between_calls_and_reports_deletions(self):
+        tree = WorkingTree(self.access)
+        folder = self.root / "src/sub"
+        folder.mkdir()
+        for name in ("first", "second"):
+            (folder / name).write_text("tracked")
+        self.git("add", "src/sub")
+        with patch.object(Access, "check_read", autospec=True, side_effect=Access.check_read) as read:
+            visible = list(tree.working_files(tree.roots))
+            self.assertIn("src/sub/first", visible)
+            self.assertIn("src/sub/second", visible)
+            self.assertEqual([call.args[1] for call in read.call_args_list].count("src/sub"), 1)
+            (folder / "first").unlink()
+            (self.root / "private-copy").hardlink_to(folder / "second")
+            visible = list(tree.working_files(tree.roots))
+            self.assertNotIn("src/sub/first", visible)
+            self.assertIn("src/sub/second", visible)
+            self.assertEqual([call.args[1] for call in read.call_args_list].count("src/sub"), 2)
+            status = tree.run("status", paths=tree.roots)
+            self.assertIn("src/sub/first", status)
+            self.assertIn("src/sub/second", status)
+            self.assertNotIn("src/sub/second", [call.args[1] for call in read.call_args_list])
+
+    def test_status_checks_scope_and_diff_checks_each_changed_file(self):
+        folder = self.root / "src/group"
+        folder.mkdir()
+        for name in ("unchanged", "changed", "hidden"):
+            (folder / name).write_text("original")
+        self.git("add", "src/group")
+        self.git("commit", "-qm", "group")
+        (folder / "changed").write_bytes(b"visible change\n")
+        (folder / "hidden").write_bytes(b"private change\n")
+        (self.root / "private").hardlink_to(folder / "hidden")
+        (folder / "new file").touch()
+        tree = WorkingTree(self.access)
+        paths = ["src/group"]
+        with (patch.object(Access, "check_read", autospec=True, side_effect=Access.check_read) as read,
+              patch.object(tree, "_invoke", wraps=tree._invoke) as invoke):
+            status = tree.run("status", paths=paths)
+            self.assertIn("?? src/group/new file", status)
+            self.assertIn(" M src/group/changed", status)
+            self.assertIn(" M src/group/hidden", status)
+            read.assert_called_once_with(self.access, "src/group")
+            diff = tree.run("unstaged", paths=paths)
+            self.assertIn("+visible change", diff)
+            self.assertNotIn("private change", diff)
+            self.assertNotIn("src/group/unchanged", [call.args[1] for call in read.call_args_list])
+            commands = [call.args[0] for call in invoke.call_args_list]
+            self.assertEqual([cmd[0] for cmd in commands], ["status", "diff", "diff"])
+            self.assertIn("--name-only", commands[1])
+            self.assertIn(":(literal)src/group/changed", commands[2])
+            self.assertNotIn(":(literal)src/group", commands[2])
+            self.assertNotIn(":(literal)src/group/hidden", commands[2])
+
+    @unittest.skipIf(os.name == "nt", "Windows forbids newlines in filenames")
+    def test_filename_cannot_add_a_fake_result_line(self):
+        (self.root / "src/extra\n?? fabricated").touch()
+        tools = chat_tools(self.access)
+        for name, args in (("git_status", {}), ("find_files", {"pattern": "*"}),
+                           ("list_directory", {"path": "src"})):
+            with self.subTest(tool=name):
+                tool = tools[name]
+                output = tool.execute(self.access, tool.validate(args))
+                self.assertIn("file.txt", output)
+                self.assertNotIn("fabricated", output)
+
+    def test_no_permitted_change_never_requests_a_patch(self):
+        folder = self.root / "src/group"
+        folder.mkdir()
+        file = folder / "only"
+        file.write_text("original")
+        self.git("add", "src/group")
+        self.git("commit", "-qm", "one file")
+        tree = WorkingTree(self.access)
+        for hidden in (False, True):
+            if hidden:
+                file.write_bytes(b"private change\n")
+                (self.root / "private").hardlink_to(file)
+            with self.subTest(hidden=hidden), patch.object(tree, "_invoke", wraps=tree._invoke) as invoke:
+                self.assertEqual(tree.run("unstaged", paths=["src/group"]), "")
+                invoke.assert_called_once()
+                self.assertIn("--name-only", invoke.call_args.args[0])
+            self.assertEqual(tree.run("status", paths=["src/group"]), " M src/group/only" if hidden else "")
+
+    def test_nested_workspace_keeps_deleted_paths_relative_and_scoped(self):
+        src = self.root / "src"
+        folder = src / "old files"
+        folder.mkdir()
+        removed = folder / "item [1].txt"
+        removed.write_text("previous text")
+        self.git("add", "src/old files")
+        self.git("commit", "-qm", "nested")
+        removed.unlink()
+        folder.rmdir()
+        (self.root / "AGENTS.md").write_text("outside change")
+        tree = WorkingTree(replace(self.access, workspace=src))
+        for op in ("status", "unstaged"):
+            with self.subTest(op=op):
+                result = tree.run(op, paths=tree.roots)
+                self.assertIn("old files/item [1].txt", result)
+                self.assertNotIn("src/", result)
+                self.assertNotIn("AGENTS.md", result)
+        self.assertIn("-previous text", tree.run("unstaged", paths=tree.roots))
 
     @unittest.skipUnless(os.name == "nt", "Git for Windows follows junctions")
     def test_git_checks_junctions_before_inspecting_working_tree(self):
@@ -117,7 +230,7 @@ class GitTests(GitFixture):
         self.assertIn("tracked", tree.run("staged", paths=tree.roots))
         self.assertIn("uncommitted", tree.run("unstaged", paths=["src/file.txt"]))
 
-    def test_active_trace_is_excluded_from_live_git_operations(self):
+    def test_trace_name_is_visible_but_contents_are_excluded(self):
         target = self.root / "src/trace[1].jsonl"
         target.write_text("tracked")
         self.git("add", "--", "src/trace[1].jsonl")
@@ -130,26 +243,26 @@ class GitTests(GitFixture):
             for op in ("files", "status", "unstaged"):
                 with self.subTest(operation=op):
                     output = self.live_output(tree, op)
-                    self.assertNotIn(target.name, output)
+                    self.assertEqual(target.name in output, op != "unstaged")
                     self.assertNotIn("private trace", output)
                     self.assertIn("file.txt", output)
             self.assertIn("trace1.jsonl", tree.run("status", paths=tree.roots))
 
-    def test_hard_links_hidden_from_live_git_but_not_snapshots(self):
+    def test_hard_link_name_is_visible_but_only_snapshots_supply_contents(self):
         target = self.root / "src/file.txt"
         target.write_text(self.git("show", "HEAD:src/file.txt").replace("new", "staged text", 1) + "\n")
         self.git("add", "src/file.txt")
         target.unlink()
         private = self.root / "outside.txt"
-        private.write_text("private evidence")
+        private.write_text("hard-link-only marker")
         target.hardlink_to(private)
         (self.root / "src/caller.py").write_text("ordinary change\n")
         tree = WorkingTree(self.access)
         for op in ("files", "status", "unstaged"):
             with self.subTest(operation=op):
                 result = self.live_output(tree, op)
-                self.assertNotIn("file.txt", result)
-                self.assertNotIn("private evidence", result)
+                self.assertEqual("file.txt" in result, op != "unstaged")
+                self.assertNotIn("hard-link-only marker", result)
                 self.assertIn("caller.py", result)
         tool = chat_tools(self.access)["git_diff"]
         for path in (".", "src/file.txt"):
@@ -178,8 +291,8 @@ class GitTests(GitFixture):
         for op in ("files", "status", "unstaged"):
             with self.subTest(operation=op):
                 output = self.live_output(tree, op).lower()
-                self.assertNotIn("trace.jsonl", output)
-                self.assertNotIn("p\u00fcblic.txt", output)
+                self.assertEqual("trace.jsonl" in output, op != "unstaged")
+                self.assertEqual("p\u00fcblic.txt" in output, op != "unstaged")
                 self.assertNotIn("private marker", output)
                 self.assertIn("file.txt", output)
 

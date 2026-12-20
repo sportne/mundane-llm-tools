@@ -6,9 +6,12 @@ describes behavior and the [README](../README.md) covers daily use.
 
 ## Current work
 
-The [filesystem and Git permission checks](HISTORY.md#filesystem-and-git-permissions)
-cover local and [SSH workspaces](SPEC.md#ssh-workspaces). Keep live SSH
-verification optional for the offline suite.
+Keep [filename-only operations](SPEC.md#directory-permissions) scoped
+to readable directories. Avoid per-file authorization in listings, find
+and status. Check each content request and write independently. Verify
+with the [permission tests](../tests/test_access.py), [Git tests](../tests/test_git.py)
+and [SSH tests](../tests/test_ssh.py). The [benchmark results](HISTORY.md#reduced-filename-checks)
+compare both versions locally and over SSH.
 
 ## Open questions and verification gaps
 
@@ -17,15 +20,15 @@ verification optional for the offline suite.
 - Windows of 250k, 500k and 1M tokens were exercised on loopback. Verify
   summary quality and supported output limits on a provider serving those
   context sizes. Keep one rolling summary alongside original messages.
-- A denied path supplied by a model can appear in activity output and
-  traces. Decide whether to hide these arguments as well as withholding
-  file contents. See [directory permissions](SPEC.md#directory-permissions).
 - Service tests use fixtures and dummy credentials. Live integrations
   remain unverified. See [the service tests](../tests/test_services.py) for
   the operations covered offline.
 
 ## Keep the code easy to follow
 
+- Enforce [directory permissions](SPEC.md#directory-permissions) on
+  contents sent to models and on every write. Trusted tools may inspect
+  files internally. Paths may appear in activity output and traces.
 - Use Python 3.11+, the standard library, Git and the system SSH client
   for SSH mode. Run from the checkout with `python -m mundane`. Keep turns
   and tool calls sequential.

@@ -6,6 +6,7 @@ resolving links. Session storage and active traces have extra restrictions
 because they may contain material from other requests.
 """
 
+import os
 import stat
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -49,9 +50,10 @@ def protected(path):
     return any(part.lower() in PROTECTED_NAMES for part in path.parts)
 
 
-def shared_file(info):
+def check_links(info):
     # A second name can be in a private directory. Resolving links cannot tell.
-    return stat.S_ISREG(info.st_mode) and info.st_nlink != 1
+    if stat.S_ISREG(info.st_mode) and info.st_nlink != 1:
+        raise PermissionError("Hard-linked files are unavailable to tools.")
 
 
 def within(path, root):
@@ -120,16 +122,19 @@ class Access:
         if not any(within(path, root) for root in roots):
             raise PermissionError("Directory access denied.")
 
-    def _check(self, name, roots):
+    def _check(self, name, roots, *, deleted=False):
         path = self.workspace / relative_path(name)
         self._require_allowed(path, roots)
         try:
             resolved = path.resolve(strict=True)
         except FileNotFoundError:
-            # For a new file verify the parent, including any junctions.
+            # A deletion can remove the parent too. Resolve existing
+            # ancestors, but keep requiring a real parent for writes.
             if path.is_symlink():
                 raise PermissionError("Broken link.")
-            resolved = path.parent.resolve(strict=True) / path.name
+            resolved = path.parent.resolve(strict=not deleted) / path.name
+        except RuntimeError:
+            raise PermissionError("Cannot resolve workspace path.") from None
         self._require_allowed(resolved, roots)
         if resolved == self.trace:
             raise PermissionError("Active trace is unavailable to tools.")
@@ -137,12 +142,11 @@ class Access:
             info = resolved.stat()
         except FileNotFoundError:
             return resolved  # Creating a file only needs the checked parent.
-        if shared_file(info):
-            raise PermissionError("Hard-linked files are unavailable to tools.")
+        check_links(info)
         return resolved
 
-    def check_read(self, name: str) -> Path:
-        return self._check(name, self.readable)
+    def check_read(self, name: str, *, deleted=False) -> Path:
+        return self._check(name, self.readable, deleted=deleted)
 
     def check_write(self, name: str) -> Path:
         """Return a permitted target. The edit tool separately enforces approval."""

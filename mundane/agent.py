@@ -14,7 +14,7 @@ from .context import next_message
 from .delegated import has_tool_request, translate
 from .diagnostics import redact
 from .terminal import progress, tool_started, track_context
-from .tools import ARGUMENTS, unpack_call
+from .tools import ARGUMENTS, tool_error, unpack_call
 
 
 def tool_activity(name, args, secrets):
@@ -45,9 +45,7 @@ def execute_tool(tool, context, raw, call_id, diagnostics):
         tool_started(tool.name, tool_activity(tool.name, args, diagnostics.secrets))
         result = tool.execute(context, args) or "(no results)"
     except (OSError, ValueError, RuntimeError) as error:
-        if isinstance(error, OSError) and error.filename:
-            error = "File operation failed. Check the path and permissions."
-        result = f"Tool error: {error}"
+        result = f"Tool error: {tool_error(error)}"
         progress("Tool request failed.")
     diagnostics.record("tool", tool.name if tool is not None else "unavailable",
                        seconds=time.monotonic() - started, call_id=call_id,

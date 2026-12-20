@@ -48,7 +48,8 @@ class DiagnosticTests(GitFixture):
         self.assertEqual([row["event"] for row in rows],
                          ["request", "response", "tool", "tool", "request", "response"])
         self.assertIn("uncommitted", rows[2]["result"])
-        self.assertIn("Active trace is unavailable", rows[3]["result"])
+        self.assertIn("Directory access denied", rows[3]["result"])
+        self.assertNotIn("trace", rows[3]["result"].lower())
         self.assertIn("seconds", rows[1])
         self.assertEqual(self.out, "OK\n")
 

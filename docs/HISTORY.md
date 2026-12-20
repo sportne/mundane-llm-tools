@@ -829,3 +829,134 @@ scoped Git output, attribute changes and approval previews. A second
 worker changed the file during approval. The first worker rejected the
 stale edit and required fresh approval. The temporary repositories and
 test files were removed.
+
+## Working-tree performance
+
+Listings and live Git operations reuse checked parent directories only
+during a single call. Ordinary children still need a valid name, a trace
+check and link metadata. Links and Windows index spellings that differ
+from disk get full path checks. Discovery applies the glob before inspecting
+individual matches. Content reads and writes keep full checks.
+
+Compared with `492739c` on the same disposable Git repository at each
+size. Each directory contained 100 small tracked text files. One file
+had a staged change and another had an unstaged change. One extra file
+was untracked. The table shows median seconds before and after across
+three verified calls per version. SSH times include the worker round trip.
+Setup and model time are excluded.
+
+| Host | Tracked files | Status | Unstaged diff | Find one filename |
+| --- | ---: | ---: | ---: | ---: |
+| Windows | 1,000 | 0.487 to 0.146 | 0.515 to 0.133 | 0.346 to 0.035 |
+| Windows | 10,000 | 1.869 to 0.819 | 1.759 to 0.677 | 1.825 to 0.092 |
+| Windows | 100,000 | 23.412 to 4.297 | 13.304 to 5.925 | 22.421 to 0.760 |
+| Ubuntu SSH | 1,000 | 0.045 to 0.023 | 0.045 to 0.020 | 0.040 to 0.006 |
+| Ubuntu SSH | 10,000 | 0.374 to 0.151 | 0.365 to 0.143 | 0.345 to 0.014 |
+| Ubuntu SSH | 100,000 | 3.403 to 1.134 | 3.524 to 1.083 | 3.632 to 0.106 |
+
+Windows timings varied. At 100,000 files, status scoped to one folder
+went from 0.487 to 0.574 seconds on Windows and 0.072 to 0.067 seconds
+over SSH. In a separate 10,000-file directory, listing the first page
+went from 2.68 to 1.52 seconds on Windows and 1.10 to 0.89 seconds over
+SSH. Broad patterns still require checks on all matching files.
+
+All 292 tests passed on Windows. On Ubuntu, 289 tests passed with three
+Windows-only skips. Live SSH checks covered explicit matches, hidden
+links, scoped Git output and the separation between working and staged
+versions.
+
+## Changed-file permission checks
+
+Git can inspect files internally while discovering changes in the requested
+read scope. Filter status before paging. Request unstaged patches only for
+permitted literal names and skip the patch command when none qualify.
+Keep the Windows junction scan, read and write grants, approval checks
+and independent staged and committed reads. Discovery now stops checking
+entries once the requested page fills.
+
+Repeated the [working-tree benchmark](#working-tree-performance) against
+a snapshot of the preceding directory optimizations. Both versions used
+the same disposable repository at each size. Times are medians in
+milliseconds over three calls, before and after. The fixture had one
+staged, one unstaged and one untracked change.
+
+| Host | Tracked files | Status | Unstaged diff |
+| --- | ---: | ---: | ---: |
+| Windows | 1,000 | 184 to 50 | 154 to 63 |
+| Windows | 10,000 | 469 to 104 | 490 to 114 |
+| Windows | 100,000 | 9,907 to 1,240 | 9,931 to 1,023 |
+| Ubuntu SSH | 1,000 | 21 to 9 | 20 to 9 |
+| Ubuntu SSH | 10,000 | 148 to 44 | 143 to 44 |
+| Ubuntu SSH | 100,000 | 1,096 to 77 | 1,057 to 48 |
+
+Windows timings varied across runs. Git still has to detect changes and
+Windows still scans for reparse points. Large change sets require more
+permission checks and may need a narrower path to fit the Git argument
+limit. The measurements exclude connection setup and model inference.
+
+### Cost of filtering names
+
+Compared the first page with and without per-entry filtering on 10,000
+permitted files in one directory. These are medians of three calls in
+milliseconds on each host, excluding SSH transport. Only the benchmark
+used reduced checks. Each pair returned identical results.
+
+| Operation | Windows filtered | Windows reduced | Ubuntu filtered | Ubuntu reduced |
+| --- | ---: | ---: | ---: | ---: |
+| Status, one change | 1,438 | 1,262 | 9 | 8 |
+| Status, 10,000 changes | 10,851 | 3,089 | 300 | 32 |
+| List directory in Git | 8,033 | 6,433 | 880 | 751 |
+| List directory outside Git | 2,486 | 1,390 | 281 | 149 |
+
+Status skipped only the per-change checks in the comparison. Windows
+was under load. Checking a single changed name directly took 0.73 ms,
+well below the variation in total time. Both versions kept the Windows
+junction scan, which took 113 ms in the one-change control. Listings
+used `os.scandir` and entry types in the comparison, keeping sorting,
+paging and Git ignore rules. This measures the whole listing alternative.
+Both status and listings check every candidate before returning page one.
+
+All 296 tests passed on Windows. Ubuntu passed 293 with three Windows-only
+skips. Live SSH checks covered nested scopes, hard links, staged and
+working-tree content, and allowed and denied writes.
+
+## Reduced filename checks
+
+Removed per-file authorization from directory listings, file discovery
+and Git status. Directory grants, reserved names, Git exclusions and the
+Windows junction scan remain in effect. Discovery checks file type after
+pattern matching. Search, direct reads, patches and edits still require
+their own permission checks.
+
+Repeated the [working-tree benchmarks](#working-tree-performance) on
+the same disposable fixtures with both implementations. The baseline
+is the immediately preceding code with per-file name filtering. Times
+are median milliseconds over three verified calls, before and after.
+SSH rows include the worker round trip. Setup and model time are excluded.
+
+| Fixture | Operation | Windows | Ubuntu SSH |
+| --- | --- | ---: | ---: |
+| 10,000 changed files | Status | 1,304 to 332 | 317 to 37 |
+| 10,000 entries in one Git directory | List | 1,327 to 1,175 | 933 to 784 |
+| 10,000 entries in one Git directory | Find `*.txt` | 71 to 58 | 29 to 20 |
+| 1,000 tracked files, three changes | Status | 33 to 46 | 9 to 9 |
+| 10,000 tracked files, three changes | Status | 82 to 78 | 44 to 46 |
+| 100,000 tracked files, three changes | Status | 528 to 539 | 79 to 76 |
+| 100,000 tracked files, three changes | Unstaged diff | 476 to 497 | 53 to 51 |
+
+The largest gain came from many changes. With few changes the results
+varied in both directions, including for unchanged operations. Windows
+was faster in both versions than during the earlier measurements, so
+compare pairs within this run.
+
+Repeated the [filename comparison](#cost-of-filtering-names) directly
+on each host with both implementations, alternating the order. Listing
+10,000 entries outside Git went from 524 to 305 ms on Windows and 296
+to 153 ms on Ubuntu. With 10,000 changes, Ubuntu status went from 305
+to 33 ms before SSH transport.
+
+Both hosts ran 296 tests. Windows skipped the newline filename test.
+Ubuntu skipped three Windows-only tests. Live SSH verified that a
+listed hard link disclosed no content and could not be overwritten,
+that traversal and link escapes were denied, and that an ordinary
+permitted write succeeded.

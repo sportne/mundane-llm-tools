@@ -1,12 +1,14 @@
 """Expose permitted working-tree operations to chat.
 
 Discovery uses Git's tracked and non-ignored file list when available and
-walks ordinary directories elsewhere. Direct reads still check their paths.
+walks ordinary directories elsewhere. A listed name can still be unreadable.
+Search and direct reads check the full path before opening each file.
 The chat tool list reflects the workspace, Git availability and whether the
 current approval policy permits edits in this terminal.
 """
 
 import os
+import stat
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -29,32 +31,46 @@ def scope(access, path):
     return [checked.relative_to(access.workspace).as_posix()]
 
 
-def discover(access, path, git):
+def discover(access, path, git, pattern=None):
+    def matches(name):
+        return (pattern is None or fnmatchcase(name, pattern)
+                or fnmatchcase(name.rpartition("/")[2], pattern))
+
     roots = scope(access, path)
     if not roots:
         return
     if git:
-        visible, _ = git.working_files(roots)
-        yield from visible
+        yield from git.working_files(roots, matches)
         return
 
     for root in roots:
         folder = access.check_read(root)
         if folder.is_file():
-            yield root
+            if matches(root):
+                yield root
             continue
         for directory, dirs, files in os.walk(folder):
             here = Path(directory)
-            # Never descend into a link, junction or nested repository metadata.
-            dirs[:] = sorted(d for d in dirs if d.lower() not in PROTECTED_NAMES
-                             and not (here / d).is_symlink()
-                             and (here / d).resolve().parts == (here / d).parts)
-            for file in sorted(files):
-                name = (here / file).relative_to(access.workspace).as_posix()
+            prefix = here.relative_to(access.workspace).as_posix()
+            # Validate each child directory before os.walk enters it. A link
+            # or junction does not have the same resolved path components.
+            allowed = []
+            for child in sorted(dirs):
+                name = child if prefix == "." else prefix + "/" + child
                 try:
-                    if access.check_read(name).is_file():
-                        yield name
+                    if access.check_read(name).parts == (here / child).parts:
+                        allowed.append(child)
                 except (OSError, RuntimeError, ValueError):
+                    continue
+            dirs[:] = allowed
+            for file in sorted(files):
+                name = file if prefix == "." else prefix + "/" + file
+                if not matches(name) or not file.isprintable() or file.lower() in PROTECTED_NAMES:
+                    continue
+                try:
+                    if stat.S_ISREG((here / file).lstat().st_mode):
+                        yield name
+                except OSError:
                     continue
 
 
@@ -101,18 +117,19 @@ class ListDirectory(TreeTool):
     input_model = Location
 
     def execute(self, access, args):
-        roots = scope(access, args.path)
-        if args.path in (".", "") and roots != ["."]:
-            return page_lines([name + "/" for name in roots], args.start)
+        if args.path in (".", ""):
+            roots = access.relative_roots(access.readable)
+            if roots != ["."]:
+                return page_lines([name + "/" for name in roots], args.start)
         folder = access.check_read(args.path or ".")
         entries = {}
-        for entry in folder.iterdir():
-            name = entry.relative_to(access.workspace).as_posix()
-            try:
-                allowed = access.check_read(name)
-            except (OSError, RuntimeError, ValueError):
-                continue
-            entries[name] = entry.name + ("/" if allowed.is_dir() else "")
+        with os.scandir(folder) as directory:
+            for entry in directory:
+                leaf = entry.name
+                if not leaf.isprintable() or leaf.lower() in PROTECTED_NAMES:
+                    continue
+                name = (folder / leaf).relative_to(access.workspace).as_posix()
+                entries[name] = leaf + ("/" if entry.is_dir(follow_symlinks=False) else "")
         if entries and self.git:
             ignored = self.git.run("ignored", paths=entries)
             for name in ignored.split("\0"):
@@ -126,8 +143,7 @@ class FindFiles(TreeTool):
     input_model = Find
 
     def execute(self, access, args):
-        matches = (name for name in discover(access, args.path, self.git)
-                   if fnmatchcase(name, args.pattern) or fnmatchcase(Path(name).name, args.pattern))
+        matches = discover(access, args.path, self.git, args.pattern)
         return page_lines(matches, args.start)
 
 

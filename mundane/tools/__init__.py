@@ -35,6 +35,15 @@ def reject_duplicates(pairs):
 ARGUMENTS = json.JSONDecoder(object_pairs_hook=reject_duplicates)
 
 
+def tool_error(error):
+    """Keep filesystem paths and reasons for denied access out of tool replies."""
+    if isinstance(error, PermissionError):
+        return "Directory access denied. Check permissions or select a narrower path."
+    if isinstance(error, OSError) and (error.filename or error.filename2):
+        return "File operation failed. Check the path and permissions."
+    return str(error)
+
+
 def page(text, start, *, numbered=False, limit=12000):
     return page_lines(text.splitlines(), start, numbered=numbered, limit=limit)
 

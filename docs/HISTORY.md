@@ -106,7 +106,7 @@ restricted diff separately.
 
 ## Milestone 2 — Use it for daily local work
 
-**Complete.** See the [README](README.md) for chat, permission settings,
+**Complete.** See the [README](../README.md) for chat, permission settings,
 and diagnostics. All 29 offline tests passed. Live tests with Ollama
 and `gemma4:26b` used disposable files for a confirmed edit, a follow-up
 read, and a commit review. A separate 3,300-token chat retained the
@@ -289,7 +289,7 @@ service response limits and HTTP errors still apply.
   Record observations before changing the production user experience.
 
 Eight CLI tests bring the offline suite to 96 tests. The
-[interactive walkthrough and observations](tests/UX.md) cover the Windows
+[interactive walkthrough and observations](../tests/UX.md) cover the Windows
 session. The highest priority finding is delayed cancellation during a
 model request. The first pass only measured the existing behavior.
 
@@ -303,7 +303,7 @@ model request. The first pass only measured the existing behavior.
 
 All 102 offline tests passed on Windows with Python 3.12.10. The three
 scripted sessions passed. Compared 12 pairs of screen captures and checked
-the timed replays. See [observations](tests/UX.md) for the results and
+the timed replays. See [observations](../tests/UX.md) for the results and
 the tradeoffs of a fixed input area. The current CLI keeps normal scrolling.
 
 ### Fixed footer prototype
@@ -316,7 +316,7 @@ the tradeoffs of a fixed input area. The current CLI keeps normal scrolling.
   and address independent code and UX review findings.
 
 All 109 offline tests passed on Windows. The three sessions and two
-delayed approval checks passed. The [walkthrough](tests/UX.md) records
+delayed approval checks passed. The [walkthrough](../tests/UX.md) records
 the behavior, independent review findings and remaining limitations.
 
 - [x] Add the primary model's estimated context usage to the banner.
@@ -346,7 +346,7 @@ and redirected streams.
 - [x] Test error handling and session continuity. Record a scripted
   terminal walkthrough with the fake provider.
 
-All 122 offline tests passed on Windows. The [scripted walkthrough](tests/UX.md#commands-and-session-picker)
+All 122 offline tests passed on Windows. The [scripted walkthrough](../tests/UX.md#commands-and-session-picker)
 exercised scrolling, cancellation, two saves, filtering, loading the older
 snapshot and compaction. The recorded requests confirmed the restored
 tool history. Separate CLI processes verified that loading uses current
@@ -389,7 +389,7 @@ messages exactly.
 - [x] Use the fake provider to check cancellation, late tool calls and a
   successful follow-up. Verify terminal behavior and run the offline suite.
 
-All 136 offline tests passed on Windows. The [terminal replay](tests/UX.md#cancelling-a-turn)
+All 136 offline tests passed on Windows. The [terminal replay](../tests/UX.md#cancelling-a-turn)
 returned to chat within half a second during a 60-second model delay.
 The recorded follow-up retained the first exchange and omitted the
 cancelled one. Tests also covered interrupted connection setup, partial
@@ -562,3 +562,20 @@ All 190 offline tests passed on Windows. The 10 new tests cover the five
 functional findings, command-specific credential checks and directory errors.
 The fixtures exercised NTFS junctions, hard links, distinct names that
 WindowsPath compares as equal, and working-tree and committed Git data.
+
+## Documentation and examples
+
+- [x] Shorten the README and move detailed guides, the specification,
+  plan and history into `docs/`. Keep the full TOML reference at the root.
+- [x] Document source checkout launches, grants, overrides, interactive
+  editing, review, delegation and session restore. Trace the existing
+  file metadata tool and restricted review mode for contributors.
+- [x] Share the loopback provider lifecycle across tests and run the
+  sample configurations and scripts in disposable projects. Keep local
+  settings and the illustrated diagnostic filenames out of Git.
+
+The Windows offline suite passed 198 tests. The session-picker example
+test added during that run passed separately. PowerShell and Git Bash
+both launched chat from a separate project and reviewed a real committed
+diff through the loopback provider. Local documentation links and anchors
+were checked. No changes to the runtime or its dependencies were needed.

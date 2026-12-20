@@ -1,0 +1,69 @@
+# Tools and services
+
+Run `/tools` in chat to see what the current session actually offers.
+The CLI picks a list for the command, then enforces the relevant permissions
+on each call. The [configuration guide](configuration.md) explains grants.
+
+| Task | Chat | Review |
+| --- | --- | --- |
+| Explore files | `list_directory`, `find_files`, `get_file_info`, `read_file`, `search_text` | `git_read_file`, `git_search` at base or head |
+| Inspect Git | `git_status`, `git_diff` for working-tree and staged changes | `git_changed_files`, `git_diff`, `git_history` between pinned commits |
+| Change files | `edit_file` and `write_file` if permitted | Unavailable |
+| Query remote services | Configured services with tokens | Unavailable |
+
+Chat uses Git's file list in a checkout and skips ignored files during
+discovery. An explicit read of an ignored file can still succeed inside
+a readable grant. Keep secrets outside those grants. Session directories
+are excluded independently. Review reads committed versions even when the
+working tree has changed.
+
+To extend these lists, follow [adding a tool](../examples/adding-a-tool/README.md)
+or [building a mode](../examples/adding-a-mode/README.md).
+
+## Optional services for chat
+
+Add the sections you need. Use the instance URL including any deployment
+subpath, without an API suffix. Supply read-only tokens through the named
+environment variables. Missing tokens disable only the affected service.
+
+```toml
+[services.gitlab]
+base_url = "https://gitlab.example.internal"
+token_env = "GITLAB_API_TOKEN"
+
+[services.bitbucket]
+base_url = "https://bitbucket.example.internal"
+token_env = "BITBUCKET_API_TOKEN"
+
+[services.jira]
+base_url = "https://jira.example.internal"
+token_env = "JIRA_API_TOKEN"
+
+[services.confluence]
+base_url = "https://wiki.example.internal/confluence"
+token_env = "CONFLUENCE_API_TOKEN"
+
+[services.sonarqube]
+base_url = "https://sonar.example.internal"
+token_env = "SONAR_TOKEN"
+```
+
+| Service | Available operations |
+| --- | --- |
+| [GitLab](https://docs.gitlab.com/api/search/) | Search project code, read files and inspect merge requests |
+| [Bitbucket Data Center](https://support.atlassian.com/bitbucket-data-center/kb/bitbucket-search-api-results-do-not-go-beyond-999-records/) | Search indexed code, read files and inspect pull requests |
+| [Jira Data Center](https://developer.atlassian.com/server/jira/platform/jira-rest-api-examples/) | Search with JQL and read issues |
+| [Confluence Data Center](https://developer.atlassian.com/server/confluence/rest/v9230/api-group-content-resource/) | Search with CQL and read pages and UTF-8 text attachments |
+| [SonarQube Server](https://docs.sonarsource.com/sonarqube-server/extension-guide/web-api) | Find projects, search issues, inspect quality gates and measures, and explain rules |
+
+For SonarQube, set `SONAR_TOKEN` to a user token with Browse access to the
+projects you need. In chat, try “Check the quality gate for pull request
+42 in `acme:api`. Show unresolved issues with file paths and line numbers
+and explain the rules they triggered.” You can also specify a branch.
+Omit both to use the main branch. Issue searches default to unresolved
+findings and can be restricted to new code.
+
+Remote results enter the conversation and can be sent to the configured
+models. Use trusted endpoints. Service responses are limited to 4 MB and
+redirects are refused. Attachments are read in memory. Saving text uses
+the normal file tools and write policy. Review and doctor use no service tools.

@@ -1,0 +1,4 @@
+[
+  {"call": "git_diff"},
+  {"echo": true}
+]

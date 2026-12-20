@@ -1,0 +1,116 @@
+# Try the CLI without a model
+
+Run the commands below from the Mundane checkout in terminal A. Start
+one script at a time. Leave it running and open terminal B in the same
+checkout. Stop it with Ctrl+C in A to remove its temporary workspace.
+Restart for a fresh sequence. No model, credentials or installation needed.
+
+For **chat**, copy the full printed `python -m mundane chat ...` command
+into B. It selects a temporary config and workspace, ignoring home and
+local defaults. The config grants reads and writes only inside that
+workspace, including `stock.py`. The default approval policy requires a
+terminal and a separate `yes` for each edit. No tool can edit the checkout.
+
+## Investigate and approve an edit
+
+```sh
+python tests/fake_provider.py
+```
+
+Try `/models` to see `reason`. Then enter these questions in order. The
+server follows a fixed script regardless of wording. The CLI performs the
+actual file operations.
+
+| Turn | Enter in B | Expected result |
+| --- | --- | --- |
+| 1 | Why does an order for the last 5 units fail? | `read_file` runs. The comparison uses `>`. |
+| 2 | Please fix that comparison. | Inspect the proposed diff. Enter `no` at the prompt. The file stays unchanged. |
+| 3 | Actually go ahead and fix it now. | Enter `yes` at the new prompt. The edit is saved. |
+| 4 | Show me the updated file. | The numbered read shows `return available >= requested`. |
+
+Enter `/exit`. Each example consumes exactly the scripted responses.
+Extra model requests, including `/save`, can exhaust the script and return
+HTTP 409. For a persistent project see [interactive chat](../interactive-chat/README.md).
+
+## Save and restore
+
+```sh
+python tests/fake_provider.py --script examples/fake-provider/sessions.json --delay 0.55
+```
+
+Launch the printed command in B. Keep the server running while you
+try these steps. The snapshots are plaintext files under the temporary
+workspace's `.mundane-llm-tools/` and disappear when the server stops.
+
+1. Ask “Why does exact stock fail?” Enter `/save`. Expect a name beginning
+   with `stock-review-`.
+2. Ask “How would you fix it?” Enter `/save` again. Expect `stock-fix-`.
+3. Enter `/clearctx`. Use `/load` to select the **stock-review** snapshot.
+   In line mode, paste the full `/load` command from the list.
+4. Ask “What was the problem?” The comparison should come back without
+   another file read. Try `/compact`, `/context` and `/exit`.
+
+## Two-model handoff
+
+```sh
+python tests/fake_provider.py --delegated --script examples/fake-provider/delegated.json
+```
+
+Run the new printed chat command. Ask “Why does exact stock fail?” Expect
+a file read and “stock.py:2 excludes exact matches.” The four steps are
+the primary request, translated tool call, primary answer and translator
+confirmation. Inspect [the sequence](delegated.json).
+
+## Retry a rate limit
+
+```sh
+python tests/fake_provider.py --script examples/fake-provider/retry.json
+```
+
+Ask “Read stock.py.” Expect an HTTP 429 retry notice, a two-second wait,
+one file read and the numbered source after a short delay.
+
+## Cancel a slow edit
+
+```sh
+python tests/fake_provider.py --script examples/fake-provider/cancellation.json
+```
+
+Ask “Remember PINE-47” and wait for the reply. Ask “Fix stock.py.”
+Press Ctrl+C in B during the wait. Expect `Cancelled. Back to chat.`
+Ask “What code?” Expect “PINE-47 is still here.” The cancelled edit never
+reaches approval. Check the file in the temporary workspace before stopping A.
+
+## Review a real diff
+
+Use a checkout with at least two commits. Start the scripted server in A.
+
+```sh
+python tests/fake_provider.py --script examples/fake-provider/review.json
+```
+
+In B use the printed **endpoint** in place of `URL` below, including
+`/v1`. Ignore the printed chat command for this example.
+
+**PowerShell**
+
+```powershell
+$base = git rev-parse HEAD~1
+python -m mundane review $base HEAD --config config.example.toml --base-url URL
+```
+
+**Bash**
+
+```bash
+base=$(git rev-parse HEAD~1)
+python -m mundane review "$base" HEAD --config config.example.toml --base-url URL
+```
+
+Only `config.example.toml` loads. The checkout is the workspace and read
+root. The model endpoint is the loopback server. Review has no edit tools.
+The script requests `git_diff` and echoes the first page of the actual
+committed patch. This demonstrates exactly what the model receives.
+A [live review](../code-review/README.md) can assess the change.
+
+See [provider options and terminal observations](../../tests/UX.md) for
+custom scripts and recording requests.

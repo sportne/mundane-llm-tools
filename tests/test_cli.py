@@ -10,11 +10,10 @@ import json
 import subprocess
 import sys
 import tempfile
-import threading
 import unittest
 from pathlib import Path
 
-from fake_provider import EDIT, READ, STOCK, Provider
+from fake_provider import EDIT, READ, STOCK, example_steps, running_provider
 from test_client import call
 from test_git import GitFixture
 
@@ -25,19 +24,13 @@ ROOT = Path(__file__).resolve().parents[1]
 def session(root, steps, *, command=("chat",), questions="", delegated=False, access="",
             flags=(), context_limit=None, record=None, models=None):
     """Run the installed Python interpreter against this checkout and one local script."""
-    with Provider(steps, context_limit=context_limit, record=record, models=models) as provider:
+    with running_provider(steps, context_limit=context_limit, record=record, models=models) as provider:
         config = provider.write_config(root, delegated=delegated, access=access)
         argv = [sys.executable, "-B", "-m", "mundane", *command, "--config", str(config), *flags]
         if command[0] != "doctor":
             argv.extend(["--workspace", str(root)])
-        thread = threading.Thread(target=provider.serve_forever, args=(0.02,), daemon=True)
-        thread.start()
-        try:
-            result = subprocess.run(argv, cwd=ROOT, input=questions, text=True, encoding="utf-8",
-                                    capture_output=True, timeout=20)
-        finally:
-            provider.shutdown()
-            thread.join()
+        result = subprocess.run(argv, cwd=ROOT, input=questions, text=True, encoding="utf-8",
+                                capture_output=True, timeout=20)
         return result, provider.requests
 
 
@@ -46,6 +39,37 @@ class CliTests(unittest.TestCase):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.file = self.root / "stock.py"
         self.file.write_text(STOCK, encoding="utf-8")
+
+    def test_scripted_session_picker_example(self):
+        steps = example_steps("sessions")
+        questions = "Why does exact stock fail?\n/save\nHow would you fix it?\n/save\n/clearctx\n/load\n"
+        first, _ = session(self.root, steps[:5], questions=questions)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertIn("/load stock-fix-", first.stderr)
+        snapshot, = (self.root / ".mundane-llm-tools").glob("stock-review-*.json")
+        questions = f"/load {snapshot.stem}\nWhat was the problem?\n/compact\n/context\n/exit\n"
+        second, requests = session(self.root, steps[5:], questions=questions)
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertIn("stock.py:2", second.stdout)
+        self.assertNotIn("Running read_file", second.stderr)
+        self.assertNotIn("How would you fix it?", str(requests))
+        self.assertEqual(len(requests), 2)
+
+    def test_scripted_rate_limit_example(self):
+        result, requests = session(self.root, example_steps("retry"), questions="Read stock.py\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("HTTP 429", result.stderr)
+        self.assertEqual(requests[0], requests[1])
+        self.assertEqual(result.stderr.count("Running read_file"), 1)
+        self.assertIn("return available > requested", result.stdout)
+
+    def test_scripted_two_model_example(self):
+        result, requests = session(self.root, example_steps("delegated"), delegated=True,
+                                   questions="Why does exact stock fail?\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([r["model"] for r in requests], ["reason", "translator"] * 2)
+        self.assertIn("return available > requested", requests[2]["messages"][-1]["content"])
+        self.assertEqual(result.stdout.strip(), "stock.py:2 excludes exact matches.")
 
     def test_first_launch_and_doctor(self):
         result = subprocess.run([sys.executable, "-B", "-m", "mundane", "doctor",

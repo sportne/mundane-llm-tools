@@ -1,51 +1,15 @@
 # Trying the CLI without a model
 
-Use these scripted sessions to check the terminal experience with disposable
-files. The provider supplies the model's decisions. The CLI performs the
-actual reads, approvals, edits and retries. The later Windows observations
-record earlier runs for comparison.
-
-Run `python tests/fake_provider.py` from the repo root. It starts a loopback
-server and creates a temporary workspace with a small bug in `stock.py`.
-Run the printed chat command in a second terminal from the same checkout.
-Keep input and stderr attached to the terminal for approval prompts.
-
-Enter `/models` to see `reason` with unknown capabilities. Listing models
-does not consume a scripted reply. The server follows a fixed sequence
-regardless of wording. Try these turns in order.
-
-1. Ask **Why does an order for the last 5 units fail?** Watch for the file
-   read and the explanation of the comparison.
-2. Ask **Please fix that comparison.** Check the diff, type `no` and verify
-   the file still uses `>`.
-3. Ask **Actually go ahead and fix it now.** Type `yes` and verify the
-   file now uses `>=`.
-4. Ask **Show me the updated file.** The server echoes the read result
-   with line numbers. Enter `/exit`.
-
-Stop the provider with Ctrl+C to remove the workspace. Restart it for a
-fresh script.
+Start with the [scripted sessions](../examples/fake-provider/README.md)
+for interactive edits, delegation and review. The following notes explain
+the test harness and record earlier Windows observations for comparison.
 
 ## Cancelling a turn
 
-Start the provider with `python tests/fake_provider.py --script steps.json`
-using the following script. Add `--record requests.jsonl` to inspect
-the messages sent after cancellation.
-
-```json
-[
-  {"text": "I remember PINE-47."},
-  {"delay": 60, "call": "edit_file", "args": {"path": "stock.py", "old_text": " > ", "new_text": " >= "}},
-  {"text": "PINE-47 is still here."}
-]
-```
-
-1. Ask **Remember PINE-47** and wait for the first answer.
-2. Request a fix. Press Ctrl+C while the spinner is running. Expect
-   `Cancelled. Back to chat.` and a fresh prompt without an approval.
-3. Ask **What code?** The third recorded request should include the
-   first exchange and this question. Check that the cancelled request
-   is absent and `stock.py` is unchanged.
+Use the [slow edit](../examples/fake-provider/README.md#cancel-a-slow-edit).
+Add `--record requests.jsonl` to the provider command. Check that the
+third request includes the first exchange and the follow-up question.
+The cancelled request must be absent and `stock.py` unchanged.
 
 On Windows, the prompt returned within half a second during the 60-second
 delay. We also cancelled a 429 backoff, a shared token wait, `/compact`
@@ -55,17 +19,9 @@ The file stayed unchanged and the next turns succeeded.
 
 ## Custom sessions
 
-Save the following as `steps.json` and run
-`python tests/fake_provider.py --script steps.json`. Ask one question.
-Expect a retry, a file read and the actual tool result.
-
-```json
-[
-  {"status": 429, "retry_after": 2},
-  {"call": "read_file", "args": {"path": "stock.py"}},
-  {"echo": true, "delay": 1, "usage": 250}
-]
-```
+Pass `--script PATH` to `python tests/fake_provider.py`. Use the
+[retry script](../examples/fake-provider/retry.json) as a template.
+The JSON array supplies model replies in request order.
 
 Each completion attempt consumes a step, including retries. `--context-limit N`
 rejects requests above N messages without advancing the script. An exhausted
@@ -155,19 +111,8 @@ systems were not verified by the Windows replay.
 
 ## Commands and session picker
 
-Use this script with `python tests/fake_provider.py --script steps.json --delay 0.55`.
-
-```json
-[
-  {"call": "read_file", "args": {"path": "stock.py"}},
-  {"text": "stock.py:2 uses >. With five units in stock, a request for five fails."},
-  {"text": "stock-review"},
-  {"text": "Use >= instead of > and add a test for an exact match."},
-  {"text": "stock-fix"},
-  {"text": "The exact-stock case fails because stock.py:2 uses >."},
-  {"text": "The exact-stock case fails at stock.py:2. The user is reviewing the comparison."}
-]
-```
+Start the [session replay](../examples/fake-provider/README.md#save-and-restore).
+For the fixed layout, try these keyboard checks.
 
 1. Type `/` and move down five times. Check that `/models` is selected and
    the counter reads `6/10`. Move up, then press Esc to cancel.

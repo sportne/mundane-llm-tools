@@ -2,7 +2,7 @@
 
 This specification describes the CLI, the boundaries on model actions
 and the behavior to verify when changing the code. See the
-[quick start](README.md#quick-start) to run it and the [plan](PLAN.md)
+[quick start](../README.md#quick-start) to run it and the [plan](PLAN.md)
 for known gaps. Mundane uses Python 3.11+ and the standard library.
 
 Mundane is a terminal assistant for reviewing and changing code. A developer
@@ -28,6 +28,13 @@ python -m mundane doctor
 
 The workspace defaults to the current directory. Git operations require the
 Git executable. A local or private OpenAI-compatible endpoint supplies the model.
+
+Keep the [examples](../examples/README.md) runnable from source. Show how
+to put the checkout on the Python import path without changing the launch
+directory. Explain which files load and how workspace, grants and approval
+limit each example. Include one run with separate checkout, launch and
+workspace directories. Demonstrate tool registration and the review mode's
+restricted set of tools using the existing implementations.
 
 ### Chat
 
@@ -455,7 +462,7 @@ uses the primary model. Only chat uses services. Model discovery with
 Both files must be trusted because either can grant access or configure
 an endpoint. Read credentials from environment variables.
 
-Keep [config.example.toml](config.example.toml) complete and usable with
+Keep [config.example.toml](../config.example.toml) complete and usable with
 one local model, read-only access and optional integrations commented out.
 Show both absolute and relative grants. Test the example with the
 default approval policy and initialize its optional clients offline with
@@ -598,6 +605,10 @@ and manage adjacent snapshots on explicit user commands. These operations
 do not grant tools access to those paths.
 
 ## Delivery and acceptance
+
+Exercise example configs and scripted sessions against the loopback
+provider with temporary projects and no external credentials. Check the
+tool requests, file changes and committed evidence behind the answers.
 
 Run `python -m unittest discover -s tests -v` from the checkout. Scripted
 model responses and temporary Git repositories keep the following checks

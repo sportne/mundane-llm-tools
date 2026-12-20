@@ -1,0 +1,4 @@
+# Partial override for the launch directory. The model comes from home.
+[access]
+readable_dirs = ["../my-app/src"]
+writable_dirs = []

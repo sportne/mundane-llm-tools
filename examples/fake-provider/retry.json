@@ -1,0 +1,5 @@
+[
+  {"status": 429, "retry_after": 2},
+  {"call": "read_file", "args": {"path": "stock.py"}},
+  {"echo": true, "delay": 1, "usage": 250}
+]

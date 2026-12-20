@@ -1,0 +1,6 @@
+[
+  {"text": "REQUEST: read_file {\"path\":\"stock.py\"}"},
+  {"call": "read_file", "args": {"path": "stock.py"}},
+  {"text": "ANSWER: stock.py:2 excludes exact matches."},
+  {"text": "ANSWER"}
+]

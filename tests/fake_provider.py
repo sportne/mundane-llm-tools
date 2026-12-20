@@ -9,8 +9,10 @@ show which evidence reached each model and whether a retry repeated work.
 import argparse
 import json
 import tempfile
+import threading
 import time
 from collections import deque
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -22,6 +24,24 @@ EDIT = {"call": "edit_file", "args": {
 STOCK = "def can_fulfill(available, requested):\n    return available > requested\n"
 DEMO = [READ, {"text": "stock.py:2 uses >, so an exact match fails."},
         EDIT, {"echo": True}, EDIT, {"echo": True}, READ, {"echo": True}]
+
+
+def example_steps(name):
+    scripts = Path(__file__).resolve().parents[1] / "examples/fake-provider"
+    return json.loads((scripts / f"{name}.json").read_text(encoding="utf-8"))
+
+
+@contextmanager
+def running_provider(steps, **options):
+    """Serve a script for the duration of a test, including failed assertions."""
+    with Provider(steps, **options) as provider:
+        worker = threading.Thread(target=provider.serve_forever, args=(0.01,), daemon=True)
+        worker.start()
+        try:
+            yield provider
+        finally:
+            provider.shutdown()
+            worker.join()
 
 
 class Provider(ThreadingHTTPServer):

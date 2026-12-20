@@ -2,11 +2,11 @@
 
 Use this file for open work and verification. Move completed milestones
 and their test results to [HISTORY.md](HISTORY.md). The [specification](SPEC.md)
-describes behavior and the [README](README.md) covers daily use.
+describes behavior and the [README](../README.md) covers daily use.
 
 ## Current work
 
-The [configuration review fixes](HISTORY.md#configuration-review-fixes)
+The [documentation and examples](HISTORY.md#documentation-and-examples)
 are complete. No implementation task is currently scheduled.
 
 ## Open questions and verification gaps
@@ -15,7 +15,7 @@ are complete. No implementation task is currently scheduled.
   traces. Decide whether to hide these arguments as well as withholding
   file contents. See [directory permissions](SPEC.md#directory-permissions).
 - Service tests use fixtures and dummy credentials. Live integrations
-  remain unverified. See [the service tests](tests/test_services.py) for
+  remain unverified. See [the service tests](../tests/test_services.py) for
   the operations covered offline.
 
 ## Keep the code easy to follow

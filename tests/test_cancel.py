@@ -17,7 +17,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-from fake_provider import EDIT, STOCK, Handler, Provider
+from fake_provider import DEMO, EDIT, STOCK, Handler, example_steps, running_provider
 from mundane.__main__ import main
 from test_client import call
 
@@ -36,7 +36,7 @@ class CancellationTests(unittest.TestCase):
         self.err = self.enterContext(redirect_stderr(io.StringIO()))
 
     def chat(self, questions, steps, cancel_at=(), *, delegated=False, interactive=True, approval="never"):
-        provider = self.enterContext(Provider(steps))
+        provider = self.enterContext(running_provider(steps))
         config = provider.write_config(self.root, delegated=delegated,
                                        access=f'writable_dirs=["."]\nwrite_approval="{approval}"\n')
         disconnects = {number: threading.Event() for number in cancel_at}
@@ -57,10 +57,6 @@ class CancellationTests(unittest.TestCase):
             reply(handler, *args)
 
         self.enterContext(patch.object(Handler, "reply", delayed))
-        worker = threading.Thread(target=provider.serve_forever, args=(0.01,), daemon=True)
-        worker.start()
-        self.addCleanup(worker.join)
-        self.addCleanup(provider.shutdown)
         stream = io.StringIO(questions)
         stream.isatty = lambda: interactive
         with patch("sys.stdin", stream):
@@ -70,15 +66,27 @@ class CancellationTests(unittest.TestCase):
             self.assertTrue(disconnected.wait(1), f"Request {number} did not disconnect")
         return provider.requests
 
+    def test_scripted_approval_walkthrough(self):
+        self.err.isatty = lambda: True
+        inputs = ["Why does exact stock fail?", "Fix it", "no", "Try again", "yes", "Show it", "/exit"]
+        with patch("mundane.terminal.discard_pending_input"), patch("builtins.input", side_effect=inputs):
+            requests = self.chat("", DEMO, approval="always")
+        self.assertIn("User declined", requests[3]["messages"][-1]["content"])
+        self.assertIn("Saved stock.py", requests[5]["messages"][-1]["content"])
+        self.assertIn("return available >= requested", self.out.getvalue())
+        self.assertEqual(self.stock.read_text(encoding="utf-8"), EDITED)
+
     def test_cancelled_edit_never_runs_and_follow_up_keeps_prior_turn(self):
-        requests = self.chat("First\nCancel me\nNext\n/exit\n",
-                             [{"text": "Remember this"}, EDIT, {"text": "Done"}], {2})
+        steps = example_steps("cancellation")
+        # The handler above holds the reply until cancellation instead of sleeping.
+        steps[1].pop("delay")
+        requests = self.chat("Remember PINE-47\nFix stock.py\nWhat code?\n/exit\n", steps, {2})
         self.assertEqual(self.stock.read_text(encoding="utf-8"), STOCK)
-        self.assertEqual(self.out.getvalue(), "Remember this\nDone\n")
+        self.assertEqual(self.out.getvalue(), "I remember PINE-47.\nPINE-47 is still here.\n")
         self.assertIn("Cancelled. Back to chat.", self.err.getvalue())
         self.assertEqual(len(requests), 3)
         self.assertEqual([m["content"] for m in requests[-1]["messages"][1:]],
-                         ["First", "Remember this", "Next"])
+                         ["Remember PINE-47", "I remember PINE-47.", "What code?"])
 
     def test_delegated_edit_runs_without_cancellation(self):
         self.chat("Change it\n/exit\n", DELEGATED_EDIT, delegated=True)

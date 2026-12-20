@@ -1,0 +1,5 @@
+[
+  {"text": "I remember PINE-47."},
+  {"delay": 60, "call": "edit_file", "args": {"path": "stock.py", "old_text": " > ", "new_text": " >= "}},
+  {"text": "PINE-47 is still here."}
+]

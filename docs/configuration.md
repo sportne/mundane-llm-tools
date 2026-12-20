@@ -1,0 +1,156 @@
+# Configuration
+
+Use an OpenAI-compatible Chat Completions endpoint. Use repositories with
+trusted Git metadata and local helpers. Mundane resolves Git once from
+absolute PATH entries outside configured writable directories. Windows
+requires `git.exe`.
+
+Copy [config.example.toml](../config.example.toml) for every supported field,
+or start with the shorter example below. Save it as `~/.mundane/config.toml`.
+Change the model name and paths to match your machine. The directories
+must exist.
+
+```toml
+[model]
+base_url = "http://127.0.0.1:11434/v1"
+name = "qwen3.8:27b"
+context_window = 32768
+max_rounds = 20
+tokens_per_minute = 0
+connect_timeout_seconds = 10
+timeout_seconds = 180
+
+[access]
+readable_dirs = ["C:/Projects/example"]
+writable_dirs = ["C:/Projects/example/src"]
+write_approval = "always"
+```
+
+## Local overrides
+
+Mundane reads `~/.mundane/config.toml`, then `.mundane/config.toml` in the
+directory where you started it. Either file can stand alone. Local fields
+override matching home fields. Omitted fields inherit their values. Lists
+replace inherited lists, so this local file makes a project read-only.
+
+```toml
+[access]
+readable_dirs = ["."]
+writable_dirs = []
+```
+
+Only launch with automatic discovery in directories you trust. Local settings
+can change endpoints, credential variable names, permissions and approvals.
+Use `--config FILE` to load only a trusted file. CLI model flags apply last.
+Changing a keyed endpoint in a local override requires explicitly specifying
+the credential variable in the same table.
+
+Leaving out a service, translator or model key locally keeps the home
+setting. To run without one of them, use `--config FILE` with a standalone
+config that omits it. Only chat checks service credentials. Model discovery
+(`doctor --list` and `doctor --probe-all`) skips the translator.
+
+## Workspace and directory permissions
+
+For both default files, `.` means the **launch directory**. Relative entries
+such as `src` start there too. Absolute paths stay fixed. A separate custom
+file passed with `--config` keeps its paths relative to that file.
+
+**Upgrading an existing home config?** Check any relative grants. They
+previously started in `~/.mundane`. Use absolute paths to keep permissions
+fixed regardless of where you launch the CLI.
+
+`--workspace` sets the project root for tool paths and Git operations. It
+defaults to the launch directory. It does not change config discovery.
+Tools can access only paths inside **both** the workspace and a corresponding
+grant. A list missing from both files grants nothing. Set a list to `[]`
+locally to clear an inherited grant. Editing an existing file requires
+read and write access. Use the exact spelling and case of directory names
+in tool paths, including on Windows.
+
+For example, launch from `C:/Projects` with `readable_dirs = ["."]`,
+`writable_dirs = ["app/src"]` and `--workspace C:/Projects/app`. The model
+can read `app` and write only under `app/src`. It requests `src/main.py`.
+It cannot use `../other` to reach a sibling project. If you launch from
+an unrelated checkout, grant the target project by absolute path.
+
+`write_approval` answers “When must I approve an edit?” It applies to both
+model modes. Use `"disabled"` to turn off writes entirely.
+
+| `write_approval` | Chat behavior |
+| --- | --- |
+| `"always"` (default) | Preview every change and ask for `yes`. Write tools are unavailable if stdin or stderr is redirected. |
+| `"never"` | Apply permitted edits immediately, including in piped sessions. |
+| `"disabled"` | Remove both write tools, even with writable directories configured. |
+
+The directory restrictions apply in every mode. An explicit `--trace`
+can still create a trace file in a writable directory.
+Mundane rejects unknown settings in `[access]` and reports their names.
+
+For a private Ollama server, substitute the server's private IPv4 address.
+Unkeyed HTTP sends source code and prompts in clear text. Use HTTPS for
+keyed endpoints and set `api_key_env = "MUNDANE_MODEL_API_KEY"` in
+`[model]`. Supply the actual key in that environment variable.
+
+## Optional two-model mode
+
+By default, the primary model calls tools directly. To use a text-only
+reasoning model, add a `[translator]` section to the same config.
+Only the translator needs native tool calling in this mode.
+
+```toml
+[translator]
+base_url = "http://127.0.0.1:11434/v1"
+name = "gemma4:26b"
+timeout_seconds = 300
+retries = 1
+```
+
+The primary model sees the conversation and tool descriptions, acts as
+the sole assistant, and receives tool results as text. Each round the
+translator starts fresh with its instructions, the permitted tools, and
+only the primary model's latest response. It can return one or more calls,
+identify the primary model's final answer, or ask for clarification.
+Mundane runs calls in order and sends the results and errors back together.
+For example, reading five files in one batch takes one round.
+
+Both modes enforce the same tool schemas, file permissions and per-write
+approvals. Mundane trusts the translator to interpret the primary model's
+words, including ordinary prose. With `write_approval = "never"`, a
+translation mistake can change a file in a writable directory without
+confirmation. Keep the default `always` to review each proposed edit.
+
+Each new chat message starts a turn. A review is a single turn. A pair
+of model requests counts as one round. Clarification consumes a round.
+Set `max_rounds` in `[model]` or override it with `--max-rounds 30`.
+The last round is reserved for an answer from the primary model using the
+evidence gathered so far. It has no tools and skips translation. The default
+of 20 allows up to 19 rounds of investigation. A limit of 1 disables tools.
+
+Configure each endpoint's `api_key_env` independently. CLI model overrides
+apply to the primary model. Running two large models on one Ollama server
+can add substantial latency if each request must reload a model.
+
+## Shared token limit
+
+Set `tokens_per_minute = 30000` under `[model]` to share 30,000 tokens
+per rolling minute across all model endpoints in one CLI run. Override
+it with `--tokens-per-minute 30000` on chat, review, or doctor. Set zero
+to disable an inherited limit. With no configured value there is no limit.
+Separate CLI processes have separate budgets.
+
+The budget covers input and output, including translator calls, summaries,
+and retries. A new chat turn keeps the same budget. Mundane estimates each
+prompt and its tools, reserves room for a reply, and reports any wait on
+stderr. It uses the server's usage totals when available. Failed attempts
+retain their estimated input charge. Cancelling during connection setup
+releases the current estimate. Once sending may have started, the
+estimate stays in the budget until it expires.
+
+When the budget is tight, Mundane can shorten the allowed response or
+summarize older history. If a single request cannot fit, narrow the task
+or raise the limit. HTTP 429 responses use the server's `Retry-After`
+when provided. Otherwise model requests wait a minute before retrying.
+
+See [tools and services](tools.md) for remote integrations and the
+[examples](../examples/README.md) for complete launches.

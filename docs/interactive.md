@@ -90,6 +90,27 @@ exclude all `.mundane-llm-tools` directories, even after you switch configs.
 Only load trusted sessions. The next question sends restored history to
 the configured model.
 
+## Compaction
+
+Use `/context` to check the estimated size of the current conversation.
+When the next request would exceed the input budget, Mundane keeps your
+current task and the latest tool calls with their results. It also keeps
+recent rounds and complete earlier turns when they fit within half that
+budget. The primary model summarizes the older material without tools.
+The translator never receives the conversation to summarize.
+
+`/compact` runs between turns and can replace the entire conversation
+after the system prompt with notes. Use `/save` first if you need the
+exact wording later. A short chat may already be smaller than its summary.
+In that case Mundane keeps the original.
+
+There is no word limit. For example, with 150,000 estimated tokens of
+older history, the model can use up to 30,000 tokens for the summary,
+including reasoning, if the request and resulting history both fit.
+Actual use depends on the model. A lower `tokens_per_minute` limit can
+trigger compaction before the banner approaches 100%. Summary requests
+share that limit. See [context management](SPEC.md#context-management).
+
 ## Interactive layout
 
 Chat and review use the fixed layout by default on supported terminals.

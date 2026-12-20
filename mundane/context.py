@@ -7,11 +7,13 @@ and retry once with the same request settings.
 """
 
 import sys
+from collections import deque
 
 from .client import ContextTooLarge
 from .delegated import STOP
 from .prompts import FINAL_ANSWER, REVIEW_SUMMARY, SUMMARY
-from .tokens import encoded, estimate
+from .tokens import BYTES_PER_TOKEN, encoded, estimate
+from .tools import unpack_call
 
 
 def request_window(model):
@@ -25,15 +27,174 @@ def history_budget(model):
     return window - min(window // 5, 2048)
 
 
-def split_history(messages):
-    current = max(i for i, msg in enumerate(messages)
-                  if msg["role"] == "user" and msg.get("name") != "tool_result")
+def user_request(message):
+    return message["role"] == "user" and message.get("name") != "tool_result"
+
+
+def split_history(messages, tools, keep_budget):
+    current = max(i for i, msg in enumerate(messages) if user_request(msg))
     # Pin the current request and the most recent call with all its results.
     last = max((i for i in range(current + 1, len(messages))
                 if messages[i]["role"] == "assistant"), default=current + 1)
-    older = messages[1:current] + messages[current + 1:last]
-    recent = [messages[current], *messages[last:]]
-    return older, recent
+    # Walk back by full rounds in this turn, then by full previous turns.
+    # A small budget can limit optional history but never drops the pins.
+    cut = last
+    remaining = keep_budget - estimate([messages[0], messages[current], *messages[last:]], tools)
+    for i in range(last - 1, 0, -1):
+        if i == current:
+            continue
+        remaining -= estimate([messages[i]], [])
+        if remaining < 0:
+            break
+        if user_request(messages[i]) or (i > current and messages[i]["role"] == "assistant"):
+            cut = i
+    if cut < current:
+        return messages[1:cut], messages[cut:]
+    return messages[1:current] + messages[current + 1:cut], [messages[current], *messages[cut:]]
+
+
+def exchanges(messages):
+    """Keep a question, the assistant reply and its entire result batch together."""
+    group = []
+    for message in messages:
+        if group and (user_request(message) or
+                      (message["role"] == "assistant" and not user_request(group[-1]))):
+            yield group
+            group = []
+        group.append(message)
+    if group:
+        yield group
+
+
+def result_sources(request, results):
+    """Find the request to repeat alongside each separated result."""
+    calls = request.get("tool_calls")
+    if calls:
+        # Some providers reuse an ID. Consume those calls in execution order.
+        by_id = {}
+        for call in calls:
+            call_id, name, arguments = unpack_call(call)
+            by_id.setdefault(call_id, deque()).append(f"Call {call_id} {name} {arguments}")
+        sources = []
+        for result in results:
+            matches = by_id.get(result.get("tool_call_id"))
+            sources.append(matches.popleft() if matches else "Tool result")
+        return sources
+
+    # Delegated decisions can be prose. Use an individual request line only
+    # when the ordered list matches the tools that actually returned results.
+    decision = request.get("content") or ""
+    lines = []
+    for line in decision.splitlines():
+        prefix, _, detail = line.strip().partition(" ")
+        if prefix in ("REQUEST:", "Called") and detail:
+            lines.append(detail.strip())
+    headers = [result["content"].partition("\n")[0] for result in results]
+    if headers == [f"Tool result for {line.split()[0]}:" for line in lines]:
+        return lines
+    if len(results) == 1:
+        return [decision]
+    return headers
+
+
+def split_message(message):
+    """Keep the same source on both halves, including after repeated splits."""
+    calls = message.get("tool_calls") or []
+    if len(calls) > 1:
+        # The assistant's text belongs to the batch and should appear only once.
+        return [[dict(message, tool_calls=[call], content=message.get("content") if i == 0 else None)]
+                for i, call in enumerate(calls)]
+
+    text = message.get("fragment")
+    if text is None:
+        text = encoded(message)
+    middle = len(text) // 2
+    if not middle:
+        raise ContextTooLarge("Too little context to summarize this exchange.")
+    source = message.get("source", message["role"])
+    if calls:
+        source = f"Call {calls[0]['id']} {calls[0]['function']['name']}"
+    return [[{"role": message["role"], "source": source, "fragment": part}]
+            for part in (text[:middle], text[middle:])]
+
+
+def smaller_groups(group):
+    """Separate the question, then the results, before splitting individual messages."""
+    if len(group) == 1:
+        return split_message(group[0])
+    if user_request(group[0]):
+        return [group[:1], group[1:]]
+
+    request, *results = group
+    sources = result_sources(request, results)
+    pieces = [[request]]
+    for i, (result, source) in enumerate(zip(results, sources), 1):
+        label = f"Result {i}/{len(results)}: {source[:240]}"
+        pieces.append([dict(result, source=label)])
+    return pieces
+
+
+def transcript_bytes(transcript):
+    """The JSON transcript is escaped again inside the request's content string."""
+    return len(encoded(transcript).encode("utf-8"))
+
+
+def take_batch(pending, max_bytes):
+    """Pack whole groups. Only split one that cannot fit in an empty batch."""
+    remaining_bytes = max_bytes
+    batch = []
+    while pending:
+        group = pending[0]
+        group_bytes = transcript_bytes(encoded(group))
+        if group_bytes > max_bytes:
+            pending.popleft()
+            pending.extendleft(reversed(smaller_groups(group)))
+            continue
+        if group_bytes > remaining_bytes:
+            break
+        batch.extend(pending.popleft())
+        remaining_bytes -= group_bytes
+    return encoded(batch)
+
+
+def summarize(client, older, task, summary_space, review):
+    """Update the notes one batch at a time, advancing only on a valid response."""
+    window_tokens = request_window(client.model)
+    # Allow reasoning overhead on short transcripts and scale with longer ones.
+    generation_tokens = max(2048, estimate(older, []) // 5)
+    pending = deque(exchanges(older))
+    system = {"role": "system", "content": REVIEW_SUMMARY if review else SUMMARY}
+    notes = ""
+    while pending:
+        prefix = f"Current task:\n{task}\nEarlier notes:\n{notes}\nTranscript:\n"
+        overhead_tokens = estimate([system, {"role": "user", "content": prefix}], [])
+        available_tokens = window_tokens - overhead_tokens
+        # Leave input room even if the task itself uses most of the window.
+        reserve_tokens = min(generation_tokens, window_tokens // 5, available_tokens // 2)
+        if reserve_tokens < 1:
+            raise ContextTooLarge("Too little context to summarize earlier exchanges.")
+        max_bytes = (available_tokens - reserve_tokens) * BYTES_PER_TOKEN
+        output_limit = generation_tokens
+        for attempt in range(2):
+            rest = pending.copy()
+            transcript = take_batch(rest, max_bytes)
+            batch = [system, {"role": "user", "content": prefix + transcript}]
+            # A smaller retry must not spend the freed input space on output.
+            output_limit = min(output_limit, window_tokens - estimate(batch, []))
+            if not rest:
+                output_limit = min(output_limit, summary_space)
+            try:
+                result = client.complete(batch, [], max_tokens=output_limit)
+                break
+            except ContextTooLarge:
+                if attempt:
+                    raise
+                max_bytes = transcript_bytes(transcript) // 2
+        notes = result.get("content")
+        if not isinstance(notes, str) or not notes.strip() or result.get("tool_calls"):
+            raise RuntimeError("Model failed to summarize the conversation.")
+        pending = rest
+    return notes
 
 
 def compact(client, messages, tools, budget, *, manual=False, review=False):
@@ -44,7 +205,16 @@ def compact(client, messages, tools, budget, *, manual=False, review=False):
     history after the system prompt. Each summary chunk receives the
     previous notes so one large turn can be processed in several requests.
     """
-    older, recent = (messages[1:], []) if manual else split_history(messages)
+    before = estimate(messages, tools)
+    if manual:
+        older, recent = messages[1:], []
+        task = "Prepare for the next user request."
+    else:
+        # When a provider rejected a request that looked small enough
+        # locally, keep only the required messages for the retry.
+        keep = budget // 2 if before > budget else 0
+        older, recent = split_history(messages, tools, keep)
+        task = next(m["content"] for m in reversed(recent) if user_request(m))
     summary = {"role": "assistant", "content": "Earlier conversation summary:\n"}
     compacted = [messages[0], summary, *recent]
     summary_space = budget - estimate(compacted, tools)
@@ -53,35 +223,16 @@ def compact(client, messages, tools, budget, *, manual=False, review=False):
         raise ContextTooLarge(f"Task and recent results cannot fit. Increase {setting} or narrow the task.")
 
     print("Summarizing earlier exchanges...", file=sys.stderr, flush=True)
-    transcript = encoded(older)
-    notes = ""
-    # Bound even a single large exchange. Only the summary request sees chunks.
-    while transcript:
-        prefix = "Earlier notes:\n" + notes + "\nTranscript:\n"
-        batch = [{"role": "system", "content": REVIEW_SUMMARY if review else SUMMARY},
-                 {"role": "user", "content": prefix}]
-        space = budget - estimate(batch, [])
-        if space < 128:
-            raise ContextTooLarge("Too little context to summarize earlier exchanges.")
-        size = space * 2
-        batch[1]["content"] = prefix + transcript[:size]
-        while estimate(batch, []) > budget:
-            size //= 2
-            batch[1]["content"] = prefix + transcript[:size]
-        transcript = transcript[size:]
-        # Reasoning models can spend much of the output budget before emitting notes.
-        generation_space = min(2048, request_window(client.model) - estimate(batch, []))
-        if not transcript:
-            generation_space = min(generation_space, summary_space)
-        result = client.complete(batch, [], max_tokens=generation_space)
-        notes = result.get("content")
-        if not isinstance(notes, str) or not notes.strip() or result.get("tool_calls"):
-            raise RuntimeError("Model failed to summarize the conversation.")
-
-    summary["content"] += notes
-    if estimate(compacted, tools) > budget:
+    summary["content"] += summarize(client, older, task, summary_space, review)
+    after = estimate(compacted, tools)
+    if manual and after >= before:
+        return False
+    if after > budget:
         raise ContextTooLarge("Summary and task exceed the available context or token budget.")
+    if after >= before:
+        raise ContextTooLarge("Summary did not reduce context. Narrow the task.")
     messages[:] = compacted
+    return True
 
 
 def next_message(client, messages, schemas, *, review=False, final=False):

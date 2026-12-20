@@ -83,7 +83,8 @@ def run(question, client, messages, tools, directory):
                 progress(f"Shared limit {model.tokens_per_minute:,} tokens per minute.")
         elif len(messages) == 1:
             progress("Nothing to compact yet.")
-        else:
-            compact(client, messages, schemas, history_budget(model), manual=True)
+        elif compact(client, messages, schemas, history_budget(model), manual=True):
             progress(f"Compacted from ~{used:,} to ~{estimate(messages, schemas):,} tokens.")
+        else:
+            progress("Summary did not reduce context. Kept the original conversation.")
     return True

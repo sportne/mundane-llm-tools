@@ -299,21 +299,53 @@ returned value to be exactly 42.
 ### Context management
 
 Estimate input size locally, including instructions and tool schemas.
-Reserve space for a response. Bound tool output, mark truncation, and tell
+Use the configured context window, limited by `tokens_per_minute` when
+enabled. For ordinary requests reserve one fifth of this window up to
+2,048 tokens for the reply. Bound tool output, mark truncation, and tell
 the model how to request the next portion.
 
-When space runs low, ask the reasoning model to summarize older exchanges.
-Preserve the task, constraints, decisions, evidence references, edits, and
-unresolved questions. Keep the current request and recent exchanges intact.
-Keep tool calls together with their results. A long single review must be
-able to compact completed tool rounds before it finishes. For review,
-summarize the investigation across batches. Keep verified findings with
+When space runs low, ask the primary model to update working notes for
+the current task. Supply that task as context for each batch. Merge prior
+notes with new evidence, retaining constraints, decisions, reasons, edits,
+refusals and unresolved questions. Correct superseded information. Use
+the detail the work needs, without a fixed word count.
+
+Keep the system prompt, current request and latest complete tool exchange
+intact. During automatic compaction, keep additional recent rounds and
+whole previous turns while they fit within half the history budget,
+including the pinned content and tool definitions. On a provider rejection
+keep only the mandatory portion verbatim. Manual `/compact` can summarize
+everything after the system prompt.
+
+Keep calls with their results when batching the transcript. If one exchange
+alone is too large, label each result with its position in the batch.
+Preserve native call IDs across fragments and match repeated IDs in
+execution order. For delegated calls, include the individual request line
+when the count and order of tool names match the results. Otherwise retain
+the tool headers for a batch or the decision for a single result.
+
+If the provider rejects a summary request for size, retry once from the same
+evidence with half as many transcript bytes. Keep the retry's output limit
+at or below the first attempt's limit so the total request gets smaller.
+
+A long single review can compact completed tool rounds before it finishes.
+Summarize the investigation across batches. Keep verified findings with
 their source locations and consequences, checks already made, unresolved
 questions, next checks and coverage gaps. Distinguish repository claims
 from verified evidence and tentative concerns from confirmed regressions.
-Limit the final summary to the smaller of the generation allowance and
-the estimated space left after the summary label, message overhead, tools
-and preserved history. Check the assembled history before replacing it.
+A comment alone cannot establish prior behavior. Look for a patch or a
+comparison of both revisions.
+
+Allow up to one fifth of the estimated older history for summary generation,
+with a 2,048-token allowance for short histories to accommodate reasoning.
+The model can finish sooner. Each batch must fit the effective
+window alongside the task, prior notes, summary instructions and generated
+tokens. Further limit the last batch's output to the space remaining after
+the summary label, message overhead, tools and preserved history. Only
+replace history when the result fits and reduces the estimated input size.
+If manual compaction would leave the conversation the same size or larger,
+keep the original, report that outcome and continue the session, even if
+the proposed summary exceeds the budget.
 
 If the endpoint rejects an oversized request, compact further and retry once.
 Keep the original request's tool settings on retry. In a delegated

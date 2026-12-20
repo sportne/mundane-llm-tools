@@ -593,3 +593,40 @@ All 199 offline tests passed on Windows. Temporary changes confirmed the
 tests fail for broader reads, broader writes, an omitted write override
 and a skipped snapshot load. A temporary keyed home config confirmed that
 the standalone sample loads without inheriting the home key.
+
+## Context-aware summarization
+
+- [x] Remove the chat and review word targets. Scale the generation
+  allowance with the older history and limit each request to the available
+  space. Keep the existing trigger for automatic compaction.
+- [x] Include the task in automatic summary requests, retain recent complete
+  exchanges, merge notes across batches and label oversized fragments.
+  Retry an oversized summary input once with less transcript. Keep the
+  original conversation if replacement would increase its size.
+- [x] Check long inputs, repeated compaction and continuation after a
+  provider rejection. No tool output masking or extra model was added.
+
+All 204 offline tests passed on Windows. Loopback runs at 250k, 500k and
+1M tokens exercised request sizing and history retention with scripted
+answers. The live Ollama server reported a 65,536-token context for
+`qwen3.8:27b`. With an 8,192-token app window a review of temporary Git
+revisions went from about 12,050 to 3,573 tokens. The model identified
+the exact-stock regression and left a comment-only tax claim unverified.
+With a 32,768-token app window, two manual chat compactions retained the
+case ID, edit scope, dependency restriction, unverified race and distinction
+between an approved and an applied change.
+
+## Compaction review fixes
+
+- [x] Cap retry output at the first attempt's limit so halving the
+  transcript reduces the combined input and output estimate.
+- [x] Preserve native call IDs on fragments and distinguish results by
+  position and request where possible, including in delegated sessions.
+- [x] Let `/compact` keep the shorter original conversation and continue
+  piped chat even when the proposed notes exceed the history budget.
+- [x] Make byte and token units explicit and separate source matching
+  from splitting an oversized message.
+
+All 208 offline tests passed on Windows. Regression cases include a
+combined request limit, repeated call IDs, restored text history, delegated
+requests in prose and a fake provider returning oversized notes.

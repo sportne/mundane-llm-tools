@@ -6,11 +6,16 @@ describes behavior and the [README](../README.md) covers daily use.
 
 ## Current work
 
-The [documentation and examples](HISTORY.md#documentation-and-examples)
-are complete. No implementation task is currently scheduled.
+The [compaction review fixes](HISTORY.md#compaction-review-fixes) are
+complete. No implementation task is currently scheduled.
 
 ## Open questions and verification gaps
 
+- Windows of 250k, 500k and 1M tokens were exercised on loopback. Verify
+  summary quality and supported output limits on a provider serving those
+  context sizes. Evaluate keeping multiple summary sections when the
+  desired notes exceed a single response. Current batches update one
+  set of notes.
 - A denied path supplied by a model can appear in activity output and
   traces. Decide whether to hide these arguments as well as withholding
   file contents. See [directory permissions](SPEC.md#directory-permissions).

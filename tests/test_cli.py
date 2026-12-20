@@ -236,6 +236,18 @@ class CliTests(unittest.TestCase):
         self.assertIn("We said hello.", requests[4]["messages"][1]["content"])
         self.assertEqual(len(requests[4]["messages"]), 3)
 
+    def test_manual_compaction_keeps_shorter_original(self):
+        # Piped chat must continue even if the model exceeds its output budget.
+        for size in (40, 500):
+            with self.subTest(size=size):
+                steps = [{"text": "OK."}, {"text": "Long notes " * size}, {"text": "Done."}]
+                result, requests = session(self.root, steps, questions="First\n/compact\nNext\n",
+                                           flags=("--context-window", "1800"))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("Kept the original conversation", result.stderr)
+                self.assertEqual([m["content"] for m in requests[-1]["messages"][1:]],
+                                 ["First", "OK.", "Next"])
+
     def test_follow_up_and_usage(self):
         record = io.StringIO()
         steps = [{"call": "find_files", "args": {"pattern": "*.py"}, "usage": 2500},

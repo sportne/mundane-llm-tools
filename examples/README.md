@@ -13,6 +13,7 @@ your copy of each TOML file.
 | [Code review](code-review/README.md) | Select two commits and redirect findings |
 | [Delegated chat](delegated-chat/README.md) | Give only the latest response to a tool caller |
 | [Project overrides](project-overrides/README.md) | Separate the checkout, launch directory and workspace |
+| [SSH workspace](ssh-workspace/README.md) | Run chat and review against a remote project using a local configuration |
 | [Scripted sessions](fake-provider/README.md) | Try approvals, retries, cancellation, delegation and review on loopback |
 | [Add a tool](adding-a-tool/README.md) | Trace a small, permission-checked chat tool |
 | [Add a mode](adding-a-mode/README.md) | Reuse the agent loop with a smaller tool list |

@@ -14,7 +14,7 @@ import sys
 import tempfile
 import unittest
 import zipfile
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -101,20 +101,43 @@ class TransportTests(unittest.TestCase):
         config = load(parse_args(["chat", "--ssh", "--config", str(path)]))[1]
         keys = {"TEST_PRIMARY": "first", "TEST_TRANSLATOR": "second", "TEST_JIRA": "third"}
         with patch.dict(os.environ, keys), patch("subprocess.Popen") as start:
+            start.return_value.stderr = io.BytesIO()
             Channel(["ssh"], 10, config.credentials)
             env = start.call_args.kwargs["env"]
             self.assertFalse(keys.keys() & env.keys())
             self.assertEqual(env["PATH"], os.environ["PATH"])
             self.assertEqual(os.environ["TEST_PRIMARY"], "first")
 
+    def test_ssh_failures_report_one_reason(self):
+        for diagnostic, startup, expected in [
+                ("Connection timed out during banner exchange", True, "SSH connection timed out"),
+                ("user@timeout-vm: Permission denied (publickey).", True, "Permission denied"),
+                ("Connection closed by remote host.", False, "SSH connection lost")]:
+            with self.subTest(diagnostic=diagnostic), redirect_stderr(io.StringIO()) as err:
+                script = f"import sys; print({diagnostic!r}, file=sys.stderr); sys.exit(255)"
+                channel = Channel([sys.executable, "-c", script], 10)
+                try:
+                    with self.assertRaisesRegex(Disconnected, expected):
+                        channel.exchange({}, b"payload" if startup else None)
+                finally:
+                    channel.close()
+                self.assertEqual(err.getvalue(), "")
+
+    def test_unexpected_shutdown_still_warns_about_cleanup(self):
+        script = "import sys; sys.stdin.read(); sys.exit(1)"
+        with redirect_stderr(io.StringIO()) as err:
+            Channel([sys.executable, "-c", script], 10).close()
+        self.assertIn("cleanup could not be confirmed", err.getvalue())
+
     def test_timeout_terminates_blocked_process(self):
         channel = Channel([sys.executable, "-c", "import time; time.sleep(30)"], .15)
-        with redirect_stderr(io.StringIO()):
+        with redirect_stderr(io.StringIO()) as err:
             try:
-                with self.assertRaisesRegex(Disconnected, "timed out"):
+                with self.assertRaisesRegex(Disconnected, "reply timed out"):
                     channel.exchange({})
             finally:
                 channel.close()
+        self.assertEqual(err.getvalue(), "")
         self.assertIsNotNone(channel.process.poll())
 
     def test_config_is_explicit_and_remote_paths_are_unchanged(self):
@@ -182,6 +205,47 @@ class WorkerTests(unittest.TestCase):
                 self.assertNotIn("edit_file", [t["function"]["name"] for t in request.get("tools", [])])
         self.assertIn("SSH workspace on example-host", self.err.getvalue())
 
+    def test_remote_waits_stop_for_approval(self):
+        events = []
+
+        @contextmanager
+        def wait(label, **options):
+            events.append(label)
+            try:
+                yield
+            finally:
+                events.append("cleared")
+
+        def approve(*args):
+            events.append("prompt")
+            return True
+
+        with patch("mundane.ssh.waiting", wait), patch("mundane.ssh.confirm", approve):
+            self.chat([READ, EDIT, {"text": "Done"}], "Fix\n")
+        self.assertEqual(events, [
+            "Connecting to example-host", "cleared", "Waiting for remote read_file", "cleared",
+            "Waiting for remote edit_file", "cleared", "prompt", "Saving remote file", "cleared"])
+
+    def test_redirected_retry_reports_reason_and_count_once(self):
+        exchange = Channel.exchange
+        errors = iter(["SSH worker reply timed out.", "SSH connection lost."])
+
+        def interrupt(channel, message, payload=None):
+            if message.get("tool") and (error := next(errors, None)):
+                raise Disconnected(error)
+            return exchange(channel, message, payload)
+
+        with patch.object(Channel, "exchange", interrupt):
+            requests = self.chat([READ, {"text": "Done"}], "Read\n", interactive=False)
+        output = self.err.getvalue()
+        self.assertEqual(output.count("Connecting to"), 1)
+        self.assertEqual(output.count("Retrying"), 2)
+        self.assertIn("SSH worker reply timed out. Retrying read_file (1/2)", output)
+        self.assertIn("SSH connection lost. Retrying read_file (2/2)", output)
+        self.assertNotIn("Waiting for remote", output)
+        self.assertNotIn("Retrying", str(requests))
+        self.assertNotIn("Retrying", self.out.getvalue())
+
     def test_local_confirmation_and_remote_recheck(self):
         with patch("mundane.terminal.discard_pending_input"):
             self.chat([EDIT, {"echo": True}], "Change\nno\n")
@@ -230,7 +294,7 @@ class WorkerTests(unittest.TestCase):
             result = exchange(channel, message, payload)
             if message.get("approved"):
                 writes.append(message)
-                raise Disconnected("lost reply")
+                raise Disconnected("SSH connection lost.")
             return result
 
         with patch("mundane.ssh.confirm", return_value=True), patch.object(Channel, "exchange", lose_response):
@@ -238,7 +302,8 @@ class WorkerTests(unittest.TestCase):
         self.assertIn(">=", self.stock.read_text())
         self.assertEqual(len(writes), 1)
         self.assertFalse((self.remote / "other").exists())
-        self.assertIn("outcome unknown", self.err.getvalue())
+        self.assertIn("Turn failed: SSH connection lost. Write outcome unknown", self.err.getvalue())
+        self.assertNotIn("Retrying", self.err.getvalue())
         self.assertIn("Verify the uncertain write", self.err.getvalue())
 
     def test_services_and_session_history_stay_local(self):

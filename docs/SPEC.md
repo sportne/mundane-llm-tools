@@ -613,6 +613,12 @@ directory. It needs no Mundane checkout, installation, config or service.
 
 ### Selecting the workspace
 
+Keep a [complete SSH example](../examples/ssh-workspace/README.md) runnable
+from the local checkout. Start read-only. Show how to check noninteractive
+login, use a separate OpenSSH config through `Include`, and run chat and
+two-commit review. Link to the execution and recovery rules in the
+[configuration guide](configuration.md#ssh-workspaces).
+
 Load configuration on the CLI machine using the usual precedence. For
 example, these sections in a local TOML file select a Linux project.
 
@@ -685,13 +691,24 @@ startup message. Keep SSH controls and diagnostics out of model prompts.
    the archive and directory on normal exit and Python exceptions.
    Close open files first, especially on Windows.
 
-Cleanup after a lost connection depends on the remote process noticing
-the disconnect and exiting normally. A forced kill, host crash or locked
+Each connection owns its worker. A replacement does not stop or clean up
+the previous worker. Cleanup after a lost connection depends on the old
+process noticing the disconnect and exiting normally. There is no separate
+worker inactivity timeout. A forced kill, host crash or locked
 file can leave temporary files. Report cleanup failures when possible.
 Never cache the worker or sweep other invocations' temporary directories.
 
 Use the primary model's `connect_timeout_seconds` for the SSH connection,
 `timeout_seconds` for each exchange and `retries` for interrupted reads.
+Animate the existing terminal wait indicator during remote tool calls.
+Clear it before showing a proposed change. Resume it after the user
+answers, including while waiting for confirmation of a save. Redirected
+activity stays plain and review output stays on stdout.
+
+Distinguish connection timeouts, reply timeouts and lost connections.
+Show the reason and read retry count together. Keep actionable startup
+errors and actual cleanup warnings. Avoid redundant SSH exit messages
+on cancellation or an interrupted exchange.
 Exclude human approval time. Never fall back to local execution.
 Reconnect before sending a new request if the idle connection has closed.
 On reconnect, transfer a fresh worker and recheck the destination,

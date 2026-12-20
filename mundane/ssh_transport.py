@@ -105,7 +105,30 @@ class Channel:
         for name in credentials:
             env.pop(name.upper() if os.name == "nt" else name, None)
         self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                        shell=False, env=env)
+                                        stderr=subprocess.PIPE, shell=False, env=env)
+        self.interrupted = False
+        self.diagnostic = ""
+        self.errors = threading.Thread(target=self.read_errors, daemon=True)
+        self.errors.start()
+
+    def read_errors(self):
+        # Drain SSH output independently so it cannot block a reply or overwrite
+        # the terminal prompt. Keep just one short diagnostic for startup errors.
+        with self.process.stderr as stream:
+            while line := stream.readline(4096):
+                detail = line.decode("utf-8", "replace").strip()
+                if detail:
+                    self.diagnostic = "".join(c for c in detail if c.isprintable())[:240]
+
+    def connection_error(self, starting):
+        self.errors.join(timeout=0.25)
+        detail = self.diagnostic.lower()
+        if "timed out" in detail or detail.startswith("timeout, server "):
+            return Disconnected("SSH connection timed out.")
+        if starting:
+            reason = self.diagnostic or "The worker stopped before replying."
+            return Disconnected(f"Could not start SSH worker: {reason}")
+        return Disconnected("SSH connection lost.")
 
     def exchange(self, message, payload=None):
         data = encode(message) if payload is None else encode(dict(message, size=len(payload))) + payload
@@ -118,13 +141,15 @@ class Channel:
                 # Allow two 4 MB files in an approval, including JSON escaping.
                 line = self.process.stdout.readline(64_000_000)
                 if not line.endswith(b"\n"):
-                    raise Disconnected("SSH worker stopped before replying.")
+                    raise EOFError
                 reply = ARGUMENTS.decode(line.decode("utf-8"))
                 if not isinstance(reply, dict) or len(reply) != 1:
                     raise ValueError("Invalid worker reply.")
                 pending.set_result(reply)
-            except (OSError, ValueError, RecursionError):
-                pending.set_exception(Disconnected("Invalid or interrupted SSH worker reply."))
+            except (OSError, EOFError):
+                pending.set_exception(self.connection_error(payload is not None))
+            except (ValueError, RecursionError):
+                pending.set_exception(Disconnected("Invalid SSH worker reply."))
             except BaseException as error:
                 pending.set_exception(error)
 
@@ -135,10 +160,11 @@ class Channel:
             while thread.is_alive():
                 thread.join(0.05)
                 if time.monotonic() >= deadline:
-                    raise Disconnected("SSH worker timed out.")
+                    raise Disconnected("SSH worker reply timed out.")
             return pending.result()
         except BaseException:
             # Kill SSH before closing a buffered pipe held by the I/O thread.
+            self.interrupted = True
             self.process.kill()
             raise
 
@@ -154,5 +180,6 @@ class Channel:
                 raise
         finally:
             self.process.stdout.close()
-        if status:
-            progress(f"SSH exited with status {status}. Remote cleanup could not be confirmed.")
+            self.errors.join(timeout=0.25)
+        if status and not self.interrupted:
+            progress("SSH shutdown failed. Remote cleanup could not be confirmed.")

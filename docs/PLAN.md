@@ -6,13 +6,14 @@ describes behavior and the [README](../README.md) covers daily use.
 
 ## Current work
 
-### SSH verification
+### SSH follow-up
 
-[SSH workspaces](SPEC.md#ssh-workspaces) are implemented. The isolated
-worker tests and a Windows OpenSSH loopback run passed. Repeat chat and
-two-commit review on a Linux SSH host when available. Include paths with
-spaces, line endings, normal cleanup and a disconnect. Keep live hosts
-optional for the offline suite.
+The [SSH walkthrough](../examples/ssh-workspace/README.md) and
+[Ubuntu checks](HISTORY.md#ssh-workspace-example) are complete.
+Keep live hosts optional for the offline suite.
+
+The review of filesystem and Git permission enforcement across local
+and [SSH workspaces](SPEC.md#ssh-workspaces) remains deferred.
 
 ## Open questions and verification gaps
 

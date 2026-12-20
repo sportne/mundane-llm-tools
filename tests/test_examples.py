@@ -4,16 +4,21 @@ Give the CLI a temporary home and project. Redirect the sample endpoints
 to loopback and inspect the evidence and permissions behind each reply.
 """
 
+import io
 import os
 import subprocess
 import sys
 import tempfile
 import tomllib
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 from fake_provider import STOCK, example_steps, running_provider
+from mundane.__main__ import main
 from test_git import GitFixture
+from test_ssh import LOCAL
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -118,6 +123,22 @@ class ChatExamples(unittest.TestCase):
 
 
 class ReviewExample(GitFixture):
+    def test_ssh_workspace_chat_and_review(self):
+        steps = [{"call": "git_status"}, {"text": "Checked"},
+                 {"call": "git_diff", "args": {"path": "src/file.txt"}}, {"echo": True}]
+        with (running_provider(steps) as provider, redirect_stdout(io.StringIO()) as output,
+              redirect_stderr(io.StringIO()), patch("mundane.ssh.ssh_command", return_value=LOCAL)):
+            config = self.root / "remote.toml"
+            settings = sample("ssh-workspace", config, provider)
+            self.assertEqual(settings["access"]["writable_dirs"], [])
+            flags = ["--ssh", "--config", str(config), "--workspace", str(self.root)]
+            with patch("sys.stdin", io.StringIO("What changed?\n/exit\n")):
+                self.assertEqual(main(["chat", *flags]), 0)
+            self.assertIn("src/file.txt", provider.requests[1]["messages"][-1]["content"])
+            self.assertEqual(main(["review", self.base, "HEAD", *flags]), 0)
+            self.assertIn("+new", output.getvalue())
+            self.assertNotIn("uncommitted", output.getvalue())
+
     def test_review_from_project_and_checkout(self):
         with running_provider(example_steps("review") * 2) as provider:
             config = self.root / ".mundane/config.toml"

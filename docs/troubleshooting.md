@@ -7,6 +7,10 @@
 | Directory access denied | Check that the path is inside both the workspace and a [grant](configuration.md#workspace-and-directory-permissions). A custom config can change where relative grants start. |
 | No edit tools | Check `/tools`, writable roots and approval. With `always`, stdin and stderr must be terminals. |
 | No changes in the permitted scope | Check both revisions and readable roots. Review ignores uncommitted changes. |
+| SSH connection timed out | Check that the host is reachable with your OpenSSH settings. For slow connections check `model.connect_timeout_seconds`. |
+| SSH worker reply timed out | A worker exchange exceeded `model.timeout_seconds`. Check the remote operation and network latency. |
+| SSH connection lost | The connection closed before a reply arrived. Mundane retries interrupted reads up to `model.retries` times. |
+| Write outcome unknown | Read the same path before editing again. The remote edit may have succeeded. Mundane never retries it automatically. |
 
 ## Activity and traces
 
@@ -14,6 +18,10 @@ On a terminal, an animated line shows the current wait. Tool names,
 target paths and retry notices stay in the terminal history. Scroll back
 using your terminal's controls. Redirected stderr gets plain activity lines.
 Redirect stdout to save just the answers or review report.
+
+For [SSH workspaces](configuration.md#ssh-workspaces), the spinner stops
+while you review the diff. After approval, `Saving remote file` means the
+CLI is waiting for the worker to confirm the write.
 
 Use `--verbose` for model and tool timings. For local chat or review, add
 `--trace src/session.jsonl` to create a new trace under a writable directory.

@@ -98,35 +98,12 @@ keyed endpoints and set `api_key_env = "MUNDANE_MODEL_API_KEY"` in
 
 ## SSH workspaces
 
-Run Mundane on your computer and use files and Git on a trusted SSH host.
-First check that `ssh -T -o BatchMode=yes dev-server python3 --version`
-works with your system SSH client. Configure the user, key, port and known
-host in OpenSSH. The host needs Python 3.11+, Git and a writable temporary
-directory outside the project. It needs no Mundane installation.
-
-Add `[ssh]` to your **local** config and set the existing `[access]`
-section for the remote project. This example starts read-only.
-
-```toml
-[ssh]
-host = "dev-server"
-workspace = "/home/steve/projects/example"
-python = "python3"
-
-[access]
-readable_dirs = ["."]
-writable_dirs = []
-```
-
-```sh
-python -m mundane chat --ssh
-python -m mundane review main HEAD --ssh
-python -m mundane chat --ssh --workspace "/home/steve/another project"
-```
-
-For Windows, use a path like `"C:/Projects/example"` and set `python = "python"`
-if needed. The two supported commands are `python3` (default) and `python`.
-Use an SSH alias for destinations needing a username or port.
+Start with the [SSH walkthrough](../examples/ssh-workspace/README.md)
+and [read-only TOML](../examples/ssh-workspace/config.toml). Configure
+`ssh.host` as a trusted host name or OpenSSH alias. Keep the user, port
+and keys in OpenSSH. Set `ssh.workspace` to an absolute remote path or
+pass `--workspace` on the command line. The remote `ssh.python` command
+can be `python3` (default) or `python`.
 
 With `--ssh`, the worker resolves **all** grants on the host. Relative
 grants start at the remote workspace, even with `--config`. Overriding
@@ -135,18 +112,48 @@ Review inherited grants and approvals before switching hosts. Without
 `--ssh`, chat and review ignore `[ssh]` and apply `[access]` locally.
 Doctor always runs locally.
 
-The CLI shows the destination and handles approvals, service calls, model
-requests and session storage locally. The model provider still receives
-project guidance and tool results. Resume requires the same SSH host name
-or alias, workspace and sufficient read access. `--trace` is local-mode only.
+### Where SSH operations run
 
-Mundane sends a temporary Python archive over SSH. The remote launcher
-removes it when the worker exits normally. A crash or forced termination
-can leave a `mundane-worker-` directory in the host's temporary folder.
-After a disconnect Mundane can retry reads. It never repeats a write
-automatically. If the outcome is unknown, have chat read the same path
-before editing again. If that fails, check the file yourself before
-starting another chat.
+| Operation | Location |
+| --- | --- |
+| Load TOML, look up credentials and launch SSH | Local CLI |
+| Send requests to models and services such as Jira | Local CLI, using the configured endpoints |
+| Store sessions and search chat history | Local disk beside the active config |
+| Resolve grants, read `AGENTS.md`, search files and run Git | Remote worker |
+| Prepare the proposed text, check permissions and apply the edit | Remote worker |
+| Generate and display the diff and ask for approval | Local CLI |
+| Resolve review commits and read committed files | Remote worker |
+| Redirect the report to a file | Local shell |
+
+The model provider receives project guidance and tool results. Resume
+requires the same host name or alias, workspace and sufficient read access.
+`--trace` is available only in local mode.
+
+### SSH connection recovery
+
+An initial connection failure stops the command. If Mundane detects a
+closed connection between calls, it reconnects before the next request. A fresh
+worker must report the same workspace, grants, tools and pinned review
+commits. Mundane never switches to local execution.
+
+- **Interrupted read.** The CLI shows the reason and retry count. It uses
+  the primary model's `retries` setting (default 2). If retries run out,
+  the turn ends and interactive chat accepts another question.
+- **Interrupted write.** Mundane never replays a write. If the outcome is
+  unknown, ask chat to use `read_file` on the same path. Further edits
+  are blocked in that chat until the read succeeds. If the file cannot be
+  read, check it yourself before starting a new chat.
+
+The primary model's `connect_timeout_seconds` (default 10) limits SSH
+connection setup. `timeout_seconds` (default 180) limits each worker
+exchange, excluding time spent deciding on an edit.
+
+Each connection gets a private temporary worker. On normal exit, the
+remote launcher removes its archive and directory. A replacement worker
+does not remove the old one. During a network outage the old worker can
+remain until it detects the disconnect and exits. There is no separate
+idle timer. A crash or forced termination can leave a `mundane-worker-`
+directory in the host's temporary folder.
 
 ## Optional two-model mode
 

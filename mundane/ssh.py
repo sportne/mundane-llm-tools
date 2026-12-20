@@ -6,7 +6,7 @@ a read can be retried against the same workspace and pinned revisions.
 """
 
 import sys
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import asdict
 from pathlib import PurePosixPath, PureWindowsPath
 
@@ -63,9 +63,9 @@ class Worker:
             channel, self.channel = self.channel, None
             channel.close()
 
-    def start(self):
+    def start(self, retry=""):
         try:
-            with waiting(f"Connecting to {self.settings.host}"):
+            with waiting(retry or f"Connecting to {self.settings.host}", keep=bool(retry)):
                 self.channel = Channel(self.command, self.model.timeout_seconds, self.settings.credentials)
                 reply = self.channel.exchange(self.request, self.payload)
         except OSError as error:
@@ -114,6 +114,7 @@ class Worker:
     def execute(self, tool, arguments):
         if tool.writes and self.uncertain is not None:
             raise WorkspaceError(f"Verify the uncertain write with read_file on {self.uncertain!r} first.")
+        retry = ""
         for attempt in range(self.model.retries + 1):
             may_have_written = False
             try:
@@ -121,14 +122,18 @@ class Worker:
                 if self.channel and self.channel.process.poll() is not None:
                     self.close()
                 if self.channel is None:
-                    self.start()
-                may_have_written = tool.writes and self.settings.access.get("write_approval") == "never"
-                reply = self.channel.exchange({"tool": tool.name, "arguments": arguments})
+                    self.start(retry)
+                # Redirected output already has the agent's tool activity line.
+                with waiting(f"Waiting for remote {tool.name}") if sys.stderr.isatty() else nullcontext():
+                    may_have_written = tool.writes and self.settings.access.get("write_approval") == "never"
+                    reply = self.channel.exchange({"tool": tool.name, "arguments": arguments})
                 if "proposal" in reply:
                     if not tool.writes or not self.request["interactive"] or may_have_written:
                         raise Disconnected("Unexpected edit proposal.")
-                    may_have_written = approve_proposal(arguments["path"], reply["proposal"])
-                    reply = self.channel.exchange({"approved": may_have_written})
+                    approved = approve_proposal(arguments["path"], reply["proposal"])
+                    with waiting("Saving remote file" if approved else "Declining remote edit"):
+                        may_have_written = approved
+                        reply = self.channel.exchange({"approved": approved})
                 if isinstance(reply.get("error"), str):
                     raise ValueError(reply["error"])
                 if not isinstance(reply.get("result"), str):
@@ -139,11 +144,15 @@ class Worker:
             except (WorkspaceError, OSError, KeyboardInterrupt) as error:
                 if may_have_written:
                     self.uncertain = arguments["path"]
-                    progress(f"Write outcome unknown for {self.uncertain!r}. Verify the file before editing.")
                 self.close()
+                if may_have_written:
+                    warning = f"Write outcome unknown for {self.uncertain!r}. Verify the file before editing."
+                    if isinstance(error, Disconnected):
+                        raise WorkspaceError(f"{error} {warning}") from error
+                    progress(warning)
                 if not isinstance(error, Disconnected) or tool.writes or attempt == self.model.retries:
                     raise
-                progress("Connection lost. Reconnecting before retrying the read.")
+                retry = f"{error} Retrying {tool.name} ({attempt + 1}/{self.model.retries})"
 
 
 @contextmanager

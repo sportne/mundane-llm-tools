@@ -745,6 +745,63 @@ restart, compaction, retrieval and isolation checks.
 
 A Windows OpenSSH loopback run with disposable keys verified local
 approval, a remote CRLF edit, two-commit review, read recovery after a
-disconnect and cleanup. Live Linux verification remains in [the plan](PLAN.md).
+disconnect and cleanup.
 
 All 270 offline tests passed on Windows, including 20 SSH tests.
+
+## Ubuntu SSH verification
+
+Tested `73986b1` from a Windows terminal against Ubuntu 24.04 with
+Python 3.12 and Git 2.43. The temporary test harness supplied an existing
+OpenSSH config via `ssh -F` because the alias was outside the default config.
+The local fake model provider scripted tool calls. SSH, the worker, files
+and Git were real.
+
+- Native chat edited a CRLF file with local approval. Delegated chat
+  verified the result. Review used the pinned commits and base guidance
+  despite uncommitted changes. The project path included spaces and `é`.
+- A local TCP relay delayed the read, edit preview and write confirmation
+  by three seconds each. The approved edit preserved LF endings.
+- A dropped read and a read exceeding a two-second timeout both recovered
+  on retry. Two consecutive drops exhausted one retry and ended the turn.
+  Chat accepted another question. Ctrl+C during a stalled read returned
+  to chat and the next read succeeded.
+- Losing the reply after approval left one applied edit. The CLI blocked
+  another edit until the file was read back. A startup timeout ended the
+  command before any model request.
+
+The harness verified removal of the disposable repositories and found
+no remaining worker directories from these runs.
+
+## SSH activity and retry messages
+
+- [x] Use the terminal spinner while waiting for workspace tools. Clear
+  it for approval and resume it while the worker confirms the decision.
+- [x] Show the reason and retry count together. Distinguish a connection
+  timeout, a worker reply timeout and a lost connection. Keep startup
+  diagnostics and warn if normal shutdown fails.
+- [x] Repeat the [Ubuntu checks](#ubuntu-ssh-verification). The fixed
+  layout animated during three-second delays and paused for approval.
+  Interrupted reads showed one notice per retry. A lost save reply
+  produced one warning and no duplicate edit. Ctrl+C cleared the spinner,
+  returned to chat and allowed another read. The worker directories and
+  test repositories were removed.
+
+All 274 offline tests passed on Windows, including 24 SSH tests.
+
+## SSH workspace example
+
+The [walkthrough](../examples/ssh-workspace/README.md) starts with read-only
+chat and covers optional edits and two-commit review. The configuration
+guide lists [where each operation runs](configuration.md#where-ssh-operations-run)
+and [how recovery works](configuration.md#ssh-connection-recovery).
+
+Verified the published TOML with a local fake provider and a disposable
+Ubuntu repository. A temporary OpenSSH config selected with `-F` included
+the existing alias. The batch login checks passed. Chat saw the remote
+working tree, a locally approved edit changed a file under `src`, and
+`review main HEAD` excluded that uncommitted edit from the local report.
+The harness confirmed cleanup. The [offline example tests](../tests/test_examples.py)
+also run chat and review against the packaged worker over local pipes.
+
+All 275 offline tests passed on Windows, including six example tests.

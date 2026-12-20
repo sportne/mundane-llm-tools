@@ -138,7 +138,8 @@ Use this script with `python tests/fake_provider.py --script steps.json --delay 
 ]
 ```
 
-1. Type `/`, move down past the fifth option, move up and press Esc.
+1. Type `/` and move down five times. Check that `/save` is selected and
+   the counter reads `6/9`. Move up, then press Esc to cancel.
 2. Ask **Why does exact stock fail?** Type `/s`, Tab and Enter.
 3. Ask **How would you fix it?** Save again. Check for two distinct names.
 4. Type `/cl`, Tab and Enter. The context meter should return to its starting value.

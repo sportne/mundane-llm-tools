@@ -374,3 +374,18 @@ exercised scrolling, cancellation, two saves, filtering, loading the older
 snapshot and compaction. The recorded requests confirmed the restored
 tool history. Separate CLI processes verified that loading uses current
 project guidance. Unix key decoding has unit coverage only.
+
+### Follow-up from the command and session review
+
+- [x] Validate saved and loaded messages consistently, including structured
+  text, repeated tool IDs, credential redaction and UTF-8.
+- [x] Fix buffered Escape and EOF on Unix, exact session name completion
+  and command whitespace handling.
+- [x] Separate keyboard handling from menu drawing and show the selected
+  position and total results.
+- [x] Run regression tests and repeat the scripted terminal session.
+
+All 128 offline tests passed on Windows. The terminal replay showed
+`6/9` on `/save` and `2/2` when selecting the older session. The next
+request contained its original tool history. Simulated Unix input covered
+Escape followed immediately by typing, navigation, UTF-8 and EOF.

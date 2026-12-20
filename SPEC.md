@@ -155,6 +155,9 @@ queue cannot be cleared, skip the write.
 
 In fixed chat, typing `/` filters a menu above the prompt. Up and Down
 move the selection, Tab completes it, Enter accepts it and Escape cancels.
+Cancel even when ordinary typing immediately follows Escape. Show the
+position and number of results. Match commands using the same whitespace
+rules as execution. Prefer a complete saved name over longer prefix matches.
 `/load` opens a second list with the same keys and a session name prefix.
 Line-by-line chat accepts complete commands and lists names for bare
 `/load`. Keep commands out of model turns and approval prompts. Reject
@@ -177,7 +180,11 @@ resolved configuration file. This is application storage for explicit
 chat commands. Exclude it from workspace file tools and create a local
 `.gitignore` on first save to avoid accidental commits. Save conversation
 messages including summaries and tool results, excluding the system
-prompt and configuration. Redact known credentials. Warn users that
+prompt and configuration. Redact known credentials without changing
+message roles or protocol labels. Validate the redacted snapshot before
+writing it and check the same rules before restoring it. Require UTF-8
+text and one result per tool call, including calls with repeated IDs.
+Support text parts in native tool-call messages. Warn users that
 the files may contain private code and conversation text.
 
 ### Prompts and repository instructions

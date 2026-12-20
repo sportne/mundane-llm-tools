@@ -161,7 +161,8 @@ Set `context_window` to match your endpoint. Token counts are estimates.
 
 Type `/` in the fixed prompt to browse commands. Type more letters to
 filter, use ↑ and ↓ to move, Tab to complete, Enter to accept and Esc
-to cancel. Type `//` to start a regular question with a slash.
+to cancel. The counter shows your position among the matches. For example,
+`6/9` means the sixth of nine choices. Type `//` to start a question with a slash.
 
 | Command | Action |
 | --- | --- |

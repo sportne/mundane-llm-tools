@@ -389,3 +389,16 @@ All 128 offline tests passed on Windows. The terminal replay showed
 `6/9` on `/save` and `2/2` when selecting the older session. The next
 request contained its original tool history. Simulated Unix input covered
 Escape followed immediately by typing, navigation, UTF-8 and EOF.
+
+### Session naming budget
+
+- [x] Raise the output limit for the `/save` naming request from 128 to
+  512 tokens. Keep the 19-character prefix limit and fallback name.
+- [x] Stop after finding four recent excerpts and preserve their order.
+- [x] Verify the naming request in native and delegated CLI tests.
+- [x] Repeat the live Ollama save and reload check.
+
+All 129 offline tests passed. With `max_tokens=512`, Ollama's `qwen3.8:27b`
+suggested `stock-order-bug` before compaction and `stock-operator-fix`
+afterward. Loading each snapshot in a new process restored its saved
+messages exactly.

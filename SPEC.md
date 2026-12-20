@@ -168,9 +168,10 @@ unknown commands locally. Use `//` to send text starting with a slash.
   completed history with the primary model and reports the change.
 - `/clearctx` starts fresh with current instructions and tools. Keep
   terminal scrollback, saved files and rate limits.
-- `/save` asks the primary model without tools for a short name. Limit
-  the filename prefix to 19 safe characters, fall back to `session`,
-  append local date and time and never overwrite an existing file.
+- `/save` asks the primary model for a name with tools disabled. Allow
+  up to 512 output tokens, including reasoning. Limit the filename prefix
+  to 19 safe characters and use `session` if naming fails. Append local
+  date and time and never overwrite an existing file.
 - `/load NAME` replaces history only after validating the snapshot. Keep
   the current system prompt, tools and permissions. Never replay calls.
 - `/exit` and `/quit` exit without automatically saving.

@@ -104,6 +104,22 @@ class SessionTests(unittest.TestCase):
                          {"role": "user", "content": "hello"},
                          {"role": "assistant", "content": "hidden-key"}]
 
+    def test_naming_uses_last_four_excerpts_in_order(self):
+        history = [
+            {"role": "user", "content": "old question"},
+            {"role": "assistant", "content": "old reply"},
+            {"role": "user", "content": "check stock"},
+            {"role": "assistant", "content": "x" * 400},
+            {"role": "user", "content": "which line?"},
+            {"role": "user", "name": "tool_result", "content": "file contents"},
+            {"role": "assistant", "content": "line 2"},
+        ]
+        self.client.complete.return_value = {"content": "stock"}
+        self.assertEqual(sessions.suggest_name(self.client, history), "stock")
+        prompt = self.client.complete.call_args.args[0]
+        self.assertEqual(prompt[-1]["content"].splitlines(),
+                         ["check stock", "x" * 300, "which line?", "line 2"])
+
     def test_failed_naming_redaction_collisions_and_permissions(self):
         self.client.complete.side_effect = OSError("offline")
         with patch("mundane.sessions.datetime") as clock:

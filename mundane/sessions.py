@@ -15,19 +15,26 @@ NAME = re.compile(r"[a-z0-9-]{1,19}-(\d{8}-\d{6})(?:-\d+)?", re.ASCII)
 
 
 def suggest_name(client, history):
-    excerpts = [m["content"][:300] for m in history
-                if m["role"] != "tool" and not m.get("name") and not m.get("tool_calls")]
+    excerpts = []
+    for message in reversed(history):
+        if message["role"] == "tool" or message.get("name") or message.get("tool_calls"):
+            continue
+        excerpts.append(message["content"][:300])
+        if len(excerpts) == 4:
+            break
     prompt = [{"role": "system", "content": SESSION_NAME},
-              {"role": "user", "content": "\n".join(excerpts[-4:])}]
+              {"role": "user", "content": "\n".join(reversed(excerpts))}]
     try:
-        reply = client.complete(prompt, [], max_tokens=128)
+        # Reasoning models can spend the first 128 tokens before emitting a name.
+        reply = client.complete(prompt, [], max_tokens=512)
     except (RuntimeError, ValueError, OSError):
         progress("Could not suggest a name. Using session.")
         return "session"
     name = redact(reply.get("content"), client.diagnostics.secrets)
     if not isinstance(name, str) or reply.get("tool_calls") or "[redacted]" in name:
         return "session"
-    return re.sub("[^a-z0-9]+", "-", name.lower()).strip("-")[:19].rstrip("-") or "session"
+    prefix = re.sub("[^a-z0-9]+", "-", name.lower()).strip("-")
+    return prefix[:19].rstrip("-") or "session"
 
 
 def check_directory(directory):

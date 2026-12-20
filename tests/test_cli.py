@@ -75,8 +75,10 @@ class CliTests(unittest.TestCase):
         steps = [READ, {"text": "Stock fails."}, {"text": "../../Stock review with a long title"}]
         result, requests = session(self.root, steps, questions="Read stock\n/save\n/load\n")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn("tools", requests[-1])
-        self.assertNotIn("return available", str(requests[-1]))
+        naming = requests[-1]
+        self.assertEqual(naming["max_tokens"], 512)
+        self.assertNotIn("tools", naming)
+        self.assertEqual(naming["messages"][-1]["content"], "Read stock\nStock fails.")
         path, = (self.root / ".mundane-llm-tools").glob("*.json")
         self.assertEqual((path.parent / ".gitignore").read_text(encoding="utf-8").strip(), "*")
         self.assertRegex(path.stem, r"^stock-review-with-a-\d{8}-\d{6}$")
@@ -102,10 +104,12 @@ class CliTests(unittest.TestCase):
         self.assertIn("Compacted from", result.stderr)
         self.assertEqual([r["model"] for r in requests],
                          ["reason", "translator", "reason", "reason", "reason", "translator"])
-        for r in requests[2:4]:
-            self.assertNotIn("tools", r)
-            self.assertNotIn("stop", r)
-        self.assertIn("Hello", requests[3]["messages"][-1]["content"])
+        naming, summary = requests[2:4]
+        self.assertEqual(naming["max_tokens"], 512)
+        for request in (naming, summary):
+            self.assertNotIn("tools", request)
+            self.assertNotIn("stop", request)
+        self.assertIn("Hello", summary["messages"][-1]["content"])
         self.assertIn("We said hello.", requests[4]["messages"][1]["content"])
         self.assertEqual(len(requests[4]["messages"]), 3)
 

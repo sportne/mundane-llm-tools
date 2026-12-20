@@ -5,6 +5,7 @@ import socket
 import threading
 from concurrent.futures import Future
 from contextlib import suppress
+from dataclasses import dataclass
 from urllib.request import HTTPHandler, HTTPRedirectHandler, HTTPSHandler, ProxyHandler, build_opener
 
 
@@ -17,31 +18,52 @@ class SetupError(Exception):
     """Connection setup failed before sending the application request."""
 
 
-def interruptible(request, read):
-    """Run only the blocking I/O for one attempt away from the main thread."""
-    result = Future()
-    request.cancelled = False
-    request.active_socket = None
+@dataclass
+class Transfer:
+    """One HTTP attempt. The main thread cancels, the worker publishes progress."""
 
-    def transfer():
+    cancelled: bool = False
+    cancel_socket: socket.socket | None = None
+    may_have_sent: bool = False
+
+    def open_socket(self, *args, **kwargs):
+        sock = socket.create_connection(*args, **kwargs)
         try:
-            result.set_result(read())
-        except BaseException as error:
-            result.set_exception(error)
+            # TLS takes ownership of the raw socket. Keep a separate handle
+            # for shutdown throughout proxy setup, TLS and the response.
+            self.cancel_socket = sock.dup()
+            if self.cancelled:
+                raise InterruptedError("Request cancelled.")
+            return sock
+        except BaseException:
+            sock.close()
+            raise
 
-    worker = threading.Thread(target=transfer, daemon=True)
-    try:
-        worker.start()
-        while worker.is_alive():
-            # An unbounded wait can defer Ctrl+C on Windows.
-            worker.join(0.05)
-        return result.result()
-    except KeyboardInterrupt:
-        request.cancelled = True
-        if request.active_socket is not None:
-            with suppress(OSError):
-                request.active_socket.shutdown(socket.SHUT_RDWR)
-        raise
+    def run(self, read, *args):
+        result = Future()
+
+        def worker():
+            try:
+                result.set_result(read(*args))
+            except BaseException as error:
+                result.set_exception(error)
+            finally:
+                if self.cancel_socket is not None:
+                    self.cancel_socket.close()
+
+        thread = threading.Thread(target=worker, daemon=True)
+        try:
+            thread.start()
+            while thread.is_alive():
+                # An unbounded wait can defer Ctrl+C on Windows.
+                thread.join(0.05)
+            return result.result()
+        except KeyboardInterrupt:
+            self.cancelled = True
+            if self.cancel_socket is not None:
+                with suppress(OSError):
+                    self.cancel_socket.shutdown(socket.SHUT_RDWR)
+            raise
 
 
 class TimedConnection:
@@ -49,6 +71,7 @@ class TimedConnection:
         super().__init__(*args, **kwargs)
         self.response_timeout = response_timeout
         self.transfer = transfer
+        self._create_connection = transfer.open_socket
 
     def connect(self):
         try:
@@ -56,12 +79,12 @@ class TimedConnection:
             super().connect()
         except OSError as error:
             raise SetupError() from error
-        # Cancellation can precede completion of DNS, TCP or TLS setup.
-        self.transfer.active_socket = self.sock
-        if getattr(self.transfer, "cancelled", False):
+        self.sock.settimeout(self.response_timeout)
+        # http.client can send headers as soon as connect returns.
+        self.transfer.may_have_sent = True
+        if self.transfer.cancelled:
             self.close()
             raise InterruptedError("Request cancelled.")
-        self.sock.settimeout(self.response_timeout)
 
 
 class HTTPConnection(TimedConnection, http.client.HTTPConnection):
@@ -74,12 +97,14 @@ class HTTPSConnection(TimedConnection, http.client.HTTPSConnection):
 
 def make_opener(response_timeout, *, local=False):
     class HTTP(HTTPHandler):
-        def http_open(self, req):
-            return self.do_open(HTTPConnection, req, response_timeout=response_timeout, transfer=req)
+        def http_open(self, request):
+            return self.do_open(HTTPConnection, request, response_timeout=response_timeout,
+                                transfer=request.transfer)
 
     class HTTPS(HTTPSHandler):
-        def https_open(self, req):
-            return self.do_open(HTTPSConnection, req, response_timeout=response_timeout, transfer=req)
+        def https_open(self, request):
+            return self.do_open(HTTPSConnection, request, response_timeout=response_timeout,
+                                transfer=request.transfer)
 
     # Never send local model requests through a system proxy.
     return build_opener(HTTP(), HTTPS(), NoRedirects(), ProxyHandler({} if local else None))

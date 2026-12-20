@@ -6,6 +6,7 @@ import threading
 import unittest
 from contextlib import redirect_stderr
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from socketserver import BaseRequestHandler
 from unittest.mock import Mock, patch
 from urllib.request import Request
 
@@ -57,6 +58,21 @@ class Handler(BaseHTTPRequestHandler):
             pass  # The client can time out while waiting for headers or body.
 
 
+class StalledSetup(BaseRequestHandler):
+    """Read the TLS ClientHello or proxy CONNECT and wait for shutdown."""
+
+    def handle(self):
+        self.request.settimeout(3)
+        self.server.requests.append(self.request.recv(4096))
+        _thread.interrupt_main()
+        try:
+            while self.request.recv(4096):
+                pass
+        except ConnectionError:
+            pass
+        self.server.wait.set()
+
+
 class NetworkTests(unittest.TestCase):
     def setUp(self):
         server = self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -81,7 +97,12 @@ class NetworkTests(unittest.TestCase):
         self.sleep.assert_not_called()
 
     def test_cancel_during_connect_never_sends_a_request(self):
-        client = Client(Model(self.url, "test"))
+        client = Client(Model(self.url, "test", tokens_per_minute=250))
+        self.server.actions = ["ok", "ok"]
+        client.complete([], [])
+        earlier = list(client.budget.charges)
+        messages = [{"role": "user", "content": "x" * 360}]
+        self.sleep.side_effect = AssertionError("Unexpected budget or retry wait")
         connected = threading.Event()
         closed = threading.Event()
         sock = Mock()
@@ -94,19 +115,43 @@ class NetworkTests(unittest.TestCase):
 
         with patch("socket.create_connection", side_effect=delayed_connect):
             with self.assertRaises(KeyboardInterrupt):
-                client.complete([], [])
+                client.complete(messages, [])
             connected.set()
             self.assertTrue(closed.wait(1))
         sock.sendall.assert_not_called()
+        self.assertEqual(list(client.budget.charges), earlier)
+        self.assertEqual(client.complete(messages, [])["content"], "ok")
+        self.sleep.assert_not_called()
+
+    def test_cancel_during_tls_handshake_disconnects_without_charge(self):
+        self.server.RequestHandlerClass = StalledSetup
+        client = Client(Model(self.url.replace("http:", "https:"), "test", tokens_per_minute=250))
+        with self.assertRaises(KeyboardInterrupt):
+            client.complete([], [])
+        self.assertTrue(self.server.wait.wait(1))
+        self.assertTrue(self.server.requests[0].startswith(b"\x16"))
+        self.assertFalse(client.budget.charges)
+        self.sleep.assert_not_called()
+
+    def test_cancel_during_proxy_connect_disconnects(self):
+        self.server.RequestHandlerClass = StalledSetup
+        client = Client(Model(self.url, "test"))
+        request = Request("https://example.invalid/")
+        request.set_proxy(f"127.0.0.1:{self.server.server_port}", "http")
+        with self.assertRaises(KeyboardInterrupt):
+            send(client.opener, request, 10, 1, client.diagnostics, "test", "service")
+        self.assertTrue(self.server.wait.wait(1))
+        self.assertTrue(self.server.requests[0].startswith(b"CONNECT "))
         self.sleep.assert_not_called()
 
     def test_cancel_during_body_disconnects_without_retry(self):
-        client = Client(Model(self.url, "test"))
+        client = Client(Model(self.url, "test", tokens_per_minute=250))
         self.server.actions = ["cancel body", "ok"]
         with self.assertRaises(KeyboardInterrupt):
             client.complete([], [])
         self.assertTrue(self.server.wait.wait(1))
         self.assertEqual(self.server.actions, ["ok"])
+        self.assertEqual(len(client.budget.charges), 1)
         self.sleep.assert_not_called()
         self.assertEqual(client.complete([], [])["content"], "ok")
 

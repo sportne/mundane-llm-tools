@@ -16,7 +16,7 @@ from urllib.request import Request
 
 from .diagnostics import Diagnostics
 from .delegated import instructions, translate
-from .network import SetupError, interruptible, make_opener
+from .network import SetupError, Transfer, make_opener
 from .terminal import waiting
 from .tokens import TokenBudget
 from .tools import ARGUMENTS, unpack_call
@@ -190,20 +190,24 @@ def send(opener, request, connect_timeout, retries, diagnostics, label, role, *,
     for attempt in range(retries + 1):
         after = ""
         rate_limited = False
-        if is_model:
-            outgoing = model_body
-            if budget:
-                outgoing = budget.prepare(model_body, diagnostics, role, context_window)
-            request.data = json.dumps(outgoing).encode()
-            diagnostics.record("request", label, role=role, body=outgoing)
+        request.transfer = Transfer()
+        outgoing = model_body
+        if is_model and budget:
+            outgoing = budget.prepare(model_body, diagnostics, role, context_window)
         try:
+            if is_model:
+                request.data = json.dumps(outgoing).encode()
+                diagnostics.record("request", label, role=role, body=outgoing)
             with waiting(activity or f"Waiting for {label}"):
-                data = interruptible(request, lambda: read_response(
-                    opener, request, connect_timeout, is_model, label))
+                data = request.transfer.run(read_response, opener, request, connect_timeout, is_model, label)
             payload = data if raw else json.loads(data)
             if is_model and budget:
                 budget.settle(payload)
             return payload
+        except KeyboardInterrupt:
+            if is_model and budget and not request.transfer.may_have_sent:
+                budget.cancel_unsent()
+            raise
         except HTTPError as error:
             reason = f"{source} endpoint returned HTTP {error.code}"
             if error.code not in (408, 429, 500, 502, 503, 504):

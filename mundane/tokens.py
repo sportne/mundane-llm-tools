@@ -75,6 +75,10 @@ class TokenBudget:
             return body
         return dict(body, max_tokens=min(maximum, remaining - prompt))
 
+    def cancel_unsent(self):
+        # Only one attempt can be in flight. Leave earlier charges in place.
+        self.charges.pop()
+
     def settle(self, payload):
         if isinstance(payload, dict):
             timestamp, prompt = self.charges[-1]

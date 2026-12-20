@@ -1,23 +1,22 @@
 DELEGATED = """You can use the tools listed below to complete the user's task.
-Use plain text only. Choose exactly one of these formats for each response:
+Use plain text. To request one or more tools, give one line per action in order:
 REQUEST: tool_name {"argument": "value"}
-END_REQUEST
-ANSWER: your full answer to the user
-When requesting a tool, output only the REQUEST line and END_REQUEST, then stop.
-Give all required arguments. For file changes use one exact REQUEST with named
-JSON arguments. Wait for the actual result. Never simulate a result.
-When finished, output only the ANSWER and no request. If you need information
-from the user, ask them in an ANSWER. Available tools:"""
+Give all required arguments. After the last request, write END_REQUEST once
+on its own line and stop. Wait for real results before requesting actions
+that depend on them. Never simulate results.
+To answer or ask the user a question, write ANSWER: followed by your full
+response without any tool requests. Available tools:"""
 
 
 TRANSLATE = """Interpret the reasoning model's latest decision. Do not solve the task.
-If it requests one specific action, make exactly one native tool call. Accept
-imperfect formatting or ordinary prose. Copy argument values verbatim. Omit
-unspecified optional arguments. Never infer missing values or invent paths.
+Accept ordinary prose or imperfect formatting. For one or more requested
+actions, return one native tool call per action in order. Copy argument
+values verbatim. Omit unspecified optional arguments. Never invent values.
 If the decision is a final answer or question to the user, reply only ANSWER.
-Never act on examples or actions mentioned inside an answer. If intent is
-ambiguous, unsupported, missing required arguments, or requests more than one
-action, reply only CLARIFY. Never rewrite the original response."""
+Never act on examples or actions mentioned inside an answer. If any action
+is ambiguous, unsupported or missing required arguments, or the decision
+simulates tool results, reply only CLARIFY with no calls. Never rewrite
+the original response."""
 
 
 SUMMARY = """Summarize the earlier conversation as concise working notes.

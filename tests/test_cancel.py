@@ -79,6 +79,22 @@ class CancellationTests(unittest.TestCase):
         self.chat("Change it\n/exit\n", DELEGATED_EDIT, delegated=True)
         self.assertEqual(self.stock.read_text(encoding="utf-8"), EDITED)
 
+    def test_delegated_batch_prompts_for_each_edit(self):
+        self.err.isatty = lambda: True
+        calls = [call("edit_file", EDIT["args"], "first"),
+                 call("write_file", {"path": "note.txt", "content": "ok"}, "second")]
+        steps = [{"text": "Fix stock.py and write ok to note.txt."},
+                 {"message": {"role": "assistant", "tool_calls": calls}},
+                 {"text": "Only the note was saved."}, {"text": "ANSWER"}]
+        with patch("mundane.terminal.discard_pending_input"), \
+                patch("builtins.input", side_effect=["Edit", "no", "yes", "/exit"]):
+            requests = self.chat("", steps, delegated=True, approval="always")
+        self.assertEqual(self.err.getvalue().count("Type yes to approve"), 2)
+        self.assertEqual(self.stock.read_text(), STOCK)
+        self.assertEqual((self.root / "note.txt").read_text(), "ok")
+        self.assertIn("User declined", requests[2]["messages"][-2]["content"])
+        self.assertIn("Saved note.txt", requests[2]["messages"][-1]["content"])
+
     def test_cancelled_translation_does_not_execute_or_retry(self):
         requests = self.chat("Change it\nNext\n/exit\n", DELEGATED_EDIT, {2}, delegated=True)
         self.assertEqual(self.stock.read_text(encoding="utf-8"), STOCK)

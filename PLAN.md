@@ -282,8 +282,8 @@ Git's own helpers remain inside the trusted repository boundary.
 
 Functional fixes first
 
-- [x] Require an exact named request before an automatic delegated write.
-  Preserve natural-language reads and interactive previews.
+- [x] Originally required an exact named request before an automatic
+  delegated write. Superseded by delegated batches below.
 - [x] Reject unknown access keys and name the offending setting.
 - [x] Use one tool call parser for the agent and both doctor probes.
 - [x] Limit final summary generation to space available in the saved history.
@@ -482,3 +482,23 @@ scenarios. The fake provider reproduced two issues before the fixes.
 Mundane now accepts HTTP examples in final answers and renders native tool
 history as text when loading it in delegated mode. The cross-mode test
 also saves the converted conversation and reopens it in native mode.
+
+### Delegated batches
+
+- [x] Let the translator interpret the latest primary response as an
+  answer, a clarification request or an ordered list of calls. Remove
+  application checks that compare the calls with the primary text.
+- [x] Run each batch through the shared tool loop in one round. Preserve
+  per-call validation, permissions, approvals, cancellation and history.
+  Keep the diagnostic probe limited to one call.
+- [x] Exercise chat and review against the loopback provider, including
+  mixed results and automatic writes. Run the offline suite.
+
+All 166 offline tests passed on Windows. In a scripted two-round review,
+the primary received a diff and a caller in time for the final answer.
+Chat returned two successes and two errors in order. Separate approval
+prompts allowed one edit to be declined and the next accepted.
+
+Additional loopback checks preserved both results across save and load.
+Cancelling the second approval in a three-call batch kept the first edit,
+skipped the remaining writes and discarded the cancelled turn.

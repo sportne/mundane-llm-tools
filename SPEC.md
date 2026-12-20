@@ -125,9 +125,13 @@ for each turn. HTTP retries stay within the current round.
    request or the review inputs.
 2. Check the context budget, then ask the reasoning model what to do next.
 3. Return its answer or obtain tool calls using the configured mode below.
-4. Validate each call against the allowed tools and arguments, check
-   permissions, execute it, and return the result or error to the reasoning
-   model. Repeat until it answers or enters the final round.
+4. Process calls sequentially in the order returned. For each, check the
+   allowed tools, arguments, permissions and any required approval. Record
+   the result or tool error and continue with the next call. Send all
+   results together on the next reasoning request. A batch counts as one
+   round. A malformed call envelope or cancellation stops the turn.
+   Completed writes stay on disk. Repeat until the model answers or
+   enters the final round.
 
 Reserve the last configured round of each chat turn and review for the
 primary model to answer from the evidence already available. Disable tools
@@ -246,26 +250,25 @@ timeouts and report endpoint errors clearly.
 - **Native** is the default. Send the permitted tools to the reasoning
   model and use its native calls or final answer.
 - **Delegated** supports a reasoning model without native tool calling.
-  Describe the available tools in its prompt. Ask it to distinguish a tool
-  request from a final answer using a simple format. Accept imperfect
-  formatting. The primary model acts as the sole assistant with the full
-  managed conversation. The second model starts fresh each round with its
+  Describe the available tools in its prompt. Suggest one `REQUEST` line
+  per action, followed by a single `END_REQUEST` for the whole batch, or
+  an `ANSWER`. Accept ordinary prose and imperfect formatting. The
+  primary model acts as the sole assistant with the full managed
+  conversation. The second model starts fresh each round with its
   own instructions, allowed tools and only the latest primary response.
-  It uses native tool calling to translate
-  the expressed intent into native calls or indicate that it is an answer.
-  Return tool results as text the reasoning model can consume. The reasoning
-  model owns the decisions and the final answer.
+  The translator interprets that response. It returns one or more ordered
+  native calls, marks the primary text as the answer, or requests
+  clarification. Instruct it to request clarification for the whole
+  decision if any action is ambiguous or incomplete. Clarification runs
+  no tools and uses the same round budget. Preserve the primary model's
+  answer and return each tool result to it as text.
 
-The translator must not invent missing arguments or act on an ambiguous
-request. Ask the reasoning model to clarify within the same round limit.
-For unattended writes (`write_approval = "never"`), require one complete
-`REQUEST` with the tool name and JSON arguments from the primary model.
-Compare the named arguments after applying defaults. Reject mismatches
-before writing. Reads and edits requiring an interactive preview can
-still use imperfectly formatted requests.
-Both modes use the same validation and permissions. Only the application
-executes tools. Doctor and live turns validate the same tool call fields,
-including a nonempty call ID.
+Only the application executes tools. It enforces the same validation and
+permissions in both modes without comparing translated tool names or
+arguments with the primary response. With `write_approval = "never"`,
+a permitted translated write can run without a preview even when the
+primary used prose. Doctor and live turns validate the same tool call
+fields, including a nonempty call ID. Doctor expects exactly one probe call.
 
 ### Context management
 
@@ -560,8 +563,9 @@ so the following checks can run offline.
   and review uses only permitted base-commit instructions.
 - Simulate a repeated tool call, a failed endpoint probe, and a successful
   delegated probe. Check that traces are opt-in and omit credentials.
-- Have both model modes request the same read. Verify that an imperfectly
-  formatted request works and an ambiguous one causes no action.
+- Have both model modes request the same read. Check delegated batches
+  from prose and structured text, ordered results, per-call errors and
+  approvals. Verify that a translator clarification runs no tools.
 - Force compaction during a review with a small context window. Verify
   that the commit IDs, current task, and recent tool results survive.
 - Use a loopback server to delay headers and bodies, interrupt requests,

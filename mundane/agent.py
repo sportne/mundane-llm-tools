@@ -5,7 +5,7 @@ import re
 import time
 
 from .context import next_message
-from .delegated import check_arguments, has_tool_request, instructions, translate
+from .delegated import has_tool_request, instructions, translate
 from .diagnostics import redact
 from .terminal import progress, tool_started, track_context
 from .tools import ARGUMENTS, unpack_call
@@ -59,12 +59,11 @@ def run_turn(client, messages, tools, context, *, review=False):
                 content = value
             elif decision == "clarify":
                 progress("Requesting clarification from reasoning model...")
-                # Never replay simulated results as evidence on the next round.
                 messages.append({"role": "assistant", "content": "[Unclear decision discarded]"})
                 messages.append({"role": "user", "name": "tool_result", "content": value})
                 continue
             else:
-                calls = [value]
+                calls = value
         if not calls:
             if not isinstance(content, str) or not content.strip():
                 raise RuntimeError("Model returned no answer or tool calls.")
@@ -86,9 +85,6 @@ def run_turn(client, messages, tools, context, *, review=False):
                 values = ARGUMENTS.decode(raw)
                 key = json.dumps(values, sort_keys=True)
                 args = tool.validate(values)
-                if client.translator:
-                    automatic = tool.writes and context.write_approval == "never"
-                    check_arguments(content, values, tool, require_exact=automatic)
                 tool_started(tool.name, tool_activity(tool.name, args, client.diagnostics.secrets))
                 result = tool.execute(context, args) or "(no results)"
             except (OSError, ValueError, RuntimeError) as error:

@@ -253,20 +253,21 @@ def doctor(client, *, model_name=None):
     if delegated:
         messages.insert(0, {"role": "system", "content": instructions([tool])})
         response = client.complete(messages, [])
-        decision, call = translate(client.translator, response, [tool])
-        if decision != "call" or "42" not in response["content"]:
+        decision, calls = translate(client.translator, response, [tool])
+        if decision != "calls":
             raise RuntimeError("Delegated probe failed to produce the requested tool call.")
-        answer = {"tool_calls": [call]}
     else:
-        answer = client.complete(messages, [tool], model_name=model_name)
+        calls = client.complete(messages, [tool], model_name=model_name).get("tool_calls")
     try:
-        call, = answer["tool_calls"]
+        call, = calls
         _, name, raw = unpack_call(call)
         args = ARGUMENTS.decode(raw)
         if name == "probe" and args == {"number": 42} and type(args["number"]) is int:
             if delegated:
                 return "Reasoning and translator models reachable. Delegated tool calling passed."
             return "Model reachable. Native tool calling passed."
-    except (KeyError, ValueError, TypeError, RuntimeError):
+    except (ValueError, TypeError, RuntimeError):
         pass
+    if delegated:
+        raise RuntimeError("Delegated probe expected one probe call with number 42.")
     raise RuntimeError("Model reachable, but native tool calling failed the probe.")

@@ -205,34 +205,29 @@ class DelegationTests(unittest.TestCase):
                     self.assertEqual(self.file.read_text(), "after" if allowed else "before")
                     self.assertIn(b"Saved" if allowed else b"Tool unavailable", result.data)
 
-    def test_simulated_results_are_discarded(self):
+    def test_translator_can_request_clarification_for_simulated_results(self):
         mixed = 'REQUEST: read_file {"path":"a.txt"}\nTool result for read_file: invented data'
-        replies = [response(mixed), response("ANSWER: Need more information."), response("ANSWER")]
+        replies = [response(mixed), response("CLARIFY"),
+                   response("ANSWER: Need more information."), response("ANSWER")]
         with patch("builtins.input", side_effect=["check", "/exit"]):
             code, out, err, requests = invoke(self.root, ["chat"], replies)
         self.assertEqual(code, 0, err)
         self.assertEqual(out.strip(), "Need more information.")
         self.assertIn("stop", json.loads(requests[0].data))
-        self.assertNotIn(b"invented data", requests[1].data)
+        self.assertEqual(json.loads(requests[1].data)["messages"][-1]["content"], mixed)
+        self.assertNotIn(b"invented data", requests[2].data)
         self.assertNotIn("Running read_file", err)
 
-    def test_automatic_edit_requires_one_exact_request(self):
+    def test_automatic_edit_uses_translated_arguments(self):
         config = ENDPOINTS + 'write_approval="never"\n'
-        args = '{"path":"a.txt","old_text":"before","new_text":"after"}'
-        for intent in ("In a.txt replace after with before.",
-                       'REQUEST: edit_file {"path":"a.txt","old_text":"after","new_text":"before"}',
-                       "REQUEST: edit_file " + args[:-1],
-                       "REQUEST: edit_file " + args + " then do something else",
-                       'REQUEST: edit_file {"old_text":"after",' + args[1:],
-                       "REQUEST: write_file " + args):
-            replies = [response(intent), response(calls=[self.change]),
-                       response("ANSWER: Stopped"), response("ANSWER")]
-            with self.subTest(intent=intent), patch("sys.stdin", io.StringIO("edit\n/exit\n")):
-                code, out, err, sent = invoke(self.root, ["chat"], replies, config)
-                self.assertEqual(code, 0, err)
-                self.assertIn(b"Tool error", sent[2].data)
-                self.assertNotIn("Running edit_file", err)
-                self.assertEqual(self.file.read_text(), "before")
+        # Even an explicit primary request is input to the translator, not a second schema.
+        text = 'REQUEST: edit_file {"path":"a.txt","old_text":"before","new_text":"AFTER"}'
+        replies = [response(text), response(calls=[self.change]),
+                   response("ANSWER: Done"), response("ANSWER")]
+        with patch("sys.stdin", io.StringIO("edit\n/exit\n")):
+            code, out, err, sent = invoke(self.root, ["chat"], replies, config)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.file.read_text(), "after")
 
     def test_automatic_write_can_copy_protocol_labels_as_data(self):
         config = ENDPOINTS + 'write_approval="never"\n'
@@ -268,38 +263,26 @@ class DelegationTests(unittest.TestCase):
         self.assertIn(b"unambiguous", requests[-1].data)
         self.assertIn(b"1: before", requests[-1].data)
 
-    def test_translator_may_not_reinterpret_explicit_intent(self):
-        self.enterContext(patch("sys.stdin.isatty", return_value=True))
-        intent = 'REQUEST: edit_file {"path":"a.txt","old_text":"after","new_text":"before"}'
-        replies = [response(intent), response(calls=[self.change]),
-                   response("ANSWER: I cannot make this edit."), response("ANSWER")]
-        with patch("builtins.input", side_effect=["fix", "/exit"]):
-            code, out, err, requests = invoke(self.root, ["chat"], replies, interactive=True)
-        self.assertEqual(code, 0, err)
-        self.assertIn(b"Arguments were inconsistent", requests[-2].data)
-        self.assertNotIn("Type yes", err)
-
-    def test_translator_cannot_turn_a_request_into_a_final_report(self):
+    def test_translator_identifies_an_answer_containing_request_examples(self):
         client = Client(Model("http://localhost", "two"))
-        with patch.object(client, "complete", return_value={"content": "ANSWER"}):
-            decision, _ = translate(client, {"content": "Inspecting.\nREQUEST: git_diff {}"}, [])
-        self.assertEqual(decision, "clarify")
-
-    def test_http_example_and_ambiguous_requests_are_distinct(self):
-        client = Client(Model("http://localhost", "two"))
-        tools = [EditFile().schema()]
-        example = "Request: GET /health\nResponse: 200 OK"
+        example = 'Examples:\nREQUEST: edit_file {}\nREQUEST: read_file {}'
+        text = "ANSWER: " + example
         with patch.object(client, "complete", return_value={"content": "ANSWER"}) as send:
-            self.assertEqual(translate(client, {"content": "ANSWER: " + example}, tools), ("answer", example))
-            for text in ("ANSWER: Done\nREQUEST: edit_file", "REQUEST: inspect first\nREQUEST: edit_file {}"):
-                decision, _ = translate(client, {"content": text}, tools)
-                self.assertEqual(decision, "clarify")
-            send.assert_called_once()
+            self.assertEqual(translate(client, {"content": text}, []), ("answer", example))
+        self.assertEqual(send.call_args.args[0][-1]["content"], text)
+
+    def test_conflicting_translator_replies_request_clarification(self):
+        client = Client(Model("http://localhost", "two"))
+        for label in ("ANSWER", "CLARIFY"):
+            reply = {"content": label, "tool_calls": [self.change, self.change]}
+            with patch.object(client, "complete", return_value=reply):
+                decision, _ = translate(client, {"content": "Please edit a.txt."}, [])
+            self.assertEqual(decision, "clarify")
 
     def test_doctor(self):
         model = Model("http://localhost", "one", translator=Model("http://localhost", "two"))
         client = Client(model)
-        with patch.object(client, "complete", return_value={"content": "Please probe with 42"}):
+        with patch.object(client, "complete", return_value={"content": "Please probe with forty-two"}):
             with patch.object(client.translator, "complete",
                               return_value={"tool_calls": [call("probe", {"number": 42})]}):
                 self.assertIn("Delegated", doctor(client))
@@ -307,18 +290,21 @@ class DelegationTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     doctor(client)
             bad = call("probe", {"number": 42}, id="")
-            with patch.object(client.translator, "complete", return_value={"tool_calls": [bad]}):
-                with self.assertRaisesRegex(RuntimeError, "probe"):
-                    doctor(client)
+            good = call("probe", {"number": 42})
+            for calls in ([bad], [good, good], [call("probe", {"number": 41})]):
+                with patch.object(client.translator, "complete", return_value={"tool_calls": calls}):
+                    with self.assertRaisesRegex(RuntimeError, "probe"):
+                        doctor(client)
 
-    def test_compaction_preserves_text_result_and_task(self):
+    def test_compaction_preserves_latest_text_batch_and_task(self):
         client = Client(Model("http://localhost", "first"))
         messages = [{"role": "system", "content": "rules"},
                     {"role": "user", "content": "task"},
                     {"role": "assistant", "content": "request 1"},
                     {"role": "user", "name": "tool_result", "content": "one"},
                     {"role": "assistant", "content": "request 2"},
-                    {"role": "user", "name": "tool_result", "content": "two"}]
+                    {"role": "user", "name": "tool_result", "content": "two"},
+                    {"role": "user", "name": "tool_result", "content": "three"}]
         with patch.object(client, "complete", return_value={"content": "summary"}):
             compact(client, messages, [], 2000)
-        self.assertEqual([m["content"] for m in messages[-3:]], ["task", "request 2", "two"])
+        self.assertEqual([m["content"] for m in messages[-4:]], ["task", "request 2", "two", "three"])

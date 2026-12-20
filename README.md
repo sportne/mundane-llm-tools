@@ -70,13 +70,16 @@ retries = 1
 The primary model sees the conversation and tool descriptions, acts as
 the sole assistant, and receives tool results as text. Each round the
 translator starts fresh with its instructions, the permitted tools, and
-only the primary model's latest response. It can request one call, indicate
-a final answer, or ask for clarification. The primary model writes the
-answer. The same file permissions and approvals apply in both modes.
-With `write_approval = "never"`, an automatic delegated write requires
-one explicit request from the primary model. The translator must match
-its tool and named arguments. If they disagree, Mundane asks the primary
-model to restate the request before it can write.
+only the primary model's latest response. It can return one or more calls,
+identify the primary model's final answer, or ask for clarification.
+Mundane runs calls in order and sends the results and errors back together.
+For example, reading five files in one batch takes one round.
+
+Both modes enforce the same tool schemas, file permissions and per-write
+approvals. Mundane trusts the translator to interpret the primary model's
+words, including ordinary prose. With `write_approval = "never"`, a
+translation mistake can change a file in a writable directory without
+confirmation. Keep the default `always` to review each proposed edit.
 
 Each new chat message starts a turn. A review is a single turn. A pair
 of model requests counts as one round. Clarification consumes a round.

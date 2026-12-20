@@ -224,6 +224,32 @@ class CliTests(unittest.TestCase):
         self.assertEqual(requests[3]["messages"][-1]["content"], "Please read stock.py.")
         self.assertIn("available > requested", requests[4]["messages"][-1]["content"])
 
+    def test_delegated_prose_batch_checks_each_call_and_returns_results_in_order(self):
+        (self.root / "notes").mkdir()
+        text = "Fix stock.py, create notes/check.txt with OK, and read it back."
+        calls = [call("edit_file", EDIT["args"], "denied"),
+                 call("write_file", {"path": "notes/check.txt", "content": "OK"}, "write"),
+                 call("read_file", {"path": "notes/check.txt", "options": []}, "invalid"),
+                 call("read_file", {"path": "notes/check.txt"}, "read")]
+        steps = [{"text": text}, {"message": {"role": "assistant", "tool_calls": calls}},
+                 {"text": "ANSWER: Only the note changed."}, {"text": "ANSWER"}]
+        result, requests = session(self.root, steps, questions="Fix and check\n", delegated=True,
+                                   access='writable_dirs=["notes"]\nwrite_approval="never"\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "Only the note changed.\n")
+        self.assertEqual([r["model"] for r in requests], ["reason", "translator"] * 2)
+        self.assertEqual(requests[1]["messages"][1:], [{"role": "user", "content": text}])
+        history = requests[2]["messages"]
+        self.assertEqual(history[2], {"role": "assistant", "content": text})
+        denied, written, invalid, read = history[3:]
+        self.assertTrue(all(m["name"] == "tool_result" for m in history[3:]))
+        self.assertIn("Directory access denied", denied["content"])
+        self.assertIn("Saved notes/check.txt", written["content"])
+        self.assertIn("Unknown tool argument", invalid["content"])
+        self.assertIn("1: OK", read["content"])
+        self.assertEqual(self.file.read_text(), STOCK)
+        self.assertEqual((self.root / "notes/check.txt").read_text(), "OK")
+
     def test_piped_edit_policy(self):
         access = 'writable_dirs=["."]\n'
         denied, requests = session(self.root, [EDIT, {"echo": True}], questions="Fix it\n/exit\n",
@@ -340,6 +366,24 @@ class CliTests(unittest.TestCase):
 
 
 class ReviewCliTests(GitFixture):
+    def test_delegated_review_can_gather_two_results_in_one_round(self):
+        text = ('REQUEST: git_diff {"path":"src/file.txt"}\n'
+                'REQUEST: git_read_file {"path":"src/caller.py","revision":"head"}\nEND_REQUEST')
+        calls = [call("git_diff", {"path": "src/file.txt"}, "diff"),
+                 call("git_read_file", {"path": "src/caller.py", "revision": "head"}, "caller")]
+        steps = [{"text": text}, {"message": {"role": "assistant", "tool_calls": calls}},
+                 {"text": "The caller expects old."}]
+        result, requests = session(self.root, steps, command=("review", self.base, self.head),
+                                   delegated=True, flags=("--max-rounds", "2"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "The caller expects old.\n")
+        self.assertEqual([r["model"] for r in requests], ["reason", "translator", "reason"])
+        self.assertEqual(requests[1]["messages"][1:], [{"role": "user", "content": text}])
+        diff, caller, reminder = requests[-1]["messages"][-3:]
+        self.assertIn("+new", diff["content"])
+        self.assertIn("1: assert", caller["content"])
+        self.assertIn("final round", reminder["content"])
+
     def test_final_round_uses_compacted_review_evidence_without_tools(self):
         notes = "Verified head:src/file.txt:1 changed. Open question: check the caller."
         report = "head:src/file.txt:1 breaks the caller's assertion."

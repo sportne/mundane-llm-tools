@@ -104,7 +104,7 @@ class Edit:
 
 class EditFile(Tool):
     name = "edit_file"
-    description = "Replace one unique exact block of text after user approval. Omit line numbers."
+    description = "Replace one unique exact block of text. Omit line numbers."
     input_model = Edit
     writes = True
 

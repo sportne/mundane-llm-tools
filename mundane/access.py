@@ -10,6 +10,19 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
+SESSION_DIR = ".mundane-llm-tools"
+
+
+def in_sessions(path):
+    return any(part.lower() == SESSION_DIR for part in path.parts)
+
+
+def within(path, root):
+    # WindowsPath folds some distinct NTFS names together (e.g. K and K).
+    # Compare the actual components, including after resolving links.
+    return path.parts[:len(root.parts)] == root.parts
+
+
 def relative_path(name: str) -> Path:
     # Tool paths use forward slashes, including on Windows.
     parts = name.split("/")
@@ -18,6 +31,8 @@ def relative_path(name: str) -> Path:
             or any(p != "." and p.endswith((" ", ".")) for p in parts)):
         raise PermissionError("Invalid workspace path.")
     path = Path(name)
+    if in_sessions(path):
+        raise PermissionError("Saved sessions are unavailable to tools.")
     if path.anchor or any(Path(p).is_reserved() for p in parts):
         raise PermissionError("Invalid workspace path.")
     return path
@@ -38,11 +53,11 @@ class Access:
     config: Path
     trace: Path | None = None
     write_approval: str = "always"
-    inherited_configs: tuple[Path, ...] = ()
+    default_configs: tuple[Path, ...] = ()
 
     @property
     def session_dir(self):
-        return self.config.parent / ".mundane-llm-tools"
+        return self.config.parent / SESSION_DIR
 
     def relative_roots(self, roots):
         """Express grants inside the workspace as paths for listings and Git.
@@ -51,18 +66,19 @@ class Access:
         An empty result means no access, so callers must avoid unscoped Git
         commands when the list is empty.
         """
-        if any(self.workspace.is_relative_to(root) for root in roots):
+        if in_sessions(self.workspace):
+            return []
+        if any(within(self.workspace, root) for root in roots):
             return ["."]
         return [root.relative_to(self.workspace).as_posix() for root in roots
-                if root.is_relative_to(self.workspace)]
+                if within(root, self.workspace) and not in_sessions(root)]
 
     def _require_allowed(self, path, roots):
-        if any(path.is_relative_to(config.parent / ".mundane-llm-tools")
-               for config in (self.config, *self.inherited_configs)):
+        if in_sessions(path):
             raise PermissionError("Saved sessions are unavailable to tools.")
-        if not path.is_relative_to(self.workspace):
+        if not within(path, self.workspace):
             raise PermissionError("Outside workspace.")
-        if not any(path.is_relative_to(root) for root in roots):
+        if not any(within(path, root) for root in roots):
             raise PermissionError("Directory access denied.")
 
     def _check(self, name, roots):
@@ -86,12 +102,12 @@ class Access:
     def check_write(self, name: str) -> Path:
         """Return a permitted target. The edit tool separately enforces approval."""
         path = self._check(name, self.writable)
-        if path != self.workspace / relative_path(name):
+        if path.parts != (self.workspace / relative_path(name)).parts:
             raise PermissionError("Writes through links are forbidden.")
         # A new override could change permissions on the next invocation.
         if path.name.lower() == "config.toml" and path.parent.name.lower() == ".mundane":
             raise PermissionError("Cannot write a Mundane configuration file.")
-        for config in (self.config, *self.inherited_configs):
-            if path == config or (path.exists() and path.samefile(config)):
-                raise PermissionError("Cannot change active configuration.")
+        for config in (self.config, *self.default_configs):
+            if path == config or (path.exists() and config.exists() and path.samefile(config)):
+                raise PermissionError("Cannot write a Mundane configuration file.")
         return path

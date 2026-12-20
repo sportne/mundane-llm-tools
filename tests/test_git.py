@@ -87,6 +87,26 @@ class GitFixture(unittest.TestCase):
 
 
 class GitTests(GitFixture):
+    def test_session_directories_excluded_from_git_tools(self):
+        name = "src/.mundane-llm-tools/private.json"
+        snapshot = self.root / name
+        snapshot.parent.mkdir()
+        snapshot.write_text("session contents")
+        self.git("add", "--", name)
+        self.git("commit", "-qm", "saved session")
+        snapshot.write_text("changed session contents")
+        repo = Repository(self.access, self.head, "HEAD")
+        with self.assertRaises(PermissionError):
+            repo.read("head", name)
+        self.assertFalse(repo.diff())
+        self.assertFalse(repo.diff(names=True))
+        self.assertNotIn("private.json", repo.search("head", "session"))
+        self.assertNotIn(repo.head[:7], repo.history())
+        for operation in ("status", "unstaged", "files"):
+            output = repo.run(operation, paths=repo.roots)
+            self.assertNotIn("private.json", output)
+            self.assertIn("file.txt", output)
+
     def test_unrecognized_commands_and_untrusted_ids_never_launch(self):
         git = WorkingTree(self.access)
         with patch("subprocess.run") as launch:
@@ -115,7 +135,7 @@ class GitTests(GitFixture):
 
     def test_literal_operands_and_fixed_executable(self):
         access = replace(self.access, readable=(self.root,))
-        name = "--sample file.txt"
+        name = "--sample [ab].txt"
         query = "--sample-option"
         path = self.root / name
         path.write_text(query + "\n")
@@ -147,14 +167,14 @@ class GitTests(GitFixture):
                     if "check-ignore" in argv:
                         self.assertIn(name.encode() + b"\0", call.kwargs["input"])
                     else:
-                        self.assertEqual(argv[-2:], ["--", name])
-                        self.assertIn("--literal-pathspecs", argv)
+                        self.assertEqual(argv[-3:-1], ["--", ":(literal)" + name])
+                        self.assertEqual(argv[-1], ":(exclude,icase,glob)**/.mundane-llm-tools/**")
 
         repo = Repository(access, self.head, "HEAD")
         with patch("subprocess.run", wraps=subprocess.run) as launch:
             self.assertIn(query, repo.search("head", query, name))
             argv = launch.call_args.args[0]
-            self.assertEqual(argv[-5:], ["-e", query, repo.head, "--", name])
+            self.assertEqual(argv[-6:-1], ["-e", query, repo.head, "--", ":(literal)" + name])
             self.assertIn(query, repo.read("head", name))
             self.assertIn(query, repo.diff(name))
             self.assertIn("test literal names", repo.history(name))

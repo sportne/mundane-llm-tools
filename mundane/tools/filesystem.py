@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path
 
+from ..access import SESSION_DIR
 from . import Tool, page, page_lines, text_file
 from .edits import EditFile, WriteFile, writes_enabled
 from .git import WorkingTree
@@ -50,10 +51,9 @@ def discover(access, path, git):
         for directory, dirs, files in os.walk(folder):
             here = Path(directory)
             # Never descend into a link, junction or nested repository metadata.
-            dirs[:] = sorted(d for d in dirs if d.lower() != ".git"
-                             and here / d != access.session_dir
+            dirs[:] = sorted(d for d in dirs if d.lower() not in (".git", SESSION_DIR)
                              and not (here / d).is_symlink()
-                             and (here / d).resolve() == here / d)
+                             and (here / d).resolve().parts == (here / d).parts)
             for file in sorted(files):
                 name = (here / file).relative_to(access.workspace).as_posix()
                 try:

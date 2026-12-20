@@ -11,7 +11,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from ..access import relative_path
+from ..access import SESSION_DIR, relative_path
 from . import page
 
 
@@ -51,8 +51,11 @@ class WorkingTree:
         self.git = find_git(access.writable)
 
     def run(self, operation, *, paths=(), ref="", oid="", query="", commits=()):
-        # Only these operations can reach subprocess.run. Paths are always
-        # literal operands after --, or NUL-delimited input to check-ignore.
+        # Keep caller paths literal. Only this fixed exclusion uses Git globs.
+        # ls-tree looks up one checked name and check-ignore reads stdin.
+        if paths and operation not in ("entry", "ignored"):
+            paths = [":(literal)" + path for path in paths]
+            paths.append(f":(exclude,icase,glob)**/{SESSION_DIR}/**")
         stdin = b""
         match operation:
             case "files":
@@ -101,7 +104,7 @@ class WorkingTree:
                if k in os.environ}
         env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
                    GIT_TERMINAL_PROMPT="0", GIT_NO_LAZY_FETCH="1", LC_ALL="C")
-        literal = [] if operation == "ignored" else ["--literal-pathspecs"]
+        literal = ["--literal-pathspecs"] if operation == "entry" else []
         command = [self.git, "--no-pager", *literal, "--no-replace-objects",
                    "--no-optional-locks", "-c", "core.fsmonitor=false",
                    "-c", "core.quotePath=false", "-c", "color.ui=false", *args]

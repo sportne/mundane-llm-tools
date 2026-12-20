@@ -78,6 +78,11 @@ Use `--config FILE` to load only a trusted file. CLI model flags apply last.
 Changing a keyed endpoint in a local override requires explicitly specifying
 the credential variable in the same table.
 
+Leaving out a service, translator or model key locally keeps the home
+setting. To run without one of them, use `--config FILE` with a standalone
+config that omits it. Only chat checks service credentials. Model discovery
+(`doctor --list` and `doctor --probe-all`) skips the translator.
+
 ### Workspace and directory permissions
 
 For both default files, `.` means the **launch directory**. Relative entries
@@ -91,7 +96,10 @@ fixed regardless of where you launch the CLI.
 `--workspace` sets the project root for tool paths and Git operations. It
 defaults to the launch directory. It does not change config discovery.
 Tools can access only paths inside **both** the workspace and a corresponding
-grant. Editing an existing file requires read and write access.
+grant. A list missing from both files grants nothing. Set a list to `[]`
+locally to clear an inherited grant. Editing an existing file requires
+read and write access. Use the exact spelling and case of directory names
+in tool paths, including on Windows.
 
 For example, launch from `C:/Projects` with `readable_dirs = ["."]`,
 `writable_dirs = ["app/src"]` and `--workspace C:/Projects/app`. The model
@@ -283,7 +291,8 @@ the conversation. Check the files again before relying on those results.
 **Keep snapshots private.** The JSON files contain plaintext messages,
 summaries and tool results, which can include source code and sensitive
 data. Known credentials are redacted. On first save the CLI creates a
-`.gitignore` in the session directory if one is missing.
+`.gitignore` in the session directory if one is missing. File and Git tools
+exclude all `.mundane-llm-tools` directories, even after you switch configs.
 Only load trusted sessions. The next question sends restored history to
 the configured model.
 

@@ -544,3 +544,21 @@ All 180 offline tests passed on Windows. A separate loopback CLI run used
 an override in the launch directory and a different workspace. The model
 read and wrote permitted files. Two traversal attempts and a write outside
 the writable subtree failed. The session was saved beside the local file.
+
+## Configuration review fixes
+
+- [x] Compare exact directory components for grants, workspace scope and
+  traces. Protect default config targets through linked parents even when
+  the files are absent.
+- [x] Use file identity to load duplicate defaults once and keep relative
+  grants based at launch when an explicit path aliases either default.
+- [x] Exclude session directories from file and Git tools across config
+  changes, including snapshots committed to a repository.
+- [x] Validate credential inheritance only for clients the command uses.
+  Name invalid directory settings and paths in errors. Document how to
+  clear inherited grants and isolate services and credentials.
+
+All 190 offline tests passed on Windows. The 10 new tests cover the five
+functional findings, command-specific credential checks and directory errors.
+The fixtures exercised NTFS junctions, hard links, distinct names that
+WindowsPath compares as equal, and working-tree and committed Git data.

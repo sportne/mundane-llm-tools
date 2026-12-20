@@ -11,11 +11,13 @@ import re
 import sys
 from pathlib import Path
 
+from .access import within
+
 
 def open_trace(access, name):
     path = Path(name)
     if path.is_absolute():
-        if not path.is_relative_to(access.workspace):
+        if not within(path, access.workspace):
             raise PermissionError("Trace must be inside the workspace.")
         path = path.relative_to(access.workspace)
     target = access.check_write(path.as_posix())

@@ -6,7 +6,7 @@ describes behavior and the [README](README.md) covers daily use.
 
 ## Current work
 
-The [layered configuration and path checks](HISTORY.md#layered-configuration-and-path-safety)
+The [configuration review fixes](HISTORY.md#configuration-review-fixes)
 are complete. No implementation task is currently scheduled.
 
 ## Open questions and verification gaps

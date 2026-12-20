@@ -230,10 +230,11 @@ unknown commands locally. Use `//` to send text starting with a slash.
 
 Use versioned plaintext JSON files in `.mundane-llm-tools/` beside the
 last loaded, resolved configuration file. This is application storage for
-explicit chat commands. Exclude session directories beside both loaded
-files from workspace file tools and create a local
-`.gitignore` on first save to avoid accidental commits. Save conversation
-messages including summaries and tool results, excluding the system
+explicit chat commands. Reserve the directory name `.mundane-llm-tools`
+throughout the workspace, even after a configuration change. Exclude it
+from file operations, discovery and Git tools, including committed snapshots.
+On first save create a local `.gitignore` to avoid accidental commits.
+Save messages including summaries and tool results, excluding the system
 prompt and configuration. Redact known credentials without changing
 message roles or protocol labels. Validate the redacted snapshot before
 writing it and check the same rules before restoring it. Require UTF-8
@@ -437,7 +438,8 @@ inputs and allowed tools to `run_turn`. Review is the first example.
 
 Read trusted TOML with `tomllib`. For all commands, load the home file
 `~/.mundane/config.toml` and then the launch directory's
-`.mundane/config.toml`. Skip missing defaults and load the same file once.
+`.mundane/config.toml`. Skip missing defaults. Compare files by filesystem
+identity so aliases and hard links load once, using the first location.
 Fail if neither exists or a present file is unreadable or malformed.
 An explicit `--config FILE` selects only that file. Never search ancestors
 or use `--workspace` to select configuration.
@@ -447,6 +449,9 @@ as a unit. An empty list revokes the inherited grant. Apply CLI flags
 last. Reject unknown keys in `[access]` and name them in the error.
 Changing a `base_url` with inherited credentials requires setting the
 corresponding `api_key_env` or `token_env` explicitly in the override.
+Check this before merging, only for clients the command uses. Every command
+uses the primary model. Only chat uses services. Model discovery with
+`doctor --list` or `doctor --probe-all` skips the translator.
 Both files must be trusted because either can grant access or configure
 an endpoint. Read credentials from environment variables.
 
@@ -486,7 +491,10 @@ secret values in TOML, CLI arguments, URLs, or model-supplied tool arguments.
 
 For example, replace the local `[model]` section above with the following
 sections for a private model and five optional integrations. Keep `[access]`
-unchanged. Omit any service section to disable its tools.
+unchanged. A service is disabled if its section is absent from the merged
+configuration. Omitting a service, translator or model key locally preserves
+the home setting. Use a standalone `--config FILE` without those settings
+to run without them.
 
 ```toml
 [model]
@@ -518,7 +526,7 @@ token_env = "SONAR_TOKEN"
 
 | Client | Credential and HTTP header |
 | --- | --- |
-| [OpenAI-compatible model](https://developers.openai.com/api/reference/overview/#authentication) | Send the key from `api_key_env` as `Authorization: Bearer <key>`. Omit the setting for an unauthenticated endpoint. |
+| [OpenAI-compatible model](https://developers.openai.com/api/reference/overview/#authentication) | Send the key from `api_key_env` as `Authorization: Bearer <key>`. Unauthenticated endpoints require that setting to be absent from the merged configuration. |
 | [GitLab](https://docs.gitlab.com/api/rest/authentication/) | Send the access token as `PRIVATE-TOKEN: <token>`. |
 | [Bitbucket Data Center](https://confluence.atlassian.com/bitbucketserver/http-access-tokens-939515499.html) | Send an HTTP access token as `Authorization: Bearer <token>`. |
 | [Jira and Confluence Data Center](https://confluence.atlassian.com/enterprise/using-personal-access-tokens-1026032365.html) | Send each service's personal access token as `Authorization: Bearer <token>`. |
@@ -547,11 +555,12 @@ in both sections. Local Git operations need no service token.
 
 Accept absolute directory entries. Resolve relative entries in either
 default file against the launch directory, including when explicitly
-selecting that default file. A standalone custom config uses its resolved
-parent directory. Each grant covers its descendants. Model paths always
-start at the workspace root. Reject absolute model paths and any `..`
-component before looking up a target.
-Reject malformed entries and unresolved roots. Deny every workspace file
+selecting that default file through another spelling or alias. A standalone
+custom config uses its resolved parent directory. Each grant covers its
+descendants. Model paths always start at the workspace root. Reject
+absolute model paths and any `..` component before looking up a target.
+Reject malformed entries and unresolved roots. Directory errors identify
+the setting or `--workspace` and the attempted path. Deny every workspace file
 operation outside its allowed directories. A missing or empty list grants
 no access of that kind.
 
@@ -576,12 +585,17 @@ See the [open question about path visibility](PLAN.md#open-questions-and-verific
 
 Use one path check before access and recheck immediately before a write.
 Resolve traversal, symlinks, junctions, and existing ancestors of new paths.
+Compare exact path components before and after resolution. Distinct
+directories whose names fold to the same case must stay separate, including
+when calculating the roots passed to Git.
 Reject escapes before requesting approval. Neither a workspace selection,
 a model request, nor user confirmation can expand the configured roots.
 Protect all loaded files from tool writes, including hard links. Block
-creation of new `.mundane/config.toml` overrides by tools. The CLI reading
-its own configuration and managing adjacent snapshots on explicit user
-commands does not grant tools access to those paths.
+creation of new `.mundane/config.toml` overrides by tools. Protect both
+default targets even when missing, including through a linked parent or
+when `--config` selects another file. The CLI can read its own configuration
+and manage adjacent snapshots on explicit user commands. These operations
+do not grant tools access to those paths.
 
 ## Delivery and acceptance
 

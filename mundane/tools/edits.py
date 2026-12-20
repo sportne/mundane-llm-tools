@@ -7,6 +7,7 @@ different change.
 """
 
 import difflib
+import io
 import signal
 import sys
 from dataclasses import dataclass
@@ -39,23 +40,23 @@ def confirm(name, original, proposed):
         rest = text.replace("\r\n", "")
         return "\n" not in rest and "\r" not in rest
 
-    def lines(text):
-        for line in text.splitlines(keepends=True):
-            # Show unusual line endings and prevent terminal control sequences.
-            clean = "".join(c if c.isprintable() or c in "\t\n" else repr(c)[1:-1] for c in line)
-            yield clean if clean.endswith("\n") else clean + "\n\\ No newline at end of file\n"
-
     before = "/dev/null" if original is None else "a/" + name
-    original = original or ""
-    ending = ""
-    if "\r\n" in proposed and only_crlf(original) and only_crlf(proposed):
-        original = original.replace("\r\n", "\n")
-        proposed = proposed.replace("\r\n", "\n")
-        ending = " (CRLF)"
-    diff = difflib.unified_diff(list(lines(original)), list(lines(proposed)),
+    crlf = "\r\n" in proposed and only_crlf(original or "") and only_crlf(proposed)
+    # Split on LF only. Compare raw lines so an escape spelling cannot hide a change.
+    diff = difflib.unified_diff(list(io.StringIO(original or "")), list(io.StringIO(proposed)),
                                 fromfile=before, tofile="b/" + name)
+    ending = " (CRLF)" if crlf else ""
     print(f"Proposed change to {name!r}{ending}:", file=sys.stderr)
-    sys.stderr.writelines(diff)
+    if original is None and not proposed:
+        print("Create empty file.", file=sys.stderr)
+    for line in diff:
+        text = line.removesuffix("\n")
+        if crlf:
+            text = text.removesuffix("\r")
+        clean = "".join(c if c.isprintable() and c != "\\" else repr(c)[1:-1] for c in text)
+        print(clean, file=sys.stderr)
+        if not line.endswith("\n"):
+            print("\\ No newline at end of file", file=sys.stderr)
     try:
         return read_approval(name).strip().lower() == "yes"
     except EOFError:
@@ -63,7 +64,7 @@ def confirm(name, original, proposed):
 
 
 def read_original(access, name, path):
-    if access.check_read(name) != path or path.stat().st_nlink != 1:
+    if access.check_read(name) != path:
         raise PermissionError("Cannot safely edit this file.")
     return text_file(path)
 

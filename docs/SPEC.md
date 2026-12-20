@@ -61,13 +61,15 @@ is independent of chat approvals. Review and doctor never gain write tools.
 For a small change, prefer `edit_file(path, old_text, new_text)`. Require
 one exact match for a nonempty `old_text`. If the match is missing or
 ambiguous, ask the model for more context. If the file changes while
-approval is pending, reject the stale edit. The model must read the file
-again and submit a new proposal to obtain a fresh preview.
+approval is pending, reject the stale edit and tell the model to reread the
+file. Require a new proposal and fresh approval. The reread is guidance,
+with no separate tool-call requirement for stale proposals.
 
 For a diff that keeps uniform Windows line endings, label the preview
 CRLF once. Keep mixed endings, line-ending changes, control characters
-and missing final newlines visible. Preview formatting never changes
-the bytes written.
+and missing final newlines visible. Compare the original and proposed text
+before escaping it for display. Distinguish literal escape sequences from
+control characters. Preview formatting never changes the bytes written.
 
 ### Review
 
@@ -75,6 +77,11 @@ Run one noninteractive conversation with a predefined review prompt and a
 read-only set of tools. Resolve both commit IDs before contacting the model.
 Compare the two snapshots directly, as in `git diff <base> <head>`. Never
 check out either commit or mix uncommitted changes into the evidence.
+Use Git's [attribute source](https://git-scm.com/docs/git)
+option to read `.gitattributes` from the head revision for comparisons
+and history, and from the searched revision for `git_search`. Fail review
+if Git lacks `--attr-source` support. Keep the existing trust assumption
+for Git configuration and repository metadata.
 
 Give the model the resolved IDs and access to the permitted diff, history,
 and file reads and searches at those revisions. Exclude working-tree tools from
@@ -313,11 +320,12 @@ avoid duplicate entries in the picker. Exclude legacy files from `--resume`.
 Never guess which standalone log belongs to a snapshot.
 
 Reserve `.mundane-llm-tools` throughout the workspace, even after a config
-change. Exclude it from file operations, discovery and Git tools. Create
-a local `.gitignore`. Keep session files private and warn about plaintext
-code and conversation content. Reject unsafe links and invalid session
-data. Redact known credentials without changing message roles or protocol
-labels. Validate UTF-8, supported versions and one result per native call,
+change. Exclude both the exact name and its descendants from file
+operations, discovery and Git tools. Create a local `.gitignore`. Keep
+session files private and warn about plaintext code and conversation
+content. Reject unsafe links and invalid session data. Redact known
+credentials without changing message roles or protocol labels.
+Validate UTF-8, supported versions and one result per native call,
 including repeated IDs, before saving and restoring context. Support text
 parts in native tool-call messages. Exclude the system prompt and secrets.
 
@@ -863,7 +871,14 @@ no access of that kind.
 - **Git** must enforce the same read scope on working-tree and historical
   paths. Restrict status, log, diff, search, and revision reads at the source.
   Never expose the forbidden side of a rename or follow a committed symlink.
-  Refuse an operation if it cannot be scoped reliably.
+  Refuse an operation if it cannot be scoped reliably. Check live Git scopes
+  for Windows reparse points, including directory junctions. Refuse the
+  operation if one is present in the requested scope. Check tracked and
+  non-ignored names using Git's spelling, which can differ from the
+  checkout on Windows. Exclude the active local trace from working-tree
+  Git operations, including status and unstaged diffs. Scope staged and
+  committed paths against the read grants independently of the checkout,
+  even for a single named file.
 
 **Known diagnostic limitation.** Activity output can show a model-supplied
 path before the tool checks access. The request and its arguments can
@@ -875,6 +890,15 @@ Resolve traversal, symlinks, junctions, and existing ancestors of new paths.
 Compare exact path components before and after resolution. Distinct
 directories whose names fold to the same case must stay separate, including
 when calculating the roots passed to Git.
+Block `.git` and `.mundane-llm-tools` components in requested and resolved
+tool paths, ignoring case. Git itself still uses repository metadata.
+Require a single hard link for regular working files. Even when both names
+are permitted, deny direct reads, metadata and edits, and omit such files
+from discovery, status and unstaged diffs. Apply this to project guidance
+too. Staged and committed blobs have independent content.
+
+The checks assume a trusted team workspace. They do not lock directories
+against another process replacing a path between validation and open.
 Reject escapes before requesting approval. Neither a workspace selection,
 a model request, nor user confirmation can expand the configured roots.
 Protect all loaded files from tool writes, including hard links. Block

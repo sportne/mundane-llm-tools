@@ -6,12 +6,14 @@ object IDs and read committed blobs directly. Historical paths are checked
 against permitted roots independently of the current checkout.
 """
 
+import errno
 import os
 import re
+import stat
 import subprocess
 from pathlib import Path
 
-from ..access import SESSION_DIR, relative_path
+from ..access import PROTECTED_NAMES, relative_path
 from . import page
 
 
@@ -42,24 +44,84 @@ def object_id(value):
     return value
 
 
+def pathspecs(paths):
+    # Only fixed exclusions use Git globs. Keep caller paths literal.
+    if not paths:
+        raise ValueError("Git requires a readable path.")
+    specs = [":(literal)" + path for path in paths]
+    for name in PROTECTED_NAMES:
+        specs.append(f":(exclude,icase,glob)**/{name}")
+        specs.append(f":(exclude,icase,glob)**/{name}/**")
+    return specs
+
+
 class WorkingTree:
     def __init__(self, access):
+        self.access = access
         self.workspace = access.workspace
         self.roots = access.relative_roots(access.readable)
         if not self.roots:
             raise PermissionError("No readable directories in workspace.")
         self.git = find_git(access.writable)
 
+    def paths(self, path):
+        if not path or path == ".":
+            return self.roots
+        # Git tree names are case-sensitive even on Windows. Never resolve
+        # staged or committed paths through files or links in the working tree.
+        name = relative_path(path).as_posix()
+        if not any(r == "." or name == r or name.startswith(r + "/") for r in self.roots):
+            raise PermissionError("Path outside readable directories.")
+        return [name]
+
+    def check_worktree(self, paths):
+        # Git for Windows follows directory junctions even in ls-files.
+        # Recheck before each operation in case the checkout changed.
+        pending = []
+        for name in paths:
+            path = self.access.check_read(name)
+            if path.parts != (self.workspace / name).parts:
+                raise PermissionError("Git scope changed. Check the readable directories.")
+            if os.name == "nt" and path.is_dir():
+                pending.append(path)
+        while pending:
+            with os.scandir(pending.pop()) as entries:
+                for entry in entries:
+                    if entry.name.lower() in PROTECTED_NAMES:
+                        continue
+                    info = entry.stat(follow_symlinks=False)
+                    if info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                        raise PermissionError("Git scope contains a Windows link. Select a narrower path.")
+                    if stat.S_ISDIR(info.st_mode):
+                        pending.append(entry.path)
+
+    def working_files(self, paths):
+        """Return discoverable files and names to exclude from live Git output."""
+        self.check_worktree(paths)
+        args = ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *pathspecs(paths)]
+        # Use Git's exact spellings. The index and checkout can disagree on
+        # case, and Git's icase matching misses some Unicode equivalents.
+        names = os.fsdecode(self._invoke(args))
+        visible, excluded = [], []
+        for name in sorted(set(names.split("\0")) - {""}):
+            try:
+                if self.access.check_read(name).is_file():
+                    visible.append(name)
+            except (FileNotFoundError, NotADirectoryError):
+                continue  # Git still needs to report deleted files.
+            except (OSError, RuntimeError, ValueError):
+                excluded.append(name)
+        return visible, excluded
+
     def run(self, operation, *, paths=(), ref="", oid="", query="", commits=()):
-        # Keep caller paths literal. Only this fixed exclusion uses Git globs.
-        # ls-tree looks up one checked name and check-ignore reads stdin.
-        if paths and operation not in ("entry", "ignored"):
-            paths = [":(literal)" + path for path in paths]
-            paths.append(f":(exclude,icase,glob)**/{SESSION_DIR}/**")
+        if operation in ("status", "unstaged"):
+            _, excluded = self.working_files(paths)
+            paths = pathspecs(paths) + [":(exclude,literal)" + name for name in excluded]
+        elif operation in ("staged", "changed", "patch", "search", "history"):
+            paths = pathspecs(paths)
         stdin = b""
+        attributes = None
         match operation:
-            case "files":
-                args = ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *paths]
             case "ignored":
                 args = ["check-ignore", "-z", "--stdin"]
                 stdin = ("\0".join(paths) + "\0").encode()
@@ -78,6 +140,7 @@ class WorkingTree:
                 args = ["rev-parse", "--verify", "--end-of-options", ref + "^{commit}"]
             case "changed" | "patch":
                 base, head = commits
+                attributes = head
                 flag = "--name-status" if operation == "changed" else "--patch"
                 args = ["diff", "--no-ext-diff", "--no-textconv", "--no-renames",
                         "--no-color", "--ignore-submodules=none", flag,
@@ -87,12 +150,14 @@ class WorkingTree:
             case "size" | "blob":
                 args = ["cat-file", "-s" if operation == "size" else "blob", object_id(oid)]
             case "search":
+                attributes = oid
                 if not query or "\0" in query or "\n" in query:
                     raise ValueError("Specify a single literal search term.")
                 args = ["grep", "--no-textconv", "--no-color", "-n", "-I", "-F",
                         "-e", query, object_id(oid), "--", *paths]
             case "history":
                 base, head = commits
+                attributes = head
                 # Subjects can name files outside a restricted scope.
                 fmt = "%h %as %s" if self.roots == ["."] else "%h %as"
                 args = ["log", "--no-show-signature", "--no-notes", "--format=" + fmt,
@@ -100,12 +165,19 @@ class WorkingTree:
             case _:
                 raise ValueError("Unsupported Git operation.")
 
+        return self._invoke(args, stdin, attributes).decode("utf-8", errors="replace")
+
+    def _invoke(self, args, stdin=b"", attributes=None):
         env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP")
                if k in os.environ}
         env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
                    GIT_TERMINAL_PROMPT="0", GIT_NO_LAZY_FETCH="1", LC_ALL="C")
-        literal = ["--literal-pathspecs"] if operation == "entry" else []
-        command = [self.git, "--no-pager", *literal, "--no-replace-objects",
+        options = ["--literal-pathspecs"] if args[0] == "ls-tree" else []
+        if attributes:
+            # An older Git must reject the option rather than silently use
+            # uncommitted attributes to classify committed files as binary.
+            options.append("--attr-source=" + object_id(attributes))
+        command = [self.git, "--no-pager", *options, "--no-replace-objects",
                    "--no-optional-locks", "-c", "core.fsmonitor=false",
                    "-c", "core.quotePath=false", "-c", "color.ui=false", *args]
         try:
@@ -113,9 +185,15 @@ class WorkingTree:
                                     capture_output=True, input=stdin, shell=False)
         except subprocess.TimeoutExpired:
             raise RuntimeError(f"Git {args[0]} timed out.") from None
-        if result.returncode and not (operation in ("ignored", "search") and result.returncode == 1):
+        except OSError as error:
+            if error.errno == errno.E2BIG or getattr(error, "winerror", None) == 206:
+                raise ValueError("Git argument list too long. Select a narrower path.") from None
+            raise
+        if result.returncode and not (args[0] in ("check-ignore", "grep") and result.returncode == 1):
+            if attributes and b"--attr-source" in result.stderr:
+                raise ValueError("Review requires Git with --attr-source support. Upgrade Git on the workspace host.")
             raise ValueError(f"Git {args[0]} failed. Check repository and inputs.")
-        return result.stdout.decode("utf-8", errors="replace")
+        return result.stdout
 
 
 class Repository(WorkingTree):
@@ -135,16 +213,6 @@ class Repository(WorkingTree):
         if name in ("head", self.head):
             return self.head
         raise ValueError("Use base or head.")
-
-    def paths(self, path):
-        if not path or path == ".":
-            return self.roots
-        # Git tree names are case-sensitive even on Windows. Never resolve
-        # historical paths through files or links in the working tree.
-        name = relative_path(path).as_posix()
-        if not any(r == "." or name == r or name.startswith(r + "/") for r in self.roots):
-            raise PermissionError("Path outside review scope.")
-        return [name]
 
     def diff(self, path="", start=1, *, names=False):
         text = self.run("changed" if names else "patch", commits=(self.base, self.head),

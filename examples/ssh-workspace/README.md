@@ -34,7 +34,9 @@ host administrator before accepting it, then exit the remote shell. If
 your key needs a passphrase, load it into your local SSH agent. Mundane
 uses [OpenSSH batch mode](https://man.openbsd.org/ssh_config.5#BatchMode),
 so both checks below must work without a prompt. Substitute `python` if
-that is the Python 3.11+ command on the host.
+that is the Python 3.11+ command on the host. For commit review, also
+check that `ssh -T -o BatchMode=yes dev-server git --attr-source=HEAD --version`
+prints the Git version without an unknown option error.
 
 ```sh
 ssh -T -o BatchMode=yes dev-server python3 --version

@@ -6,14 +6,9 @@ describes behavior and the [README](../README.md) covers daily use.
 
 ## Current work
 
-### SSH follow-up
-
-The [SSH walkthrough](../examples/ssh-workspace/README.md) and
-[Ubuntu checks](HISTORY.md#ssh-workspace-example) are complete.
-Keep live hosts optional for the offline suite.
-
-The review of filesystem and Git permission enforcement across local
-and [SSH workspaces](SPEC.md#ssh-workspaces) remains deferred.
+The [filesystem and Git permission checks](HISTORY.md#filesystem-and-git-permissions)
+cover local and [SSH workspaces](SPEC.md#ssh-workspaces). Keep live SSH
+verification optional for the offline suite.
 
 ## Open questions and verification gaps
 

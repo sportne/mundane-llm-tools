@@ -6,12 +6,14 @@ resolving links. Session storage and active traces have extra restrictions
 because they may contain material from other requests.
 """
 
+import stat
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 
 SESSION_DIR = ".mundane-llm-tools"
+PROTECTED_NAMES = (".git", SESSION_DIR)
 
 
 def directory(path, setting):
@@ -43,8 +45,13 @@ def roots(table, key, parent):
     return tuple(paths)
 
 
-def in_sessions(path):
-    return any(part.lower() == SESSION_DIR for part in path.parts)
+def protected(path):
+    return any(part.lower() in PROTECTED_NAMES for part in path.parts)
+
+
+def shared_file(info):
+    # A second name can be in a private directory. Resolving links cannot tell.
+    return stat.S_ISREG(info.st_mode) and info.st_nlink != 1
 
 
 def within(path, root):
@@ -57,13 +64,11 @@ def relative_path(name: str) -> Path:
     # Tool paths use forward slashes, including on Windows.
     parts = name.split("/")
     if (not name or "\\" in name or ":" in name or not name.isprintable()
-            or any(p in ("", "..") or p.lower() == ".git" for p in parts)
+            or any(p in ("", "..") for p in parts)
             or any(p != "." and p.endswith((" ", ".")) for p in parts)):
         raise PermissionError("Invalid workspace path.")
     path = Path(name)
-    if in_sessions(path):
-        raise PermissionError("Saved sessions are unavailable to tools.")
-    if path.anchor or any(Path(p).is_reserved() for p in parts):
+    if protected(path) or path.anchor or any(Path(p).is_reserved() for p in parts):
         raise PermissionError("Invalid workspace path.")
     return path
 
@@ -100,16 +105,16 @@ class Access:
         An empty result means no access, so callers must avoid unscoped Git
         commands when the list is empty.
         """
-        if in_sessions(self.workspace):
+        if protected(self.workspace):
             return []
         if any(within(self.workspace, root) for root in roots):
             return ["."]
         return [root.relative_to(self.workspace).as_posix() for root in roots
-                if within(root, self.workspace) and not in_sessions(root)]
+                if within(root, self.workspace) and not protected(root)]
 
     def _require_allowed(self, path, roots):
-        if in_sessions(path):
-            raise PermissionError("Saved sessions are unavailable to tools.")
+        if protected(path):
+            raise PermissionError("Git metadata and saved sessions are unavailable to tools.")
         if not within(path, self.workspace):
             raise PermissionError("Outside workspace.")
         if not any(within(path, root) for root in roots):
@@ -128,6 +133,12 @@ class Access:
         self._require_allowed(resolved, roots)
         if resolved == self.trace:
             raise PermissionError("Active trace is unavailable to tools.")
+        try:
+            info = resolved.stat()
+        except FileNotFoundError:
+            return resolved  # Creating a file only needs the checked parent.
+        if shared_file(info):
+            raise PermissionError("Hard-linked files are unavailable to tools.")
         return resolved
 
     def check_read(self, name: str) -> Path:

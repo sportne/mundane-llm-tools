@@ -5,17 +5,19 @@ conflicting working copy for other tests to reuse. Inspect command arguments
 and returned evidence to catch option parsing and revision mix-ups.
 """
 
+import io
 import os
 import re
 import subprocess
 import tempfile
 import unittest
-from contextlib import chdir
+from contextlib import chdir, redirect_stderr
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
 from mundane.access import Access
+from mundane.diagnostics import open_trace
 from mundane.tools.filesystem import chat_tools
 from mundane.tools.git import Repository, WorkingTree, find_git
 
@@ -87,6 +89,127 @@ class GitFixture(unittest.TestCase):
 
 
 class GitTests(GitFixture):
+    def live_output(self, tree, operation):
+        if operation == "files":
+            visible, _ = tree.working_files(tree.roots)
+            return "\n".join(visible)
+        return tree.run(operation, paths=tree.roots)
+
+    @unittest.skipUnless(os.name == "nt", "Git for Windows follows junctions")
+    def test_git_checks_junctions_before_inspecting_working_tree(self):
+        import _winapi
+        src = self.root / "src"
+        folder = src / "library"
+        folder.mkdir()
+        (folder / "data").write_text("tracked")
+        self.git("add", "src/library/data")
+        tree = WorkingTree(self.access)
+        folder.rename(self.root / "saved")
+        private = self.root / "private"
+        private.mkdir()
+        (private / "data").write_text("restricted")
+        _winapi.CreateJunction(str(private), str(folder))
+        with patch("subprocess.run") as launch:
+            for op in ("status", "unstaged", "files"):
+                with self.subTest(operation=op), self.assertRaises(PermissionError):
+                    self.live_output(tree, op)
+            launch.assert_not_called()
+        self.assertIn("tracked", tree.run("staged", paths=tree.roots))
+        self.assertIn("uncommitted", tree.run("unstaged", paths=["src/file.txt"]))
+
+    def test_active_trace_is_excluded_from_live_git_operations(self):
+        target = self.root / "src/trace[1].jsonl"
+        target.write_text("tracked")
+        self.git("add", "--", "src/trace[1].jsonl")
+        target.unlink()
+        (target.parent / "trace1.jsonl").write_text("ordinary")
+        access = replace(self.access, writable=self.access.readable)
+        with redirect_stderr(io.StringIO()), open_trace(access, target) as trace:
+            print("private trace", file=trace, flush=True)
+            tree = WorkingTree(replace(access, trace=target))
+            for op in ("files", "status", "unstaged"):
+                with self.subTest(operation=op):
+                    output = self.live_output(tree, op)
+                    self.assertNotIn(target.name, output)
+                    self.assertNotIn("private trace", output)
+                    self.assertIn("file.txt", output)
+            self.assertIn("trace1.jsonl", tree.run("status", paths=tree.roots))
+
+    def test_hard_links_hidden_from_live_git_but_not_snapshots(self):
+        target = self.root / "src/file.txt"
+        target.write_text(self.git("show", "HEAD:src/file.txt").replace("new", "staged text", 1) + "\n")
+        self.git("add", "src/file.txt")
+        target.unlink()
+        private = self.root / "outside.txt"
+        private.write_text("private evidence")
+        target.hardlink_to(private)
+        (self.root / "src/caller.py").write_text("ordinary change\n")
+        tree = WorkingTree(self.access)
+        for op in ("files", "status", "unstaged"):
+            with self.subTest(operation=op):
+                result = self.live_output(tree, op)
+                self.assertNotIn("file.txt", result)
+                self.assertNotIn("private evidence", result)
+                self.assertIn("caller.py", result)
+        tool = chat_tools(self.access)["git_diff"]
+        for path in (".", "src/file.txt"):
+            args = tool.validate({"staged": True, "path": path})
+            self.assertIn("staged text", tool.execute(self.access, args))
+        for path in ("outside.txt", "src/../outside.txt", "src/.git/data"):
+            with self.assertRaises(PermissionError):
+                tool.execute(self.access, tool.validate({"staged": True, "path": path}))
+        repo = Repository(self.access, self.base, self.head)
+        self.assertIn("+new", repo.diff("src/file.txt"))
+        self.assertIn("1: new", repo.read("head", "src/file.txt"))
+
+    @unittest.skipUnless(os.name == "nt", "Windows index and disk names can differ in case")
+    def test_exclusions_use_git_spelling_for_hard_links_and_trace(self):
+        src = self.root / "src"
+        for name in ("TRACE.jsonl", "P\u00dcBLIC.txt"):
+            (src / name).write_text("tracked")
+            self.git("add", "src/" + name)
+            (src / name).unlink()
+        private = self.root / "private"
+        private.write_text("private marker")
+        (src / "p\u00fcblic.txt").hardlink_to(private)
+        trace = src / "trace.jsonl"
+        trace.write_text("private marker")
+        tree = WorkingTree(replace(self.access, trace=trace))
+        for op in ("files", "status", "unstaged"):
+            with self.subTest(operation=op):
+                output = self.live_output(tree, op).lower()
+                self.assertNotIn("trace.jsonl", output)
+                self.assertNotIn("p\u00fcblic.txt", output)
+                self.assertNotIn("private marker", output)
+                self.assertIn("file.txt", output)
+
+    def test_ignored_hard_links_do_not_fill_git_arguments(self):
+        ignored = self.root / "src/build"
+        ignored.mkdir()
+        (self.root / ".gitignore").write_text("build/\n")
+        (ignored / "original").write_text("ignored")
+        (ignored / "copy").hardlink_to(ignored / "original")
+        tree = WorkingTree(self.access)
+        with patch("subprocess.run", wraps=subprocess.run) as launch:
+            for op in ("files", "status", "unstaged"):
+                self.assertIn("file.txt", self.live_output(tree, op))
+            for call in launch.call_args_list:
+                self.assertFalse(any("src/build/" in arg for arg in call.args[0]))
+
+    def test_reserved_filename_is_excluded_from_live_and_historical_git(self):
+        name = "src/.mundane-llm-tools"
+        target = self.root / name
+        target.write_text("session marker")
+        tree = WorkingTree(self.access)
+        self.assertNotIn(name, tree.run("status", paths=tree.roots))
+        self.git("add", "--", name)
+        self.git("commit", "-qm", "reserved name")
+        repo = Repository(self.access, self.head, "HEAD")
+        self.assertFalse(repo.diff(names=True))
+        self.assertFalse(repo.diff())
+        self.assertNotIn("session marker", repo.search("head", "marker"))
+        self.assertNotIn(repo.head[:7], repo.history())
+
     def test_session_directories_excluded_from_git_tools(self):
         name = "src/.mundane-llm-tools/private.json"
         snapshot = self.root / name
@@ -103,7 +226,7 @@ class GitTests(GitFixture):
         self.assertNotIn("private.json", repo.search("head", "session"))
         self.assertNotIn(repo.head[:7], repo.history())
         for operation in ("status", "unstaged", "files"):
-            output = repo.run(operation, paths=repo.roots)
+            output = self.live_output(repo, operation)
             self.assertNotIn("private.json", output)
             self.assertIn("file.txt", output)
 
@@ -112,8 +235,9 @@ class GitTests(GitFixture):
         with patch("subprocess.run") as launch:
             for op, kwargs in (("unknown", {}), ("--option", {}), ("resolve", {"ref": "-bad"}),
                                ("blob", {"oid": "--bad"}), ("size", {"oid": "a" * 39}),
-                               ("patch", {"commits": (self.head, "-bad")}),
-                               ("search", {"oid": self.head, "query": "one\ntwo"})):
+                               ("status", {"paths": []}),
+                               ("patch", {"paths": git.roots, "commits": (self.head, "-bad")}),
+                               ("search", {"paths": git.roots, "oid": self.head, "query": "one\ntwo"})):
                 with self.subTest(operation=op), self.assertRaises(ValueError):
                     git.run(op, **kwargs)
             with self.assertRaises(TypeError):
@@ -158,7 +282,7 @@ class GitTests(GitFixture):
                     tool = tools[tool_name]
                     self.assertIn(name, tool.execute(access, tool.validate(values)))
                 resolve.assert_called_once()
-                self.assertEqual(launch.call_count, 5)
+                self.assertTrue(launch.called)
                 for call in launch.call_args_list:
                     argv = call.args[0]
                     self.assertEqual(argv[0], expected)
@@ -167,18 +291,45 @@ class GitTests(GitFixture):
                     if "check-ignore" in argv:
                         self.assertIn(name.encode() + b"\0", call.kwargs["input"])
                     else:
-                        self.assertEqual(argv[-3:-1], ["--", ":(literal)" + name])
-                        self.assertEqual(argv[-1], ":(exclude,icase,glob)**/.mundane-llm-tools/**")
+                        self.assertEqual(argv[argv.index("--") + 1], ":(literal)" + name)
+                        self.assertIn(":(exclude,icase,glob)**/.mundane-llm-tools", argv)
+                        self.assertIn(":(exclude,icase,glob)**/.mundane-llm-tools/**", argv)
 
         repo = Repository(access, self.head, "HEAD")
         with patch("subprocess.run", wraps=subprocess.run) as launch:
             self.assertIn(query, repo.search("head", query, name))
             argv = launch.call_args.args[0]
-            self.assertEqual(argv[-6:-1], ["-e", query, repo.head, "--", ":(literal)" + name])
+            start = argv.index("-e")
+            self.assertEqual(argv[start:start + 5], ["-e", query, repo.head, "--", ":(literal)" + name])
             self.assertIn(query, repo.read("head", name))
             self.assertIn(query, repo.diff(name))
             self.assertIn("test literal names", repo.history(name))
         self.assertEqual(path.read_text(), "updated\n")
+
+    def test_review_ignores_uncommitted_attributes_outside_scope(self):
+        repo = Repository(self.access, self.base, self.head)
+        (self.root / ".gitattributes").write_text("*.txt -diff\n")
+        self.assertIn("+new", repo.diff("src/file.txt"))
+        self.assertIn("1:old", repo.search("base", "old", "src/file.txt"))
+        self.assertIn("1:new", repo.search("head", "new", "src/file.txt"))
+
+    def test_review_uses_head_attributes_for_diff_and_searched_revision_for_grep(self):
+        (self.root / ".gitattributes").write_text("*.txt -diff\n")
+        self.git("add", ".gitattributes")
+        self.git("commit", "-qm", "treat text as binary")
+        (self.root / ".gitattributes").write_text("*.txt diff\n")
+        repo = Repository(self.access, self.base, "HEAD")
+        self.assertIn("Binary files", repo.diff("src/file.txt"))
+        self.assertIn("1:old", repo.search("base", "old", "src/file.txt"))
+        self.assertNotIn("1:new", repo.search("head", "new", "src/file.txt"))
+
+    def test_unsupported_attribute_pinning_stops_review(self):
+        repo = Repository(self.access, self.base, self.head)
+        failure = subprocess.CompletedProcess([], 129, b"", b"unknown option: --attr-source=")
+        with patch("subprocess.run", return_value=failure) as launch:
+            with self.assertRaisesRegex(ValueError, "Upgrade Git"):
+                repo.diff(names=True)
+            launch.assert_called_once()
 
     def test_revisions(self):
         repo = Repository(self.access, self.base[:12], "HEAD")

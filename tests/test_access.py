@@ -410,6 +410,38 @@ class AccessTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             open_trace(restricted, granted / "trace.jsonl")
 
+    def test_hard_links_are_not_tool_files_even_with_both_names_in_scope(self):
+        _, access = self.settings('readable_dirs=["read"]\nwritable_dirs=["read"]')
+        folder = self.root / "read"
+        original = folder / "one.txt"
+        original.write_text("private marker")
+        (folder / "two.txt").hardlink_to(original)
+        (folder / "ordinary.txt").write_text("ordinary")
+        for name in ("one.txt", "two.txt"):
+            for check in (access.check_read, access.check_write):
+                with self.subTest(name=name, check=check.__name__), self.assertRaises(PermissionError):
+                    check("read/" + name)
+        tools = chat_tools(access)
+        for name, args in [("list_directory", {"path": "read"}), ("find_files", {"pattern": "*"}),
+                           ("search_text", {"query": "marker"})]:
+            tool = tools[name]
+            result = tool.execute(access, tool.validate(args))
+            self.assertNotIn("one.txt", result)
+            self.assertNotIn("two.txt", result)
+        self.assertEqual(access.check_read("read/ordinary.txt"), folder / "ordinary.txt")
+
+    def test_resolved_git_metadata_is_protected(self):
+        _, access = self.settings('readable_dirs=["read"]\nwritable_dirs=["read"]')
+        metadata = self.root / "read/.git"
+        metadata.mkdir()
+        (metadata / "data").write_text("private")
+        link_directory(metadata, self.root / "read/alias")
+        for path in ("read/.git/data", "read/alias/data", "read/alias/new"):
+            for check in (access.check_read, access.check_write):
+                with self.subTest(path=path), self.assertRaises(PermissionError):
+                    check(path)
+        self.assertEqual(access.relative_roots((metadata,)), [])
+
     def test_link_escape(self):
         _, access = self.settings('readable_dirs=["read"]\nwritable_dirs=["read"]')
         link_directory(self.root / "write", self.root / "read/link")

@@ -355,6 +355,27 @@ class WorkerTests(unittest.TestCase):
             self.assertFalse(info.compatible(replace(access, ssh_host="different")))
             session.reset()
 
+    def test_worker_keeps_session_hard_links_out_of_chat(self):
+        folder = self.remote / ".mundane-llm-tools"
+        folder.mkdir()
+        private = folder / "history"
+        private.write_text("private marker")
+        (self.remote / "alias.txt").hardlink_to(private)
+        guidance = self.remote / "AGENTS.md"
+        guidance.unlink()
+        guidance.hardlink_to(private)
+        config = settings(self.remote)
+        config.access["write_approval"] = "never"
+        with connect(config, MODEL) as ws:
+            self.assertFalse(ws.guidance)
+            for tool in ("read_file", "get_file_info"):
+                with self.assertRaisesRegex(ValueError, "Hard-linked"):
+                    execute(ws, tool, path="alias.txt")
+            with self.assertRaisesRegex(ValueError, "Hard-linked"):
+                execute(ws, "write_file", path="alias.txt", content="changed", overwrite=True)
+            self.assertNotIn("private marker", execute(ws, "search_text", query="marker"))
+        self.assertEqual(private.read_text(), "private marker")
+
     def test_remote_scope_and_link_boundary(self):
         src = self.remote / "src"
         src.mkdir()

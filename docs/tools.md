@@ -14,9 +14,22 @@ on each call. The [configuration guide](configuration.md) explains grants.
 
 Chat uses Git's file list in a checkout and skips ignored files during
 discovery. An explicit read of an ignored file can still succeed inside
-a readable grant. Keep secrets outside those grants. Session directories
-are excluded independently. Review reads committed versions even when the
-working tree has changed.
+a readable grant. Keep secrets outside those grants.
+
+Local and SSH tools exclude `.git` and `.mundane-llm-tools`. Chat also
+excludes the active local trace and regular files with multiple hard links,
+even if both names are inside the grant. Git discovery, status and unstaged
+diffs check tracked and non-ignored files first. On Windows, a reparse
+point such as a junction stops the operation. Try a narrower `path` if
+you encounter a junction or Git's argument list is too long.
+
+A staged diff reads the index. You can ask for the staged version of a
+file inside a readable directory even if its working copy is hard-linked.
+
+Review reads committed versions. It requires Git with `--attr-source` on
+the workspace host so an uncommitted `.gitattributes` cannot hide changes.
+Diffs use the head commit's attributes. Searches use the revision being
+searched.
 
 `search_history` searches the current session for literal text, ignoring
 case. For example, `{"query":"migration_ticket","role":"tool","start":1}`

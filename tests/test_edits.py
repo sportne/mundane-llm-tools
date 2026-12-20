@@ -114,6 +114,16 @@ class EditTests(unittest.TestCase):
                     self.assertIn(r"\r", preview)
                 self.assertEqual(self.path.read_bytes(), b"one\r\ntwo\r\n")
 
+    def test_preview_distinguishes_literal_escapes_from_control_characters(self):
+        for literal, control in [(r"\r", "\r"), (r"\x01", "\x01"), (r"\t", "\t")]:
+            with self.subTest(literal=literal), patch("builtins.input", return_value="no"):
+                self.diff.seek(0)
+                self.diff.truncate()
+                self.path.write_bytes(("a" + literal + "\n").encode())
+                WriteFile().execute(self.access, Write("src/a.txt", "a" + control + "\n", True))
+                self.assertIn("-a\\" + literal + "\n+a" + literal + "\n", self.diff.getvalue())
+                self.assertNotIn(control, self.diff.getvalue())
+
     def test_ambiguous_missing_forbidden(self):
         self.path.write_text("aaa")
         with patch("builtins.input") as ask:

@@ -805,3 +805,27 @@ The harness confirmed cleanup. The [offline example tests](../tests/test_example
 also run chat and review against the packaged worker over local pipes.
 
 All 275 offline tests passed on Windows, including six example tests.
+
+## Filesystem and Git permissions
+
+- [x] Check working-tree Git scopes for Windows junctions, exclude active
+  traces and compare raw text before escaping approval previews.
+- [x] Apply protected names to resolved paths and exact Git entries.
+- [x] Deny multiply linked working files, including project guidance.
+  Keep staged and committed content available independently.
+- [x] Pin review attributes to the head commit for diffs and history and
+  to the searched commit for searches. Require Git with `--attr-source`.
+
+After two independent reviews, live Git checks use the exact names Git
+lists, including Unicode case differences on Windows. Discovery, status
+and unstaged diff worked with 650 ignored hard links. When exclusions
+exceed the system argument limit, the tool suggests a narrower path.
+Staged files and directories now use the same read grants.
+
+All 288 tests passed on Windows with Git 2.55.0. On Ubuntu with Git
+2.43.0, 285 tests passed with three Windows-only skips.
+Live SSH tests used disposable repositories to check grants, link targets,
+scoped Git output, attribute changes and approval previews. A second
+worker changed the file during approval. The first worker rejected the
+stale edit and required fresh approval. The temporary repositories and
+test files were removed.

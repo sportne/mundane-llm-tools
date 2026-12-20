@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path
 
-from ..access import SESSION_DIR
+from ..access import PROTECTED_NAMES
 from . import Tool, page, page_lines, text_file
 from .edits import EditFile, WriteFile, writes_enabled
 from .git import WorkingTree
@@ -34,13 +34,8 @@ def discover(access, path, git):
     if not roots:
         return
     if git:
-        names = git.run("files", paths=roots)
-        for name in sorted(set(names.split("\0")) - {""}):
-            try:
-                if access.check_read(name).is_file():
-                    yield name
-            except (OSError, RuntimeError, ValueError):
-                continue
+        visible, _ = git.working_files(roots)
+        yield from visible
         return
 
     for root in roots:
@@ -51,7 +46,7 @@ def discover(access, path, git):
         for directory, dirs, files in os.walk(folder):
             here = Path(directory)
             # Never descend into a link, junction or nested repository metadata.
-            dirs[:] = sorted(d for d in dirs if d.lower() not in (".git", SESSION_DIR)
+            dirs[:] = sorted(d for d in dirs if d.lower() not in PROTECTED_NAMES
                              and not (here / d).is_symlink()
                              and (here / d).resolve().parts == (here / d).parts)
             for file in sorted(files):
@@ -201,8 +196,9 @@ class WorkingDiff(TreeTool):
     input_model = Changes
 
     def execute(self, access, args):
-        operation = "staged" if args.staged else "unstaged"
-        return page(self.git.run(operation, paths=scope(access, args.path)), args.start)
+        if args.staged:
+            return page(self.git.run("staged", paths=self.git.paths(args.path)), args.start)
+        return page(self.git.run("unstaged", paths=scope(access, args.path)), args.start)
 
 
 def chat_definitions(git=None):

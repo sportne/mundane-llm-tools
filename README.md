@@ -2,7 +2,8 @@
 
 Chat about a working tree, approve edits one at a time, or review two Git
 commits. Run from source with Python 3.11+ and Git. No installation or
-third-party Python packages are required.
+third-party Python packages are required. For commit review, Git on the
+workspace host must support [`--attr-source`](docs/tools.md).
 
 ## Quick start
 

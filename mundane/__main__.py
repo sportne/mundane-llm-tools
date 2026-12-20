@@ -4,6 +4,7 @@ from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 
+from . import commands
 from .agent import run_turn
 from .client import Client, doctor
 from .config import load
@@ -105,9 +106,18 @@ def chat(model, access, diagnostics, services):
             first = False
         except EOFError:
             break
-        if question in ("/exit", "/quit"):
-            break
         if not question:
+            continue
+        if question.startswith("//"):
+            question = question[1:]
+        elif question.startswith("/"):
+            try:
+                if not commands.run(question, client, messages, tools, access.session_dir):
+                    break
+            except (ValueError, RuntimeError, OSError) as error:
+                if not sys.stdin.isatty():
+                    raise
+                progress(f"Command failed: {error}")
             continue
         turn = messages + [{"role": "user", "content": question}]
         try:

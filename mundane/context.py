@@ -13,7 +13,12 @@ def request_window(model):
     return model.context_window
 
 
-def compact(client, messages, tools, budget):
+def history_budget(model):
+    window = request_window(model)
+    return window - min(window // 5, 2048)
+
+
+def split_history(messages):
     current = max(i for i, msg in enumerate(messages)
                   if msg["role"] == "user" and msg.get("name") != "tool_result")
     # Pin the current request and the most recent call with all its results.
@@ -21,6 +26,11 @@ def compact(client, messages, tools, budget):
                 if messages[i]["role"] == "assistant"), default=current + 1)
     older = messages[1:current] + messages[current + 1:last]
     recent = [messages[current], *messages[last:]]
+    return older, recent
+
+
+def compact(client, messages, tools, budget, *, manual=False):
+    older, recent = (messages[1:], []) if manual else split_history(messages)
     summary = {"role": "assistant", "content": "Earlier conversation summary:\n"}
     compacted = [messages[0], summary, *recent]
     summary_space = budget - estimate(compacted, tools)
@@ -61,8 +71,7 @@ def compact(client, messages, tools, budget):
 
 
 def next_message(client, messages, tools):
-    window = request_window(client.model)
-    budget = window - min(window // 5, 2048)
+    budget = history_budget(client.model)
     if estimate(messages, tools) > budget:
         compact(client, messages, tools, budget)
     try:

@@ -63,6 +63,11 @@ def progress(text):
     print(text, file=sys.stderr, flush=True)
 
 
+def reset_tool():
+    global _tool
+    _tool = None
+
+
 def tool_started(name, message):
     global _tool
     if _fixed:

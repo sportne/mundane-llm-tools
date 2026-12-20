@@ -26,6 +26,10 @@ class Access:
     trace: Path | None = None
     write_approval: str = "always"
 
+    @property
+    def session_dir(self):
+        return self.config.parent / ".mundane-llm-tools"
+
     def relative_roots(self, roots):
         if any(self.workspace.is_relative_to(root) for root in roots):
             return ["."]
@@ -33,6 +37,8 @@ class Access:
                 if root.is_relative_to(self.workspace)]
 
     def _require_allowed(self, path, roots):
+        if path.is_relative_to(self.session_dir):
+            raise PermissionError("Saved sessions are unavailable to tools.")
         if not path.is_relative_to(self.workspace):
             raise PermissionError("Outside workspace.")
         if not any(path.is_relative_to(root) for root in roots):

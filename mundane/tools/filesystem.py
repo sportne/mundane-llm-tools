@@ -45,6 +45,7 @@ def discover(access, path, git):
             here = Path(directory)
             # Never descend into a link, junction or nested repository metadata.
             dirs[:] = sorted(d for d in dirs if d.lower() != ".git"
+                             and here / d != access.session_dir
                              and not (here / d).is_symlink()
                              and (here / d).resolve() == here / d)
             for file in sorted(files):

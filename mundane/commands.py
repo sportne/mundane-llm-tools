@@ -1,0 +1,69 @@
+"""Local commands entered at the chat prompt."""
+
+from . import sessions
+from .context import compact, history_budget
+from .terminal import progress, reset_tool
+from .tokens import estimate
+
+
+COMMANDS = {
+    "/help": "Show chat commands",
+    "/context": "Show estimated token use and limits",
+    "/compact": "Summarize conversation history",
+    "/clearctx": "Clear conversation history",
+    "/tools": "List available tools",
+    "/save": "Save this conversation",
+    "/load": "Choose a saved session",
+    "/exit": "Leave chat",
+    "/quit": "Leave chat",
+}
+
+
+def run(question, client, messages, tools, directory):
+    command, _, argument = question.partition(" ")
+    if command not in COMMANDS or (argument and command != "/load"):
+        raise ValueError("Unknown command or argument. Use /help or // for a literal slash.")
+    if command in ("/exit", "/quit"):
+        return False
+
+    client.diagnostics.round = 0
+    if command == "/help":
+        for name, description in COMMANDS.items():
+            progress(f"{name:12} {description}")
+    elif command == "/tools":
+        for tool in tools.values():
+            progress(f"{tool.name:20} {tool.description}")
+    elif command == "/clearctx":
+        del messages[1:]
+        reset_tool()
+        progress("Conversation cleared.")
+    elif command == "/load":
+        if argument:
+            history = sessions.load(directory, argument.strip())
+            messages[1:] = history
+            reset_tool()
+            progress(f"Loaded {argument.strip()}.")
+        else:
+            names = sessions.saved_names(directory)
+            progress("\n".join("/load " + name for name in names) or "No saved sessions.")
+    elif command == "/save":
+        if len(messages) == 1:
+            progress("Nothing to save yet.")
+        else:
+            name = sessions.save(directory, client, messages)
+            progress(f"Saved {name}.")
+    elif command in ("/context", "/compact"):
+        model = client.model
+        schemas = [] if model.translator else [tool.schema() for tool in tools.values()]
+        used = estimate(messages, schemas)
+        if command == "/context":
+            window = model.context_window
+            progress(f"Estimated context {used:,} / {window:,} tokens ({100 * used // window}%).")
+            if model.tokens_per_minute:
+                progress(f"Shared limit {model.tokens_per_minute:,} tokens per minute.")
+        elif len(messages) == 1:
+            progress("Nothing to compact yet.")
+        else:
+            compact(client, messages, schemas, history_budget(model), manual=True)
+            progress(f"Compacted from ~{used:,} to ~{estimate(messages, schemas):,} tokens.")
+    return True

@@ -54,6 +54,61 @@ class CliTests(unittest.TestCase):
         self.assertIn("passed", result.stdout)
         self.assertEqual(requests[0]["tools"][0]["function"]["name"], "probe")
 
+    def test_chat_commands_are_local(self):
+        steps = [{"text": "Answer"}, {"text": "Second"}]
+        questions = "/help\n/tools\n/context\n/save\n/load\n/compact\nOne\n/clearctx\n//example\n/quit\n"
+        result, requests = session(self.root, steps, questions=questions)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for label in ("/compact", "read_file", "Estimated context", "Nothing to save",
+                      "No saved sessions", "Nothing to compact", "Conversation cleared"):
+            self.assertIn(label, result.stderr)
+        self.assertEqual(len(requests), 2)
+        self.assertEqual(requests[1]["messages"], [requests[0]["messages"][0],
+                         {"role": "user", "content": "/example"}])
+        self.assertFalse((self.root / ".mundane-llm-tools").exists())
+        result, requests = session(self.root, [], questions="/unknown\n")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Unknown command", result.stderr)
+        self.assertEqual(requests, [])
+
+    def test_resume_in_a_new_process_without_replaying_tools(self):
+        steps = [READ, {"text": "Stock fails."}, {"text": "../../Stock review with a long title"}]
+        result, requests = session(self.root, steps, questions="Read stock\n/save\n/load\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("tools", requests[-1])
+        self.assertNotIn("return available", str(requests[-1]))
+        path, = (self.root / ".mundane-llm-tools").glob("*.json")
+        self.assertEqual((path.parent / ".gitignore").read_text(encoding="utf-8").strip(), "*")
+        self.assertRegex(path.stem, r"^stock-review-with-a-\d{8}-\d{6}$")
+        self.assertIn("/load " + path.stem, result.stderr)
+        history = json.loads(path.read_text(encoding="utf-8"))["messages"]
+        self.assertEqual(history, requests[1]["messages"][1:] +
+                         [{"role": "assistant", "content": "Stock fails."}])
+        (self.root / "AGENTS.md").write_text("New instructions.", encoding="utf-8")
+        result, requests = session(self.root, [{"text": "Line 2."}],
+                                   questions=f"/load {path.stem}\nWhere?\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(requests), 1)
+        self.assertIn("New instructions.", requests[0]["messages"][0]["content"])
+        self.assertEqual(requests[0]["messages"][1:-1], history)
+        self.assertNotIn("Running read_file", result.stderr)
+
+    def test_delegated_save_and_compact_use_primary_only(self):
+        steps = [{"text": "ANSWER: Hello"}, {"text": "ANSWER"}, {"text": "greetings"},
+                 {"text": "We said hello."}, {"text": "ANSWER: Bye"}, {"text": "ANSWER"}]
+        result, requests = session(self.root, steps, delegated=True,
+                                   questions="Hi\n/save\n/compact\nGoodbye\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Compacted from", result.stderr)
+        self.assertEqual([r["model"] for r in requests],
+                         ["reason", "translator", "reason", "reason", "reason", "translator"])
+        for r in requests[2:4]:
+            self.assertNotIn("tools", r)
+            self.assertNotIn("stop", r)
+        self.assertIn("Hello", requests[3]["messages"][-1]["content"])
+        self.assertIn("We said hello.", requests[4]["messages"][1]["content"])
+        self.assertEqual(len(requests[4]["messages"]), 3)
+
     def test_follow_up_and_usage(self):
         record = io.StringIO()
         steps = [{"call": "find_files", "args": {"pattern": "*.py"}, "usage": 2500},

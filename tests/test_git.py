@@ -1,4 +1,5 @@
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -166,6 +167,30 @@ class GitTests(GitFixture):
         self.assertNotIn("outside.txt", repo.diff(names=True))
         self.assertNotIn("outside.txt", repo.history())
         self.assertIn(self.head[:7], repo.history())
+
+    def test_following_diff_page_markers_reconstructs_the_scoped_patch(self):
+        for name in ("a.txt", "z.txt"):
+            (self.root / "src" / name).write_text("".join(f"{name} line {n}\n" for n in range(1200)))
+        self.git("add", "src/a.txt", "src/z.txt")
+        self.git("commit", "-qm", "add distinct lines around the original change")
+        repo = Repository(self.access, self.base, "HEAD")
+        expected = self.git("diff", "--no-renames", self.base, "HEAD", "--", "src").splitlines()
+        lines = []
+        start = 1
+        while True:
+            page = repo.diff(start=start).splitlines()
+            marker = re.fullmatch(r"\[More available: repeat with start=(\d+)\]", page[-1])
+            if not marker:
+                lines.extend(page)
+                break
+            lines.extend(page[:-1])
+            next_start = int(marker[1])
+            self.assertGreater(next_start, start)
+            self.assertLessEqual(next_start, len(expected))
+            self.assertEqual(next_start, len(lines) + 1)
+            start = next_start
+        self.assertGreater(start, 1)
+        self.assertEqual(lines, expected)
 
     def test_forbidden(self):
         repo = Repository(self.access, self.base, self.head)

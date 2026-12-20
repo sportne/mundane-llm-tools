@@ -2,17 +2,18 @@ import io
 import json
 import tempfile
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from email.utils import formatdate
 from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError
 
-from mundane.__main__ import parse_args
+from mundane.__main__ import main, parse_args
 from mundane.client import Client, doctor
 from mundane.config import Model, load
 from mundane.context import next_message
 from mundane.diagnostics import Diagnostics
+from mundane.sessions import encode_snapshot
 from mundane.tokens import estimate
 from test_client import call, response
 from test_context import history
@@ -81,6 +82,25 @@ class TokenTests(unittest.TestCase):
             client.complete([], [])
         self.assertEqual(self.delays, [20])
         self.assertEqual(list(client.budget.charges), [(1010, 450), (1060, 1)])
+
+    def test_history_commands_keep_the_rolling_budget(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        config = root / "config.toml"
+        config.write_text('[model]\nbase_url="http://localhost/v1"\nname="test"\ntokens_per_minute=10000\n')
+        saved = root / ".mundane-llm-tools" / "old-20260401-120000.json"
+        saved.parent.mkdir()
+        history = [{"role": "user", "content": "Earlier"}, {"role": "assistant", "content": "Saved"}]
+        saved.write_bytes(encode_snapshot(history))
+        for command, expected in [("/clearctx", []), ("/load " + saved.stem, history)]:
+            self.delays.clear()
+            with self.subTest(command=command), redirect_stdout(io.StringIO()), \
+                    patch("sys.stdin", io.StringIO(f"First\n{command}\nNext\n")), \
+                    patch("urllib.request.OpenerDirector.open", side_effect=[answer(9900), answer(10)]) as send:
+                code = main(["chat", "--config", str(config), "--workspace", str(root)])
+                self.assertEqual(code, 0, self.log.getvalue())
+                self.assertEqual(self.delays, [60])
+                self.assertEqual(send.call_count, 2)
+                self.assertEqual(json.loads(send.call_args.args[0].data)["messages"][1:-1], expected)
 
     def test_interrupting_a_rate_limit_wait_keeps_outstanding_charges(self):
         client = Client(Model("http://localhost", "one", tokens_per_minute=1000))

@@ -30,6 +30,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(action)
             if action == 429:
                 self.send_header("Retry-After", "7")
+            if action in (302, 307):
+                self.send_header("Location", self.server.redirect)
             self.end_headers()
             return
 
@@ -74,8 +76,8 @@ class StalledSetup(BaseRequestHandler):
 
 
 class NetworkTests(unittest.TestCase):
-    def setUp(self):
-        server = self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    def start_server(self, handler):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
         server.actions = []
         server.requests = []
         server.wait = threading.Event()
@@ -85,9 +87,32 @@ class NetworkTests(unittest.TestCase):
         self.addCleanup(thread.join)
         self.addCleanup(server.shutdown)
         self.addCleanup(server.wait.set)
-        self.url = f"http://127.0.0.1:{server.server_port}"
+        return server
+
+    def setUp(self):
+        self.server = self.start_server(Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
         self.log = self.enterContext(redirect_stderr(io.StringIO()))
         self.sleep = self.enterContext(patch("mundane.client.time.sleep"))
+
+    def test_redirect_never_contacts_second_origin(self):
+        class Destination(BaseRequestHandler):
+            def handle(self):
+                # Detect any forwarded request, even a POST rewritten to GET.
+                self.server.requests.append(self.request.recv(4096))
+
+        destination = self.start_server(Destination)
+        self.server.redirect = f"http://127.0.0.1:{destination.server_port}/other"
+        client = Client(Model(self.url, "test"))
+        self.server.actions = [302, 307]
+        for status in (302, 307):
+            with self.subTest(status=status):
+                request = Request(self.url, data=b"private content", headers={"Authorization": "Bearer dummy"})
+                with self.assertRaisesRegex(RuntimeError, f"HTTP {status}"):
+                    send(client.opener, request, 2, 1, client.diagnostics, "test", "service")
+                self.assertEqual(destination.requests, [])
+        self.assertEqual(self.server.requests, [b"private content"] * 2)
+        self.sleep.assert_not_called()
 
     def test_slow_responses_can_outlast_connection_timeout(self):
         client = Client(Model(self.url, "test", connect_timeout_seconds=0.1, timeout_seconds=2))

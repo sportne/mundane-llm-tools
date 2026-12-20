@@ -264,6 +264,24 @@ class CliTests(unittest.TestCase):
         self.assertIn("HTTP 429", result.stderr)
         self.assertEqual(requests[1:], [requests[1]] * 3)
 
+    def test_retry_after_edit_changes_file_exactly_once(self):
+        # Replaying this edit would add yet another space and still succeed.
+        args = {"path": "stock.py", "old_text": "return ", "new_text": "return  "}
+        for delegated in (False, True):
+            with self.subTest(delegated=delegated):
+                self.file.write_text(STOCK, encoding="utf-8")
+                steps = [{"call": "edit_file", "args": args}, {"drop": True}, {"text": "Done"}]
+                if delegated:
+                    steps.insert(0, {"text": "REQUEST: edit_file " + json.dumps(args)})
+                result, requests = session(self.root, steps, questions="Edit stock\n", delegated=delegated,
+                                           access='writable_dirs=["."]\nwrite_approval="never"\n',
+                                           flags=("--max-rounds", "2"))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stderr.count("Running edit_file"), 1)
+                self.assertEqual(self.file.read_text(), STOCK.replace("return ", "return  "))
+                self.assertEqual(requests[-2], requests[-1])
+                self.assertIn("Saved stock.py", requests[-1]["messages"][-2]["content"])
+
     def test_bad_replies_fail_cleanly(self):
         broken = {"message": {"role": "assistant", "tool_calls": [{"type": "function"}]}}
         for steps, reason in (([broken], "Malformed tool call"), ([READ] * 3, "without progress"),

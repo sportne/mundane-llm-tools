@@ -16,7 +16,7 @@ NAME = re.compile(r"[a-z0-9-]{1,19}-(\d{8}-\d{6})(?:-\d+)?", re.ASCII)
 
 def suggest_name(client, history):
     excerpts = [m["content"][:300] for m in history
-                if m["role"] != "tool" and not m.get("name") and m.get("content")]
+                if m["role"] != "tool" and not m.get("name") and not m.get("tool_calls")]
     prompt = [{"role": "system", "content": SESSION_NAME},
               {"role": "user", "content": "\n".join(excerpts[-4:])}]
     try:
@@ -44,7 +44,34 @@ def saved_names(directory):
     return sorted(names, key=lambda name: NAME.fullmatch(name)[1], reverse=True)
 
 
+def snapshot_message(message, secrets):
+    """Redact data, keeping protocol labels such as user and function intact."""
+    if not isinstance(message, dict) or "content" not in message:
+        raise ValueError("Invalid conversation message.")
+    saved = message.copy()
+    content = message["content"]
+    if isinstance(content, list):
+        # Native tool calls may carry text parts instead of one string.
+        if not all(isinstance(part, dict) and part.get("type") == "text"
+                   and isinstance(part.get("text"), str) for part in content):
+            raise ValueError("Unsupported message content in session.")
+        content = "".join(part["text"] for part in content)
+    saved["content"] = redact(content, secrets)
+    if "tool_call_id" in message:
+        saved["tool_call_id"] = redact(message["tool_call_id"], secrets)
+    if "tool_calls" in message:
+        if not isinstance(message["tool_calls"], list):
+            raise ValueError("Invalid tool calls in session.")
+        saved["tool_calls"] = []
+        for call in message["tool_calls"]:
+            unpack_call(call)
+            saved["tool_calls"].append({**redact(call, secrets), "type": "function"})
+    return saved
+
+
 def save(directory, client, messages):
+    history = [snapshot_message(m, client.diagnostics.secrets) for m in messages[1:]]
+    data = encode_snapshot(history)
     directory.mkdir(mode=0o700, exist_ok=True)
     check_directory(directory)
     # A project-local config can put the session folder in a Git worktree.
@@ -53,17 +80,15 @@ def save(directory, client, messages):
             ignore.write("*\n")
     except FileExistsError:
         pass
-    history = redact(messages[1:], client.diagnostics.secrets)
     progress("Saving plaintext history including tool results. Asking for a name...")
     prefix = suggest_name(client, history)
     stem = f"{prefix}-{datetime.now():%Y%m%d-%H%M%S}"
-    data = json.dumps({"version": 1, "messages": history}, indent=2)
     check_directory(directory)
     for number in range(100):
         name = stem if not number else f"{stem}-{number}"
         path = directory / (name + ".json")
         try:
-            file = open(path, "x", encoding="utf-8", opener=lambda p, flags: os.open(p, flags, 0o600))
+            file = open(path, "xb", opener=lambda p, flags: os.open(p, flags, 0o600))
         except FileExistsError:
             continue
         try:
@@ -76,10 +101,17 @@ def save(directory, client, messages):
     raise FileExistsError("Could not create a unique session filename.")
 
 
+def encode_snapshot(history):
+    if not valid_history(history):
+        raise ValueError("Invalid conversation history.")
+    data = {"version": 1, "messages": history}
+    return json.dumps(data, ensure_ascii=False, allow_nan=False, indent=2).encode("utf-8")
+
+
 def valid_history(history):
     if not isinstance(history, list) or not history:
         return False
-    pending = set()
+    pending = []  # Each call needs a result even when the provider reuses an ID.
     for message in history:
         if not isinstance(message, dict):
             return False
@@ -100,7 +132,7 @@ def valid_history(history):
             calls = message["tool_calls"]
             if not isinstance(calls, list) or not calls or not isinstance(content, (str, type(None))):
                 return False
-            pending = {unpack_call(call)[0] for call in calls}
+            pending = [unpack_call(call)[0] for call in calls]
         elif role not in ("user", "assistant") or not isinstance(content, str):
             return False
         elif message.keys() != {"role", "content"}:
@@ -118,7 +150,9 @@ def load(directory, name):
         raise ValueError("Expected a regular session file.")
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        if data["version"] == 1 and valid_history(data["messages"]):
+        if data["version"] == 1:
+            # Check round-trip safety. JSON escapes can hide invalid UTF-8.
+            encode_snapshot(data["messages"])
             return data["messages"]
     except (KeyError, TypeError, ValueError, RuntimeError):
         pass

@@ -79,12 +79,50 @@ class SessionTests(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 check(f".mundane-llm-tools/{first}.json")
 
+    def test_text_parts_repeated_calls_and_structural_labels_round_trip(self):
+        self.client.diagnostics.secrets += ["user", "function", "tool"]
+        self.client.complete.return_value = {"content": "stock"}
+        call = {"id": "same", "type": "function",
+                "function": {"name": "read_file", "arguments": '{"path":"hidden-key"}'}}
+        parts = [{"type": "text", "text": "Checking "}, {"type": "text", "text": "hidden-key"}]
+        self.messages[2:2] = [
+            {"role": "assistant", "content": parts, "tool_calls": [call, call]},
+            {"role": "tool", "tool_call_id": "same", "content": "first"},
+            {"role": "tool", "tool_call_id": "same", "content": "second"},
+            {"role": "user", "name": "tool_result", "content": "hidden-key"},
+        ]
+        name = sessions.save(self.directory, self.client, self.messages)
+        history = sessions.load(self.directory, name)
+        self.assertNotIn("hidden-key", str(history))
+        self.assertNotIn("hidden-key", str(self.client.complete.call_args))
+        self.assertEqual(history[0]["role"], "user")
+        self.assertEqual(history[1]["content"], "Checking [redacted]")
+        self.assertEqual(history[1]["tool_calls"][0]["type"], "function")
+        self.assertEqual([m["content"] for m in history[2:4]], ["first", "second"])
+        self.assertEqual(history[4]["name"], "tool_result")
+        self.assertIs(self.messages[2]["content"], parts)
+        self.assertFalse(sessions.valid_history(history[:2] + history[3:]))
+        del self.messages[3]
+        with self.assertRaises(ValueError):
+            sessions.save(self.directory, self.client, self.messages)
+        self.client.complete.assert_called_once()
+        self.assertEqual(sessions.saved_names(self.directory), [name])
+
+    def test_unencodable_or_unsupported_history_fails_before_naming(self):
+        for content in ("\ud800", [{"type": "text", "text": 42}]):
+            self.messages[-1]["content"] = content
+            with self.assertRaises(ValueError):
+                sessions.save(self.directory, self.client, self.messages)
+        self.client.complete.assert_not_called()
+        self.assertFalse(self.directory.exists())
+
     def test_invalid_session_or_failed_compaction_keeps_history(self):
         self.directory.mkdir()
         name = "example-20260401-120000"
         path = self.directory / (name + ".json")
         before = list(self.messages)
         for history in (self.messages, [], [{"role": "assistant", "tool_calls": [1]}],
+                        [{"role": "assistant", "content": "\ud800"}],
                         [{"role": "tool", "content": "x"}, self.messages[-1]]):
             path.write_text(json.dumps({"version": 1, "messages": history}), encoding="utf-8")
             with self.assertRaises(ValueError):

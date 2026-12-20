@@ -11,9 +11,10 @@ configured writable directories. Windows requires `git.exe`.
 
 ## Configure a workspace
 
-Save this as `~/.mundane/config.toml` or use `--config FILE` after the
-command. Change the model name and paths to match your machine. The
-directories must exist.
+Copy [config.example.toml](config.example.toml) for every supported field,
+or start with the shorter example below. Save it as `~/.mundane/config.toml`
+or use `--config FILE` after the command. Change the model name and paths
+to match your machine. The directories must exist.
 
 ```toml
 [model]
@@ -301,12 +302,41 @@ Use `--max-rounds` to change the default 20 model rounds per turn.
 
 ## Development
 
-Run `python -m unittest discover -s tests -v` for offline tests. Network
-tests start a temporary HTTP server on the loopback interface. See the
-[specification](SPEC.md) for the full design and the [plan](PLAN.md)
-for implementation status.
+See the [specification](SPEC.md) for current behavior and the [plan](PLAN.md)
+for implementation history. Run `python -m unittest discover -s tests -v`
+for the offline suite. Network tests use temporary loopback servers.
+To check just the tool schemas, run
+`python -B -m unittest discover -s tests -p test_review.py -k test_schema -v`.
 
 To try chat without a model or credentials, run `python tests/fake_provider.py`.
 In a second terminal at the repo root, run the chat command it prints.
 The [interactive walkthrough](tests/UX.md) covers edit approvals, slow
 replies and how to script other sessions.
+
+### Following a turn
+
+Start with `test_follow_up_and_usage` in [test_cli.py](tests/test_cli.py).
+[Chat](mundane/__main__.py) copies history for each turn and keeps the
+copy after displaying the answer. Cancelling discards that copy. Completed
+edits stay on disk. The context meter follows the active history, including
+tool descriptions and compaction. It excludes temporary final instructions.
+
+[run_turn](mundane/agent.py) handles rounds, batches and repeated calls.
+[next_message](mundane/context.py) budgets the request and selects tools
+and stop strings. [translate](mundane/delegated.py) sends only the latest
+primary response to the translator alongside its instructions and tools.
+Both modes use `execute_tool` to validate arguments and run each call.
+
+### Adding a tool
+
+| Kind | Example | Where to register |
+| --- | --- | --- |
+| Working tree | [FileInfo](mundane/tools/filesystem.py) uses `Access` for scoped paths | `chat_tools` |
+| Commit review | [ReadFile](mundane/tools/review.py) uses `Repository` for committed content | `review_tools` |
+| Service | [ReadGitLabFile](mundane/tools/gitlab.py) implements `read(args)` with a configured client | Module `TOOLS` list and, for a new service, [service_tools](mundane/tools/remote.py) |
+
+Use a lowercase name with underscores. Give the input dataclass concrete
+`str`, `int` or `bool` annotations. [Tool.schema](mundane/tools/__init__.py)
+reads those types directly, so avoid quoted or postponed annotations.
+For edits, set `writes = True` and use [write_target and apply_change](mundane/tools/edits.py)
+to enforce the configured paths and approval policy.

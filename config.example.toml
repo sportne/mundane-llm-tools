@@ -1,0 +1,62 @@
+## Copy to ~/.mundane/config.toml or pass --config FILE after the command.
+## Choose your installed model and set the directories below before use.
+## Lines starting with a single # are optional settings.
+
+[model]
+base_url = "http://127.0.0.1:11434/v1"
+name = "qwen3.8:27b"             # Use doctor --list to see model IDs.
+context_window = 32768
+max_rounds = 20                  # Includes the last, answer-only round.
+tokens_per_minute = 0            # Shared across models. Zero disables the limit.
+connect_timeout_seconds = 10
+timeout_seconds = 180            # Response inactivity timeout.
+retries = 2                      # Extra attempts, from 0 to 5.
+## For an authenticated model, use an HTTPS base_url and uncomment the
+## environment variable name below. Keep credential values out of this file.
+# api_key_env = "MUNDANE_MODEL_API_KEY"
+
+[access]
+## All directories must exist. Relative paths start at this file's directory.
+## With ~/.mundane/config.toml, use absolute paths such as ["C:/Projects/app"]
+## for reads and ["C:/Projects/app/src"] for approved edits.
+## With this file at the project root, "." reads the project and ["./src"]
+## in writable_dirs would allow edits under src.
+readable_dirs = ["."]
+writable_dirs = []               # Read-only until you add directories.
+write_approval = "always"        # "never" skips approval. "disabled" blocks edits.
+
+## Optional two-model mode. Uncomment the translator section for a text-only
+## primary model. The translator needs native tool calling. Leave api_key_env
+## commented for local HTTP. For a keyed translator, change base_url to HTTPS.
+# [translator]
+# base_url = "http://127.0.0.1:11434/v1"
+# name = "gemma4:26b"
+# context_window = 32768
+# connect_timeout_seconds = 10
+# timeout_seconds = 180
+# retries = 2
+# api_key_env = "MUNDANE_TRANSLATOR_API_KEY"
+
+## Optional chat services. Uncomment only the sections you use. Include
+## deployment subpaths, omit API suffixes and supply read-only tokens through
+## the named environment variables.
+
+# [services.gitlab]
+# base_url = "https://gitlab.example.internal"
+# token_env = "GITLAB_API_TOKEN"
+
+# [services.bitbucket]
+# base_url = "https://bitbucket.example.internal"
+# token_env = "BITBUCKET_API_TOKEN"
+
+# [services.jira]
+# base_url = "https://jira.example.internal"
+# token_env = "JIRA_API_TOKEN"
+
+# [services.confluence]
+# base_url = "https://wiki.example.internal/confluence"
+# token_env = "CONFLUENCE_API_TOKEN"
+
+# [services.sonarqube]
+# base_url = "https://sonar.example.internal"
+# token_env = "SONAR_TOKEN"

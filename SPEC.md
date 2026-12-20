@@ -135,12 +135,13 @@ for each turn. HTTP retries stay within the current round.
 
 Reserve the last configured round of each chat turn and review for the
 primary model to answer from the evidence already available. Disable tools
-and skip translation in that round. Ask for any remaining uncertainty or
-incomplete work. Reject an empty answer or another tool request and report
-the turn as incomplete. Keep this instruction out of later turns and saved
-sessions. A limit of one makes the entire turn answer-only. Accept ordinary
-HTTP examples such as `Request: GET /health` in answers. Reject a request
-for a named tool or an explicit tool call with JSON arguments.
+and skip translation in that round. Use the base instructions without
+delegated tool descriptions or protocol stop strings. Ask for remaining
+uncertainty or incomplete work. Reject an empty answer or another tool
+request and report the turn as incomplete. Keep this instruction out of
+later turns and saved sessions. A limit of one makes the entire turn
+answer-only. Accept HTTP examples such as `Request: GET /health` in answers.
+Reject a request for a named tool or an explicit tool call with JSON arguments.
 
 Detect consecutive identical calls with the same arguments and unchanged
 results, including errors. Warn the model on repetition. If it repeats the
@@ -170,8 +171,9 @@ terminals. Doctor always uses line-by-line output.
 Show Mundane, the command and the latest tool in a top banner. Reserve space
 on the right for `CTX 00%` through `CTX 100%`. Use the compaction token
 estimate for the primary model's current messages and tool definitions,
-divided by its full configured context window. Exclude separate translator
-requests and the rolling token budget. Recompute after compaction.
+divided by its full configured context window. Track the conversation
+through compaction. Exclude the temporary final reminder, separate
+translator requests and the rolling token budget.
 Place status above the bottom prompt. Show when input is paused during requests.
 Keep answers, tool activity and full diffs in normal terminal history.
 Review stays read-only. In either layout, discard pending terminal input
@@ -263,12 +265,18 @@ timeouts and report endpoint errors clearly.
   no tools and uses the same round budget. Preserve the primary model's
   answer and return each tool result to it as text.
 
+Send the `END_REQUEST` and simulated tool-result stop strings only to
+the delegated primary during investigation and the delegated doctor
+probe. An output token cap does not determine whether to use them.
+
 Only the application executes tools. It enforces the same validation and
 permissions in both modes without comparing translated tool names or
 arguments with the primary response. With `write_approval = "never"`,
 a permitted translated write can run without a preview even when the
 primary used prose. Doctor and live turns validate the same tool call
 fields, including a nonempty call ID. Doctor expects exactly one probe call.
+Define its integer argument with the shared tool schema and require the
+returned value to be exactly 42.
 
 ### Context management
 
@@ -290,6 +298,9 @@ the estimated space left after the summary label, message overhead, tools
 and preserved history. Check the assembled history before replacing it.
 
 If the endpoint rejects an oversized request, compact further and retry once.
+Keep the original request's tool settings on retry. In a delegated
+investigation, preserve the primary tool instructions and both stop
+strings. The intermediate summary uses neither tools nor stop strings.
 If the request still cannot fit, explain the limitation and stop. Discard
 conversation state on exit.
 
@@ -419,6 +430,13 @@ inputs and allowed tools to `run_turn`. Review is the first example.
 Read TOML with `tomllib`. Reject unknown keys in `[access]` and name them
 in the error. Use a user-level file by default and allow an
 explicit `--config` path. Read credentials from environment variables.
+Keep [config.example.toml](config.example.toml) complete and usable with
+one local model, read-only access and optional integrations commented out.
+Show absolute project paths for a user-level file. Resolve relative paths
+from the directory containing the TOML file. Test the example with the
+default approval policy and initialize its optional clients offline with
+dummy credentials.
+
 This example assumes the configuration file sits beside the `project`
 directory. The assistant can read the whole project and propose changes
 only under `src` and `tests`.

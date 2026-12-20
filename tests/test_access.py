@@ -1,11 +1,19 @@
 import os
 import tempfile
+import tomllib
 import unittest
 from contextlib import chdir
+from dataclasses import fields
 from pathlib import Path
+from unittest.mock import patch
 
 from mundane.__main__ import parse_args
-from mundane.config import load
+from mundane.client import Client
+from mundane.config import Model, load
+from mundane.tools.remote import service_tools
+
+
+EXAMPLE = Path(__file__).resolve().parents[1] / "config.example.toml"
 
 
 class AccessTests(unittest.TestCase):
@@ -23,6 +31,43 @@ class AccessTests(unittest.TestCase):
         )
         return load(parse_args(["review", "a", "b", "--workspace", str(self.root),
                                 "--config", str(self.config), *flags]))[:2]
+
+    def load_example(self, text):
+        self.config.write_text(text, encoding="utf-8")
+        return load(parse_args(["chat", "--config", str(self.config), "--workspace", str(self.root)]))
+
+    def test_example_config(self):
+        model, access, services = self.load_example(EXAMPLE.read_text(encoding="utf-8"))
+        self.assertIsNone(model.translator)
+        self.assertIsNone(model.api_key_env)
+        self.assertEqual(access.readable, (self.root,))
+        self.assertFalse(access.writable)
+        self.assertEqual(access.write_approval, "always")
+        self.assertFalse(services)
+
+    def test_example_config_with_integrations(self):
+        # A single comment marker identifies an optional setting in the example.
+        text = EXAMPLE.read_text(encoding="utf-8")
+        full = "\n".join(line.removeprefix("# ") for line in text.splitlines())
+        # Keyed models require HTTPS. Leave service URLs exactly as written.
+        full = full.replace("http://127.0.0.1:11434/v1", "https://model.invalid/v1", 2)
+        model, _, services = self.load_example(full)
+        data = tomllib.loads(full)
+        primary = {field.name for field in fields(Model)} - {"translator"}
+        self.assertEqual(data["model"].keys(), primary)
+        self.assertEqual(data["translator"].keys(), primary - {"max_rounds", "tokens_per_minute"})
+        self.assertEqual(data["access"].keys(), {"readable_dirs", "writable_dirs", "write_approval"})
+        self.assertEqual(services.keys(), {"gitlab", "bitbucket", "jira", "confluence", "sonarqube"})
+        for service in services.values():
+            self.assertEqual(service.keys(), {"base_url", "token_env"})
+
+        credentials = {service["token_env"]: "dummy" for service in services.values()}
+        credentials[model.api_key_env] = credentials[model.translator.api_key_env] = "dummy"
+        with patch.dict(os.environ, credentials):
+            client = Client(model)
+            tools = service_tools(services, client.diagnostics)
+        self.assertIsNotNone(client.translator)
+        self.assertEqual({tool.client.name for tool in tools.values()}, services.keys())
 
     def test_separate_roots(self):
         with chdir(self.root / "write"):

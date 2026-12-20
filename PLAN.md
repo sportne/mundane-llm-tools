@@ -1,8 +1,9 @@
 # Mundane implementation plan
 
 [SPEC.md](SPEC.md) defines the behavior. This checklist tracks the order of
-work. Check off a step when its tests pass and its example works. Keep each
-step small enough to review on its own.
+work. Earlier milestones and test results are historical snapshots. Check
+off a step when its tests pass and its example works. Keep each step small
+enough to review on its own.
 
 The first useful milestone is a read-only review of two local commits.
 The second is a local assistant that can handle long conversations and
@@ -502,3 +503,40 @@ prompts allowed one edit to be declined and the next accepted.
 Additional loopback checks preserved both results across save and load.
 Cancelling the second approval in a three-call batch kept the first edit,
 skipped the remaining writes and discarded the cancelled turn.
+
+### Maintainability review follow-up
+
+- [x] Describe edits independently of approval policy. Delegated batches
+  also superseded primary-text matching in both chat and doctor.
+- [x] Use the shared tool schema and validation for the diagnostic probe.
+- [x] Build the last request from the base instructions. Send delegated
+  stop strings only while requesting tool decisions or probing the handoff.
+- [x] Extract execution of one tool call. Leave batch control, repetition
+  and conversation history in the turn loop.
+- [x] Make history validation consistently boolean. Document context
+  tracking, tool registration and focused tests. Check registered schemas.
+- [x] Exercise request shapes with the fake provider and run offline tests.
+- [x] Provide a complete example TOML file. Check the read-only defaults
+  and all optional fields with the configuration loader.
+
+All 171 offline tests passed on Windows. The fake provider reproduced the
+extra stop strings in final chat and review requests before the fix.
+The corrected requests kept project guidance through the final round and
+restored the ordinary tool prompt on the next turn. A separate offline
+check initialized both model clients and 16 tools across five services
+from a temporary copy of the example with dummy credentials.
+
+### Configuration and retry review
+
+- [x] Check approval defaults and initialize both model clients and all
+  five services from the example with dummy credentials.
+- [x] Keep the access tests runnable directly and through discovery.
+- [x] Show how directory paths differ for user-level and project-local TOML.
+- [x] Force a delegated investigation retry after compaction and check
+  the prompt, stop strings and preserved task.
+
+The example tests caught deliberate changes to the Jira URL, token
+variable name and write approval default. All seven access tests passed
+with `python -B -m unittest tests.test_access -v`. The fake provider
+confirmed the retry kept both stop strings and the summary omitted them.
+All 173 offline tests passed on Windows.

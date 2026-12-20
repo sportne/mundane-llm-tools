@@ -51,14 +51,18 @@ class TokenBudget:
         # Wait for useful response space instead of sending a nearly exhausted request.
         maximum = min(body.get("max_tokens", self.limit), self.limit - prompt)
         reserve = min(maximum, 2048, max(1, self.limit // 5))
-        now = time.monotonic()
-        while self.charges and self.charges[0][0] <= now - 60:
-            self.charges.popleft()
-        remaining = self.limit - sum(tokens for _, tokens in self.charges)
-        if remaining < prompt + reserve:
-            while remaining < prompt + reserve:
-                timestamp, tokens = self.charges.popleft()
+        while True:
+            now = time.monotonic()
+            while self.charges and self.charges[0][0] <= now - 60:
+                self.charges.popleft()
+            remaining = self.limit - sum(tokens for _, tokens in self.charges)
+            if remaining >= prompt + reserve:
+                break
+            # Keep the charges until the wait completes. Ctrl+C can resume chat.
+            for timestamp, tokens in self.charges:
                 remaining += tokens
+                if remaining >= prompt + reserve:
+                    break
             delay = timestamp + 60 - now
             diagnostics.record("rate_limit_wait", body["model"], role=role,
                                delay=delay, tokens_per_minute=self.limit)

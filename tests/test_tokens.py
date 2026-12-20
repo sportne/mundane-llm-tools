@@ -82,6 +82,17 @@ class TokenTests(unittest.TestCase):
         self.assertEqual(self.delays, [20])
         self.assertEqual(list(client.budget.charges), [(1010, 450), (1060, 1)])
 
+    def test_interrupting_a_rate_limit_wait_keeps_outstanding_charges(self):
+        client = Client(Model("http://localhost", "one", tokens_per_minute=1000))
+        with patch.object(client.opener, "open", side_effect=[answer(950), answer(1)]) as send:
+            client.complete([], [])
+            with patch("time.sleep", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                client.complete([], [])
+            self.assertEqual(send.call_count, 1)
+            self.now += 5
+            client.complete([], [])
+        self.assertEqual(self.delays, [55])
+
     def test_usage_fallback_and_oversized_prompt(self):
         client = Client(Model("http://localhost", "one", tokens_per_minute=200))
         messages = [{"role": "user", "content": "abc"}]

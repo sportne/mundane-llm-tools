@@ -726,3 +726,25 @@ session with two turns.
 
 All 250 offline tests passed on Windows, including the fake-provider
 restart, compaction, retrieval and isolation checks.
+
+## Temporary SSH worker
+
+- [x] Share workspace setup, repository guidance and pinned review
+  revisions between local and SSH execution. Keep models, credentials,
+  service calls, sessions, history search and approvals on the CLI machine.
+- [x] Add `--ssh`, local `[ssh]` settings, [usage examples](configuration.md#ssh-workspaces)
+  and a temporary Python archive sent over one system SSH connection.
+  Resolve grants and enforce the command's tool list on the worker.
+- [x] Check cancellation, stale approvals, disconnects, invalid paths,
+  linked config targets, credential isolation and session compatibility.
+  Retry interrupted reads only after checking the workspace again.
+  Stop on lost write replies and require verification before editing.
+- [x] Compare local and worker requests using the fake provider in native
+  and delegated chat and in two-commit review. Exercise transfer failures,
+  separate concurrent workers and cleanup over local pipes.
+
+A Windows OpenSSH loopback run with disposable keys verified local
+approval, a remote CRLF edit, two-commit review, read recovery after a
+disconnect and cleanup. Live Linux verification remains in [the plan](PLAN.md).
+
+All 270 offline tests passed on Windows, including 20 SSH tests.

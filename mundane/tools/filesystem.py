@@ -205,11 +205,20 @@ class WorkingDiff(TreeTool):
         return page(self.git.run(operation, paths=scope(access, args.path)), args.start)
 
 
+def chat_definitions(git=None):
+    """Describe all workspace tools without probing the client filesystem."""
+    return [ListDirectory(git), FindFiles(git), FileInfo(), ReadFile(), SearchText(git),
+            Status(git), WorkingDiff(git), EditFile(), WriteFile()]
+
+
 def chat_tools(access):
     git = WorkingTree(access) if in_git(access) and access.relative_roots(access.readable) else None
-    tools = [ListDirectory(git), FindFiles(git), FileInfo(), ReadFile(), SearchText(git)]
-    if git:
-        tools.extend([Status(git), WorkingDiff(git)])
-    tools.extend([EditFile(), WriteFile()])
     allow_writes = writes_enabled(access) and bool(access.relative_roots(access.writable))
-    return {tool.name: tool for tool in tools if not tool.writes or allow_writes}
+    tools = {}
+    for tool in chat_definitions(git):
+        if isinstance(tool, (Status, WorkingDiff)) and not git:
+            continue
+        if tool.writes and not allow_writes:
+            continue
+        tools[tool.name] = tool
+    return tools

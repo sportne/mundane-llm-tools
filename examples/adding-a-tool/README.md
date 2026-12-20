@@ -37,7 +37,7 @@ def execute(self, access, args):
     return "directory" if path.is_dir() else f"file, {path.stat().st_size} bytes"
 ```
 
-4. Include the instance in `chat_tools`. The CLI uses that dictionary for
+4. Include the instance in `chat_definitions`. `chat_tools` filters these for
    both native and delegated chat. Leaving it out of `review_tools` keeps
    working-tree metadata out of reviews.
 

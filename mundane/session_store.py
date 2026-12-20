@@ -12,7 +12,7 @@ import stat
 import time
 from dataclasses import asdict, dataclass
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from .access import within
 from .terminal import progress
@@ -78,11 +78,18 @@ class Info:
     count: int = 0
     version: int = 1
     legacy: str = ""
+    ssh_host: str = ""
+
+    def path(self, name):
+        if not self.ssh_host:
+            return Path(name)
+        # The worker reports its native canonical spelling, including UNC paths.
+        return PurePosixPath(name) if self.workspace.startswith("/") else PureWindowsPath(name)
 
     def compatible(self, access):
-        if self.workspace != str(access.workspace):
+        if self.ssh_host != access.ssh_host or self.workspace != str(access.workspace):
             return False
-        return all(any(within(Path(path), root) for root in access.readable)
+        return all(any(within(self.path(path), root) for root in access.readable)
                    for path in self.readable)
 
     def label(self):
@@ -93,11 +100,11 @@ class Info:
 
 
 def valid_scope(info):
-    workspace = Path(info.workspace)
+    workspace = info.path(info.workspace)
     if not workspace.is_absolute() or not isinstance(info.readable, list):
         return False
     for name in info.readable:
-        path = Path(name)
+        path = info.path(name)
         if ".." in path.parts or not within(path, workspace):
             return False
     return True
@@ -109,6 +116,8 @@ def metadata(directory):
     check_file(path)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            data.setdefault("ssh_host", "")  # Sessions created before SSH are local.
         info = Info(**data)
         if data.keys() == asdict(info).keys() and valid_metadata(info, directory):
             return info
@@ -118,6 +127,8 @@ def metadata(directory):
 
 
 def valid_metadata(info, directory):
+    if not isinstance(info.ssh_host, str) or not isinstance(info.workspace, str):
+        return False
     if type(info.version) is not int or info.version != 1:
         return False
     if info.id != directory.name.removeprefix("deleting-") or info.context not in CONTEXTS:

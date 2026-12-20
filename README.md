@@ -46,6 +46,7 @@ Start with [running from a checkout](examples/README.md), then choose a task.
 | Review a base and head commit and save the report | [Code review](examples/code-review/README.md) |
 | Use a reasoning model with a separate tool caller | [Delegated chat](examples/delegated-chat/README.md) |
 | Limit tools to part of another project | [Project overrides](examples/project-overrides/README.md) |
+| Chat or review a project on a Linux or Windows host | [SSH workspaces](docs/configuration.md#ssh-workspaces) |
 
 By default Mundane reads `~/.mundane/config.toml` and then the launch
 directory's `.mundane/config.toml`. Start in a trusted directory. Either

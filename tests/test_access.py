@@ -327,6 +327,7 @@ class AccessTests(unittest.TestCase):
         primary_only = {"max_rounds", "tokens_per_minute", "compaction_buffer_percent"}
         self.assertEqual(data["translator"].keys(), primary - primary_only)
         self.assertEqual(data["access"].keys(), {"readable_dirs", "writable_dirs", "write_approval"})
+        self.assertEqual(data["ssh"].keys(), {"host", "workspace", "python"})
         self.assertEqual(services.keys(), {"gitlab", "bitbucket", "jira", "confluence", "sonarqube"})
         for service in services.values():
             self.assertEqual(service.keys(), {"base_url", "token_env"})

@@ -56,7 +56,7 @@ config that omits it. Only chat checks service credentials. Model discovery
 
 ## Workspace and directory permissions
 
-For both default files, `.` means the **launch directory**. Relative entries
+For local work with either default file, `.` means the **launch directory**. Relative entries
 such as `src` start there too. Absolute paths stay fixed. A separate custom
 file passed with `--config` keeps its paths relative to that file.
 
@@ -87,7 +87,7 @@ model modes. Use `"disabled"` to turn off writes entirely.
 | `"never"` | Apply permitted edits immediately, including in piped sessions. |
 | `"disabled"` | Remove both write tools, even with writable directories configured. |
 
-The directory restrictions apply in every mode. An explicit `--trace`
+The directory restrictions apply in every mode. For local work, `--trace`
 can still create a trace file in a writable directory.
 Mundane rejects unknown settings in `[access]` and reports their names.
 
@@ -95,6 +95,58 @@ For a private Ollama server, substitute the server's private IPv4 address.
 Unkeyed HTTP sends source code and prompts in clear text. Use HTTPS for
 keyed endpoints and set `api_key_env = "MUNDANE_MODEL_API_KEY"` in
 `[model]`. Supply the actual key in that environment variable.
+
+## SSH workspaces
+
+Run Mundane on your computer and use files and Git on a trusted SSH host.
+First check that `ssh -T -o BatchMode=yes dev-server python3 --version`
+works with your system SSH client. Configure the user, key, port and known
+host in OpenSSH. The host needs Python 3.11+, Git and a writable temporary
+directory outside the project. It needs no Mundane installation.
+
+Add `[ssh]` to your **local** config and set the existing `[access]`
+section for the remote project. This example starts read-only.
+
+```toml
+[ssh]
+host = "dev-server"
+workspace = "/home/steve/projects/example"
+python = "python3"
+
+[access]
+readable_dirs = ["."]
+writable_dirs = []
+```
+
+```sh
+python -m mundane chat --ssh
+python -m mundane review main HEAD --ssh
+python -m mundane chat --ssh --workspace "/home/steve/another project"
+```
+
+For Windows, use a path like `"C:/Projects/example"` and set `python = "python"`
+if needed. The two supported commands are `python3` (default) and `python`.
+Use an SSH alias for destinations needing a username or port.
+
+With `--ssh`, the worker resolves **all** grants on the host. Relative
+grants start at the remote workspace, even with `--config`. Overriding
+`--workspace` moves relative grants with it. Absolute grants stay fixed.
+Review inherited grants and approvals before switching hosts. Without
+`--ssh`, chat and review ignore `[ssh]` and apply `[access]` locally.
+Doctor always runs locally.
+
+The CLI shows the destination and handles approvals, service calls, model
+requests and session storage locally. The model provider still receives
+project guidance and tool results. Resume requires the same SSH host name
+or alias, workspace and sufficient read access. `--trace` is local-mode only.
+
+Mundane sends a temporary Python archive over SSH. The remote launcher
+removes it when the worker exits normally. A crash or forced termination
+can leave a `mundane-worker-` directory in the host's temporary folder.
+After a disconnect Mundane can retry reads. It never repeats a write
+automatically. If the outcome is unknown, have chat read the same path
+before editing again. If that fails, check the file yourself before
+starting another chat.
 
 ## Optional two-model mode
 

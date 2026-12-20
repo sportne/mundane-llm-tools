@@ -7,7 +7,7 @@ one task from committed revisions. Doctor needs no workspace access.
 
 import argparse
 import sys
-from contextlib import nullcontext
+from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
 
@@ -15,24 +15,21 @@ from . import commands
 from .agent import run_turn
 from .client import Client, doctor
 from .config import load
+from .workspace import WorkspaceError, prepare
 from .diagnostics import Diagnostics, open_trace
 from .sessions import Session
 from .models import show_models
 from .delegated import instructions as delegated_instructions
 from .prompts import CHAT, HISTORY, REVIEW
 from .terminal import banner, fixed_layout, progress, read_question, show_answer, track_context
-from .tools import text_file
-from .tools.filesystem import chat_tools
-from .tools.git import Repository
 from .tools.history import SearchHistory
-from .tools.review import review_tools
 from .tools.remote import service_tools
 
 
 def parse_args(argv):
     parser = argparse.ArgumentParser(prog="python -m mundane")
     commands = parser.add_subparsers(dest="command", required=True)
-    review = commands.add_parser("review", help="Review two local Git commits")
+    review = commands.add_parser("review", help="Review two Git commits")
     review.add_argument("base")
     review.add_argument("head")
     doctor = commands.add_parser("doctor", help="Check model connectivity and tool calling")
@@ -44,13 +41,14 @@ def parse_args(argv):
     chat = commands.add_parser("chat", help="Chat about the working tree")
     chat.add_argument("--resume", action="store_true", help="Continue the most recent compatible chat")
     for command in (review, chat):
-        command.add_argument("--workspace", type=Path, default=Path.cwd(),
-                             help="Project root for tool paths and Git (default: launch directory). "
-                                  "Does not change config lookup or grant permissions.")
+        command.add_argument("--ssh", action="store_true", help="Use the [ssh] workspace from local config")
+        command.add_argument("--workspace",
+                             help="Project root for tool paths and Git (default: launch directory or ssh.workspace). "
+                                  "Relative SSH grants follow the remote root.")
         command.add_argument("--fixed", action=argparse.BooleanOptionalAction, default=True,
                              help="Use the fixed layout on supported terminals (default). "
                                   "Use --no-fixed for line-by-line output.")
-        command.add_argument("--trace", metavar="PATH", help="New JSONL file inside a writable workspace directory")
+        command.add_argument("--trace", metavar="PATH", help="New JSONL file inside a writable local workspace directory (local mode only)")
     for command in (review, doctor, chat):
         command.add_argument("--verbose", action="store_true", help="Show model and tool timings")
         command.add_argument("--config", type=Path,
@@ -72,26 +70,22 @@ def parse_args(argv):
     return parser.parse_args(argv)
 
 
-def review(model, access, base, head, diagnostics):
-    progress("Checking committed changes...")
-    repo = Repository(access, base, head)
+def review(model, workspace, diagnostics):
+    access = workspace.access
+    roots = access.relative_roots(access.readable)
     scope = ""
-    if repo.roots != ["."]:
-        scope = "Review restricted to " + ", ".join(repo.roots) + ".\n"
-    changed = repo.diff(names=True)
-    if not changed:
+    if roots != ["."]:
+        scope = "Review restricted to " + ", ".join(roots) + ".\n"
+    if not workspace.changed:
         return scope + "No changes in the permitted scope."
 
-    guidance = ""
-    if repo.roots == ["."]:
-        guidance = repo.read("base", "AGENTS.md", optional=True)
-    task = f"{scope}Base: {repo.base}\nHead: {repo.head}\nChanged files:\n{changed}"
-    if guidance:
-        task += "\nRepository guidance from base AGENTS.md:\n" + guidance
-    tools = review_tools()
+    task = f"{scope}Base: {workspace.base}\nHead: {workspace.head}\nChanged files:\n{workspace.changed}"
+    if workspace.guidance:
+        task += "\nRepository guidance from base AGENTS.md:\n" + workspace.guidance
+    tools = workspace.tools
     messages = [system_message(model, REVIEW, tools), {"role": "user", "content": task}]
     client = Client(model, diagnostics)
-    return scope + run_turn(client, messages, tools, repo, base_prompt=REVIEW, review=True)
+    return scope + run_turn(client, messages, tools, workspace.context, base_prompt=REVIEW, review=True)
 
 
 def system_message(model, text, tools):
@@ -100,7 +94,7 @@ def system_message(model, text, tools):
     return {"role": "system", "content": text}
 
 
-def chat(model, access, diagnostics, services, session, resume):
+def chat(model, workspace, diagnostics, services, session, resume):
     """Own the session history and commit each turn after displaying its answer.
 
     Model turns use a shallow copy so cancellation can discard partial
@@ -108,7 +102,8 @@ def chat(model, access, diagnostics, services, session, resume):
     """
     client = Client(model, diagnostics)
     history = session.history
-    tools = chat_tools(access)
+    access = workspace.access
+    tools = workspace.tools
     if services:
         tools.update(service_tools(services, diagnostics))
     instructions = CHAT + f"\nReadable roots: {access.relative_roots(access.readable)}"
@@ -123,12 +118,8 @@ def chat(model, access, diagnostics, services, session, resume):
             progress("Chat can write to permitted directories without prompting.")
     elif access.write_approval == "always" and access.relative_roots(access.writable):
         progress("Write tools unavailable. Approval requires interactive input and stderr.")
-    try:
-        guidance = text_file(access.check_read("AGENTS.md"))
-    except (OSError, ValueError):
-        pass
-    else:
-        instructions += "\nProject guidance from AGENTS.md:\n" + guidance[:8000]
+    if workspace.guidance:
+        instructions += "\nProject guidance from AGENTS.md:\n" + workspace.guidance
     messages = [system_message(model, instructions, tools)]
     if resume:
         commands.restore(session, client, messages)
@@ -154,7 +145,7 @@ def chat(model, access, diagnostics, services, session, resume):
             turn.append({"role": "user", "content": question})
             if history:
                 history.begin(question, session.turns + 1)
-            answer = run_turn(client, turn, tools, access, base_prompt=instructions, history=history)
+            answer = run_turn(client, turn, tools, workspace.context, base_prompt=instructions, history=history)
             show_answer(answer)
             messages = turn
             try:
@@ -165,7 +156,7 @@ def chat(model, access, diagnostics, services, session, resume):
             if not sys.stdin.isatty():
                 raise
             progress("Cancelled. Back to chat.")
-        except (RuntimeError, ValueError, OSError) as error:
+        except (RuntimeError, ValueError, OSError, WorkspaceError) as error:
             if not sys.stdin.isatty():
                 raise
             action = "Command" if command else "Turn"
@@ -176,10 +167,12 @@ def main(argv=None):
     args = parse_args(argv)
     try:
         model, access, services = load(args)
-        trace_file = open_trace(access, args.trace) if getattr(args, "trace", None) else nullcontext()
-        with trace_file as trace, fixed_layout(args.command if getattr(args, "fixed", False) else None):
-            if trace:
+        with ExitStack() as stack:
+            trace = None
+            if getattr(args, "trace", None):
+                trace = stack.enter_context(open_trace(access, args.trace))
                 access = replace(access, trace=Path(trace.name))
+            stack.enter_context(fixed_layout(args.command if getattr(args, "fixed", False) else None))
             diagnostics = Diagnostics(args.verbose, trace)
             if args.command == "doctor":
                 client = Client(model, diagnostics)
@@ -187,17 +180,27 @@ def main(argv=None):
                     show_models(client, probe_all=args.probe_all)
                 else:
                     print(doctor(client))
-            elif args.command == "chat":
+                return 0
+            if args.command == "review":
+                progress("Checking committed changes...")
+            base, head = getattr(args, "base", None), getattr(args, "head", None)
+            if args.ssh:
+                from .ssh import connect
+                workspace = stack.enter_context(connect(access, model, base, head))
+                access = workspace.access
+            else:
+                workspace = prepare(access, base, head)
+            if args.command == "chat":
                 automatic = bool(access.history_days and sys.stdin.isatty())
                 if automatic:
                     progress("History enabled. Saving plaintext chat and tool results on disk.")
                 session = Session(access, diagnostics.secrets, automatic=automatic)
                 try:
-                    chat(model, access, diagnostics, services, session, args.resume)
+                    chat(model, workspace, diagnostics, services, session, args.resume)
                 finally:
                     session.reset()
             elif args.command == "review":
-                show_answer(review(model, access, args.base, args.head, diagnostics))
+                show_answer(review(model, workspace, diagnostics))
                 progress("Review complete.")
                 banner(rows=1)
             else:
@@ -205,7 +208,7 @@ def main(argv=None):
     except KeyboardInterrupt:
         progress("Cancelled.")
         return 130
-    except (ValueError, RuntimeError, OSError) as error:
+    except (ValueError, RuntimeError, OSError, WorkspaceError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
     return 0

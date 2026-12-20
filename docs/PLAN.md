@@ -6,16 +6,16 @@ describes behavior and the [README](../README.md) covers daily use.
 
 ## Current work
 
-The [unified chat session review](HISTORY.md#unified-chat-session-review) is complete.
-No implementation task is currently scheduled.
+### SSH verification
+
+[SSH workspaces](SPEC.md#ssh-workspaces) are implemented. The isolated
+worker tests and a Windows OpenSSH loopback run passed. Repeat chat and
+two-commit review on a Linux SSH host when available. Include paths with
+spaces, line endings, normal cleanup and a disconnect. Keep live hosts
+optional for the offline suite.
 
 ## Open questions and verification gaps
 
-- Discuss local and SSH execution later. Keep the same tools and arguments
-  visible to the agent while the CLI runs on one machine and dispatches
-  tools locally or over SSH to another. Consider running filesystem and
-  Git tools remotely while network tools such as Jira stay local. Discuss
-  how to enforce workspace permissions on the execution host.
 - Keep branching, cross-session search and implicit resume on startup
   out of scope. Use `/clearctx` for a fresh session.
 - Windows of 250k, 500k and 1M tokens were exercised on loopback. Verify
@@ -30,8 +30,9 @@ No implementation task is currently scheduled.
 
 ## Keep the code easy to follow
 
-- Use Python 3.11+, the standard library, and the Git executable. Run from
-  the checkout with `python -m mundane`. Keep turns and tool calls sequential.
+- Use Python 3.11+, the standard library, Git and the system SSH client
+  for SSH mode. Run from the checkout with `python -m mundane`. Keep turns
+  and tool calls sequential.
 - Start with ordinary functions, dataclasses, lists, and dictionaries.
   Keep one module per subject. Create files as each step needs them.
 - Register tool instances by name in a plain dictionary for each command.

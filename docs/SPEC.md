@@ -26,7 +26,7 @@ python -m mundane review a31bc42 f891da0 --workspace ../project > review.md
 python -m mundane doctor
 ```
 
-The workspace defaults to the current directory. Git operations require the
+The local workspace defaults to the current directory. Git operations require the
 Git executable. A local or private OpenAI-compatible endpoint supplies the model.
 
 Keep the [examples](../examples/README.md) runnable from source. Show how
@@ -120,7 +120,7 @@ there were no models to probe.
 
 - `--verbose` adds event names, model or tool labels and available timings
   to stderr. Retry and error messages also appear without this flag.
-- `--trace PATH` explicitly requests a new JSON Lines file of model
+- In local mode, `--trace PATH` explicitly requests a new JSON Lines file of model
   requests, responses, and tool activity, including delegated calls.
   Require a permitted write location and refuse to overwrite an existing
   file. The application owns this output. It grants no write tool to review.
@@ -202,10 +202,12 @@ output finishes. Keep earlier turns intact on cancellation, even during
 manual compaction, loading or clearing history.
 
 File changes already applied stay on disk. Allow cancellation during a
-preview or approval. Once the final file write starts, finish writing and
+preview or approval. Once a local file write starts, finish writing and
 closing the file before handling Ctrl+C. Report the saved path on success.
 If the write also fails, warn that the file may be incomplete and honor
-cancellation before any further model request or tool call.
+cancellation before any further model request or tool call. Treat an
+interrupted remote write as [uncertain](#ssh-workspaces) if its result
+has not arrived.
 At the idle prompt, Ctrl+C exits. Keep exit status 130 for interrupted
 noninteractive runs, review and doctor.
 
@@ -287,7 +289,10 @@ as text. Native mode accepts previous text exchanges. Apply the current
 context budget on the next turn.
 
 Require the same resolved workspace and continued read access to the
-recorded scope. Refuse a narrower scope before exposing stored content.
+recorded scope. For [SSH workspaces](#ssh-workspaces), also match
+the configured SSH destination. Treat existing sessions without a
+destination as local. Keep unscoped legacy imports local. Refuse a
+narrower scope before exposing stored content.
 Never restore write grants or approvals. Allow only one writer per session.
 Lock and validate the target before switching. On failure or cancellation,
 keep the current conversation and its search history. Release the old
@@ -585,7 +590,7 @@ Assume trusted team repositories, including their local Git configuration,
 hooks and installed helpers. Keep the existing Git environment restrictions.
 The tool policy does not sandbox Git itself or code run later by the user.
 Treat repository and service content as data.
-Enable each remote module separately through configuration and use
+Enable each service module separately through configuration and use
 its HTTP API directly. Report unsupported attachment formats clearly.
 
 To add a tool, implement it in the relevant module and register it for the
@@ -597,6 +602,104 @@ To add a standalone command, define its arguments in `parse_args`, choose
 whether it needs workspace and service settings in `config.load`, and
 dispatch it explicitly in `main`. For agent commands, pass the prompt,
 inputs and allowed tools to `run_turn`. Review is the first example.
+
+## SSH workspaces
+
+Chat and review run locally by default. Add `--ssh` to use a remote
+workspace. Target Linux first and support Windows with the same protocol.
+Use the system SSH client and the Python standard library. The remote
+account needs SSH access, Python 3.11+, Git and a writable temporary
+directory. It needs no Mundane checkout, installation, config or service.
+
+### Selecting the workspace
+
+Load configuration on the CLI machine using the usual precedence. For
+example, these sections in a local TOML file select a Linux project.
+
+```toml
+[ssh]
+host = "dev-server"
+workspace = "/home/steve/projects/example"
+
+[access]
+readable_dirs = ["."]
+writable_dirs = ["src", "tests"]
+write_approval = "always"
+```
+
+```sh
+python -m mundane chat --ssh
+python -m mundane review a31bc42 f891da0 --ssh
+```
+
+Use a trusted host name or SSH config alias. SSH handles authentication
+and host key checks in batch mode. Set `ssh.python` to `"python3"`
+(default) or `"python"`. Require an absolute remote workspace, such as
+`C:/Projects/example` on Windows. An explicit `--workspace` overrides
+`ssh.workspace`. Without `--ssh`, ignore `[ssh]`. Doctor stays local.
+
+In SSH mode, pass the merged access settings as data. Resolve absolute
+grants on the remote host and relative grants against the remote workspace.
+Thus `"."` covers that workspace. Apply the same [directory checks](#directory-permissions)
+there, including link checks. Never interpret remote paths using the
+client OS or load a remote TOML file.
+
+### Tool execution
+
+Choose the execution location at registration. Keep the same tool names,
+schemas, relative paths, results and error conventions for native and
+delegated models. Show the destination to the user in the banner or
+startup message. Keep SSH controls and diagnostics out of model prompts.
+
+- The worker runs filesystem and Git tools, reads permitted `AGENTS.md`
+  guidance and prepares reviews, including resolving and pinning commits.
+  It reports effective roots and available workspace tools at startup.
+- The CLI handles models, service tools such as Jira, session storage,
+  history search and approvals. Send only workspace settings and the
+  requests needed to execute tools. Keep model and service credentials,
+  session files and TOML local. Remove configured credential variables
+  from the SSH client environment. Reject `--trace` with `--ssh` because
+  remote grants cannot authorize local trace writes.
+- The worker enforces the command's tool allowlist and validates every
+  call. For `always`, show the exact proposed change on the local terminal.
+  Only apply the approved proposal after rechecking the remote target and
+  original contents. Discard pending approvals on cancellation, terminal
+  failure or disconnect. Close the connection before handling another tool.
+
+### Temporary worker and cleanup
+
+1. Build a small `.pyz` archive in memory from an explicit list of Mundane
+   modules and a worker entry point. Reuse the existing tool code.
+2. Open one SSH connection per chat or review without a pseudo-terminal.
+   Run a fixed Python launcher in isolated mode. Send an initialization
+   line with the archive length, followed by the archive bytes over stdin.
+   Keep workspace paths, revisions and model inputs out of the SSH command
+   line. Reject incomplete transfers before creating any temporary files.
+3. The launcher owns a private [`TemporaryDirectory`](https://docs.python.org/3.11/library/tempfile.html#tempfile.TemporaryDirectory)
+   outside the workspace. Write only the archive there, close it and run
+   it with [`runpy.run_path`](https://docs.python.org/3.11/library/runpy.html#runpy.run_path).
+   Use UTF-8 JSON Lines on the same pipes for initialization, sequential
+   tool requests, approvals and replies. Reserve stdout for the protocol.
+4. On exit the CLI closes input and gives SSH a bounded wait to finish.
+   The worker returns on EOF. Leaving the launcher's `with` block removes
+   the archive and directory on normal exit and Python exceptions.
+   Close open files first, especially on Windows.
+
+Cleanup after a lost connection depends on the remote process noticing
+the disconnect and exiting normally. A forced kill, host crash or locked
+file can leave temporary files. Report cleanup failures when possible.
+Never cache the worker or sweep other invocations' temporary directories.
+
+Use the primary model's `connect_timeout_seconds` for the SSH connection,
+`timeout_seconds` for each exchange and `retries` for interrupted reads.
+Exclude human approval time. Never fall back to local execution.
+Reconnect before sending a new request if the idle connection has closed.
+On reconnect, transfer a fresh worker and recheck the destination,
+workspace, grants and pinned review commits before continuing.
+If a write may have started and its result is lost, stop the batch,
+report the uncertain outcome and require a successful `read_file` on the
+same path before another edit in that chat.
+Never automatically replay a write.
 
 ## Configuration
 
@@ -718,12 +821,14 @@ in both sections. Local Git operations need no service token.
 
 ### Directory permissions
 
-Accept absolute directory entries. Resolve relative entries in either
-default file against the launch directory, including when explicitly
-selecting that default file through another spelling or alias. A standalone
-custom config uses its resolved parent directory. Each grant covers its
-descendants. Model paths always start at the workspace root. Reject
-absolute model paths and any `..` component before looking up a target.
+Accept absolute directory entries. For local workspaces, resolve relative
+entries in either default file against the launch directory, even when
+selecting the default through another spelling or alias. A standalone
+custom config uses its resolved parent directory. For
+[SSH workspaces](#ssh-workspaces), resolve grants on the remote
+host. Each grant covers its descendants. Model paths always start at the
+workspace root. Reject absolute model paths and any `..` component before
+looking up a target.
 Reject malformed entries and unresolved roots. Directory errors identify
 the setting or `--workspace` and the attempted path. Deny every workspace file
 operation outside its allowed directories. A missing or empty list grants
@@ -736,7 +841,7 @@ no access of that kind.
 - **Write** requires a path inside both the workspace and a writable directory.
   Creating a file requires write permission. Changing an existing file also
   requires read permission to check the current contents. The same write
-  boundary applies to trace files. Attachments stay in memory unless
+  boundary applies to local trace files. Attachments stay in memory unless
   a separate file tool saves the text.
 - **Git** must enforce the same read scope on working-tree and historical
   paths. Restrict status, log, diff, search, and revision reads at the source.
@@ -758,7 +863,8 @@ a model request, nor user confirmation can expand the configured roots.
 Protect all loaded files from tool writes, including hard links. Block
 creation of new `.mundane/config.toml` overrides by tools. Protect both
 default targets even when missing, including through a linked parent or
-when `--config` selects another file. The CLI can read its own configuration
+when `--config` selects another file. On the worker, protect the remote
+home and workspace defaults without loading them. The CLI can read its own configuration
 and manage adjacent session storage on explicit commands or when
 automatic recording is enabled. These operations do not grant model
 tools filesystem access to those paths.

@@ -24,7 +24,8 @@ def writes_enabled(access):
     """
     if access.write_approval == "never":
         return True
-    return access.write_approval == "always" and sys.stdin.isatty() and sys.stderr.isatty()
+    return access.write_approval == "always" and (
+        access.approve is not None or (sys.stdin.isatty() and sys.stderr.isatty()))
 
 
 def write_target(access, name):
@@ -102,7 +103,8 @@ def apply_change(access, name, path, original, proposed):
         return "No change needed."
     if "\0" in proposed or len(proposed.encode("utf-8")) > 4_000_000:
         raise ValueError("Expected UTF-8 text up to 4 MB.")
-    if access.write_approval == "always" and not confirm(name, original, proposed):
+    approve = access.approve or confirm
+    if access.write_approval == "always" and not approve(name, original, proposed):
         return "User declined. File unchanged. Do not repeat this request."
     if write_target(access, name) != path:
         raise PermissionError("Target changed. Request a new preview.")

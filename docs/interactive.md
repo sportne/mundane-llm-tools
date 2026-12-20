@@ -5,7 +5,8 @@ The commands below assume a [configuration](configuration.md) with
 grants covering the selected project. Replace the paths and commit IDs.
 Home settings and launch-directory overrides still apply when you pass
 `--workspace`. For complete setups, see [chat](../examples/interactive-chat/README.md)
-and [review](../examples/code-review/README.md).
+and [review](../examples/code-review/README.md). Add `--ssh` to either
+command for a [remote workspace](configuration.md#ssh-workspaces).
 
 ```sh
 python -m mundane doctor
@@ -100,7 +101,8 @@ Piped chat always requires explicit saves.
 Sessions live in `.mundane-llm-tools/sessions/` beside the last loaded
 TOML file. A local override selects local storage. With only the home file,
 storage lives in `~/.mundane/.mundane-llm-tools/sessions/`. Resume from
-the same workspace with read access covering the original scope.
+the same workspace with read access covering the original scope. For SSH
+use the same host or alias. Local and remote sessions stay separate.
 Mundane uses current instructions, tools, models and permissions.
 Delegated mode converts native calls and results to text without replaying
 them. Verify files again before relying on an earlier result.
@@ -185,10 +187,11 @@ Chat places the prompt below a status line at the bottom of the terminal. Wait f
 `Ready` to ask a question. While a request is running, input is paused.
 Press Ctrl+C during a turn or command to cancel it and return to chat.
 Earlier turns stay in context. Edits already applied remain on disk.
-If you press Ctrl+C during a file write, Mundane finishes the write
+If you press Ctrl+C during a local file write, Mundane finishes the write
 and reports the saved path before returning to chat.
 If the write fails, check the file for partial changes. Cancellation
-still stops the turn.
+still stops the turn. If an SSH write is interrupted, the remote file may
+have changed. Check it with `read_file` before requesting another edit.
 At the idle prompt, Ctrl+C exits. A provider may continue processing
 an interrupted request.
 Approvals discard queued keystrokes in both layouts. Type `yes` after

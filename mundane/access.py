@@ -6,11 +6,41 @@ resolving links. Session storage and active traces have extra restrictions
 because they may contain material from other requests.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 
 SESSION_DIR = ".mundane-llm-tools"
+
+
+def directory(path, setting):
+    try:
+        result = path.resolve(strict=True)
+        if result.is_dir():
+            return result
+    except (OSError, RuntimeError, ValueError):
+        pass
+    raise ValueError(f"{setting} requires an existing directory: {path}")
+
+
+def grant_names(table, key):
+    names = table.get(key, [])
+    if not isinstance(names, list) or any(
+        not isinstance(n, str) or not n.strip() for n in names
+    ):
+        raise ValueError(f"{key} must be a list of directory names.")
+    return names
+
+
+def roots(table, key, parent):
+    paths = []
+    for name in grant_names(table, key):
+        path = Path(name)
+        if path.anchor and not path.is_absolute():
+            raise ValueError(f"Use an absolute or relative path in access.{key}: {path}")
+        paths.append(directory(parent / path, f"access.{key}"))
+    return tuple(paths)
 
 
 def in_sessions(path):
@@ -50,11 +80,14 @@ class Access:
     workspace: Path
     readable: tuple[Path, ...]
     writable: tuple[Path, ...]
-    config: Path
+    config: Path | None
     trace: Path | None = None
     write_approval: str = "always"
     default_configs: tuple[Path, ...] = ()
     history_days: int = 0  # Zero means no automatic chat history.
+
+    ssh_host: str = ""
+    approve: Callable[[str, str | None, str], bool] | None = None  # Worker relays a proposal to the CLI.
 
     @property
     def session_dir(self):
@@ -109,6 +142,8 @@ class Access:
         if path.name.lower() == "config.toml" and path.parent.name.lower() == ".mundane":
             raise PermissionError("Cannot write a Mundane configuration file.")
         for config in (self.config, *self.default_configs):
+            if config is None:
+                continue
             if path == config or (path.exists() and config.exists() and path.samefile(config)):
                 raise PermissionError("Cannot write a Mundane configuration file.")
         return path

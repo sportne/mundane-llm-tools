@@ -1,0 +1,45 @@
+"""Prepare the workspace on the machine that holds the files.
+
+The CLI and temporary worker use the same registrations, repository
+instructions and pinned revisions. Only plain setup data crosses SSH.
+The repository and filesystem handles stay on the execution host.
+"""
+
+from dataclasses import dataclass
+
+from .access import Access
+from .tools import text_file
+from .tools.filesystem import chat_tools
+from .tools.git import Repository
+from .tools.review import review_tools
+
+
+class WorkspaceError(Exception):
+    """Stop the turn when continuing a batch could use the wrong state."""
+
+
+@dataclass
+class Workspace:
+    access: Access
+    tools: dict
+    context: object
+    guidance: str = ""
+    base: str = ""
+    head: str = ""
+    changed: str = ""
+
+
+def prepare(access, base=None, head=None):
+    if base is not None:
+        repo = Repository(access, base, head)
+        changed = repo.diff(names=True)
+        guidance = ""
+        if changed and repo.roots == ["."]:
+            guidance = repo.read("base", "AGENTS.md", optional=True)
+        return Workspace(access, review_tools(), repo, guidance, repo.base, repo.head, changed)
+
+    try:
+        guidance = text_file(access.check_read("AGENTS.md"))[:8000]
+    except (OSError, ValueError):
+        guidance = ""
+    return Workspace(access, chat_tools(access), access, guidance)

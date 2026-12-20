@@ -29,6 +29,13 @@ and stop strings. [translate](../mundane/delegated.py) sends only the latest
 primary response to the translator alongside its instructions and tools.
 Both modes use `execute_tool` to validate arguments and run each call.
 
+[Workspace setup](../mundane/workspace.py) runs locally or in a temporary
+[worker](../mundane/worker.py). [SSH registration](../mundane/ssh.py) binds
+the same definitions to the worker's available tools. Include any new
+workspace modules in [the archive](../mundane/ssh_transport.py). Test the
+packaged code without an SSH server with
+`python -B -m unittest discover -s tests -p test_ssh.py -v`.
+
 ## Adding a tool
 
 Follow [FileInfo from schema to execution](../examples/adding-a-tool/README.md)
@@ -37,7 +44,7 @@ how a mode limits its tools.
 
 | Kind | Example | Where to register |
 | --- | --- | --- |
-| Working tree | [FileInfo](../mundane/tools/filesystem.py) uses `Access` for scoped paths | `chat_tools` |
+| Working tree | [FileInfo](../mundane/tools/filesystem.py) uses `Access` for scoped paths | `chat_definitions`, filtered by `chat_tools` |
 | Commit review | [ReadFile](../mundane/tools/review.py) uses `Repository` for committed content | `review_tools` |
 | Service | [ReadGitLabFile](../mundane/tools/gitlab.py) implements `read(args)` with a configured client | Module `TOOLS` list and, for a new service, [service_tools](../mundane/tools/remote.py) |
 

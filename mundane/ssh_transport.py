@@ -1,0 +1,158 @@
+"""Ship the workspace code over a single system SSH connection.
+
+The only remote command is a fixed Python launcher. All settings and
+requests travel through pipes. One exchange at a time runs on a helper
+thread so blocked pipe I/O remains cancellable on Windows and Linux.
+"""
+
+import base64
+import io
+import json
+import os
+import subprocess
+import threading
+import time
+import zipfile
+from concurrent.futures import Future
+from contextlib import suppress
+from pathlib import Path
+
+from .terminal import progress
+from .tools import ARGUMENTS
+from .workspace import WorkspaceError
+
+
+MODULES = (
+    "__init__", "access", "terminal", "workspace", "worker",
+    "tools/__init__", "tools/edits", "tools/filesystem", "tools/git", "tools/review",
+)
+
+# Encode only this constant to avoid shell-specific multiline quoting.
+LAUNCHER = """
+import json, runpy, sys, tempfile
+from pathlib import Path
+
+def fail(reason):
+    print(json.dumps({'error': reason}))
+    sys.exit(0)
+
+stream = sys.stdin.buffer
+header = json.loads(stream.readline())
+size = header.pop('size')
+if not 0 < size <= 4000000:
+    sys.exit('Invalid worker size.')
+payload = stream.read(size)
+if len(payload) != size:
+    sys.exit('Incomplete worker transfer.')
+if sys.version_info < (3, 11):
+    fail('Mundane requires Python 3.11 or later.')
+root = Path(header['workspace'])
+if not root.is_absolute():
+    fail(f'Use an absolute remote path for ssh.workspace or --workspace: {root}')
+try:
+    root = root.resolve(strict=True)
+except (OSError, RuntimeError, ValueError):
+    fail(f'ssh.workspace or --workspace requires an existing directory: {root}')
+if Path(tempfile.gettempdir()).resolve().is_relative_to(root):
+    fail('The worker needs a temporary directory outside the workspace.')
+with tempfile.TemporaryDirectory(prefix='mundane-worker-') as folder:
+    archive = Path(folder).resolve() / 'worker.pyz'
+    archive.write_bytes(payload)
+    runpy.run_path(str(archive), init_globals={'request': header}, run_name='__main__')
+"""
+
+
+def archive():
+    data = io.BytesIO()
+    package = Path(__file__).parent
+    with zipfile.ZipFile(data, "w", zipfile.ZIP_DEFLATED) as bundle:
+        bundle.writestr("__main__.py", "from mundane.worker import main\nmain(request)\n")
+        for name in MODULES:
+            bundle.write(package / (name + ".py"), "mundane/" + name + ".py")
+    return data.getvalue()
+
+
+def ssh_command(settings, timeout):
+    # Avoid implicit current-directory executable lookup on Windows.
+    name = "ssh.exe" if os.name == "nt" else "ssh"
+    for entry in os.get_exec_path():
+        path = Path(entry) / name
+        if path.is_absolute() and path.is_file() and os.access(path, os.X_OK):
+            break
+    else:
+        raise WorkspaceError("Install the system SSH client on PATH.")
+    encoded = base64.b64encode(LAUNCHER.encode()).decode("ascii")
+    code = f"import base64;exec(base64.b64decode('{encoded}'))"
+    command = f'{settings.python} -I -u -c "{code}"'
+    return [str(path), "-T", "-a", "-x", "-o", "BatchMode=yes", "-o", "ClearAllForwardings=yes",
+            "-o", f"ConnectTimeout={timeout}", "-o", "ServerAliveInterval=15",
+            "-o", "ServerAliveCountMax=3", "--", settings.host, command]
+
+
+def encode(message):
+    return json.dumps(message).encode("ascii") + b"\n"
+
+
+class Disconnected(WorkspaceError):
+    """The connection failed before a complete reply arrived."""
+
+
+class Channel:
+    def __init__(self, command, timeout, credentials=()):
+        self.timeout = timeout
+        # Even an SSH alias using SendEnv must not forward configured keys.
+        env = os.environ.copy()
+        for name in credentials:
+            env.pop(name.upper() if os.name == "nt" else name, None)
+        self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                        shell=False, env=env)
+
+    def exchange(self, message, payload=None):
+        data = encode(message) if payload is None else encode(dict(message, size=len(payload))) + payload
+        pending = Future()
+
+        def transfer():
+            try:
+                self.process.stdin.write(data)
+                self.process.stdin.flush()
+                # Allow two 4 MB files in an approval, including JSON escaping.
+                line = self.process.stdout.readline(64_000_000)
+                if not line.endswith(b"\n"):
+                    raise Disconnected("SSH worker stopped before replying.")
+                reply = ARGUMENTS.decode(line.decode("utf-8"))
+                if not isinstance(reply, dict) or len(reply) != 1:
+                    raise ValueError("Invalid worker reply.")
+                pending.set_result(reply)
+            except (OSError, ValueError, RecursionError):
+                pending.set_exception(Disconnected("Invalid or interrupted SSH worker reply."))
+            except BaseException as error:
+                pending.set_exception(error)
+
+        thread = threading.Thread(target=transfer, daemon=True)
+        thread.start()
+        deadline = time.monotonic() + self.timeout
+        try:
+            while thread.is_alive():
+                thread.join(0.05)
+                if time.monotonic() >= deadline:
+                    raise Disconnected("SSH worker timed out.")
+            return pending.result()
+        except BaseException:
+            # Kill SSH before closing a buffered pipe held by the I/O thread.
+            self.process.kill()
+            raise
+
+    def close(self):
+        with suppress(OSError):
+            self.process.stdin.close()
+        try:
+            status = self.process.wait(timeout=3)
+        except (subprocess.TimeoutExpired, KeyboardInterrupt) as error:
+            self.process.kill()
+            status = self.process.wait()
+            if isinstance(error, KeyboardInterrupt):
+                raise
+        finally:
+            self.process.stdout.close()
+        if status:
+            progress(f"SSH exited with status {status}. Remote cleanup could not be confirmed.")

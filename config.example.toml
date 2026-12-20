@@ -30,6 +30,14 @@ readable_dirs = ["."]
 writable_dirs = []               # Read-only until you add directories.
 write_approval = "always"        # "never" skips approval. "disabled" blocks edits.
 
+## Optional remote workspace. Only chat --ssh and review --ssh use these
+## settings. In SSH mode [access] paths are remote and "." is the workspace.
+## Use a trusted OpenSSH alias with noninteractive login and a known host key.
+# [ssh]
+# host = "dev-server"
+# workspace = "/home/steve/projects/example"  # Or "C:/Projects/example"
+# python = "python3"                         # Or "python" on Windows
+
 [history]
 ## Interactive chat only. Logs can contain private code and conversation text.
 enabled = false                  # Save completed turns and enable search_history.

@@ -1,8 +1,8 @@
 """Load home settings, launch-directory overrides and command-line options.
 
-Both default files interpret relative grants from the launch directory.
-An explicit file bypasses discovery. HTTP clients look up credential
-variables only after settings have been combined.
+For local work, both default files resolve relative grants from the launch
+directory. SSH sends grants to the worker for resolution. An explicit file
+bypasses discovery. HTTP clients look up credentials after merging settings.
 """
 
 import re
@@ -10,7 +10,7 @@ import tomllib
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from .access import Access
+from .access import Access, directory, grant_names, roots
 
 
 DEFAULT_CONNECT_TIMEOUT = 10
@@ -30,31 +30,6 @@ class Model:
     connect_timeout_seconds: int = DEFAULT_CONNECT_TIMEOUT
     compaction_buffer_percent: int = 15
     max_output_tokens: int = 0
-
-
-def directory(path, setting):
-    try:
-        result = path.resolve(strict=True)
-        if result.is_dir():
-            return result
-    except (OSError, RuntimeError, ValueError):
-        pass
-    raise ValueError(f"{setting} requires an existing directory: {path}")
-
-
-def roots(table, key, parent):
-    names = table.get(key, [])
-    if not isinstance(names, list) or any(
-        not isinstance(n, str) or not n.strip() for n in names
-    ):
-        raise ValueError(f"{key} must be a list of directory names.")
-    paths = []
-    for name in names:
-        path = Path(name)
-        if path.anchor and not path.is_absolute():
-            raise ValueError(f"Use an absolute or relative path in access.{key}: {path}")
-        paths.append(directory(parent / path, f"access.{key}"))
-    return tuple(paths)
 
 
 def merge(settings, overrides):
@@ -137,6 +112,42 @@ def history_days(settings):
     return days if enabled else 0
 
 
+@dataclass(frozen=True)
+class SSHSettings:
+    host: str
+    python: str
+    workspace: str
+    access: dict
+    config: Path
+    history_days: int
+    credentials: tuple[str, ...] = ()
+
+
+def ssh_settings(args, data, access, config, days):
+    settings = data.get("ssh", {})
+    if not isinstance(settings, dict) or settings.keys() - {"host", "workspace", "python"}:
+        raise ValueError("Use host, workspace and optional python in [ssh].")
+    host = settings.get("host")
+    if not isinstance(host, str) or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", host):
+        raise ValueError("Set ssh.host to a host name or SSH config alias.")
+    python = settings.get("python", "python3")
+    if python not in ("python3", "python"):
+        raise ValueError("Use python3 or python for ssh.python.")
+    path = args.workspace if args.workspace is not None else settings.get("workspace")
+    if not isinstance(path, str) or not path or not path.isprintable():
+        raise ValueError("Set ssh.workspace or pass --workspace with an absolute remote path.")
+    if args.trace:
+        raise ValueError("Remote grants cannot authorize a local --trace file.")
+    for key in ("readable_dirs", "writable_dirs"):
+        grant_names(access, key)
+    credentials = [data.get(section, {}).get("api_key_env") for section in ("model", "translator")]
+    services = data.get("services", {})
+    if isinstance(services, dict):
+        credentials.extend(s.get("token_env") for s in services.values() if isinstance(s, dict))
+    return SSHSettings(host, python, path, access, config, days,
+                       tuple(key for key in credentials if isinstance(key, str) and key))
+
+
 def load(args):
     discover = args.command == "doctor" and (args.list_models or args.probe_all)
     data, config, base, defaults = read_settings(args.config, discover=discover, chat=args.command == "chat")
@@ -155,11 +166,17 @@ def load(args):
         return model, None, {}
     if args.command not in ("chat", "review"):
         raise ValueError(f"Unsupported command: {args.command}")
-    permissions = Access(directory(args.workspace, "--workspace"),
-                         roots(access, "readable_dirs", base),
-                         roots(access, "writable_dirs", base),
-                         config, write_approval=approval, default_configs=defaults,
-                         history_days=history_days(data.get("history", {})) if args.command == "chat" else 0)
+    days = history_days(data.get("history", {})) if args.command == "chat" else 0
+    if args.ssh:
+        # Remote paths must reach the worker unchanged, even across OSes.
+        permissions = ssh_settings(args, data, access, config, days)
+    else:
+        root = Path(args.workspace) if args.workspace is not None else Path.cwd()
+        permissions = Access(directory(root, "--workspace"),
+                             roots(access, "readable_dirs", base),
+                             roots(access, "writable_dirs", base),
+                             config, write_approval=approval, default_configs=defaults,
+                             history_days=days)
     return model, permissions, data.get("services", {}) if args.command == "chat" else {}
 
 

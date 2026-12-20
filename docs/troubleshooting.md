@@ -15,7 +15,7 @@ target paths and retry notices stay in the terminal history. Scroll back
 using your terminal's controls. Redirected stderr gets plain activity lines.
 Redirect stdout to save just the answers or review report.
 
-Use `--verbose` for model and tool timings. For chat or review, add
+Use `--verbose` for model and tool timings. For local chat or review, add
 `--trace src/session.jsonl` to create a new trace under a writable directory.
 Each event includes the turn and round. Model events identify the role.
 Relative trace paths start at the workspace root. **Traces can contain

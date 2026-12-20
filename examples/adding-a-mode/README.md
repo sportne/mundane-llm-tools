@@ -9,7 +9,8 @@ small set of registered tools. The application enforces its scope.
 1. [parse_args and main](../../mundane/__main__.py) define `review BASE HEAD`,
    accept shared flags, and send the result to stdout. [load](../../mundane/config.py)
    builds the workspace permissions. Review receives no service settings.
-2. `review` constructs a [Repository](../../mundane/tools/git.py). It
+2. [prepare](../../mundane/workspace.py) constructs a [Repository](../../mundane/tools/git.py)
+   on the machine holding the project. It
    requires the repository root, resolves both revisions to object IDs
    and restricts paths to readable roots. The first changed-file list
    comes from Git. An empty list ends the task without a model request.

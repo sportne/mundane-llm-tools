@@ -48,6 +48,8 @@ def run(question, client, messages, tools, directory):
     elif command == "/load":
         if argument:
             history = sessions.load(directory, argument)
+            if client.model.translator:
+                history = sessions.text_history(history)
             messages[1:] = history
             reset_tool()
             progress(f"Loaded {argument}.")

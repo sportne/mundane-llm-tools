@@ -148,6 +148,27 @@ def valid_history(history):
     return not pending and history[-1]["role"] == "assistant"
 
 
+def text_history(history):
+    """Render validated native rounds for a primary model that only accepts text."""
+    messages = []
+    pending = {}
+    for message in history:
+        if message.get("tool_calls"):
+            lines = [message["content"]] if message["content"] else []
+            for call in message["tool_calls"]:
+                call_id, name, arguments = unpack_call(call)
+                pending.setdefault(call_id, []).append(name)
+                lines.append(f"Called {name} {arguments}")
+            messages.append({"role": "assistant", "content": "\n".join(lines)})
+        elif message["role"] == "tool":
+            name = pending[message["tool_call_id"]].pop(0)
+            messages.append({"role": "user", "name": "tool_result",
+                             "content": f"Tool result for {name}:\n{message['content']}"})
+        else:
+            messages.append(message)
+    return messages
+
+
 def load(directory, name):
     if not NAME.fullmatch(name):
         raise ValueError("Use /load with a saved session name.")

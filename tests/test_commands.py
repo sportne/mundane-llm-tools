@@ -172,6 +172,32 @@ class SessionTests(unittest.TestCase):
         self.client.complete.assert_not_called()
         self.assertFalse(self.directory.exists())
 
+    def test_partial_save_removes_only_the_new_snapshot(self):
+        self.client.complete.return_value = {"content": "stock"}
+        clock = self.enterContext(patch("mundane.sessions.datetime"))
+        clock.now.return_value = datetime(2026, 4, 1, 12)
+        first = sessions.save(self.directory, self.client, self.messages)
+        original = self.directory / (first + ".json")
+        before = original.read_bytes()
+
+        def failing_open(*args, **kwargs):
+            stream = open(*args, **kwargs)
+            write = stream.write
+
+            def partial(data):
+                write(data[:10])
+                raise failure
+
+            stream.write = partial
+            return stream
+
+        for failure in (OSError("disk full"), KeyboardInterrupt()):
+            with self.subTest(failure=failure), patch("mundane.sessions.open", failing_open):
+                with self.assertRaises(type(failure)):
+                    sessions.save(self.directory, self.client, self.messages)
+                self.assertEqual(list(self.directory.glob("*.json")), [original])
+                self.assertEqual(original.read_bytes(), before)
+
     def test_invalid_session_or_failed_compaction_keeps_history(self):
         self.directory.mkdir()
         name = "example-20260401-120000"

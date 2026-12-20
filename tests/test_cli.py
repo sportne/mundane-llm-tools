@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 
 from fake_provider import EDIT, READ, STOCK, Provider
+from test_client import call
 from test_git import GitFixture
 
 
@@ -94,6 +95,38 @@ class CliTests(unittest.TestCase):
         self.assertIn("New instructions.", requests[0]["messages"][0]["content"])
         self.assertEqual(requests[0]["messages"][1:-1], history)
         self.assertNotIn("Running read_file", result.stderr)
+
+    def test_restore_native_tools_in_text_mode_and_save_again(self):
+        batch = {"role": "assistant", "content": "Inspecting stock.",
+                 "tool_calls": [call("read_file", {"path": "stock.py"}, "read"),
+                                call("get_file_info", {"path": "stock.py"}, "info")]}
+        result, _ = session(self.root, [{"message": batch}, {"text": "Inspected."}, {"text": "native"}],
+                            questions="Check stock\n/save\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        directory = self.root / ".mundane-llm-tools"
+        original, = directory.glob("native-*.json")
+        before = original.read_bytes()
+        steps = [{"text": "ANSWER: Line 2."}, {"text": "ANSWER"}, {"text": "delegated"}]
+        result, requests = session(self.root, steps, delegated=True,
+                                   questions=f"/load {original.stem}\nWhich line?\n/save\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([r["model"] for r in requests], ["reason", "translator", "reason"])
+        history = requests[0]["messages"][1:-1]
+        self.assertTrue(all(m["role"] in ("user", "assistant") and isinstance(m["content"], str)
+                            and "tool_calls" not in m and "tool_call_id" not in m for m in history))
+        self.assertIn("Inspecting stock.", history[1]["content"])
+        self.assertIn("stock.py", history[1]["content"])
+        self.assertIn("read_file", history[2]["content"])
+        self.assertIn("available > requested", history[2]["content"])
+        self.assertIn("get_file_info", history[3]["content"])
+        self.assertIn("bytes", history[3]["content"])
+        self.assertNotIn("Running ", result.stderr)
+        self.assertEqual(original.read_bytes(), before)
+        saved, = directory.glob("delegated-*.json")
+        result, requests = session(self.root, [{"text": "Yes."}], questions=f"/load {saved.stem}\nStill here?\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(requests[0]["messages"][1:1 + len(history)], history)
+        self.assertNotIn("Running ", result.stderr)
 
     def test_delegated_save_and_compact_use_primary_only(self):
         steps = [{"text": "ANSWER: Hello"}, {"text": "ANSWER"}, {"text": "greetings"},

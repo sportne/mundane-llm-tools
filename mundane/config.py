@@ -13,7 +13,7 @@ DEFAULT_CONNECT_TIMEOUT = 10
 @dataclass(frozen=True)
 class Model:
     base_url: str
-    name: str
+    name: str = ""  # Discovery can run before a model has been selected.
     api_key_env: str | None = None
     context_window: int = 32768
     max_rounds: int = 20
@@ -51,8 +51,9 @@ def load(args):
     except (OSError, tomllib.TOMLDecodeError, UnicodeError):
         raise ValueError("Cannot read TOML configuration. Check --config.") from None
 
-    model = load_model(data.get("model", {}), "model", args)
-    if "translator" in data:
+    discover = args.command == "doctor" and (args.list_models or args.probe_all)
+    model = load_model(data.get("model", {}), "model", args, discover=discover)
+    if not discover and "translator" in data:
         translator = load_model(data["translator"], "translator")
         model = replace(model, translator=translator)
     access = data.get("access", {})
@@ -75,7 +76,7 @@ def load(args):
     return model, permissions, data.get("services", {}) if args.command == "chat" else {}
 
 
-def load_model(settings, section, args=None):
+def load_model(settings, section, args=None, *, discover=False):
     allowed = {"base_url", "name", "api_key_env", "connect_timeout_seconds", "timeout_seconds",
                "retries", "context_window"}
     if args:
@@ -90,7 +91,8 @@ def load_model(settings, section, args=None):
                 raise ValueError("Use a separate config to change a keyed endpoint.")
             settings[name] = override
 
-    for name in ("base_url", "name"):
+    required = ("base_url",) if discover and "name" not in settings else ("base_url", "name")
+    for name in required:
         if not isinstance(settings.get(name), str) or not settings[name].strip():
             raise ValueError(f"Set {section}.{name} in the configuration.")
     model = Model(**settings)

@@ -18,9 +18,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def session(root, steps, *, command=("chat",), questions="", delegated=False, access="",
-            flags=(), context_limit=None, record=None):
+            flags=(), context_limit=None, record=None, models=None):
     """Run the installed Python interpreter against this checkout and one local script."""
-    with Provider(steps, context_limit=context_limit, record=record) as provider:
+    with Provider(steps, context_limit=context_limit, record=record, models=models) as provider:
         config = provider.write_config(root, delegated=delegated, access=access)
         argv = [sys.executable, "-B", "-m", "mundane", *command, "--config", str(config), *flags]
         if command[0] != "doctor":
@@ -54,6 +54,51 @@ class CliTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("passed", result.stdout)
         self.assertEqual(requests[0]["tools"][0]["function"]["name"], "probe")
+
+    def test_model_listing_and_chat_use_only_models_api(self):
+        models = [{"id": "basic"}, {"id": "rich", "context_length": 8192,
+                  "capabilities": {"tools": True, "thinking": False, "vision": True}}]
+        result, requests = session(self.root, [], command=("doctor", "--list"), models=models)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(requests, [{"method": "GET", "path": "/v1/models"}])
+        self.assertIn("basic Unknown Unknown Unknown Unknown", " ".join(result.stdout.split()))
+        self.assertIn("rich 8192 Yes No Yes", " ".join(result.stdout.split()))
+        self.assertNotIn("probe", result.stdout)
+
+        chat, turns = session(self.root, [{"text": "one"}, {"text": "two"}], models=models,
+                              questions="/help\nFirst\n/models\nSecond\n")
+        self.assertEqual(chat.returncode, 0, chat.stderr)
+        self.assertIn("/models", chat.stderr)
+        self.assertIn(result.stdout, chat.stderr)
+        self.assertEqual(turns[1:2], requests)
+        self.assertEqual(turns[2]["model"], "reason")
+        self.assertEqual([m["content"] for m in turns[2]["messages"][1:]], ["First", "one", "Second"])
+
+    def test_probe_all_uses_native_calls_and_continues_after_failure(self):
+        models = [{"id": "first", "capabilities": ["tools"]}, {"id": "first"},
+                  {"id": "second"}, {"id": "third"}]
+        steps = [{"status": 400}, {"call": "probe", "args": {"number": 41}},
+                 {"call": "probe", "args": {"number": 42}}]
+        result, requests = session(self.root, steps, command=("doctor", "--probe-all"),
+                                   delegated=True, models=models)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("2 of 3", result.stderr)
+        self.assertIn("HTTP 400", result.stderr)
+        self.assertIn("first Unknown Yes Unknown Unknown FAIL", " ".join(result.stdout.split()))
+        self.assertEqual(result.stdout.count("FAIL"), 2)
+        self.assertIn("PASS", result.stdout)
+        self.assertEqual(requests[0], {"method": "GET", "path": "/v1/models"})
+        self.assertEqual([r["model"] for r in requests[1:]], ["first", "second", "third"])
+        for req in requests[1:]:
+            self.assertEqual(req["tools"][0]["function"]["name"], "probe")
+            self.assertEqual(len(req["messages"]), 1)
+
+    def test_empty_model_list(self):
+        for flag, status in (("--list", 0), ("--probe-all", 1)):
+            result, requests = session(self.root, [], command=("doctor", flag), models=[])
+            self.assertEqual(result.returncode, status)
+            self.assertIn("No models", result.stdout + result.stderr)
+            self.assertEqual(len(requests), 1)
 
     def test_chat_commands_are_local(self):
         steps = [{"text": "Answer"}, {"text": "Second"}]

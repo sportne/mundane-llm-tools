@@ -28,6 +28,7 @@ class MenuTests(unittest.TestCase):
         self.assertEqual(result, "/compact")
         self.assertIn("> /compact", screen)
         self.assertEqual(self.submit(["/", "up", "\r"])[0], "/quit")
+        self.assertEqual(self.submit(["/", "m", "\t", "\r"])[0], "/models")
         self.assertEqual(self.submit(["/", "up", "\x1b", "a", "c", "left", "b", "\r"])[0], "abc")
         self.assertEqual(self.submit(["/", "/", "a", "\r"])[0], "//a")
 
@@ -46,8 +47,8 @@ class MenuTests(unittest.TestCase):
         for rows, width in ((5, 80), (2, 40)):
             lines = menu.menu_lines("/", options, 5, rows, width)
             self.assertEqual(len(lines), rows + 1)
-            self.assertTrue(lines[-2].startswith("> /save"))
-            self.assertIn("6/9", lines[-1])
+            self.assertTrue(lines[-2].startswith("> /models"))
+            self.assertIn("6/10", lines[-1])
             self.assertIn("Esc", lines[-1])
             self.assertLess(len(lines[-1]), width)
 

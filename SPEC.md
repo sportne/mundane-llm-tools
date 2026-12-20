@@ -87,6 +87,20 @@ model responsible for tool calls. In delegated mode, also test the handoff
 from the reasoning model. Report which step failed and exit nonzero on
 failure. Run only on request, using no repository content or real tools.
 
+`doctor --list` and `doctor --probe-all` use the primary endpoint's
+OpenAI-compatible `GET /models` relative to its base URL. Require no
+model name or translator for discovery. Use the same authentication,
+timeouts and retries as chat. Validate the list before probing and keep
+the first occurrence of each ID in server order. Do not require listing
+for ordinary commands or call provider-specific endpoints.
+
+Report optional context length and advertised tool, thinking and vision
+capabilities separately from live results. Missing information is unknown.
+Listing alone sends no completions. For `--probe-all`, run the native
+probe once per distinct ID with the shared token budget, without delegation.
+Continue after individual failures. Exit nonzero if any probe failed or
+there were no models to probe.
+
 ### Debugging
 
 - `--verbose` adds model names, tool names, timings, and failure details
@@ -186,6 +200,8 @@ Line-by-line chat accepts complete commands and lists names for bare
 unknown commands locally. Use `//` to send text starting with a slash.
 
 - `/help` and `/tools` list commands and currently available tools.
+- `/models` shows the same list as `doctor --list` without changing the
+  conversation or the selected models.
 - `/context` reports estimated use and limits. `/compact` summarizes
   completed history with the primary model and reports the change.
 - `/clearctx` starts fresh with current instructions and tools. Keep
@@ -224,7 +240,7 @@ review priorities. It cannot change permissions, tools, or configuration.
 
 ### Model interaction
 
-Use one HTTP client for OpenAI-compatible Chat Completions. Set request
+Use one HTTP client for OpenAI-compatible Chat Completions and Models. Set request
 timeouts and report endpoint errors clearly.
 
 - **Native** is the default. Send the permitted tools to the reasoning

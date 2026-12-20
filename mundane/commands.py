@@ -2,6 +2,7 @@
 
 from . import sessions
 from .context import compact, history_budget
+from .models import show_models
 from .terminal import progress, reset_tool
 from .tokens import estimate
 
@@ -12,6 +13,7 @@ COMMANDS = {
     "/compact": "Summarize conversation history",
     "/clearctx": "Clear conversation history",
     "/tools": "List available tools",
+    "/models": "List models on the primary endpoint",
     "/save": "Save this conversation",
     "/load": "Choose a saved session",
     "/exit": "Leave chat",
@@ -41,6 +43,8 @@ def run(question, client, messages, tools, directory):
     elif command == "/tools":
         for tool in tools.values():
             progress(f"{tool.name:20} {tool.description}")
+    elif command == "/models":
+        show_models(client, output=progress)
     elif command == "/clearctx":
         del messages[1:]
         reset_tool()

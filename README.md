@@ -160,17 +160,40 @@ Chat reads the working copy of a permitted root `AGENTS.md`. Review reads
 the base commit's copy. Long conversations are summarized in memory.
 Set `context_window` to match your endpoint. Token counts are estimates.
 
+### Discover models
+
+```sh
+python -m mundane doctor --list
+python -m mundane doctor --probe-all
+```
+
+Both commands use `GET {base_url}/models` on the primary endpoint. You can
+leave `name` out of `[model]` for these commands while choosing a model.
+Plain `doctor`, chat and review still work on servers without model listing.
+
+`--list` makes no inference requests. Context, Tools, Thinking and Vision
+show optional metadata advertised in the list. Standard OpenAI model
+entries can leave all four columns `Unknown`.
+
+`--probe-all` adds a Native probe column. It sends a synthetic tool request
+directly to each distinct model ID, including models that may only support
+embeddings. This can load models or incur charges. The probes share the
+configured token limit and bypass the translator. A failure means that
+specific request failed. Check stderr for details. The command continues
+through the list and exits nonzero if any probe fails or the list is empty.
+
 ### Chat commands
 
 Type `/` in the fixed prompt to browse commands. Type more letters to
 filter, use ↑ and ↓ to move, Tab to complete, Enter to accept and Esc
 to cancel. The counter shows your position among the matches. For example,
-`6/9` means the sixth of nine choices. Type `//` to start a question with a slash.
+`6/10` means the sixth of ten choices. Type `//` to start a question with a slash.
 
 | Command | Action |
 | --- | --- |
 | `/help` | List the commands. |
 | `/tools` | Show the tools available in this chat. |
+| `/models` | List models as in `doctor --list`. Keep the selected model and conversation unchanged. |
 | `/context` | Show estimated token use, the context window and any rate limit. |
 | `/compact` | Ask the primary model to summarize the conversation. Compare estimated use before and after. |
 | `/clearctx` | Clear the conversation. Keep project instructions, tools, scrollback and saved files. |

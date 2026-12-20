@@ -1,4 +1,4 @@
-"""Synchronous, non-streaming Chat Completions with bounded retries."""
+"""Synchronous Models and non-streaming Chat Completions with bounded retries."""
 
 import http.client
 import ipaddress
@@ -68,8 +68,22 @@ class Client:
         if model.translator:
             self.translator = Client(model.translator, self.diagnostics, "translator", self.budget)
 
-    def complete(self, messages, tools, *, max_tokens=None):
-        body = {"model": self.model.name, "messages": messages, "stream": False}
+    def list_models(self):
+        request = Request(self.model.base_url.rstrip("/") + "/models", headers=self.headers)
+        payload = send(self.opener, request, self.model.connect_timeout_seconds, self.model.retries,
+                       self.diagnostics, "Models", self.role, activity="Listing models")
+        if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+            raise RuntimeError("Invalid Models response. Expected a data array.")
+        models = {}
+        for entry in payload["data"]:
+            name = entry.get("id") if isinstance(entry, dict) else None
+            if not isinstance(name, str) or not name.strip() or not name.isprintable():
+                raise RuntimeError("Invalid model ID in Models response.")
+            models.setdefault(name, entry)
+        return list(models.values())
+
+    def complete(self, messages, tools, *, max_tokens=None, model_name=None):
+        body = {"model": model_name or self.model.name, "messages": messages, "stream": False}
         if tools:
             body["tools"] = tools
         elif self.translator and max_tokens is None:
@@ -81,10 +95,10 @@ class Client:
         try:
             message = self._send(body)
         except (RuntimeError, OSError, ValueError) as error:
-            self.diagnostics.record("request_failed", self.model.name,
+            self.diagnostics.record("request_failed", body["model"],
                                     seconds=time.monotonic() - started, role=self.role, error=str(error))
             raise
-        self.diagnostics.record("response", self.model.name,
+        self.diagnostics.record("response", body["model"],
                                 seconds=time.monotonic() - started, role=self.role, message=message)
         return message
 
@@ -96,7 +110,7 @@ class Client:
         elif self.diagnostics.round:
             activity += f" (round {self.diagnostics.round}/{self.model.max_rounds})"
         payload = send(self.opener, request, self.model.connect_timeout_seconds, self.model.retries,
-                       self.diagnostics, self.model.name, self.role, model_body=body,
+                       self.diagnostics, body["model"], self.role, model_body=body,
                        budget=self.budget, context_window=self.model.context_window, activity=activity)
         try:
             choice = payload["choices"][0]
@@ -184,7 +198,7 @@ def read_response(opener, request, connect_timeout, is_model, label):
 def send(opener, request, connect_timeout, retries, diagnostics, label, role, *,
          raw=False, model_body=None, budget=None, context_window=None, activity=None):
     """Bound retries to the failed HTTP request. Never expose response error bodies."""
-    # Service requests already carry any POST data. Only models need per-attempt budgeting.
+    # Only completion requests need per-attempt token budgeting.
     is_model = model_body is not None
     source = "Model" if is_model else label
     for attempt in range(retries + 1):
@@ -226,14 +240,17 @@ def send(opener, request, connect_timeout, retries, diagnostics, label, role, *,
             time.sleep(delay)
 
 
-def doctor(client):
-    print("Checking model and native tool calling...", file=sys.stderr, flush=True)
+def doctor(client, *, model_name=None):
+    """Check the configured workflow or probe one discovered model directly."""
+    delegated = client.translator and model_name is None
+    if model_name is None:
+        print("Checking model and native tool calling...", file=sys.stderr, flush=True)
     tool = {"type": "function", "function": {
         "name": "probe", "description": "Echo a diagnostic number.",
         "parameters": {"type": "object", "properties": {"number": {"type": "integer"}},
                        "required": ["number"], "additionalProperties": False}}}
     messages = [{"role": "user", "content": "Call probe once with number 42."}]
-    if client.translator:
+    if delegated:
         messages.insert(0, {"role": "system", "content": instructions([tool])})
         response = client.complete(messages, [])
         decision, call = translate(client.translator, response, [tool])
@@ -241,13 +258,13 @@ def doctor(client):
             raise RuntimeError("Delegated probe failed to produce the requested tool call.")
         answer = {"tool_calls": [call]}
     else:
-        answer = client.complete(messages, [tool])
+        answer = client.complete(messages, [tool], model_name=model_name)
     try:
         call, = answer["tool_calls"]
         _, name, raw = unpack_call(call)
         args = ARGUMENTS.decode(raw)
         if name == "probe" and args == {"number": 42} and type(args["number"]) is int:
-            if client.translator:
+            if delegated:
                 return "Reasoning and translator models reachable. Delegated tool calling passed."
             return "Model reachable. Native tool calling passed."
     except (KeyError, ValueError, TypeError, RuntimeError):

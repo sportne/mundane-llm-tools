@@ -5,8 +5,9 @@ server and creates a temporary workspace with a small bug in `stock.py`.
 Run the printed chat command in a second terminal from the same checkout.
 Keep input and stderr attached to the terminal for approval prompts.
 
-The server follows a fixed sequence regardless of wording. Try these turns
-in order.
+Enter `/models` to see `reason` with unknown capabilities. Listing models
+does not consume a scripted reply. The server follows a fixed sequence
+regardless of wording. Try these turns in order.
 
 1. Ask **Why does an order for the last 5 units fail?** Watch for the file
    read and the explanation of the comparison.
@@ -61,7 +62,7 @@ Expect a retry, a file read and the actual tool result.
 ]
 ```
 
-Each HTTP attempt consumes a step, including retries. `--context-limit N`
+Each completion attempt consumes a step, including retries. `--context-limit N`
 rejects requests above N messages without advancing the script. An exhausted
 script returns HTTP 409. Use `text` for a fixed reply, `message` for a raw
 assistant message, `drop` for a lost connection or `malformed` for invalid
@@ -163,8 +164,8 @@ Use this script with `python tests/fake_provider.py --script steps.json --delay 
 ]
 ```
 
-1. Type `/` and move down five times. Check that `/save` is selected and
-   the counter reads `6/9`. Move up, then press Esc to cancel.
+1. Type `/` and move down five times. Check that `/models` is selected and
+   the counter reads `6/10`. Move up, then press Esc to cancel.
 2. Ask **Why does exact stock fail?** Type `/s`, Tab and Enter.
 3. Ask **How would you fix it?** Save again. Check for two distinct names.
 4. Type `/cl`, Tab and Enter. The context meter should return to its starting value.

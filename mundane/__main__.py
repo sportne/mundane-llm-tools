@@ -9,6 +9,7 @@ from .agent import run_turn
 from .client import Client, doctor
 from .config import load
 from .diagnostics import Diagnostics, open_trace
+from .models import show_models
 from .delegated import instructions as delegated_instructions
 from .prompts import CHAT, REVIEW
 from .terminal import banner, fixed_layout, progress, read_question, show_answer, track_context
@@ -27,6 +28,11 @@ def parse_args(argv):
     review.add_argument("head")
     review.add_argument("--workspace", type=Path, default=Path.cwd())
     doctor = commands.add_parser("doctor", help="Check model connectivity and tool calling")
+    discovery = doctor.add_mutually_exclusive_group()
+    discovery.add_argument("--list", dest="list_models", action="store_true",
+                           help="List models advertised by the primary endpoint without running them")
+    discovery.add_argument("--probe-all", action="store_true",
+                           help="Test native tool calling on every listed model (may incur charges)")
     chat = commands.add_parser("chat", help="Chat about the working tree")
     chat.add_argument("--workspace", type=Path, default=Path.cwd())
     for command in (review, chat):
@@ -143,7 +149,11 @@ def main(argv=None):
                 access = replace(access, trace=Path(trace.name))
             diagnostics = Diagnostics(args.verbose, trace)
             if args.command == "doctor":
-                print(doctor(Client(model, diagnostics)))
+                client = Client(model, diagnostics)
+                if args.list_models or args.probe_all:
+                    show_models(client, probe_all=args.probe_all)
+                else:
+                    print(doctor(client))
             elif args.command == "chat":
                 chat(model, access, diagnostics, services)
             elif args.command == "review":

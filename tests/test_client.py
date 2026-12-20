@@ -15,6 +15,7 @@ from urllib.error import HTTPError
 from mundane.__main__ import parse_args
 from mundane.client import Client, doctor, retry_delay
 from mundane.config import Model, load, load_model
+from mundane.models import show_models
 
 
 def response(content=None, calls=None, finish="stop"):
@@ -68,6 +69,39 @@ class ClientTests(unittest.TestCase):
             self.assertFalse(req.has_header("Authorization"))
             with self.assertRaisesRegex(RuntimeError, "probe"):
                 doctor(self.client)
+
+    def test_discovery_before_selecting_a_model(self):
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        config = Path(tmp) / "test.toml"
+        config.write_text('[model]\nbase_url="http://localhost/v1"\n')
+        args = ["doctor", "--config", str(config)]
+        for flag in ("--list", "--probe-all"):
+            self.assertEqual(load(parse_args(args + [flag]))[0].name, "")
+        with self.assertRaisesRegex(ValueError, "model.name"):
+            load(parse_args(args))
+
+    @patch.dict(os.environ, {"TEST_MODEL_KEY": "secret"})
+    def test_discovery_auth_and_retry(self):
+        client = Client(Model("https://example.invalid/api/v1/", "one", "TEST_MODEL_KEY"))
+        output = []
+        replies = [failure(503), io.BytesIO(b'{"data":[{"id":"secret"}]}')]
+        with patch.object(client.opener, "open", side_effect=replies) as send, patch("time.sleep"):
+            show_models(client, output=output.append)
+        self.assertNotIn("secret", " ".join(output))
+        self.assertEqual(send.call_count, 2)
+        request = send.call_args.args[0]
+        self.assertEqual(request.full_url, "https://example.invalid/api/v1/models")
+        self.assertEqual(request.get_method(), "GET")
+        self.assertIsNone(request.data)
+        self.assertEqual(request.get_header("Authorization"), "Bearer secret")
+
+    def test_bad_catalog_does_not_trigger_probes(self):
+        for data in (None, {}, [42], [{}], [{"id": "  "}], [{"id": "one"}, {"id": "bad\x1b"}]):
+            reply = io.BytesIO(json.dumps({"data": data}).encode())
+            with patch.object(self.client.opener, "open", return_value=reply) as send:
+                with self.assertRaisesRegex(RuntimeError, "Models response"):
+                    show_models(self.client, probe_all=True)
+                send.assert_called_once()
 
     def test_private_http(self):
         for host in ("192.168.0.12", "172.16.0.1", "10.0.1.2"):

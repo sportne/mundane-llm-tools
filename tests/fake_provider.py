@@ -1,4 +1,4 @@
-"""Scripted, loopback-only Chat Completions server for CLI tests and manual sessions."""
+"""Loopback-only Models and scripted Chat Completions server for tests and manual sessions."""
 
 import argparse
 import json
@@ -19,8 +19,9 @@ DEMO = [READ, {"text": "stock.py:2 uses >, so an exact match fails."},
 
 
 class Provider(ThreadingHTTPServer):
-    def __init__(self, steps, *, port=0, delay=0, context_limit=None, record=None):
+    def __init__(self, steps, *, port=0, delay=0, context_limit=None, record=None, models=None):
         self.steps = deque(steps)
+        self.models = models
         self.requests = []
         self.delay = delay
         self.context_limit = context_limit
@@ -30,6 +31,10 @@ class Provider(ThreadingHTTPServer):
 
     def write_config(self, root, *, delegated=False, access=""):
         config = root / "config.toml"
+        if self.models is None:
+            self.models = [{"id": "reason"}]
+            if delegated:
+                self.models.append({"id": "translator"})
         settings = f'[model]\nname="reason"\nbase_url="{self.url}"\n'
         if delegated:
             settings += f'[translator]\nname="translator"\nbase_url="{self.url}"\n'
@@ -50,6 +55,12 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Retry-After", str(retry_after))
         self.end_headers()
         self.wfile.write(data)
+
+    def do_GET(self):
+        if self.path != "/v1/models":
+            return self.reply(404, {"error": "Unknown endpoint"})
+        self.server.requests.append({"method": "GET", "path": self.path})
+        self.reply(200, {"object": "list", "data": self.server.models})
 
     def do_POST(self):
         try:
@@ -99,7 +110,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--script", type=Path, help="JSON array, one step per HTTP attempt")
+    parser.add_argument("--script", type=Path, help="JSON array, one step per completion attempt")
     parser.add_argument("--port", type=int, default=0, help="Default: choose a free port")
     parser.add_argument("--delay", type=float, default=0, help="Seconds per reply")
     parser.add_argument("--context-limit", type=int, help="Reject requests above this many messages")

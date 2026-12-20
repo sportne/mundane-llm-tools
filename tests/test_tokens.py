@@ -13,6 +13,7 @@ from mundane.client import Client, doctor
 from mundane.config import Model, load
 from mundane.context import next_message
 from mundane.diagnostics import Diagnostics
+from mundane.models import show_models
 from mundane.sessions import encode_snapshot
 from mundane.tokens import estimate
 from test_client import call, response
@@ -71,6 +72,19 @@ class TokenTests(unittest.TestCase):
         events = [json.loads(row) for row in trace.getvalue().splitlines()]
         wait, = [e for e in events if e["event"] == "rate_limit_wait"]
         self.assertEqual(wait["role"], "translator")
+
+    def test_probe_all_shares_budget_and_preserves_selected_model(self):
+        client = Client(Model("http://localhost/v1", "original", tokens_per_minute=1000))
+        success = json.loads(response(calls=[call("probe", {"number": 42})]).read())
+        success["usage"] = {"total_tokens": 980}
+        replies = [io.BytesIO(b'{"data":[{"id":"a"},{"id":"b"}]}'),
+                   io.BytesIO(json.dumps(success).encode()), io.BytesIO(json.dumps(success).encode())]
+        rows = []
+        with patch.object(client.opener, "open", side_effect=replies):
+            show_models(client, probe_all=True, output=rows.append)
+        self.assertEqual(self.delays, [60])
+        self.assertEqual(client.model.name, "original")
+        self.assertEqual(sum(row.endswith("PASS") for row in rows), 2)
 
     def test_wait_only_until_enough_usage_expires(self):
         client = Client(Model("http://localhost", "one", tokens_per_minute=1000))

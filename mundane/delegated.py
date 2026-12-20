@@ -15,6 +15,13 @@ def instructions(schemas):
     return DELEGATED + "\n" + "\n".join(descriptions)
 
 
+def has_tool_request(text, schemas):
+    # An ordinary example such as "Request: GET /health" is not a tool call.
+    names = {schema["function"]["name"] for schema in schemas}
+    labels = re.findall(r"\bREQUEST\s*:\s*(\w+)\s*(\{?)", text, re.I)
+    return any(brace or name.lower() in names for name, brace in labels)
+
+
 def named_request(text):
     """Return the requested tool, its arguments and whether it is the entire decision."""
     match = re.search(r"\bREQUEST\s*:\s*(\w+)\s*(?=\{)", text, re.I)
@@ -38,11 +45,11 @@ def translate(translator, message, schemas):
     answer = None
     if not has_request:
         requests = re.findall(r"(?i)\bREQUEST\s*:", text)
+        has_request = has_tool_request(text, schemas)
         answer = re.search(r"\bANSWER\s*:\s*(.*)", text, re.I | re.S)
         if (len(requests) > 1 or re.search(r"(?im)^\s*Tool result for ", text)
-                or (requests and answer)):
+                or (has_request and answer)):
             return "clarify", CLARIFY
-        has_request = bool(requests)
     prompt = [{"role": "system", "content": TRANSLATE},
               {"role": "user", "content": text}]
     try:

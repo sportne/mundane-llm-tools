@@ -24,6 +24,22 @@ def rejection():
 
 
 class ContextTests(unittest.TestCase):
+    def test_review_notes_carry_findings_and_open_questions_across_batches(self):
+        client = Client(Model("http://localhost", "m", context_window=1400))
+        messages = history()
+        notes = "Confirmed head:a.py:7 fails on empty input. Open question: does b.py call it?"
+        with patch.object(client, "complete", return_value={"content": notes}) as send:
+            compact(client, messages, [], 1000, review=True)
+        self.assertGreater(send.call_count, 1)
+        for request in send.call_args_list[1:]:
+            batch, tools = request.args
+            self.assertFalse(tools)
+            self.assertIn("verified regression", batch[0]["content"])
+            self.assertIn("open questions", batch[0]["content"])
+            self.assertIn(notes, batch[1]["content"])
+        self.assertIn(notes, messages[1]["content"])
+        self.assertEqual(messages[-1]["content"], "Current question")
+
     def test_final_summary_budget_includes_label_and_tools(self):
         client = Client(Model("http://localhost", "m", context_window=1200))
         messages = history()

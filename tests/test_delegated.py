@@ -125,35 +125,41 @@ class DelegationTests(unittest.TestCase):
 
     def test_clarify_within_round_budget(self):
         replies = [response("Please edit something."), response("CLARIFY"),
-                   response("Change the file."), response(calls=[self.change])]
+                   response('REQUEST: edit_file {"path":"a.txt"}')]
         with patch("builtins.input", return_value="fix"), patch.object(EditFile, "execute") as edit:
             with patch("sys.stdin.isatty", return_value=False):
                 code, out, err, requests = invoke(self.root, ["chat", "--max-rounds", "2"], replies)
         self.assertEqual(code, 1)
         self.assertIn("round limit", err)
         self.assertIn("unambiguous", str(requests[2].data))
-        self.assertEqual(len(requests), 4)
+        self.assertEqual(len(requests), 3)
         edit.assert_not_called()
 
     def test_turns_keep_primary_history_and_reset_translator(self):
         replies = [response("ANSWER: First reply."), response("ANSWER"),
                    response("Please read a.txt."), response(calls=[call("read_file", {"path": "a.txt"})]),
-                   response("ANSWER: Here is the original answer."), response("ANSWER")]
-        with patch("builtins.input", side_effect=["First question", "Second question", "/exit"]):
+                   response("ANSWER: Here is the original answer."),
+                   response("ANSWER: Third reply."), response("ANSWER")]
+        with patch("builtins.input", side_effect=["First question", "Second question", "Third", "/exit"]):
             code, out, err, sent = invoke(self.root, ["chat", "--max-rounds", "2",
                                                       "--trace", "turns.jsonl"], replies)
         self.assertEqual(code, 0, err)
-        self.assertEqual(out, "First reply.\nHere is the original answer.\n")
+        self.assertEqual(out, "First reply.\nHere is the original answer.\nThird reply.\n")
         messages = [json.loads(req.data)["messages"] for req in sent]
         self.assertEqual([msg["content"] for msg in messages[4][1:5]],
                          ["First question", "First reply.", "Second question", "Please read a.txt."])
-        self.assertIn("1: before", messages[4][-1]["content"])
+        self.assertIn("1: before", messages[4][-2]["content"])
+        self.assertIn("final round", messages[4][-1]["content"])
         self.assertNotIn("translat", str(messages[4]).lower())
+        self.assertNotIn("Available tools:", messages[4][0]["content"])
+        self.assertEqual(messages[5][0], messages[0][0])
+        self.assertNotIn("final round", str(messages[5]))
+        self.assertEqual(messages[5][-2]["content"], "Here is the original answer.")
         events = [json.loads(row) for row in (self.root / "turns.jsonl").read_text().splitlines()]
         self.assertEqual([(e["turn"], e["round"]) for e in events if e["event"] == "request"],
-                         [(1, 1), (1, 1), (2, 1), (2, 1), (2, 2), (2, 2)])
+                         [(1, 1), (1, 1), (2, 1), (2, 1), (2, 2), (3, 1), (3, 1)])
         for i, intent in [(1, "ANSWER: First reply."), (3, "Please read a.txt."),
-                          (5, "ANSWER: Here is the original answer.")]:
+                          (6, "ANSWER: Third reply.")]:
             self.assertEqual(messages[i][1:], [{"role": "user", "content": intent}])
 
     def test_approval_is_still_required(self):
@@ -252,14 +258,15 @@ class DelegationTests(unittest.TestCase):
 
     def test_empty_decision_after_tool_does_not_repeat_action(self):
         replies = [response("Read a.txt"), response(calls=[call("read_file", {"path": "a.txt"})]),
-                   response(""), response("ANSWER: before"), response("ANSWER")]
+                   response(""), response("ANSWER: before")]
         with patch("builtins.input", side_effect=["check", "/exit"]):
             code, out, err, requests = invoke(self.root, ["chat", "--max-rounds", "3"], replies)
         self.assertEqual(code, 0, err)
         self.assertEqual(out.strip(), "before")
         self.assertEqual(err.count("Running read_file"), 1)
-        self.assertIn(b"unambiguous", requests[-2].data)
-        self.assertIn(b"1: before", requests[-2].data)
+        self.assertEqual(len(requests), 4)
+        self.assertIn(b"unambiguous", requests[-1].data)
+        self.assertIn(b"1: before", requests[-1].data)
 
     def test_translator_may_not_reinterpret_explicit_intent(self):
         self.enterContext(patch("sys.stdin.isatty", return_value=True))
@@ -277,6 +284,17 @@ class DelegationTests(unittest.TestCase):
         with patch.object(client, "complete", return_value={"content": "ANSWER"}):
             decision, _ = translate(client, {"content": "Inspecting.\nREQUEST: git_diff {}"}, [])
         self.assertEqual(decision, "clarify")
+
+    def test_http_example_and_ambiguous_requests_are_distinct(self):
+        client = Client(Model("http://localhost", "two"))
+        tools = [EditFile().schema()]
+        example = "Request: GET /health\nResponse: 200 OK"
+        with patch.object(client, "complete", return_value={"content": "ANSWER"}) as send:
+            self.assertEqual(translate(client, {"content": "ANSWER: " + example}, tools), ("answer", example))
+            for text in ("ANSWER: Done\nREQUEST: edit_file", "REQUEST: inspect first\nREQUEST: edit_file {}"):
+                decision, _ = translate(client, {"content": text}, tools)
+                self.assertEqual(decision, "clarify")
+            send.assert_called_once()
 
     def test_doctor(self):
         model = Model("http://localhost", "one", translator=Model("http://localhost", "two"))

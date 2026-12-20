@@ -194,6 +194,31 @@ class CliTests(unittest.TestCase):
         self.assertIn("Saved stock.py", result.stdout)
         self.assertIn("available >= requested", self.file.read_text())
 
+    def test_http_example_is_a_final_answer(self):
+        example = "Request: GET /health\nResponse: 200 OK"
+        for delegated in (False, True):
+            with self.subTest(delegated=delegated):
+                reply = "ANSWER: " + example if delegated else example
+                result, requests = session(self.root, [{"text": reply}], questions="Show the API exchange\n",
+                                           delegated=delegated, flags=("--max-rounds", "1"))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, example + "\n")
+                self.assertEqual(len(requests), 1)
+
+    def test_answer_only_round_cannot_write(self):
+        access = 'writable_dirs=["."]\nwrite_approval="never"\n'
+        for delegated, step in [(False, EDIT), (True, {"text": "ANSWER: Wait.\nREQUEST: edit_file {}"}),
+                                (True, {"text": "ANSWER: "})]:
+            with self.subTest(delegated=delegated, step=step):
+                result, requests = session(self.root, [step], questions="Fix it\n", access=access,
+                                           delegated=delegated, flags=("--max-rounds", "1"))
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("round limit", result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertEqual(len(requests), 1)
+                self.assertNotIn("tools", requests[0])
+                self.assertEqual(self.file.read_text(), STOCK)
+
     def test_provider_context_rejection(self):
         steps = [{"text": "First"}, {"text": "Second"}, {"text": "Earlier notes"}, {"text": "Third"}]
         result, requests = session(self.root, steps, questions="One\nTwo\nThree\n", context_limit=4)
@@ -203,6 +228,30 @@ class CliTests(unittest.TestCase):
         self.assertEqual(len(requests[2]["messages"]), 6)
         self.assertIn("Earlier notes", requests[-1]["messages"][1]["content"])
         self.assertEqual(requests[-1]["messages"][-1]["content"], "Three")
+
+    def test_compaction_keeps_each_batch_with_all_its_results(self):
+        earlier = [call("get_file_info", {"path": "stock.py"}, "size"),
+                   call("list_directory", {}, "listing")]
+        recent = [call("read_file", {"path": "stock.py"}, "read"),
+                  call("read_file", {"path": "absent.py"}, "missing")]
+        steps = [{"message": {"role": "assistant", "content": None, "tool_calls": batch}}
+                 for batch in (earlier, recent)]
+        steps.extend([{"text": "Earlier inspection."}, {"text": "Done"}])
+        result, requests = session(self.root, steps, questions="Inspect stock\n", context_limit=7,
+                                   flags=("--max-rounds", "3"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(requests), 5)
+        rejected, summary, retry = [r["messages"] for r in requests[-3:]]
+        transcript = json.loads(summary[-1]["content"].partition("Transcript:\n")[2])
+        self.assertEqual(transcript, rejected[2:5])
+        self.assertEqual(transcript[0]["tool_calls"], earlier)
+        self.assertEqual([m["tool_call_id"] for m in transcript[1:]], ["size", "listing"])
+        self.assertEqual(retry[-4:], rejected[-4:])
+        self.assertEqual(retry[-4]["tool_calls"], recent)
+        self.assertEqual([m["tool_call_id"] for m in retry[-3:-1]], ["read", "missing"])
+        self.assertIn("available > requested", retry[-3]["content"])
+        self.assertIn("Tool error", retry[-2]["content"])
+        self.assertEqual(result.stderr.count("Running read_file"), 2)
 
     def test_retries_do_not_replay_tools(self):
         steps = [READ, {"drop": True}, {"status": 429, "retry_after": 1},
@@ -228,6 +277,35 @@ class CliTests(unittest.TestCase):
 
 
 class ReviewCliTests(GitFixture):
+    def test_final_round_uses_compacted_review_evidence_without_tools(self):
+        notes = "Verified head:src/file.txt:1 changed. Open question: check the caller."
+        report = "head:src/file.txt:1 breaks the caller's assertion."
+        for delegated in (False, True):
+            with self.subTest(delegated=delegated):
+                steps = []
+                for name, args in [("git_diff", {"path": "src/file.txt"}),
+                                   ("git_read_file", {"path": "src/caller.py", "revision": "head"})]:
+                    if delegated:
+                        steps.append({"text": f"REQUEST: {name} {json.dumps(args)}"})
+                    steps.append({"call": name, "args": args})
+                steps.extend([{"text": notes}, {"text": report}])
+                # Reject the seven-message final request once, forcing compaction.
+                result, requests = session(self.root, steps, command=("review", self.base, self.head),
+                                           delegated=delegated, flags=("--max-rounds", "3"), context_limit=6)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, report + "\n")
+                self.assertEqual(len(requests), 7 if delegated else 5)
+                rejected, summary, final = requests[-3:]
+                for request in (rejected, summary, final):
+                    self.assertEqual(request["model"], "reason")
+                    self.assertNotIn("tools", request)
+                self.assertIn("open questions", summary["messages"][0]["content"])
+                self.assertIn("+new", summary["messages"][1]["content"])
+                self.assertIn("final round", final["messages"][-1]["content"])
+                self.assertIn(notes, final["messages"][1]["content"])
+                self.assertIn(self.head, final["messages"][2]["content"])
+                self.assertIn("1: assert", final["messages"][-2]["content"])
+
     def test_report_and_commit_evidence(self):
         report = "head:src/file.txt:1 changed the value expected by src/caller.py:1."
         steps = [{"call": "git_diff", "args": {"path": "src/file.txt"}},

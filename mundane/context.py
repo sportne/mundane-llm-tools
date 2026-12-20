@@ -3,7 +3,7 @@
 import sys
 
 from .client import ContextTooLarge
-from .prompts import SUMMARY
+from .prompts import FINAL_ANSWER, REVIEW_SUMMARY, SUMMARY
 from .tokens import encoded, estimate
 
 
@@ -29,7 +29,7 @@ def split_history(messages):
     return older, recent
 
 
-def compact(client, messages, tools, budget, *, manual=False):
+def compact(client, messages, tools, budget, *, manual=False, review=False):
     older, recent = (messages[1:], []) if manual else split_history(messages)
     summary = {"role": "assistant", "content": "Earlier conversation summary:\n"}
     compacted = [messages[0], summary, *recent]
@@ -44,7 +44,7 @@ def compact(client, messages, tools, budget, *, manual=False):
     # Bound even a single large exchange. Only the summary request sees chunks.
     while transcript:
         prefix = "Earlier notes:\n" + notes + "\nTranscript:\n"
-        batch = [{"role": "system", "content": SUMMARY},
+        batch = [{"role": "system", "content": REVIEW_SUMMARY if review else SUMMARY},
                  {"role": "user", "content": prefix}]
         space = budget - estimate(batch, [])
         if space < 128:
@@ -70,16 +70,22 @@ def compact(client, messages, tools, budget, *, manual=False):
     messages[:] = compacted
 
 
-def next_message(client, messages, tools):
+def next_message(client, messages, tools, *, review=False, final=False):
     budget = history_budget(client.model)
+    # Keep the original task and latest tool results pinned during compaction.
+    # Only the outgoing request needs the reminder after the evidence.
+    suffix = []
+    if final:
+        suffix = [{"role": "user", "content": FINAL_ANSWER}]
+        budget -= estimate(suffix, [])
     if estimate(messages, tools) > budget:
-        compact(client, messages, tools, budget)
+        compact(client, messages, tools, budget, review=review)
     try:
-        return client.complete(messages, tools)
+        return client.complete(messages + suffix, tools)
     except ContextTooLarge:
-        compact(client, messages, tools, budget)
+        compact(client, messages, tools, budget, review=review)
         try:
-            return client.complete(messages, tools)
+            return client.complete(messages + suffix, tools)
         except ContextTooLarge:
             raise ContextTooLarge("Model still rejected the context after compaction. "
                                   "Check context_window or narrow the task.") from None

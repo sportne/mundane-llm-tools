@@ -68,6 +68,11 @@ def write_change(path, name, proposed, *, create):
     try:
         with path.open("x" if create else "w", encoding="utf-8", newline="") as stream:
             stream.write(proposed)
+    except OSError as error:
+        if cancelled:
+            progress(f"Write failed for {name!r}. Check the file for partial changes.")
+            raise KeyboardInterrupt from error
+        raise
     finally:
         signal.signal(signal.SIGINT, previous)
     if cancelled:

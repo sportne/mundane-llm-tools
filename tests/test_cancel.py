@@ -4,6 +4,7 @@ import _thread
 import io
 import json
 import signal
+import sys
 import tempfile
 import threading
 import unittest
@@ -13,6 +14,7 @@ from unittest.mock import patch
 
 from fake_provider import EDIT, STOCK, Handler, Provider
 from mundane.__main__ import main
+from test_client import call
 
 
 DELEGATED_EDIT = [{"text": "REQUEST: edit_file " + json.dumps(EDIT["args"])}, EDIT,
@@ -28,10 +30,10 @@ class CancellationTests(unittest.TestCase):
         self.out = self.enterContext(redirect_stdout(io.StringIO()))
         self.err = self.enterContext(redirect_stderr(io.StringIO()))
 
-    def chat(self, questions, steps, cancel_at=(), *, delegated=False, interactive=True):
+    def chat(self, questions, steps, cancel_at=(), *, delegated=False, interactive=True, approval="never"):
         provider = self.enterContext(Provider(steps))
         config = provider.write_config(self.root, delegated=delegated,
-                                       access='writable_dirs=["."]\nwrite_approval="never"\n')
+                                       access=f'writable_dirs=["."]\nwrite_approval="{approval}"\n')
         disconnects = {number: threading.Event() for number in cancel_at}
         reply = Handler.reply
 
@@ -105,6 +107,57 @@ class CancellationTests(unittest.TestCase):
         with patch("mundane.__main__.show_answer", side_effect=[KeyboardInterrupt, None]):
             requests = self.chat("First\nNext\n/exit\n", [{"text": "Long"}, {"text": "Done"}])
         self.assertIn("Cancelled. Back to chat.", self.err.getvalue())
+        self.assertEqual([m["content"] for m in requests[-1]["messages"][1:]], ["Next"])
+
+    def test_interrupt_approval_stops_remaining_calls_in_batch(self):
+        batch = {"role": "assistant", "content": None, "tool_calls": [
+            call("edit_file", EDIT["args"], "first"),
+            call("write_file", {"path": "second.txt", "content": "second"}, "second"),
+            call("write_file", {"path": "third.txt", "content": "third"}, "third"),
+        ]}
+        self.err.isatty = lambda: True
+        with patch("mundane.terminal.discard_pending_input"), \
+                patch("builtins.input", side_effect=["Edit", "yes", KeyboardInterrupt, "Next", "/exit"]):
+            requests = self.chat("", [{"message": batch}, {"text": "Done"}], approval="always")
+        self.assertEqual(self.stock.read_text(), EDITED)
+        self.assertFalse((self.root / "second.txt").exists())
+        self.assertFalse((self.root / "third.txt").exists())
+        self.assertEqual(self.err.getvalue().count("Type yes to approve"), 2)
+        self.assertNotIn("third.txt", self.err.getvalue())
+        self.assertIn("Cancelled. Back to chat.", self.err.getvalue())
+        self.assertEqual(len(requests), 2)
+        self.assertEqual([m["content"] for m in requests[-1]["messages"][1:]], ["Next"])
+
+    def test_queued_yes_cannot_approve_an_edit(self):
+        self.err.isatty = lambda: True
+
+        def flush():
+            self.assertIn("+    return available >= requested", self.err.getvalue())
+            self.assertEqual(sys.stdin.readline(), "yes\n")
+
+        with patch("mundane.terminal.discard_pending_input", side_effect=flush) as discard:
+            requests = self.chat("Edit\nyes\n\n/exit\n", [EDIT, {"text": "Done"}], approval="always")
+        discard.assert_called_once()
+        self.assertIn("User declined", requests[1]["messages"][-1]["content"])
+        self.assertEqual(self.stock.read_text(), STOCK)
+
+    def test_interrupt_and_write_failure_stop_the_turn(self):
+        original_open = Path.open
+        previous = signal.getsignal(signal.SIGINT)
+
+        def fail_open(path, mode="r", *args, **kwargs):
+            if path == self.stock and mode == "w":
+                _thread.interrupt_main()
+                raise OSError("simulated write failure")
+            return original_open(path, mode, *args, **kwargs)
+
+        with patch.object(Path, "open", fail_open):
+            requests = self.chat("Edit\nNext\n/exit\n", [EDIT, {"text": "Done"}])
+        self.assertIs(signal.getsignal(signal.SIGINT), previous)
+        self.assertIn("Write failed for 'stock.py'", self.err.getvalue())
+        self.assertIn("Cancelled. Back to chat.", self.err.getvalue())
+        self.assertNotIn("Saved 'stock.py'", self.err.getvalue())
+        self.assertEqual(len(requests), 2)
         self.assertEqual([m["content"] for m in requests[-1]["messages"][1:]], ["Next"])
 
     def test_interrupt_after_compaction_keeps_original_history(self):

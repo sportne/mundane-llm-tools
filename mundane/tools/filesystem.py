@@ -122,13 +122,15 @@ class ListDirectory(TreeTool):
             if roots != ["."]:
                 return page_lines([name + "/" for name in roots], args.start)
         folder = access.check_read(args.path or ".")
+        # Keep the leading ./ at the root so Git treats a leading colon literally.
+        prefix = folder.relative_to(access.workspace).as_posix()
         entries = {}
         with os.scandir(folder) as directory:
             for entry in directory:
                 leaf = entry.name
                 if not leaf.isprintable() or leaf.lower() in PROTECTED_NAMES:
                     continue
-                name = (folder / leaf).relative_to(access.workspace).as_posix()
+                name = f"{prefix}/{leaf}"
                 entries[name] = leaf + ("/" if entry.is_dir(follow_symlinks=False) else "")
         if entries and self.git:
             ignored = self.git.run("ignored", paths=entries)

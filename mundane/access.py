@@ -6,7 +6,6 @@ resolving links. Session storage and active traces have extra restrictions
 because they may contain material from other requests.
 """
 
-import os
 import stat
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -48,12 +47,6 @@ def roots(table, key, parent):
 
 def protected(path):
     return any(part.lower() in PROTECTED_NAMES for part in path.parts)
-
-
-def check_links(info):
-    # A second name can be in a private directory. Resolving links cannot tell.
-    if stat.S_ISREG(info.st_mode) and info.st_nlink != 1:
-        raise PermissionError("Hard-linked files are unavailable to tools.")
 
 
 def within(path, root):
@@ -125,9 +118,11 @@ class Access:
     def _check(self, name, roots, *, deleted=False):
         path = self.workspace / relative_path(name)
         self._require_allowed(path, roots)
+        # Only Git deletions can refer to children of a directory replaced by a file.
+        missing = (FileNotFoundError, NotADirectoryError) if deleted else FileNotFoundError
         try:
             resolved = path.resolve(strict=True)
-        except FileNotFoundError:
+        except missing:
             # A deletion can remove the parent too. Resolve existing
             # ancestors, but keep requiring a real parent for writes.
             if path.is_symlink():
@@ -140,9 +135,11 @@ class Access:
             raise PermissionError("Active trace is unavailable to tools.")
         try:
             info = resolved.stat()
-        except FileNotFoundError:
-            return resolved  # Creating a file only needs the checked parent.
-        check_links(info)
+        except missing:
+            return resolved
+        # A second name can be in a private directory. Resolving links cannot tell.
+        if stat.S_ISREG(info.st_mode) and info.st_nlink != 1:
+            raise PermissionError("Hard-linked files are unavailable to tools.")
         return resolved
 
     def check_read(self, name: str, *, deleted=False) -> Path:

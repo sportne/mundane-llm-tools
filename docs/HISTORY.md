@@ -960,3 +960,16 @@ Ubuntu skipped three Windows-only tests. Live SSH verified that a
 listed hard link disclosed no content and could not be overwritten,
 that traversal and link escapes were denied, and that an ordinary
 permitted write succeeded.
+
+## Git permission review follow-up
+
+Fixed two regressions reproduced on Ubuntu. When a regular file replaces
+a directory, unstaged diffs now retain permitted deletions below it.
+Directory listings pass root entries to Git with a leading `./` so names
+starting with `:` cannot change how Git checks ignore rules.
+
+Both hosts ran 298 tests. Windows skipped two POSIX filename tests and
+Ubuntu skipped three Windows-only tests. All applicable tests passed.
+Live SSH checks verified both fixes, including an ignored name, a visible
+name, and a denied write beneath the replacement file. The worker also
+rejected hard-link and traversal attempts and accepted a permitted write.

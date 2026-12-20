@@ -170,6 +170,18 @@ class GitTests(GitFixture):
                 self.assertIn("file.txt", output)
                 self.assertNotIn("fabricated", output)
 
+    @unittest.skipIf(os.name == "nt", "Windows forbids colons in filenames")
+    def test_listing_treats_leading_colons_as_literal_names(self):
+        (self.root / ".gitignore").write_text(":ignored\n")
+        (self.root / ":ignored").touch()
+        (self.root / ":(glob)*").touch()
+        access = replace(self.access, readable=(self.root,))
+        listing = chat_tools(access)["list_directory"]
+        names = listing.execute(access, listing.validate({})).splitlines()
+        self.assertIn("AGENTS.md", names)
+        self.assertIn(":(glob)*", names)
+        self.assertNotIn(":ignored", names)
+
     def test_no_permitted_change_never_requests_a_patch(self):
         folder = self.root / "src/group"
         folder.mkdir()
@@ -187,6 +199,22 @@ class GitTests(GitFixture):
                 invoke.assert_called_once()
                 self.assertIn("--name-only", invoke.call_args.args[0])
             self.assertEqual(tree.run("status", paths=["src/group"]), " M src/group/only" if hidden else "")
+
+    def test_unstaged_diff_keeps_deletions_when_file_replaces_directory(self):
+        folder = self.root / "src/replaced"
+        folder.mkdir()
+        child = folder / "child.txt"
+        child.write_text("original child\n")
+        self.git("add", "src/replaced")
+        child.unlink()
+        folder.rmdir()
+        folder.write_text("untracked replacement\n")
+
+        tree = WorkingTree(self.access)
+        diff = tree.run("unstaged", paths=["src/replaced"])
+        self.assertIn("src/replaced/child.txt", diff)
+        self.assertIn("-original child", diff)
+        self.assertNotIn("untracked replacement", diff)
 
     def test_nested_workspace_keeps_deleted_paths_relative_and_scoped(self):
         src = self.root / "src"

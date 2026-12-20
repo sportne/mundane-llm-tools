@@ -878,13 +878,16 @@ list grants no access of that kind.
   the forbidden side of a rename out of scope.
 - **Filename-only operations** check the requested scope. Keep Git's
   path restrictions and ignore rules, and exclude reserved names. List
-  immediate entries without following links. Recursive discovery matches
-  the pattern before checking for a regular file and skips symbolic
-  links. Return workspace-relative Git
-  status without checking read permission for each changed file.
+  immediate entries without following links. Treat filenames literally
+  when checking Git ignore rules, including names starting with `:`.
+  Recursive discovery matches the pattern before checking for a regular
+  file and skips symbolic links. Return workspace-relative Git status
+  without checking read permission for each changed file.
 - **Unstaged diff** requests names first, then requests patches only for
   permitted literal paths. If none qualify, return an empty result.
-  Check deleted paths against grants and existing ancestors.
+  Check deleted paths against grants and existing ancestors, even when
+  a regular file has replaced a directory that contained tracked files.
+  This exception applies only to Git deletions.
 - **Staged and committed reads** use the read grants independently of
   the checkout, even for a single named file. Never follow a committed
   symlink.

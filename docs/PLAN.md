@@ -11,10 +11,13 @@ to readable directories. Avoid per-file authorization in listings, find
 and status. Check each content request and write independently. Verify
 with the [permission tests](../tests/test_access.py), [Git tests](../tests/test_git.py)
 and [SSH tests](../tests/test_ssh.py). The [benchmark results](HISTORY.md#reduced-filename-checks)
-compare both versions locally and over SSH.
+compare both versions locally and over SSH. The [follow-up tests](HISTORY.md#git-permission-review-follow-up)
+cover replaced directories and literal names in Git ignore checks.
 
 ## Open questions and verification gaps
 
+- Defer batching large unstaged diffs on Windows. If the approved paths
+  exceed the command-line limit, keep asking for a narrower scope.
 - Keep branching, cross-session search and implicit resume on startup
   out of scope. Use `/clearctx` for a fresh session.
 - Windows of 250k, 500k and 1M tokens were exercised on loopback. Verify

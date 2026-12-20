@@ -28,6 +28,8 @@ class Model:
     translator: "Model | None" = None
     tokens_per_minute: int = 0
     connect_timeout_seconds: int = DEFAULT_CONNECT_TIMEOUT
+    compaction_buffer_percent: int = 15
+    max_output_tokens: int = 0
 
 
 def directory(path, setting):
@@ -150,13 +152,14 @@ def load(args):
 
 def load_model(settings, section, args=None, *, discover=False):
     allowed = {"base_url", "name", "api_key_env", "connect_timeout_seconds", "timeout_seconds",
-               "retries", "context_window"}
+               "retries", "context_window", "max_output_tokens"}
     if args:
-        allowed.update(("max_rounds", "tokens_per_minute"))
+        allowed.update(("max_rounds", "tokens_per_minute", "compaction_buffer_percent"))
     if not isinstance(settings, dict) or settings.keys() - allowed:
         raise ValueError(f"Invalid [{section}] settings. Use api_key_env for credentials.")
     for name in ("name", "base_url", "context_window", "max_rounds", "timeout_seconds",
-                 "connect_timeout_seconds", "retries", "tokens_per_minute"):
+                 "connect_timeout_seconds", "retries", "tokens_per_minute",
+                 "compaction_buffer_percent", "max_output_tokens"):
         override = getattr(args, name, None)
         if override is not None:
             if name == "base_url" and settings.get("api_key_env") and override != settings.get(name):
@@ -168,8 +171,12 @@ def load_model(settings, section, args=None, *, discover=False):
         if not isinstance(settings.get(name), str) or not settings[name].strip():
             raise ValueError(f"Set {section}.{name} in the configuration.")
     model = Model(**settings)
-    if type(model.tokens_per_minute) is not int or model.tokens_per_minute < 0:
-        raise ValueError("model.tokens_per_minute must be a nonnegative integer.")
+    for name in ("tokens_per_minute", "max_output_tokens"):
+        value = getattr(model, name)
+        if type(value) is not int or value < 0:
+            raise ValueError(f"{section}.{name} must be a nonnegative integer.")
+    if type(model.compaction_buffer_percent) is not int or not 1 <= model.compaction_buffer_percent <= 99:
+        raise ValueError("model.compaction_buffer_percent must be an integer from 1 to 99.")
     for name in ("context_window", "max_rounds", "connect_timeout_seconds", "timeout_seconds", "retries"):
         value = getattr(model, name)
         if type(value) is not int or value < (0 if name == "retries" else 1):

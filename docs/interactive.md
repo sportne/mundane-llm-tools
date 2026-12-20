@@ -96,20 +96,35 @@ Use `/context` to check the estimated size of the current conversation.
 When the next request would exceed the input budget, Mundane keeps your
 current task and the latest tool calls with their results. It also keeps
 recent rounds and complete earlier turns when they fit within half that
-budget. The primary model summarizes the older material without tools.
+budget. Automatic chat compaction uses up to another tenth of the budget
+to keep recent user instructions verbatim when their replies no longer fit.
+The primary model summarizes the older material without tools.
 The translator never receives the conversation to summarize.
+
+Chat notes cover goals, decisions, progress and remaining work. Review
+notes distinguish verified findings from open questions and preserve
+the evidence for each comparison. Large histories use several requests
+that update one set of notes. Repeated tool output can refer back to
+its first occurrence in the same request. In chat, the summary may see
+just the first and last 3,000 characters of an older result. The assistant
+can use the omission markers to identify what to recheck. Reviews keep
+unique results intact for summarization.
 
 `/compact` runs between turns and can replace the entire conversation
 after the system prompt with notes. Use `/save` first if you need the
 exact wording later. A short chat may already be smaller than its summary.
 In that case Mundane keeps the original.
 
-There is no word limit. For example, with 150,000 estimated tokens of
-older history, the model can use up to 30,000 tokens for the summary,
-including reasoning, if the request and resulting history both fit.
-Actual use depends on the model. A lower `tokens_per_minute` limit can
-trigger compaction before the banner approaches 100%. Summary requests
-share that limit. See [context management](SPEC.md#context-management).
+By default, automatic compaction starts when the next input would exceed
+85% of the effective window. There is no word limit. For example, with
+150,000 estimated tokens of older history, the model can use up to
+30,000 tokens for the summary, including reasoning, if the request and
+resulting history both fit.
+An output cap of 8,192 would limit each request to that many tokens.
+See [context and reply limits](configuration.md#context-and-reply-limits).
+A lower `tokens_per_minute` limit can trigger compaction before the
+banner approaches 100%. Summary requests share that limit. See
+[context management](SPEC.md#context-management).
 
 ## Interactive layout
 

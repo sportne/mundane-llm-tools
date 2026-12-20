@@ -15,6 +15,8 @@ must exist.
 base_url = "http://127.0.0.1:11434/v1"
 name = "qwen3.8:27b"
 context_window = 32768
+compaction_buffer_percent = 15
+max_output_tokens = 0
 max_rounds = 20
 tokens_per_minute = 0
 connect_timeout_seconds = 10
@@ -132,6 +134,23 @@ of 20 allows up to 19 rounds of investigation. A limit of 1 disables tools.
 Configure each endpoint's `api_key_env` independently. CLI model overrides
 apply to the primary model. Running two large models on one Ollama server
 can add substantial latency if each request must reload a model.
+
+## Context and reply limits
+
+Set `compaction_buffer_percent` in `[model]` to an integer from 1 to 99.
+The default of 15 leaves 85% of the effective context window for input.
+For example, a 250,000-token window allows about 212,500 input tokens
+before automatic compaction. A smaller `tokens_per_minute` limits the
+window first. Override the percentage with `--compaction-buffer-percent 20`.
+
+Set `max_output_tokens` independently in `[model]` and `[translator]` to
+match each model's maximum generation size. For example, a model with
+a 250,000-token context might allow 8,192 output tokens per request.
+Use `--max-output-tokens 8192` to override the primary setting. Zero
+(the default) disables this extra cap. A cap applies to all replies,
+including summary batches and tool calls. Available space, rate limits
+and smaller task limits such as the 512-token session name still apply.
+Allow room for reasoning if your provider counts it toward output.
 
 ## Shared token limit
 

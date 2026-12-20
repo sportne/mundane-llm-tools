@@ -293,6 +293,27 @@ class AccessTests(unittest.TestCase):
         self.assertEqual(access.write_approval, "always")
         self.assertFalse(services)
 
+    def test_model_output_and_compaction_settings(self):
+        primary = '[model]\nbase_url="http://localhost/v1"\nname="primary"\n'
+        translator = '[translator]\nbase_url="http://localhost/v1"\nname="translator"\n'
+        model, _, _ = self.load_example(primary + "max_output_tokens=4096\ncompaction_buffer_percent=20\n"
+                                        + translator + "max_output_tokens=256\n")
+        self.assertEqual(model.compaction_buffer_percent, 20)
+        self.assertEqual(model.max_output_tokens, 4096)
+        self.assertEqual(model.translator.max_output_tokens, 256)
+        args = parse_args(["doctor", "--config", str(self.config), "--compaction-buffer-percent", "10",
+                           "--max-output-tokens", "0"])
+        model, _, _ = load(args)
+        self.assertEqual(model.compaction_buffer_percent, 10)
+        self.assertEqual(model.max_output_tokens, 0)
+        self.assertEqual(model.translator.max_output_tokens, 256)
+        for invalid in ("compaction_buffer_percent=0", "compaction_buffer_percent=100",
+                        "compaction_buffer_percent=true", "max_output_tokens=-1",
+                        "max_output_tokens=1.5", translator + "compaction_buffer_percent=5",
+                        translator + "max_output_tokens=false"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                self.load_example(primary + invalid)
+
     def test_example_config_with_integrations(self):
         # A single comment marker identifies an optional setting in the example.
         text = EXAMPLE.read_text(encoding="utf-8")
@@ -303,7 +324,8 @@ class AccessTests(unittest.TestCase):
         data = tomllib.loads(full)
         primary = {field.name for field in fields(Model)} - {"translator"}
         self.assertEqual(data["model"].keys(), primary)
-        self.assertEqual(data["translator"].keys(), primary - {"max_rounds", "tokens_per_minute"})
+        primary_only = {"max_rounds", "tokens_per_minute", "compaction_buffer_percent"}
+        self.assertEqual(data["translator"].keys(), primary - primary_only)
         self.assertEqual(data["access"].keys(), {"readable_dirs", "writable_dirs", "write_approval"})
         self.assertEqual(services.keys(), {"gitlab", "bitbucket", "jira", "confluence", "sonarqube"})
         for service in services.values():

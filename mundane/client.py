@@ -25,7 +25,7 @@ from .diagnostics import Diagnostics
 from .delegated import STOP, instructions, translate
 from .network import SetupError, Transfer, make_opener
 from .terminal import waiting
-from .tokens import TokenBudget
+from .tokens import TokenBudget, estimate
 from .tools import ARGUMENTS, Tool, unpack_call
 
 
@@ -41,7 +41,8 @@ def local_host(host):
 
 
 class ContextTooLarge(RuntimeError):
-    pass
+    # Capture the actual ceiling sent, including any shared rate limit.
+    max_tokens: int | None = None
 
 
 class Client:
@@ -95,6 +96,12 @@ class Client:
             body["tools"] = tools
         if stop:
             body["stop"] = stop
+        if self.model.max_output_tokens:
+            remaining = self.model.context_window - estimate(messages, tools, stop=stop)
+            if remaining < 1:
+                raise ContextTooLarge("No space for a response in the configured context window.")
+            limit = min(self.model.max_output_tokens, remaining)
+            max_tokens = limit if max_tokens is None else min(limit, max_tokens)
         if max_tokens is not None:
             body["max_tokens"] = max_tokens
         started = time.monotonic()
@@ -227,6 +234,10 @@ def send(opener, request, connect_timeout, retries, diagnostics, label, role, *,
         except KeyboardInterrupt:
             if is_model and budget and not request.transfer.may_have_sent:
                 budget.cancel_unsent()
+            raise
+        except ContextTooLarge as error:
+            if is_model:
+                error.max_tokens = outgoing.get("max_tokens")
             raise
         except HTTPError as error:
             reason = f"{source} endpoint returned HTTP {error.code}"

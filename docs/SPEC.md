@@ -298,24 +298,44 @@ returned value to be exactly 42.
 
 ### Context management
 
-Estimate input size locally, including instructions and tool schemas.
+Estimate input size locally, including instructions, tool schemas and
+any delegated stop strings.
 Use the configured context window, limited by `tokens_per_minute` when
-enabled. For ordinary requests reserve one fifth of this window up to
-2,048 tokens for the reply. Bound tool output, mark truncation, and tell
-the model how to request the next portion.
+enabled. Reserve `[model].compaction_buffer_percent` of this window for
+the reply and estimation error (integer 1–99, default 15). Start automatic
+compaction when the next input exceeds the remaining budget. Bound tool
+output, mark truncation, and tell the model how to request the next portion.
+
+Both `[model]` and `[translator]` accept `max_output_tokens`. Zero or
+omission leaves the provider's default in effect for ordinary replies.
+A positive integer caps every generation on that endpoint, including
+summaries, probes and session names. Smaller task and window limits win.
 
 When space runs low, ask the primary model to update working notes for
 the current task. Supply that task as context for each batch. Merge prior
 notes with new evidence, retaining constraints, decisions, reasons, edits,
 refusals and unresolved questions. Correct superseded information. Use
-the detail the work needs, without a fixed word count.
+the detail the work needs, without a fixed word count. Ask for Markdown
+sections appropriate to chat or review. Accept useful free-form notes too.
 
 Keep the system prompt, current request and latest complete tool exchange
 intact. During automatic compaction, keep additional recent rounds and
 whole previous turns while they fit within half the history budget,
-including the pinned content and tool definitions. On a provider rejection
-keep only the mandatory portion verbatim. Manual `/compact` can summarize
-everything after the system prompt.
+including the pinned content and tool definitions. In chat, keep up to a
+further tenth of the history budget for the newest complete user requests
+from the summarized portion. Reserve room for at least 128 summary tokens
+or the configured output cap if smaller. Keep earlier requests in order
+before the summary. Never count delegated tool results as user instructions.
+On a provider rejection keep only the mandatory portion verbatim. Manual
+`/compact` can summarize everything after the system prompt.
+
+Reduce tool results only in the older transcript sent for summarization.
+Reference identical long outputs only within the same summary request.
+Pack the original exchanges first so a smaller retry still has its own
+evidence. In chat, keep the first and last 3,000 characters of large
+complete results when an omission marker saves space. Leave fragments intact.
+Flag missing portions as unverified. In review, keep unique evidence in
+full. Preserve requests, result headers and tool IDs.
 
 Keep calls with their results when batching the transcript. If one exchange
 alone is too large, label each result with its position in the batch.
@@ -327,11 +347,14 @@ the tool headers for a batch or the decision for a single result.
 If the provider rejects a summary request for size, retry once from the same
 evidence with half as many transcript bytes. Keep the retry's output limit
 at or below the first attempt's limit so the total request gets smaller.
+Keep that ceiling on subsequent batches of this compaction.
 
 A long single review can compact completed tool rounds before it finishes.
 Summarize the investigation across batches. Keep verified findings with
 their source locations and consequences, checks already made, unresolved
-questions, next checks and coverage gaps. Distinguish repository claims
+questions, next checks and coverage gaps. Preserve the tool's before and
+after evidence and take line numbers only from numbered reads. Use that
+evidence in the final review. Distinguish repository claims
 from verified evidence and tentative concerns from confirmed regressions.
 A comment alone cannot establish prior behavior. Look for a patch or a
 comparison of both revisions.
@@ -348,7 +371,8 @@ keep the original, report that outcome and continue the session, even if
 the proposed summary exceeds the budget.
 
 If the endpoint rejects an oversized request, compact further and retry once.
-Keep the original request's tool settings on retry. In a delegated
+Keep the original request's tool settings and never increase the output
+limit sent on the rejected attempt. In a delegated
 investigation, preserve the primary tool instructions and both stop
 strings. The intermediate summary uses neither tools nor stop strings.
 If the request still cannot fit, explain the limitation and stop. Discard
@@ -518,7 +542,8 @@ writable_dirs = ["./project/src", "./project/tests"]
 write_approval = "always"
 ```
 
-CLI flags override the model name, endpoint, context window, and round limit.
+CLI flags override the model name, endpoint, context window, compaction
+buffer, output limit and round limit.
 Delegated mode adds a translator model and endpoint, which may share the
 reasoning model's server. Remote services each have their own optional
 settings. An unconfigured service must never block local work.

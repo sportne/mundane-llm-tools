@@ -10,6 +10,8 @@
 base_url = "http://127.0.0.1:11434/v1"
 name = "qwen3.8:27b"             # Use doctor --list to see model IDs.
 context_window = 32768
+compaction_buffer_percent = 15   # Reserve this share of the effective window (1-99).
+max_output_tokens = 0            # Per reply, including summaries. Zero leaves the cap unset.
 max_rounds = 20                  # Includes the last, answer-only round.
 tokens_per_minute = 0            # Shared across models. Zero disables the limit.
 connect_timeout_seconds = 10
@@ -35,6 +37,7 @@ write_approval = "always"        # "never" skips approval. "disabled" blocks edi
 # base_url = "http://127.0.0.1:11434/v1"
 # name = "gemma4:26b"
 # context_window = 32768
+# max_output_tokens = 0
 # connect_timeout_seconds = 10
 # timeout_seconds = 180
 # retries = 2

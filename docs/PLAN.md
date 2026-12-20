@@ -6,16 +6,19 @@ describes behavior and the [README](../README.md) covers daily use.
 
 ## Current work
 
-The [compaction review fixes](HISTORY.md#compaction-review-fixes) are
-complete. No implementation task is currently scheduled.
+The [compaction budget and evidence review](HISTORY.md#compaction-budget-and-evidence-review)
+is complete. No implementation task is currently scheduled.
 
 ## Open questions and verification gaps
 
+- Consider automatically saving interactive chat history and exposing a
+  read-only tool to retrieve evidence removed by compaction. Decide what
+  to retain, how to scope retrieval to trusted sessions, how current
+  directory permissions apply and how users can disable or delete history.
+  Saving remains explicit with `/save` for now.
 - Windows of 250k, 500k and 1M tokens were exercised on loopback. Verify
   summary quality and supported output limits on a provider serving those
-  context sizes. Evaluate keeping multiple summary sections when the
-  desired notes exceed a single response. Current batches update one
-  set of notes.
+  context sizes. Keep one rolling summary alongside original messages.
 - A denied path supplied by a model can appear in activity output and
   traces. Decide whether to hide these arguments as well as withholding
   file contents. See [directory permissions](SPEC.md#directory-permissions).

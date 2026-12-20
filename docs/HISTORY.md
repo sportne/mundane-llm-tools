@@ -630,3 +630,35 @@ between an approved and an applied change.
 All 208 offline tests passed on Windows. Regression cases include a
 combined request limit, repeated call IDs, restored text history, delegated
 requests in prose and a fake provider returning oversized notes.
+
+## Compaction and model limits
+
+- [x] Reserve 15% of the effective window by default. Allow a configurable
+  buffer and independent output caps for the primary and translator.
+- [x] Request structured notes and retain earlier chat instructions alongside
+  the summary. Mark omitted chat output and preserve unique review evidence.
+- [x] Verify request sizes, instructions, duplicate results and evidence
+  retention with the fake provider. All 212 offline tests passed on Windows.
+
+Live Ollama checks used `qwen3.8:27b` with synthetic histories, an 8,192-token
+app window and a 2,048-token reply cap. Chat went from about 9,073 to 573
+estimated tokens. It retained the case ID, scope and outstanding check,
+and identified the omitted ranges as unverified. In the first review the
+final answer discounted the summarized patch. After clarifying how to
+record and use that evidence, the review went from about 7,729 to 1,052
+tokens and reported the exact-stock regression at `head:stock.py:201`.
+
+## Compaction budget and evidence review
+
+- [x] Keep duplicate references inside one summary request, including
+  after retries. Leave fragments intact across requests.
+- [x] Carry the rejected request's actual output ceiling into retries.
+  Include delegated stop strings in prompt and output estimates.
+- [x] Honor output caps below 128 tokens and fit earlier user instructions
+  within the space available after reserving room for the summary.
+
+All 216 offline tests passed on Windows, including the new regression cases.
+With the same live Ollama setup, both examples used two summary requests.
+Chat retained the read-only scope, case ID and gaps to recheck. Review
+preserved the before and after comparison and cited `head:stock.py:201`.
+The model's claim about order frequency had no supporting evidence.

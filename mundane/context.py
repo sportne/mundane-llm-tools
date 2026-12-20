@@ -12,7 +12,7 @@ from collections import deque
 from .client import ContextTooLarge
 from .delegated import STOP
 from .prompts import FINAL_ANSWER, REVIEW_SUMMARY, SUMMARY
-from .tokens import BYTES_PER_TOKEN, encoded, estimate
+from .tokens import BYTES_PER_TOKEN, encoded, estimate, stop_tokens
 from .tools import unpack_call
 
 
@@ -24,7 +24,7 @@ def request_window(model):
 
 def history_budget(model):
     window = request_window(model)
-    return window - min(window // 5, 2048)
+    return window * (100 - model.compaction_buffer_percent) // 100
 
 
 def user_request(message):
@@ -51,6 +51,50 @@ def split_history(messages, tools, keep_budget):
     if cut < current:
         return messages[1:cut], messages[cut:]
     return messages[1:current] + messages[current + 1:cut], [messages[current], *messages[cut:]]
+
+
+def recent_requests(older, budget):
+    """Keep earlier instructions verbatim even when their replies are too large."""
+    requests = []
+    for message in reversed(older):
+        if not user_request(message):
+            continue
+        budget -= estimate([message], [])
+        if budget < 0:
+            break
+        requests.append(message)
+    return list(reversed(requests))
+
+
+def summary_transcript(batch, review):
+    """Shorten complete results only. A reference must resolve in this request."""
+    # Keep up to half a normal 12,000-character tool page in chat.
+    edge = 3000
+    seen = {}
+    transcript = []
+    for message in batch:
+        is_result = message["role"] == "tool" or message.get("name") == "tool_result"
+        if not is_result or "fragment" in message:
+            transcript.append(message)
+            continue
+        text = message["content"]
+        if text in seen:
+            first = seen[text]
+            header = text.partition("\n")[0] + "\n" if message["role"] == "user" else ""
+            marker = f"{header}[Same output as result {first}]"
+            if len(marker) + len(encoded({"result_id": first})) < len(text):
+                transcript[first - 1]["result_id"] = first
+                message = dict(message, content=marker)
+        else:
+            seen[text] = len(transcript) + 1
+            message = message.copy()
+            if not review and len(text) > 2 * edge:
+                omitted = len(text) - 2 * edge
+                marker = f"\n[{omitted} characters omitted during compaction]\n"
+                if omitted > len(marker):
+                    message["content"] = text[:edge] + marker + text[-edge:]
+        transcript.append(message)
+    return transcript
 
 
 def exchanges(messages):
@@ -139,7 +183,7 @@ def transcript_bytes(transcript):
     return len(encoded(transcript).encode("utf-8"))
 
 
-def take_batch(pending, max_bytes):
+def take_batch(pending, max_bytes, *, review=False):
     """Pack whole groups. Only split one that cannot fit in an empty batch."""
     remaining_bytes = max_bytes
     batch = []
@@ -154,7 +198,7 @@ def take_batch(pending, max_bytes):
             break
         batch.extend(pending.popleft())
         remaining_bytes -= group_bytes
-    return encoded(batch)
+    return encoded(summary_transcript(batch, review))
 
 
 def summarize(client, older, task, summary_space, review):
@@ -162,6 +206,8 @@ def summarize(client, older, task, summary_space, review):
     window_tokens = request_window(client.model)
     # Allow reasoning overhead on short transcripts and scale with longer ones.
     generation_tokens = max(2048, estimate(older, []) // 5)
+    if client.model.max_output_tokens:
+        generation_tokens = min(generation_tokens, client.model.max_output_tokens)
     pending = deque(exchanges(older))
     system = {"role": "system", "content": REVIEW_SUMMARY if review else SUMMARY}
     notes = ""
@@ -177,7 +223,7 @@ def summarize(client, older, task, summary_space, review):
         output_limit = generation_tokens
         for attempt in range(2):
             rest = pending.copy()
-            transcript = take_batch(rest, max_bytes)
+            transcript = take_batch(rest, max_bytes, review=review)
             batch = [system, {"role": "user", "content": prefix + transcript}]
             # A smaller retry must not spend the freed input space on output.
             output_limit = min(output_limit, window_tokens - estimate(batch, []))
@@ -186,9 +232,12 @@ def summarize(client, older, task, summary_space, review):
             try:
                 result = client.complete(batch, [], max_tokens=output_limit)
                 break
-            except ContextTooLarge:
+            except ContextTooLarge as error:
                 if attempt:
                     raise
+                # Keep the reduced ceiling for later batches in this compaction.
+                output_limit = error.max_tokens or output_limit
+                generation_tokens = output_limit
                 max_bytes = transcript_bytes(transcript) // 2
         notes = result.get("content")
         if not isinstance(notes, str) or not notes.strip() or result.get("tool_calls"):
@@ -206,6 +255,7 @@ def compact(client, messages, tools, budget, *, manual=False, review=False):
     previous notes so one large turn can be processed in several requests.
     """
     before = estimate(messages, tools)
+    keep = 0
     if manual:
         older, recent = messages[1:], []
         task = "Prepare for the next user request."
@@ -218,9 +268,14 @@ def compact(client, messages, tools, budget, *, manual=False, review=False):
     summary = {"role": "assistant", "content": "Earlier conversation summary:\n"}
     compacted = [messages[0], summary, *recent]
     summary_space = budget - estimate(compacted, tools)
-    if not older or summary_space < 128:
+    minimum = min(128, client.model.max_output_tokens or 128)
+    if not older or summary_space < minimum:
         setting = "tokens_per_minute" if request_window(client.model) < client.model.context_window else "context_window"
         raise ContextTooLarge(f"Task and recent results cannot fit. Increase {setting} or narrow the task.")
+    if keep and not review:
+        request_budget = min(budget // 10, summary_space - minimum)
+        compacted[1:1] = recent_requests(older, request_budget)
+        summary_space = budget - estimate(compacted, tools)
 
     print("Summarizing earlier exchanges...", file=sys.stderr, flush=True)
     summary["content"] += summarize(client, older, task, summary_space, review)
@@ -249,14 +304,15 @@ def next_message(client, messages, schemas, *, review=False, final=False):
         # The primary already has tool descriptions in its system prompt.
         tools = []
         stop = STOP
+        budget -= stop_tokens(stop)
     if estimate(messages, tools) > budget:
         compact(client, messages, tools, budget, review=review)
     try:
         return client.complete(messages + suffix, tools, stop=stop)
-    except ContextTooLarge:
+    except ContextTooLarge as error:
         compact(client, messages, tools, budget, review=review)
         try:
-            return client.complete(messages + suffix, tools, stop=stop)
+            return client.complete(messages + suffix, tools, stop=stop, max_tokens=error.max_tokens)
         except ContextTooLarge:
             raise ContextTooLarge("Model still rejected the context after compaction. "
                                   "Check context_window or narrow the task.") from None

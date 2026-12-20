@@ -21,9 +21,14 @@ def encoded(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
-def estimate(messages, tools):
+def stop_tokens(stop):
+    return len(encoded(stop).encode()) // BYTES_PER_TOKEN if stop else 0
+
+
+def estimate(messages, tools, *, stop=None):
     # Approximate code-heavy text at three UTF-8 bytes per token.
-    return len(encoded([messages, tools]).encode()) // BYTES_PER_TOKEN + 6 * len(messages)
+    prompt = len(encoded([messages, tools]).encode()) // BYTES_PER_TOKEN + 6 * len(messages)
+    return prompt + stop_tokens(stop)
 
 
 def used_tokens(payload, prompt):
@@ -58,9 +63,7 @@ class TokenBudget:
 
     def prepare(self, body, diagnostics, role, context_window):
         """Wait for prompt and response room, then count this HTTP attempt."""
-        prompt = estimate(body["messages"], body.get("tools", []))
-        if "stop" in body:
-            prompt += len(encoded(body["stop"]).encode()) // BYTES_PER_TOKEN
+        prompt = estimate(body["messages"], body.get("tools", []), stop=body.get("stop"))
         if prompt >= self.limit:
             raise ValueError(f"Estimated prompt ({prompt} tokens) leaves no response room "
                              f"at {self.limit} tokens per minute. Shorten the request or "

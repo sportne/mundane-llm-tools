@@ -56,6 +56,10 @@ def parse_args(argv):
         command.add_argument("--model", dest="name")
         command.add_argument("--base-url")
         command.add_argument("--context-window", type=int)
+        command.add_argument("--compaction-buffer-percent", type=int,
+                             help="Percentage of the effective window to reserve (1-99, default 15)")
+        command.add_argument("--max-output-tokens", type=int,
+                             help="Cap primary model output per request (0 disables the cap)")
         command.add_argument("--max-rounds", type=int)
         command.add_argument("--tokens-per-minute", type=int,
                              help="Shared model token limit per rolling minute (0 disables)")

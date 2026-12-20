@@ -174,6 +174,19 @@ class TokenTests(unittest.TestCase):
         self.assertEqual(send.call_count, 3)
         self.assertEqual(self.delays, [60, 60])
 
+    def test_delegated_stop_strings_can_trigger_compaction(self):
+        translator = Model("http://localhost", "translator")
+        client = Client(Model("http://localhost", "one", translator=translator,
+                              tokens_per_minute=1000, compaction_buffer_percent=1))
+        messages = history()
+        messages[2]["content"] = ""
+        messages[2]["content"] = "x" * (3 * (990 - estimate(messages, [])))
+        self.assertEqual(estimate(messages, []), 990)
+        with patch.object(client.opener, "open", side_effect=lambda *a, **kw: answer(20)) as send:
+            next_message(client, messages, [])
+        self.assertGreater(send.call_count, 1)
+        self.assertIn("stop", json.loads(send.call_args.args[0].data))
+
     def test_429_retry_after_and_fallback(self):
         for header, expected in [("90", 90), (formatdate(1120, usegmt=True), 120), ("", 60)]:
             client = Client(Model("http://localhost", "one", tokens_per_minute=200))

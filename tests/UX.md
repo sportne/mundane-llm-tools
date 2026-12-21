@@ -115,12 +115,13 @@ Start the [session replay](../examples/fake-provider/README.md#save-and-restore)
 For the fixed layout, try these keyboard checks.
 
 1. Type `/` and move down five times. Check that `/models` is selected and
-   the counter reads `6/10`. Move up, then press Esc to cancel.
+   the counter reads `6/12`. Move up, then press Esc to cancel.
 2. Ask **Why does exact stock fail?** Type `/s`, Tab and Enter.
-3. Ask **How would you fix it?** Save again. Check for two distinct names.
-4. Type `/cl`, Tab and Enter. The context meter should return to its starting value.
-5. Type `/l` and Tab. Filter with `stock-`, move down and back up, then
-   type `r`. Press Tab to complete the review name and Enter to load it.
+3. Ask **How would you fix it?** Save again. Check that the name stays the same.
+4. Type `/cl`, Tab and Enter. Check that the confirmation mentions saved
+   sessions and scrollback. The meter should return to its starting value.
+5. Type `/l` and Tab. Filter with `stock-` and check for one kept session
+   with two turns. Press Tab to complete the name and Enter to load it.
 6. Ask **What was the problem?** Check that the file read is not repeated.
 7. Type `/c`, Down, Tab and Enter to compact. Compare the reported estimate
    with `/context`, then exit with `/exit`.

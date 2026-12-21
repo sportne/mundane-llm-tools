@@ -52,9 +52,12 @@ writes in both model modes.
 | `"disabled"` | Disable both write tools regardless of directory permissions. |
 
 Reject other settings. Omit unavailable tools and enforce the policy again
-at execution. For an approval prompt, trim surrounding whitespace and
-accept only `yes`, ignoring case. Any other reply declines that proposal
-and leaves the file unchanged.
+at execution. In both terminal layouts, show how to approve with `yes`
+or decline with Enter. Include the target path in the prompt when it fits.
+Trim surrounding whitespace and accept only `yes`, ignoring case. For
+any other reply, report that the user declined and the file is unchanged.
+Keep the instruction to respect a refusal in the model prompt.
+
 All modes retain directory and file safety checks. Explicit CLI trace output
 is independent of chat approvals. Review and doctor never gain write tools.
 
@@ -260,7 +263,8 @@ Reject unknown commands locally. Use `//` to send text starting with a slash.
   In line mode print the choices. `/load NAME` resumes an exact selection.
   Prefer an exact name over longer matches. Never guess between sessions.
 - `/clearctx` starts a fresh conversation and detaches the old history.
-  Keep stored sessions, current instructions, tools, scrollback and rate
+  Explain in help and on confirmation that saved sessions and terminal
+  scrollback are preserved. Keep current instructions, tools and rate
   limits. `/exit` and `/quit` leave retention unchanged.
 - `/rename NAME` changes the current stored session's name without
   changing its identity or retention. Accept 1-64 lowercase ASCII letters,

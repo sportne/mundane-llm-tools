@@ -112,7 +112,7 @@ def apply_change(access, name, path, original, proposed):
         raise ValueError("Expected UTF-8 text up to 4 MB.")
     approve = access.approve or confirm
     if access.write_approval == "always" and not approve(name, original, proposed):
-        return "User declined. File unchanged. Do not repeat this request."
+        return "User declined. File unchanged."
     if write_target(access, name) != path:
         raise PermissionError("Target changed. Request a new preview.")
     if original is not None and read_original(access, name, path) != original:

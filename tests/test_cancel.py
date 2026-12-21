@@ -71,7 +71,8 @@ class CancellationTests(unittest.TestCase):
         inputs = ["Why does exact stock fail?", "Fix it", "no", "Try again", "yes", "Show it", "/exit"]
         with patch("mundane.terminal.discard_pending_input"), patch("builtins.input", side_effect=inputs):
             requests = self.chat("", DEMO, approval="always")
-        self.assertIn("User declined", requests[3]["messages"][-1]["content"])
+        self.assertEqual(requests[3]["messages"][-1]["content"], "User declined. File unchanged.")
+        self.assertIn("User declined. File unchanged.\n", self.err.getvalue())
         self.assertIn("Saved stock.py", requests[5]["messages"][-1]["content"])
         self.assertIn("return available >= requested", self.out.getvalue())
         self.assertEqual(self.stock.read_text(encoding="utf-8"), EDITED)
@@ -102,7 +103,7 @@ class CancellationTests(unittest.TestCase):
         with patch("mundane.terminal.discard_pending_input"), \
                 patch("builtins.input", side_effect=["Edit", "no", "yes", "/exit"]):
             requests = self.chat("", steps, delegated=True, approval="always")
-        self.assertEqual(self.err.getvalue().count("Type yes to approve"), 2)
+        self.assertEqual(self.err.getvalue().count("Type yes to apply, Enter to decline"), 2)
         self.assertEqual(self.stock.read_text(), STOCK)
         self.assertEqual((self.root / "note.txt").read_text(), "ok")
         self.assertIn("User declined", requests[2]["messages"][-2]["content"])
@@ -151,7 +152,7 @@ class CancellationTests(unittest.TestCase):
         self.assertEqual(self.stock.read_text(), EDITED)
         self.assertFalse((self.root / "second.txt").exists())
         self.assertFalse((self.root / "third.txt").exists())
-        self.assertEqual(self.err.getvalue().count("Type yes to approve"), 2)
+        self.assertEqual(self.err.getvalue().count("Type yes to apply, Enter to decline"), 2)
         self.assertNotIn("third.txt", self.err.getvalue())
         self.assertIn("Cancelled. Back to chat.", self.err.getvalue())
         self.assertEqual(len(requests), 2)

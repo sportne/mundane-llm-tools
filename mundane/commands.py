@@ -17,7 +17,7 @@ COMMANDS = {
     "/help": "Show chat commands",
     "/context": "Show estimated token use and limits",
     "/compact": "Summarize conversation history",
-    "/clearctx": "Clear conversation history",
+    "/clearctx": "Start a new chat. Keep saved sessions and scrollback.",
     "/tools": "List available tools",
     "/models": "List models on the primary endpoint",
     "/save": "Name and keep this conversation",
@@ -72,7 +72,7 @@ def run(question, client, messages, tools, session):
     elif command == "/models":
         show_models(client, output=progress)
     elif command == "/clearctx":
-        progress("Conversation cleared.")
+        progress("Started a new chat. Saved sessions and scrollback are unchanged.")
         session.reset()
         del messages[1:]
         reset_tool()

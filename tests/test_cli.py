@@ -168,7 +168,8 @@ class CliTests(unittest.TestCase):
         result, requests = session(self.root, steps, questions=questions)
         self.assertEqual(result.returncode, 0, result.stderr)
         for label in ("/compact", "read_file", "Estimated context", "Nothing to save",
-                      "No saved sessions", "Nothing to compact", "Conversation cleared"):
+                      "No saved sessions", "Nothing to compact", "Start a new chat",
+                      "Started a new chat. Saved sessions and scrollback are unchanged."):
             self.assertIn(label, result.stderr)
         self.assertEqual(len(requests), 2)
         self.assertEqual(requests[1]["messages"], [requests[0]["messages"][0],

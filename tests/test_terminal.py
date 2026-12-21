@@ -168,3 +168,9 @@ class FixedLayoutTests(unittest.TestCase):
                 self.assertEqual(read_approval("stock.py"), "")
                 discard.assert_called_once()
         self.assertNotIn("\x1b", self.screen.getvalue())
+        self.assertIn("Type yes to apply, Enter to decline\nApply 'stock.py'? ", self.screen.getvalue())
+
+    def test_line_approval_uses_short_prompt_for_long_paths(self):
+        with patch("mundane.terminal.discard_pending_input"), patch("builtins.input", return_value=""):
+            read_approval("a" * 80)
+        self.assertEqual(self.screen.getvalue(), "Type yes to apply, Enter to decline\nApply this change? ")

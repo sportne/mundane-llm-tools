@@ -58,7 +58,7 @@ through the list and exits nonzero if any probe fails or the list is empty.
 Type `/` in the fixed prompt to browse commands. Type more letters to
 filter, use ↑ and ↓ to move, Tab to complete, Enter to accept and Esc
 to cancel. The counter shows your position among the matches. For example,
-`6/10` means the sixth of ten choices. Type `//` to start a question with a slash.
+`6/12` means the sixth of twelve choices. Type `//` to start a question with a slash.
 
 | Command | Action |
 | --- | --- |
@@ -73,6 +73,11 @@ to cancel. The counter shows your position among the matches. For example,
 | `/rename NAME` | Change the current stored name. This leaves retention unchanged. |
 | `/delete NAME` | Delete an inactive session and its history. Type `yes` to confirm at the terminal. |
 | `/exit`, `/quit` | End chat. |
+
+After `/clearctx`, earlier messages remain in terminal scrollback and
+saved sessions are still available through `/load`. The new chat starts
+without those messages. Its context meter can still show some usage
+because project instructions and tool definitions count toward the total.
 
 ### Continue a conversation
 
@@ -198,8 +203,12 @@ Cancellation still stops the turn. If an SSH write is interrupted, the remote fi
 have changed. Check it with `read_file` before requesting another edit.
 At the idle prompt, Ctrl+C exits. A provider may continue processing
 an interrupted request.
-Approvals discard queued keystrokes in both layouts. Type `yes` after
-the prompt to apply an edit, or press Enter to decline.
+
+Both layouts show the diff and repeat the file path in the approval
+prompt when space allows. Wide characters in a filename can make the
+prompt wrap. Queued keystrokes are discarded. Type `yes` at the
+prompt to apply an edit, or press Enter to decline. If you decline, chat
+confirms that the file is unchanged. You can request the edit again later.
 
 Use `python -m mundane chat --no-fixed` or add `--no-fixed` to a review
 for line-by-line output. Mundane uses that layout automatically when

@@ -1031,3 +1031,14 @@ checks that replacing a grant with a link cannot redirect the search.
 Both hosts ran 314 tests. Windows passed 312 and skipped two POSIX tests.
 Ubuntu passed 311 and skipped three Windows tests. Verified cleanup of
 the local and remote scratch directories and temporary Ubuntu checkout.
+
+## Chat prompts and session feedback
+
+Eight recorded Windows walkthroughs with scripted model replies informed
+three changes. Both layouts now explain how to approve or decline an edit.
+Declining confirms the file is unchanged without displaying instructions
+meant for the model. The `/clearctx` help and confirmation explain that
+saved sessions and scrollback remain available.
+
+On Windows, 320 of 322 tests passed. Two filename tests were skipped
+because Windows disallows colons and newlines in filenames.

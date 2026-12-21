@@ -182,13 +182,11 @@ def confirm_delete(name):
 
 def read_approval(name):
     sys.stderr.flush()
-    if banner():
-        progress("Type yes to apply, Enter to decline")
-        prompt = f"Apply {name!r}? "
-        if len(prompt) + 4 >= terminal_size().columns:
-            prompt = "Apply this change? "
-    else:
-        prompt = "Apply this change? Type yes to approve: "
+    banner()
+    progress("Type yes to apply, Enter to decline")
+    prompt = f"Apply {name!r}? "
+    if len(prompt) + 4 >= terminal_size().columns:
+        prompt = "Apply this change? "
     discard_pending_input()
     print(prompt, end="", file=sys.stderr, flush=True)
     return input()

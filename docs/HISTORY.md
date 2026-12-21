@@ -167,10 +167,10 @@ the same local commits and produced identical diff evidence and reports
 with scripted model responses. The four service modules were tested with
 sample responses and dummy credentials. Live service access remains unverified.
 
-On Ollama, the delegated probe passed. A two-turn chat with Qwen reasoning
-and Gemma translating completed an approved edit and recalled the previous
-comparison. The trace confirmed fresh translator inputs each round. The
-four rounds took 137.5 seconds with both models sharing one server.
+On Ollama, the delegated probe passed. A two-turn chat with Gemma as the
+translator completed an approved edit and recalled the previous comparison.
+The trace confirmed fresh translator inputs each round. The four rounds
+took 137.5 seconds with both models sharing one server.
 
 The native review caught the test regression. Delegated reviews exercised
 the Git tools but did not produce a reliable report. A first run accepted
@@ -375,7 +375,7 @@ Escape followed immediately by typing, navigation, UTF-8 and EOF.
 - [x] Verify the naming request in native and delegated CLI tests.
 - [x] Repeat the live Ollama save and reload check.
 
-All 129 offline tests passed. With `max_tokens=512`, Ollama's `qwen3.8:27b`
+All 129 offline tests passed. With `max_tokens=512`, the model on Ollama
 suggested `stock-order-bug` before compaction and `stock-operator-fix`
 afterward. Loading each snapshot in a new process restored its saved
 messages exactly.
@@ -440,9 +440,10 @@ An interrupted write that also raised an I/O error stopped the turn and
 left the next request free of the cancelled exchange.
 
 With the reminder after the evidence, live six-round reviews of the same
-commits both returned reports. Qwen ran natively in 7m 07s and with Gemma
-translating in 8m 01s. Each used a 600-second timeout. The last request
-had no tools and went to Qwen alone. Both reports overstated coverage.
+commits both returned reports. The native review took 7m 07s and the
+delegated review with Gemma translating took 8m 01s. Each used a 600-second
+timeout. The last request had no tools and went only to the primary model.
+Both reports overstated coverage.
 Native mode retrieved diffs for 12 of 14 files. Delegated mode retrieved
 the whole patch but only the first page of `mundane/client.py`.
 
@@ -608,8 +609,8 @@ the standalone sample loads without inheriting the home key.
 
 All 204 offline tests passed on Windows. Loopback runs at 250k, 500k and
 1M tokens exercised request sizing and history retention with scripted
-answers. The live Ollama server reported a 65,536-token context for
-`qwen3.8:27b`. With an 8,192-token app window a review of temporary Git
+answers. The live Ollama server reported a 65,536-token context window.
+With an 8,192-token app window, a review of temporary Git
 revisions went from about 12,050 to 3,573 tokens. The model identified
 the exact-stock regression and left a comment-only tax claim unverified.
 With a 32,768-token app window, two manual chat compactions retained the
@@ -640,7 +641,7 @@ requests in prose and a fake provider returning oversized notes.
 - [x] Verify request sizes, instructions, duplicate results and evidence
   retention with the fake provider. All 212 offline tests passed on Windows.
 
-Live Ollama checks used `qwen3.8:27b` with synthetic histories, an 8,192-token
+Live Ollama checks used synthetic histories, an 8,192-token
 app window and a 2,048-token reply cap. Chat went from about 9,073 to 573
 estimated tokens. It retained the case ID, scope and outstanding check,
 and identified the omitted ranges as unverified. In the first review the
@@ -675,7 +676,7 @@ The model's claim about order frequency had no supporting evidence.
   cancellation, write failures, redaction, retention and session isolation.
 
 All 227 offline tests passed on Windows. Two scripted interactive chats
-used the live Ollama `qwen3.8:27b` model with a 16,384-token app window.
+used a live Ollama server with a 16,384-token app window.
 Each read a synthetic file that was then replaced. The ticket on line
 127 was absent from the post-compaction input. The model recovered the
 exact ticket from turn 1, message 3 in both runs. When the question did
@@ -690,8 +691,8 @@ only.
 - [x] Keep working-tree paths, source line numbers and matches on long
   Unicode lines. Exclude earlier lookup requests from the search results.
 
-All 232 offline tests passed on Windows. A live Ollama repeat with
-`qwen3.8:27b` recovered `OAK-35814` after file replacement and compaction.
+All 232 offline tests passed on Windows. A repeat run on Ollama
+recovered `OAK-35814` after file replacement and compaction.
 The model chose `search_history` without being prompted to use it. The
 excerpt identified `notes.txt` line 127, turn 1, message 3.
 

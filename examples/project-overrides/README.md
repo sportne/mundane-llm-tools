@@ -20,7 +20,7 @@ standalone variation at the end instead.
 ```toml
 [model]
 base_url = "http://127.0.0.1:11434/v1"
-name = "qwen3.8:27b"
+name = "gemma4:26b"
 
 [access]
 readable_dirs = ["."]

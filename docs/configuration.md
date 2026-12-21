@@ -13,7 +13,7 @@ must exist.
 ```toml
 [model]
 base_url = "http://127.0.0.1:11434/v1"
-name = "qwen3.8:27b"
+name = "gemma4:26b"
 context_window = 32768
 compaction_buffer_percent = 15
 max_output_tokens = 0
@@ -164,7 +164,7 @@ Only the translator needs native tool calling in this mode.
 ```toml
 [translator]
 base_url = "http://127.0.0.1:11434/v1"
-name = "gemma4:26b"
+name = "gemma4:e4b"
 timeout_seconds = 300
 retries = 1
 ```

@@ -1,7 +1,7 @@
 # Keep this file on the computer running Mundane.
 [model]
 base_url = "http://127.0.0.1:11434/v1"
-name = "qwen3.8:27b"  # Replace with a tool-capable model ID.
+name = "gemma4:26b"  # Replace with a tool-capable model ID.
 
 [ssh]
 host = "dev-server"  # A host name or alias known to your SSH client.

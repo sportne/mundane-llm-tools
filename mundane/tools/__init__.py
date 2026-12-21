@@ -10,6 +10,44 @@ import json
 from dataclasses import MISSING, fields
 
 
+def tool_map(definitions):
+    """Build one command's allowlist without silently replacing a tool."""
+    tools = {}
+    for tool in definitions:
+        if tool.name in tools:
+            raise ValueError(f"Duplicate tool name: {tool.name}")
+        tools[tool.name] = tool
+    return tools
+
+
+def tool_schemas(tools):
+    return [tool.schema() for tool in tools.values()]
+
+
+def primary_schemas(model, tools):
+    # The delegated primary already has the definitions in its prompt.
+    return [] if model.translator else tool_schemas(tools)
+
+
+def message_text(content):
+    """Normalize text parts before a model response can trigger tools or enter history."""
+    if content is None:
+        return None
+    if isinstance(content, list) and all(
+        isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str)
+        for part in content
+    ):
+        content = "".join(part["text"] for part in content)
+    if not isinstance(content, str):
+        raise ValueError("Unsupported message content.")
+    # JSON escapes can represent lone surrogates that cannot enter a UTF-8 prompt.
+    try:
+        content.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError("Invalid UTF-8 in message content.") from None
+    return content
+
+
 def unpack_call(call):
     """Validate the tool call envelope before decoding tool-specific arguments."""
     try:

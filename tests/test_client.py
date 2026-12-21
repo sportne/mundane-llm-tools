@@ -21,6 +21,7 @@ from mundane.__main__ import parse_args
 from mundane.client import Client, doctor, retry_delay
 from mundane.config import Model, load, load_model
 from mundane.models import show_models
+from mundane.network import HTTPSConnection
 from scratch import scratch_workspace
 
 
@@ -107,6 +108,30 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(request.get_method(), "GET")
         self.assertIsNone(request.data)
         self.assertEqual(request.get_header("Authorization"), "Bearer secret")
+
+    def test_proxy_retries_keep_https_and_original_request(self):
+        attempts = []
+
+        def timeout(connection, request, **kwargs):
+            attempts.append((connection, request.selector, request.data))
+            raise TimeoutError()
+
+        with (patch("urllib.request.getproxies", return_value={"https": "http://proxy.invalid:8080"}),
+              patch("urllib.request.proxy_bypass", return_value=False),
+              patch("urllib.request.AbstractHTTPHandler.do_open", side_effect=timeout),
+              patch("time.sleep")):
+            client = Client(Model("https://example.invalid/v1", "test"))
+            with self.assertRaisesRegex(RuntimeError, "3 attempt"):
+                client.complete([], [])
+        self.assertTrue(attempts[0][2])
+        self.assertEqual(attempts, [(HTTPSConnection, "/v1/chat/completions", attempts[0][2])] * 3)
+
+    def test_model_listing_waits_a_minute_on_429_without_retry_after(self):
+        replies = [HTTPError("https://example.invalid", 429, "busy", {}, None),
+                   io.BytesIO(b'{"data":[]}')]
+        with patch.object(self.client.opener, "open", side_effect=replies), patch("time.sleep") as sleep:
+            self.assertEqual(self.client.list_models(), [])
+        sleep.assert_called_once_with(60)
 
     def test_bad_catalog_does_not_trigger_probes(self):
         for data in (None, {}, [42], [{}], [{"id": "  "}], [{"id": "one"}, {"id": "bad\x1b"}]):

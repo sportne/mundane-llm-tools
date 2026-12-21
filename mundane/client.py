@@ -15,6 +15,7 @@ import socket
 import ssl
 import sys
 import time
+from copy import deepcopy
 from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
 from urllib.error import HTTPError, URLError
@@ -26,7 +27,7 @@ from .delegated import STOP, instructions, translate
 from .network import SetupError, Transfer, make_opener
 from .terminal import waiting
 from .tokens import TokenBudget, estimate
-from .tools import ARGUMENTS, Tool, unpack_call
+from .tools import ARGUMENTS, Tool, message_text, unpack_call
 
 
 def local_host(host):
@@ -134,6 +135,7 @@ class Client:
             raise RuntimeError("Expected an assistant message.")
         if choice.get("finish_reason") not in (None, "stop", "tool_calls"):
             raise RuntimeError("Model stopped before completing the response.")
+        message["content"] = message_text(message.get("content"))
         return message
 
 
@@ -180,10 +182,10 @@ def failure_reason(source, error):
     return f"{source} request interrupted"
 
 
-def read_response(opener, request, connect_timeout, is_model, label):
+def read_response(opener, request, connect_timeout, is_completion, label):
     try:
         with opener.open(request, timeout=connect_timeout) as response:
-            if is_model:
+            if is_completion:
                 return response.read()
             data = response.read(4_000_001)
             if len(data) > 4_000_000:
@@ -193,9 +195,9 @@ def read_response(opener, request, connect_timeout, is_model, label):
             return data
     except HTTPError as error:
         with error:
-            if is_model and error.code == 413:
+            if is_completion and error.code == 413:
                 raise ContextTooLarge("Model rejected the context size.") from None
-            if is_model and error.code in (400, 422):
+            if is_completion and error.code in (400, 422):
                 try:
                     detail = error.read(8192).lower()
                 except (OSError, http.client.HTTPException):
@@ -208,35 +210,37 @@ def read_response(opener, request, connect_timeout, is_model, label):
         raise
 
 
-def send(opener, request, connect_timeout, retries, diagnostics, label, role, *,
+def send(opener, template, connect_timeout, retries, diagnostics, label, role, *,
          raw=False, model_body=None, budget=None, context_window=None, activity=None):
     """Bound retries to the failed HTTP request. Never expose response error bodies."""
     # Only completion requests need per-attempt token budgeting.
-    is_model = model_body is not None
-    source = "Model" if is_model else label
+    is_completion = model_body is not None
+    source = "Model" if is_completion else label
     for attempt in range(retries + 1):
         after = ""
         rate_limited = False
+        # urllib rewrites requests in place when connecting via a proxy.
+        request = deepcopy(template)
         request.transfer = Transfer()
         outgoing = model_body
-        if is_model and budget:
+        if is_completion and budget:
             outgoing = budget.prepare(model_body, diagnostics, role, context_window)
         try:
-            if is_model:
+            if is_completion:
                 request.data = json.dumps(outgoing).encode()
                 diagnostics.record("request", label, role=role, body=outgoing)
             with waiting(activity or f"Waiting for {label}"):
-                data = request.transfer.run(read_response, opener, request, connect_timeout, is_model, label)
+                data = request.transfer.run(read_response, opener, request, connect_timeout, is_completion, label)
             payload = data if raw else json.loads(data)
-            if is_model and budget:
+            if is_completion and budget:
                 budget.settle(payload)
             return payload
         except KeyboardInterrupt:
-            if is_model and budget and not request.transfer.may_have_sent:
+            if is_completion and budget and not request.transfer.may_have_sent:
                 budget.cancel_unsent()
             raise
         except ContextTooLarge as error:
-            if is_model:
+            if is_completion:
                 error.max_tokens = outgoing.get("max_tokens")
             raise
         except HTTPError as error:
@@ -244,7 +248,7 @@ def send(opener, request, connect_timeout, retries, diagnostics, label, role, *,
             if error.code not in (408, 429, 500, 502, 503, 504):
                 raise RuntimeError(reason) from None
             after = (error.headers or {}).get("Retry-After", "").strip()
-            rate_limited = is_model and error.code == 429
+            rate_limited = role != "service" and error.code == 429
         except (SetupError, OSError, http.client.HTTPException, json.JSONDecodeError, UnicodeError) as error:
             reason = failure_reason(source, error)
         if attempt == retries:

@@ -7,8 +7,10 @@ subprocess calls and files to check what the tools actually did.
 
 import io
 import json
+import os
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
 from unittest.mock import patch
 
 from mundane.__main__ import main
@@ -95,6 +97,40 @@ class ChatTests(GitFixture):
 
 
 class DiscoveryTests(unittest.TestCase):
+    def test_overlapping_grants_visit_each_file_once(self):
+        with scratch_workspace() as root:
+            folder = root / "src/lib"
+            folder.mkdir(parents=True)
+            (folder / "item.txt").write_text("visible")
+            access = Access(root, (folder, root / "src", folder), (), root / "config")
+            find = chat_tools(access)["find_files"]
+            self.assertEqual(find.execute(access, find.validate({"pattern": "*.txt"})), "src/lib/item.txt")
+
+    def test_nested_grant_when_parent_cannot_be_listed(self):
+        with scratch_workspace() as root:
+            folder = root / "src/lib"
+            folder.mkdir(parents=True)
+            (folder / "item.txt").write_text("visible")
+            (root / "other.txt").write_text("outside src")
+            scandir = os.scandir
+
+            def restricted(path):
+                if Path(path) == folder.parent:
+                    raise PermissionError("Cannot list parent")
+                return scandir(path)
+
+            with patch("os.scandir", restricted):
+                for parent in (root, folder.parent):
+                    access = Access(root, (parent, folder), (), root / "config")
+                    find = chat_tools(access)["find_files"]
+                    for path in (".", "src"):
+                        with self.subTest(parent=parent, path=path):
+                            args = find.validate({"pattern": "*.txt", "path": path})
+                            expected = ["src/lib/item.txt"]
+                            if parent == root and path == ".":
+                                expected.append("other.txt")
+                            self.assertCountEqual(find.execute(access, args).splitlines(), expected)
+
     def test_non_git_discovery(self):
         with scratch_workspace() as root:
             (root / "read").mkdir()

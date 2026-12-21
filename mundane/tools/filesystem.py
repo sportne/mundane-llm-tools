@@ -13,8 +13,8 @@ from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path
 
-from ..access import PROTECTED_NAMES
-from . import Tool, page, page_lines, text_file
+from ..access import PROTECTED_NAMES, protected, within
+from . import Tool, page, page_lines, text_file, tool_map
 from .edits import EditFile, WriteFile, writes_enabled
 from .git import WorkingTree
 
@@ -30,27 +30,36 @@ def in_git(access):
     return False
 
 
-def scope(access, path):
-    if path in (".", ""):
-        return access.relative_roots(access.readable)
-    checked = access.check_read(path)
-    return [checked.relative_to(access.workspace).as_posix()]
-
-
 def discover(access, path, git, pattern=None):
     def matches(name):
         return (pattern is None or fnmatchcase(name, pattern)
                 or fnmatchcase(name.rpartition("/")[2], pattern))
 
-    roots = scope(access, path)
+    if path in (".", ""):
+        base = access.workspace
+        roots = access.relative_roots(access.readable)
+    else:
+        base = access.check_read(path)
+        roots = [base.relative_to(access.workspace).as_posix()]
     if not roots:
         return
     if git:
         yield from git.working_files(roots, matches)
         return
 
-    for root in roots:
-        folder = access.check_read(root)
+    # A nested grant may be readable even if its parent cannot be listed.
+    # Walk it independently and skip it during the parent's traversal.
+    grants = dict.fromkeys(roots)
+    for grant in access.readable:
+        if within(grant, base) and not protected(grant):
+            grants[grant.relative_to(access.workspace).as_posix()] = None
+    for root in grants:
+        try:
+            folder = access.check_read(root)
+        except (OSError, RuntimeError, ValueError):
+            continue
+        if folder.parts != (access.workspace / root).parts:
+            continue  # A grant may have been replaced by a link.
         if folder.is_file():
             if matches(root):
                 yield root
@@ -63,6 +72,8 @@ def discover(access, path, git, pattern=None):
             allowed = []
             for child in sorted(dirs):
                 name = child if prefix == "." else prefix + "/" + child
+                if name in grants:
+                    continue
                 try:
                     if access.check_read(name).parts == (here / child).parts:
                         allowed.append(child)
@@ -206,7 +217,7 @@ class Status(TreeTool):
     input_model = Location
 
     def execute(self, access, args):
-        return page(self.git.run("status", paths=scope(access, args.path)), args.start)
+        return page(self.git.status(self.git.paths(args.path)), args.start)
 
 
 @dataclass
@@ -220,9 +231,8 @@ class WorkingDiff(TreeTool):
     input_model = Changes
 
     def execute(self, access, args):
-        if args.staged:
-            return page(self.git.run("staged", paths=self.git.paths(args.path)), args.start)
-        return page(self.git.run("unstaged", paths=scope(access, args.path)), args.start)
+        paths = self.git.paths(args.path)
+        return page(self.git.working_diff(paths, staged=args.staged), args.start)
 
 
 def chat_definitions(git=None):
@@ -234,11 +244,11 @@ def chat_definitions(git=None):
 def chat_tools(access):
     git = WorkingTree(access) if in_git(access) and access.relative_roots(access.readable) else None
     allow_writes = writes_enabled(access) and bool(access.relative_roots(access.writable))
-    tools = {}
+    tools = []
     for tool in chat_definitions(git):
         if isinstance(tool, (Status, WorkingDiff)) and not git:
             continue
         if tool.writes and not allow_writes:
             continue
-        tools[tool.name] = tool
-    return tools
+        tools.append(tool)
+    return tool_map(tools)

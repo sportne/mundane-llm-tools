@@ -22,6 +22,7 @@ from .models import show_models
 from .delegated import instructions as delegated_instructions
 from .prompts import CHAT, HISTORY, REVIEW
 from .terminal import banner, fixed_layout, progress, read_question, show_answer, track_context
+from .tools import tool_map, tool_schemas
 from .tools.history import SearchHistory
 from .tools.remote import service_tools
 
@@ -90,8 +91,31 @@ def review(model, workspace, diagnostics):
 
 def system_message(model, text, tools):
     if model.translator:
-        text += "\n\n" + delegated_instructions([tool.schema() for tool in tools.values()])
+        text += "\n\n" + delegated_instructions(tool_schemas(tools))
     return {"role": "system", "content": text}
+
+
+def prepare_chat(workspace, diagnostics, services, history):
+    """Pair the enabled tools with instructions describing this workspace."""
+    access = workspace.access
+    tools = list(workspace.tools.values())
+    if services:
+        tools.extend(service_tools(services, diagnostics).values())
+    instructions = CHAT + f"\nReadable roots: {access.relative_roots(access.readable)}"
+    if history:
+        tools.append(SearchHistory(history))
+        instructions += "\n" + HISTORY
+    writable = access.relative_roots(access.writable) if any(t.writes for t in tools) else []
+    instructions += f"\nWritable roots: {writable}"
+    if writable:
+        instructions += f"\nWrite approval: {access.write_approval}"
+        if access.write_approval == "never":
+            progress("Chat can write to permitted directories without prompting.")
+    elif access.write_approval == "always" and access.relative_roots(access.writable):
+        progress("Write tools unavailable. Approval requires interactive input and stderr.")
+    if workspace.guidance:
+        instructions += "\nProject guidance from AGENTS.md:\n" + workspace.guidance
+    return tool_map(tools), instructions
 
 
 def chat(model, workspace, diagnostics, services, session, resume):
@@ -102,24 +126,7 @@ def chat(model, workspace, diagnostics, services, session, resume):
     """
     client = Client(model, diagnostics)
     history = session.history
-    access = workspace.access
-    tools = workspace.tools
-    if services:
-        tools.update(service_tools(services, diagnostics))
-    instructions = CHAT + f"\nReadable roots: {access.relative_roots(access.readable)}"
-    if history:
-        tools["search_history"] = SearchHistory(history)
-        instructions += "\n" + HISTORY
-    writable = access.relative_roots(access.writable) if any(t.writes for t in tools.values()) else []
-    instructions += f"\nWritable roots: {writable}"
-    if writable:
-        instructions += f"\nWrite approval: {access.write_approval}"
-        if access.write_approval == "never":
-            progress("Chat can write to permitted directories without prompting.")
-    elif access.write_approval == "always" and access.relative_roots(access.writable):
-        progress("Write tools unavailable. Approval requires interactive input and stderr.")
-    if workspace.guidance:
-        instructions += "\nProject guidance from AGENTS.md:\n" + workspace.guidance
+    tools, instructions = prepare_chat(workspace, diagnostics, services, history)
     messages = [system_message(model, instructions, tools)]
     if resume:
         commands.restore(session, client, messages)

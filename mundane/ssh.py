@@ -13,7 +13,7 @@ from pathlib import PurePosixPath, PureWindowsPath
 from .access import Access
 from .ssh_transport import Channel, Disconnected, archive, ssh_command
 from .terminal import progress, waiting
-from .tools import Tool
+from .tools import Tool, tool_map
 from .tools.edits import confirm
 from .tools.filesystem import chat_definitions
 from .tools.review import review_tools
@@ -98,17 +98,17 @@ class Worker:
                         write_approval=self.settings.access.get("write_approval", "always"),
                         history_days=self.settings.history_days, ssh_host=self.settings.host)
         if self.request["base"] is None:
-            definitions = {tool.name: tool for tool in chat_definitions()}
+            definitions = tool_map(chat_definitions())
         else:
             definitions = review_tools()
-        tools = {}
+        tools = []
         for name in ready["tools"]:
             definition = definitions[name]
             if definition.writes and (not access.writable or access.write_approval == "disabled"
                                       or (access.write_approval == "always" and not self.request["interactive"])):
                 raise WorkspaceError("Unexpected write tool in workspace response.")
-            tools[name] = WorkspaceTool(definition, self)
-        return Workspace(access, tools, None, ready["guidance"], ready["base"],
+            tools.append(WorkspaceTool(definition, self))
+        return Workspace(access, tool_map(tools), None, ready["guidance"], ready["base"],
                          ready["head"], ready["changed"])
 
     def execute(self, tool, arguments):

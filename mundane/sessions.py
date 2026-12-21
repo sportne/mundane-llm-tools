@@ -176,11 +176,8 @@ class Session:
             store.publish(directory, info)
         return info
 
-    def save(self, messages, *, client=None, answer=None):
-        """A client means explicit /save. Automatic saves never call a model."""
-        history = [snapshot_message(m, self.credentials) for m in messages[1:]]
-        data = encode_snapshot(history)
-        self.prepare()
+    def prepare_save(self, history, client):
+        """Choose the session identity and name before writing any files."""
         now = time.time_ns()
         info = self.info or store.Info(
             id=secrets.token_hex(16), name=self.legacy, legacy=self.legacy, kept=bool(self.legacy),
@@ -194,7 +191,14 @@ class Session:
         elif not info.name:
             prefix = re.sub("[^a-z0-9]+", "-", self.first_question.lower()).strip("-")
             prefix = prefix[:19].rstrip("-") or "chat"
+        return info, prefix
 
+    def save(self, messages, *, client=None, answer=None):
+        """A client means explicit /save. Automatic saves never call a model."""
+        history = [snapshot_message(m, self.credentials) for m in messages[1:]]
+        data = encode_snapshot(history)
+        self.prepare()
+        info, prefix = self.prepare_save(history, client)
         store.check_directory(self.root)
         directory = self.root / info.id
         if not self.info:

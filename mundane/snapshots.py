@@ -8,7 +8,7 @@ Version one is also the format used by older standalone snapshots.
 import json
 
 from .diagnostics import redact
-from .tools import unpack_call
+from .tools import message_text, unpack_call
 
 
 def snapshot_message(message, secrets):
@@ -16,14 +16,7 @@ def snapshot_message(message, secrets):
     if not isinstance(message, dict) or "content" not in message:
         raise ValueError("Invalid conversation message.")
     saved = message.copy()
-    content = message["content"]
-    if isinstance(content, list):
-        # Native tool calls may carry text parts instead of one string.
-        if not all(isinstance(part, dict) and part.get("type") == "text"
-                   and isinstance(part.get("text"), str) for part in content):
-            raise ValueError("Unsupported message content in session.")
-        content = "".join(part["text"] for part in content)
-    saved["content"] = redact(content, secrets)
+    saved["content"] = redact(message_text(message["content"]), secrets)
     if "tool_call_id" in message:
         saved["tool_call_id"] = redact(message["tool_call_id"], secrets)
     if "tool_calls" in message:
@@ -31,8 +24,11 @@ def snapshot_message(message, secrets):
             raise ValueError("Invalid tool calls in session.")
         saved["tool_calls"] = []
         for call in message["tool_calls"]:
-            unpack_call(call)
-            saved["tool_calls"].append({**redact(call, secrets), "type": "function"})
+            call_id, name, arguments = unpack_call(call)
+            saved["tool_calls"].append({
+                "id": redact(call_id, secrets), "type": "function",
+                "function": {"name": redact(name, secrets), "arguments": redact(arguments, secrets)},
+            })
     return saved
 
 

@@ -36,18 +36,14 @@ class History:
             "turn": self.turn,
             "role": role,
             "content": redact(content, self.credentials),
-            **redact(details, self.credentials),
+            **redact(details, self.credentials, fixed_keys=True),
         })
 
     def record_round(self, content, completed):
         """Record only executed calls and visible text, in the order they ran."""
-        if isinstance(content, list):
-            content = "".join(part["text"] for part in content
-                              if isinstance(part, dict) and part.get("type") == "text"
-                              and isinstance(part.get("text"), str))
         actions = [{"id": call_id, "name": name, "arguments": arguments}
                    for call_id, name, arguments, _ in completed]
-        self.record("assistant", content if isinstance(content, str) else "", calls=actions)
+        self.record("assistant", content or "", calls=actions)
         for call_id, name, _, result in completed:
             if name != "search_history":
                 self.record("tool", result, name=name, tool_call_id=call_id)

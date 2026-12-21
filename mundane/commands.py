@@ -10,6 +10,7 @@ from .context import compact, history_budget
 from .models import show_models
 from .terminal import confirm_delete, progress, reset_tool
 from .tokens import estimate
+from .tools import primary_schemas
 
 
 COMMANDS = {
@@ -95,7 +96,7 @@ def run(question, client, messages, tools, session):
             save_reminder(session)
     elif command in ("/context", "/compact"):
         model = client.model
-        schemas = [] if model.translator else [tool.schema() for tool in tools.values()]
+        schemas = primary_schemas(model, tools)
         used = estimate(messages, schemas)
         if command == "/context":
             window = model.context_window

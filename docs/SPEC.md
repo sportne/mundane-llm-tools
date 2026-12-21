@@ -147,6 +147,9 @@ for each turn. HTTP retries stay within the current round.
    request or the review inputs.
 2. Check the context budget, then ask the reasoning model what to do next.
 3. Return its answer or obtain tool calls using the configured mode below.
+   Join text parts into one string. Allow absent or null content alongside
+   calls. Reject unsupported content and text that cannot be encoded as
+   UTF-8 before executing any call in that response.
 4. Process calls sequentially in the order returned. For each, check the
    allowed tools, arguments, permissions and any required approval. Record
    the result or tool error and continue with the next call. Send all
@@ -198,6 +201,10 @@ divided by its full configured context window. Track the conversation
 through compaction. Exclude the temporary final reminder, separate
 translator requests and the rolling token budget.
 Place status above the bottom prompt. Show when input is paused during requests.
+On the next key after a resize, use the new dimensions for the prompt and
+menu. Keep the text and selection while the menu fits. Below the minimum
+size, hide the menu and disable completion immediately, even if the first
+key after the resize is Enter or Tab.
 Keep answers, tool activity and full diffs in normal terminal history.
 Review stays read-only. In either layout, discard pending terminal input
 after displaying a proposal and before asking for approval. If the input
@@ -261,7 +268,7 @@ Plain `chat` starts fresh. `python -m mundane chat --resume` explicitly
 selects the most recently active compatible session using the same rules
 as `/load`. Report the selection. If none exists, say so. Never silently
 switch to a different session when the chosen one is busy or damaged.
-If unreadable metadata prevents determining the latest session, suggest
+If metadata is unreadable or missing alongside a saved context or log, suggest
 starting chat and selecting a trusted session explicitly with `/load`.
 
 ### Session storage and resumption
@@ -541,13 +548,16 @@ independently (1–86400 seconds). The matching CLI flags
 - Retry temporary DNS failures, refused or interrupted connections,
   timeouts, incomplete responses, invalid JSON and HTTP 408, 429, 500,
   502, 503 and 504. Retry only the failed request, twice by default.
+  Build each attempt from the original URL, headers and body so proxy
+  handling cannot change the destination or transport on a retry.
 - Stop on permanent DNS errors, certificate verification failures,
   authentication failures and other HTTP errors. Route model context
   rejections to compaction as usual.
 - Start at one second, double the delay per retry and add up to 25%
   random jitter. Honor a longer `Retry-After` in seconds or HTTP date form.
-  For model HTTP 429 without a usable delay, wait 60 seconds. Stop if
-  the server requests more than an hour.
+  For model HTTP 429, including model listings, wait 60 seconds when
+  the server supplies no usable delay. Stop if the server requests more
+  than an hour.
 - Distinguish connection setup failures from failures after sending may
   have begun. A lost response can still incur a model charge. Report the
   reason, retry number and delay without disclosing credentials or bodies.
@@ -561,8 +571,9 @@ dataclass, whether it writes, and an execution method. Use the input fields
 to generate the model's argument schema and validate calls at runtime.
 Start with the types the tools actually use. Return plain text when sufficient.
 
-Register tools explicitly in Python. Pass the workspace and a client for
-the relevant service separately from model arguments. Enforce
+Register tools explicitly in Python. Reject duplicate names within a
+command, including across optional services and workspace tools.
+Pass the workspace and any service client separately from model arguments. Enforce
 the command's allowlist at execution time, even if a model requests a tool
 it was never shown.
 
@@ -582,6 +593,9 @@ line numbers, and the commit ID or working-tree label. Preserve these
 references when shortening results. Respect Git ignore rules during
 working-tree discovery and search. Explicit reads still require permission.
 Review uses tracked content from the selected commits.
+Page GitLab merge request patches by formatting each diff line separately
+so the model can request the rest of a large patch with `start`. Preserve
+line endings so changes between CRLF and LF remain visible across pages.
 
 Model arguments may select data and predefined operations. They must never
 select an executable, interpreter, arbitrary option, external helper or
@@ -839,7 +853,10 @@ in both sections. Local Git operations need no service token.
   local HTTP as in the first example.
 - Keep authentication in the HTTP clients. Keep authorization headers out
   of prompts and traces. Redact configured credentials in diagnostics,
-  session files and service results. Files and user input can contain other
+  session files and service results. Drop externally supplied JSON fields
+  whose names contain a configured credential, including its JSON-escaped
+  form. Preserve the fixed labels required to reload sessions.
+  Files and user input can contain other
   secrets and may reach the model. Limit readable roots accordingly.
   Git receives a small allowlist of environment variables. Use the same
   authentication rules for `doctor` as for normal model requests.
@@ -881,8 +898,12 @@ list grants no access of that kind.
   immediate entries without following links. Treat filenames literally
   when checking Git ignore rules, including names starting with `:`.
   Recursive discovery matches the pattern before checking for a regular
-  file and skips symbolic links. Return workspace-relative Git status
-  without checking read permission for each changed file.
+  file and skips symbolic links. Visit each granted subtree once. Include
+  explicitly granted children even when their parent cannot be listed.
+  Keep them within the requested search path and skip grants replaced by links.
+  Return workspace-relative Git status without checking read permission
+  for each changed file. Allow status and unstaged diff to name a deleted
+  file explicitly even after its parent directory has been removed.
 - **Unstaged diff** requests names first, then requests patches only for
   permitted literal paths. If none qualify, return an empty result.
   Check deleted paths against grants and existing ancestors, even when
@@ -929,6 +950,8 @@ Keep disposable test, demo and benchmark files in the checkout's ignored
 and gives tools a workspace inside it. Keep subprocess temporary files
 outside that workspace but inside the run. Stop Git discovery at the run
 directory so a plain fixture stays independent of the enclosing checkout.
+When Git is available, initialize a separate repository in the standalone
+demo workspace so file discovery works from another terminal.
 Clean up only that run on normal exit, exception or Ctrl+C. Leave explicit
 outputs such as `--record` files at the paths chosen by the developer.
 Live SSH workers keep their existing host-side cleanup rules.

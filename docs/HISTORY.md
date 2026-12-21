@@ -987,3 +987,47 @@ a simulated Ctrl+C in the fake provider and a 620-file unstaged diff.
 The provider kept the explicit recording outside its workspace. The full
 diff exceeded the Windows command-line limit. Scoping it to either of
 two 310-file directories worked. Ubuntu handled all three scopes.
+
+## Systematic review
+
+Each HTTP attempt now starts with a copy of the original request so a
+proxy cannot change HTTPS retries. Model listings use the same fallback
+delay for HTTP 429 as completions. Service results and traces drop fields
+whose names contain credentials.
+
+Chat checks content before executing tools. It joins text parts for both
+conversation and history. Missing metadata beside a log or context stops
+implicit session selection. Naming happens separately from publication.
+The prompt adjusts to terminal changes on the next key.
+
+Chat setup now builds instructions and tools together. Commands share
+schema generation and reject duplicate tool names. Working-tree tools
+call Git status and diff directly. Both support individual deletions after
+a parent directory disappears. Plain discovery skips overlapping subtrees,
+and GitLab merge request patches can be paged by line.
+
+All applicable tests passed on Windows and Ubuntu. Of 310 tests, Windows
+skipped two POSIX tests and Ubuntu skipped three Windows tests.
+Verified discovery from a second process against the standalone fake
+provider. A live SSH worker on Ubuntu returned permitted deletions and
+rejected requests outside the read grants. Both checks cleaned up their
+temporary workspaces.
+
+## Independent review follow-up
+
+Regression tests reproduced all five findings. Traces and service results
+now drop fields containing JSON-escaped credentials in their names.
+Chat rejects unencodable text before running tools, including edits.
+Shrinking the terminal below the menu minimum disables completion on the
+same keypress. GitLab patch pages preserve the original line endings.
+The schema test exercises the CLI's chat setup with history and services.
+
+Plain directory searches visit nested grants independently. A live SSH
+worker on Ubuntu found and searched a granted child once with an
+execute-only parent. This worked from the workspace, parent and child
+with either a workspace-wide or narrower grant. A separate regression
+checks that replacing a grant with a link cannot redirect the search.
+
+Both hosts ran 314 tests. Windows passed 312 and skipped two POSIX tests.
+Ubuntu passed 311 and skipped three Windows tests. Verified cleanup of
+the local and remote scratch directories and temporary Ubuntu checkout.

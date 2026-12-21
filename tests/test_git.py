@@ -89,7 +89,9 @@ class GitTests(GitFixture):
     def live_output(self, tree, operation):
         if operation == "files":
             return "\n".join(tree.working_files(tree.roots))
-        return tree.run(operation, paths=tree.roots)
+        if operation == "status":
+            return tree.status(tree.roots)
+        return tree.working_diff(tree.roots)
 
     def test_find_checks_directories_but_not_each_match(self):
         find = chat_tools(self.access)["find_files"]
@@ -119,7 +121,7 @@ class GitTests(GitFixture):
             self.assertNotIn("src/sub/first", visible)
             self.assertIn("src/sub/second", visible)
             self.assertEqual([call.args[1] for call in read.call_args_list].count("src/sub"), 2)
-            status = tree.run("status", paths=tree.roots)
+            status = tree.status(tree.roots)
             self.assertIn("src/sub/first", status)
             self.assertIn("src/sub/second", status)
             self.assertNotIn("src/sub/second", [call.args[1] for call in read.call_args_list])
@@ -139,12 +141,12 @@ class GitTests(GitFixture):
         paths = ["src/group"]
         with (patch.object(Access, "check_read", autospec=True, side_effect=Access.check_read) as read,
               patch.object(tree, "_invoke", wraps=tree._invoke) as invoke):
-            status = tree.run("status", paths=paths)
+            status = tree.status(paths)
             self.assertIn("?? src/group/new file", status)
             self.assertIn(" M src/group/changed", status)
             self.assertIn(" M src/group/hidden", status)
-            read.assert_called_once_with(self.access, "src/group")
-            diff = tree.run("unstaged", paths=paths)
+            read.assert_called_once_with(self.access, "src/group", deleted=True)
+            diff = tree.working_diff(paths)
             self.assertIn("+visible change", diff)
             self.assertNotIn("private change", diff)
             self.assertNotIn("src/group/unchanged", [call.args[1] for call in read.call_args_list])
@@ -192,10 +194,10 @@ class GitTests(GitFixture):
                 file.write_bytes(b"private change\n")
                 (self.root / "private").hardlink_to(file)
             with self.subTest(hidden=hidden), patch.object(tree, "_invoke", wraps=tree._invoke) as invoke:
-                self.assertEqual(tree.run("unstaged", paths=["src/group"]), "")
+                self.assertEqual(tree.working_diff(["src/group"]), "")
                 invoke.assert_called_once()
                 self.assertIn("--name-only", invoke.call_args.args[0])
-            self.assertEqual(tree.run("status", paths=["src/group"]), " M src/group/only" if hidden else "")
+            self.assertEqual(tree.status(["src/group"]), " M src/group/only" if hidden else "")
 
     def test_unstaged_diff_keeps_deletions_when_file_replaces_directory(self):
         folder = self.root / "src/replaced"
@@ -208,7 +210,7 @@ class GitTests(GitFixture):
         folder.write_text("untracked replacement\n")
 
         tree = WorkingTree(self.access)
-        diff = tree.run("unstaged", paths=["src/replaced"])
+        diff = tree.working_diff(["src/replaced"])
         self.assertIn("src/replaced/child.txt", diff)
         self.assertIn("-original child", diff)
         self.assertNotIn("untracked replacement", diff)
@@ -224,14 +226,23 @@ class GitTests(GitFixture):
         removed.unlink()
         folder.rmdir()
         (self.root / "AGENTS.md").write_text("outside change")
-        tree = WorkingTree(replace(self.access, workspace=src))
-        for op in ("status", "unstaged"):
-            with self.subTest(op=op):
-                result = tree.run(op, paths=tree.roots)
-                self.assertIn("old files/item [1].txt", result)
-                self.assertNotIn("src/", result)
-                self.assertNotIn("AGENTS.md", result)
-        self.assertIn("-previous text", tree.run("unstaged", paths=tree.roots))
+        access = replace(self.access, workspace=src)
+        tree = WorkingTree(access)
+        for result in (tree.status(tree.roots), tree.working_diff(tree.roots)):
+            self.assertIn("old files/item [1].txt", result)
+            self.assertNotIn("src/", result)
+            self.assertNotIn("AGENTS.md", result)
+
+        tools = chat_tools(access)
+        path = "old files/item [1].txt"
+        for name in ("git_status", "git_diff"):
+            tool = tools[name]
+            result = tool.execute(access, tool.validate({"path": path}))
+            self.assertIn(path, result)
+            if name == "git_diff":
+                self.assertIn("-previous text", result)
+            with self.assertRaises(PermissionError):
+                tool.execute(access, tool.validate({"path": "../AGENTS.md"}))
 
     @unittest.skipUnless(os.name == "nt", "Git for Windows follows junctions")
     def test_git_checks_junctions_before_inspecting_working_tree(self):
@@ -252,8 +263,8 @@ class GitTests(GitFixture):
                 with self.subTest(operation=op), self.assertRaises(PermissionError):
                     self.live_output(tree, op)
             launch.assert_not_called()
-        self.assertIn("tracked", tree.run("staged", paths=tree.roots))
-        self.assertIn("uncommitted", tree.run("unstaged", paths=["src/file.txt"]))
+        self.assertIn("tracked", tree.working_diff(tree.roots, staged=True))
+        self.assertIn("uncommitted", tree.working_diff(["src/file.txt"]))
 
     def test_trace_name_is_visible_but_contents_are_excluded(self):
         target = self.root / "src/trace[1].jsonl"
@@ -271,7 +282,7 @@ class GitTests(GitFixture):
                     self.assertEqual(target.name in output, op != "unstaged")
                     self.assertNotIn("private trace", output)
                     self.assertIn("file.txt", output)
-            self.assertIn("trace1.jsonl", tree.run("status", paths=tree.roots))
+            self.assertIn("trace1.jsonl", tree.status(tree.roots))
 
     def test_hard_link_name_is_visible_but_only_snapshots_supply_contents(self):
         target = self.root / "src/file.txt"
@@ -339,7 +350,7 @@ class GitTests(GitFixture):
         target = self.root / name
         target.write_text("session marker")
         tree = WorkingTree(self.access)
-        self.assertNotIn(name, tree.run("status", paths=tree.roots))
+        self.assertNotIn(name, tree.status(tree.roots))
         self.git("add", "--", name)
         self.git("commit", "-qm", "reserved name")
         repo = Repository(self.access, self.head, "HEAD")

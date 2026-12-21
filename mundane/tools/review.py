@@ -7,7 +7,7 @@ and service results out of a report about two specific snapshots.
 
 from dataclasses import dataclass
 
-from . import Tool
+from . import Tool, tool_map
 
 
 @dataclass
@@ -77,5 +77,4 @@ class History(Tool):
 
 
 def review_tools():
-    allowed = [ChangedFiles(), Diff(), ReadFile(), SearchText(), History()]
-    return {tool.name: tool for tool in allowed}
+    return tool_map([ChangedFiles(), Diff(), ReadFile(), SearchText(), History()])

@@ -74,12 +74,12 @@ class WorkingTree:
             raise PermissionError("Path outside readable directories.")
         return [name]
 
-    def check_worktree(self, paths):
+    def check_worktree(self, paths, *, deleted=False):
         # Git for Windows follows directory junctions even in ls-files.
         # Recheck before each operation in case the checkout changed.
         pending = []
         for name in paths:
-            path = self.access.check_read(name)
+            path = self.access.check_read(name, deleted=deleted)
             if path.parts != (self.workspace / name).parts:
                 raise PermissionError("Git scope changed. Check the readable directories.")
             if os.name == "nt" and path.is_dir():
@@ -124,7 +124,7 @@ class WorkingTree:
             return False
 
     def status(self, paths):
-        self.check_worktree(paths)
+        self.check_worktree(paths, deleted=True)
         args = ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all",
                 "--ignore-submodules=all", "--", *pathspecs(paths)]
         # Porcelain names start at the repository root, even in a subdirectory.
@@ -142,13 +142,13 @@ class WorkingTree:
                 lines.append(record[:3] + name)
         return "\n".join(lines)
 
-    def working_diff(self, paths, staged):
+    def working_diff(self, paths, *, staged=False):
         args = ["diff", "--no-ext-diff", "--no-textconv", "--no-renames",
                 "--ignore-submodules=all", "--relative"]
         if staged:
             args.append("--cached")
         else:
-            self.check_worktree(paths)
+            self.check_worktree(paths, deleted=True)
             changes = self._invoke([*args, "--name-only", "-z", "--", *pathspecs(paths)])
             paths = [name for name in os.fsdecode(changes).split("\0")
                      if name and self.allowed_change(name)]
@@ -165,10 +165,6 @@ class WorkingTree:
             case "ignored":
                 args = ["check-ignore", "-z", "--stdin"]
                 stdin = ("\0".join(paths) + "\0").encode()
-            case "status":
-                return self.status(paths)
-            case "unstaged" | "staged":
-                return self.working_diff(paths, staged=operation == "staged")
             case "prefix":
                 args = ["rev-parse", "--show-prefix"]
             case "resolve":

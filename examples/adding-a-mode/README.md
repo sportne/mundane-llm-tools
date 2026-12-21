@@ -19,11 +19,12 @@ small set of registered tools. The application enforces its scope.
    the task. `system_message` adds the delegated protocol when needed.
 4. [review_tools](../../mundane/tools/review.py) is the complete registration
    list. Each instance receives the repository as its execution context.
+   [tool_map](../../mundane/tools/__init__.py) rejects duplicate names
+   within the command. Chat and review can each define their own `git_diff`.
 
 ```python
 def review_tools():
-    allowed = [ChangedFiles(), Diff(), ReadFile(), SearchText(), History()]
-    return {tool.name: tool for tool in allowed}
+    return tool_map([ChangedFiles(), Diff(), ReadFile(), SearchText(), History()])
 ```
 
 5. [run_turn](../../mundane/agent.py) receives the messages, dictionary,

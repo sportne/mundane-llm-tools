@@ -211,9 +211,11 @@ def stored(root, *, strict=False):
         if SESSION_ID.fullmatch(directory.name):
             try:
                 yield metadata(directory)
-            except FileNotFoundError:
-                continue  # First save has not committed yet.
             except (OSError, ValueError, RuntimeError) as error:
+                if isinstance(error, FileNotFoundError):
+                    # An empty directory may be waiting for its first save.
+                    if not strict or not any((directory / f).exists() for f in (*CONTEXTS, "history.jsonl")):
+                        continue
                 if strict:
                     raise ValueError("Cannot determine the latest session. Start chat and use /load.") from error
                 progress(f"Cannot list session {directory.name}: {error}")

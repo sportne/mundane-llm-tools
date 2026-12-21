@@ -11,9 +11,14 @@ from its caller to its tests. Keep straightforward, explicit steps when
 they make the next change easier to understand. Remove code that has
 no clear purpose. Prefer a regression test before changing behavior.
 
-Next, review the Windows limit on large unstaged diffs. Check how often
-it affects real work before adding batching. Preserve the approved path
-list and the [permission checks](SPEC.md#directory-permissions).
+The [first review pass](HISTORY.md#systematic-review) covered requests,
+session storage, tool registration, Git and file discovery, service results
+and interactive prompts. Keep the existing narrower scope guidance for
+large unstaged diffs on Windows.
+
+The [review follow-up](HISTORY.md#independent-review-follow-up) covers
+the five reported edge cases. Keep the schema test tied to real chat
+setup so new tools are checked without duplicating registration logic.
 
 ## Open questions and verification gaps
 

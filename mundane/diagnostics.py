@@ -27,12 +27,14 @@ def open_trace(access, name):
     return target.open("x", encoding="utf-8")
 
 
-def redact(value, secrets):
+def redact(value, secrets, *, fixed_keys=False):
+    """Drop fields with sensitive names unless we own the storage schema."""
     if isinstance(value, dict):
-        return {k: redact(v, secrets) for k, v in value.items()
-                if k.lower() not in ("authorization", "private-token", "x-api-key")}
+        return {k: redact(v, secrets, fixed_keys=fixed_keys) for k, v in value.items()
+                if k.lower() not in ("authorization", "private-token", "x-api-key")
+                and (fixed_keys or redact(k, secrets) == k)}
     if isinstance(value, list):
-        return [redact(v, secrets) for v in value]
+        return [redact(v, secrets, fixed_keys=fixed_keys) for v in value]
     if not isinstance(value, str):
         return value
     for secret in secrets:

@@ -11,6 +11,8 @@ import threading
 from contextlib import contextmanager
 from itertools import cycle
 
+from .tools import primary_schemas
+
 
 _fixed = None
 _tool = None
@@ -88,7 +90,7 @@ def track_context(model, messages, tools):
     """
     global _context
     if _fixed:
-        schemas = [] if model.translator else [tool.schema() for tool in tools.values()]
+        schemas = primary_schemas(model, tools)
         _context = messages, schemas, model.context_window
 
 

@@ -8,6 +8,9 @@ show which evidence reached each model and whether a retry repeated work.
 
 import argparse
 import json
+import os
+import shutil
+import subprocess
 import threading
 import time
 from collections import deque
@@ -135,6 +138,15 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(200, result)
 
 
+def demo_workspace(root):
+    (root / "stock.py").write_text(STOCK, encoding="utf-8")
+    # A second terminal won't inherit the scratch directory's Git ceiling.
+    git = shutil.which("git")
+    if git:
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        subprocess.run([git, "init", "-q"], cwd=root, env=env, check=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--script", type=Path, help="JSON array, one step per completion attempt")
@@ -156,7 +168,7 @@ def main():
         parser.error("Expected a JSON array of step objects.")
     with scratch_workspace() as root, Provider(
             steps, port=args.port, delay=args.delay, context_limit=args.context_limit) as server:
-        (root / "stock.py").write_text(STOCK, encoding="utf-8")
+        demo_workspace(root)
         config = server.write_config(root, delegated=args.delegated, access='writable_dirs=["."]\n')
         if args.record:
             try:

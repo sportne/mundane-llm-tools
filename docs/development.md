@@ -33,7 +33,9 @@ Each call creates `.scratch/run-…/work`. Temporary files from child
 processes go in the enclosing run directory. The helper temporarily sets
 the process's temp directory and `GIT_CEILING_DIRECTORIES`. Use separate
 processes for parallel runs. Create a Git fixture with `git init` in
-`root` when needed.
+`root` when needed. The standalone fake provider initializes its own
+repository when Git is available. A second terminal does not inherit the
+provider's Git ceiling and would otherwise skip files under `.scratch/`.
 
 Exiting the block removes its run directory, including on Ctrl+C. A
 forced process kill may leave that directory behind. Check `.scratch/`

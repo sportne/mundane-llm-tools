@@ -21,10 +21,10 @@ from scratch import scratch_workspace
 
 
 class MenuTests(unittest.TestCase):
-    def submit(self, keys, names=()):
+    def submit(self, keys, names=(), *, sizes=None):
         screen = io.StringIO()
         with (patch("mundane.menu.keyboard", return_value=nullcontext(iter(keys))),
-              patch("mundane.menu.terminal_size", return_value=(80, 24)),
+              patch("mundane.menu.terminal_size", return_value=(80, 24), side_effect=sizes),
               patch("sys.stderr", screen)):
             result = menu.read_line(lambda: [(n, n) for n in names])
         return result, screen.getvalue()
@@ -37,6 +37,29 @@ class MenuTests(unittest.TestCase):
         self.assertEqual(self.submit(["/", "m", "\t", "\r"])[0], "/models")
         self.assertEqual(self.submit(["/", "up", "\x1b", "a", "c", "left", "b", "\r"])[0], "abc")
         self.assertEqual(self.submit(["/", "/", "a", "\r"])[0], "//a")
+
+    def test_resize_preserves_selection_and_submits_at_new_height(self):
+        sizes = [(80, 24), (80, 24), (80, 24), (50, 6), (60, 12)]
+        result, screen = self.submit(["/", "c", "down", "\r"], sizes=sizes)
+        self.assertEqual(result, "/compact")
+        self.assertIn("\x1b[3;1H\x1b[J", screen)
+        self.assertTrue(screen.endswith("\x1b[11;1H\x1b[JReady\r\n> /compact\r\n"))
+
+    def test_shrinking_on_enter_or_tab_disables_hidden_completion(self):
+        for keys in ("/cl\r", "/cl\t\r"):
+            with self.subTest(keys=keys):
+                sizes = [(80, 24)] * 4 + [(32, 4)] * (len(keys) - 3)
+                result, _ = self.submit(keys, sizes=sizes)
+                self.assertEqual(result, "/cl")
+
+    def test_small_terminal_keeps_input_without_a_menu(self):
+        sizes = [(80, 24), (80, 24), (30, 3), (30, 3), (30, 3)]
+        result, screen = self.submit("/cx\r", sizes=sizes)
+        self.assertEqual(result, "/cx")
+        resized = screen.split("\x1b[999B")[-1]
+        self.assertIn("> /cx", resized)
+        self.assertNotIn("Up/Down", resized)
+        self.assertNotIn("\x1b[0;", resized)
 
     def test_session_picker(self):
         names = ["stock-1", "unrelated", "stock-2"]

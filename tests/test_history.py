@@ -64,6 +64,15 @@ class HistoryTests(unittest.TestCase):
         path, = self.logs.rglob("*.jsonl")
         return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
+    def test_unsupported_parts_rejected_before_tools_or_history(self):
+        text = {"type": "text", "text": "Hello"}
+        steps = [dict(READ, text=[text, {"type": "image_url"}]),
+                 {"text": [text, {"type": "text", "text": "!"}]}]
+        self.chat("Read stock.py\nGreet me\n", steps)
+        self.assertIn("Unsupported message content", self.err.getvalue())
+        self.assertNotIn("Running read_file", self.err.getvalue())
+        self.assertEqual([entry["content"] for entry in self.records()], ["Greet me", "Hello!"])
+
     def test_opt_in_and_terminal_required(self):
         for enabled, interactive in [(False, True), (True, False)]:
             requests = self.chat("Hello\n", [{"text": "Hi"}], enabled=enabled, interactive=interactive)

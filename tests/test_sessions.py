@@ -159,6 +159,10 @@ class SessionTests(unittest.TestCase):
         (damaged / "metadata.json").write_text("{}", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "/load"):
             self.session.load(self.client)
+        (damaged / "metadata.json").unlink()
+        (damaged / "context.json").touch()
+        with self.assertRaisesRegex(ValueError, "/load"):
+            self.session.load(self.client)
         self.assertEqual(self.session.load(self.client, name), self.messages[1:])
 
     def test_corrupt_context_and_truncated_log_never_fall_back_to_older_session(self):

@@ -8,6 +8,7 @@ configuration and service errors without needing access to a private site.
 import io
 import json
 import os
+import re
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
@@ -36,7 +37,8 @@ def payload(value):
 class ServiceTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.dict(os.environ, TOKENS))
-        self.tools = service_tools(SETTINGS, Diagnostics())
+        self.diagnostics = Diagnostics()
+        self.tools = service_tools(SETTINGS, self.diagnostics)
 
     def run_tool(self, name, args, *values):
         tool = self.tools[name]
@@ -63,6 +65,21 @@ class ServiceTests(unittest.TestCase):
         self.assertIn("123", mr)
         self.assertTrue(self.sent[2].full_url.split("?")[0].endswith("/merge_requests/9/diffs"))
 
+    def test_gitlab_patch_can_be_read_to_the_last_line(self):
+        diff = "@@ -1 +1 @@\n-alpha\r\n+alpha\n" + "".join(f"+line {i}\n" for i in range(1200))
+        args = dict(project="example", merge_request_iid=1)
+        pages = []
+        for _ in range(5):
+            page = self.run_tool("read_gitlab_merge_request", args, {}, [], [{"diff": diff}])
+            more = re.search(r"\n\[More available: repeat with start=(\d+)\]$", page)
+            pages.append(page[:more.start()] if more else page)
+            if not more:
+                break
+            args["start"] = int(more[1])
+        self.assertGreater(len(pages), 1)
+        lines = json.loads("\n".join(pages))["changes"][0]["diff"]
+        self.assertEqual("".join(lines), diff)
+
     def test_bitbucket(self):
         result = self.run_tool("search_bitbucket_code", {"project_key": "DEMO", "query": "one"},
                                {"code": {"values": [{"path": "a.py"}]}})
@@ -80,6 +97,21 @@ class ServiceTests(unittest.TestCase):
         self.assertIn("renamed", pr)
         self.assertIn("abcd", pr)
         self.assertIn("21", pr)
+
+    def test_service_responses_and_traces_drop_keys_containing_credentials(self):
+        token = TOKENS["JIRA"]
+        escaped = 'dummy"key\\test'
+        data = {"code": [{"prefix-" + token: "sensitive", json.dumps({"key": escaped}): "sensitive",
+                          "path": "file.py"}]}
+        trace = io.StringIO()
+        self.diagnostics.trace = trace
+        self.diagnostics.secrets.append(escaped)
+        result = self.run_tool("search_bitbucket_code", {"project_key": "DEMO", "query": "one"}, data)
+        self.diagnostics.record("response", "model", message=data)
+        for output in (result, trace.getvalue()):
+            self.assertIn("file.py", output)
+            self.assertNotIn(token, output)
+            self.assertNotIn("sensitive", output)
 
     def test_post_uses_service_limits_and_errors(self):
         args = {"project_key": "DEMO", "query": "one"}

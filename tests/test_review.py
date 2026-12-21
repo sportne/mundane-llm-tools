@@ -14,11 +14,12 @@ from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
 from unittest.mock import patch
 
-from mundane.__main__ import main
+from mundane.__main__ import main, prepare_chat
 from mundane.diagnostics import Diagnostics
-from mundane.tools.filesystem import chat_tools
-from mundane.tools.remote import service_tools
+from mundane.history import History
+from mundane.tools import tool_map
 from mundane.tools.review import ReadFile, review_tools
+from mundane.workspace import prepare
 from test_client import call, response
 from test_git import GitFixture
 from test_services import SETTINGS, TOKENS
@@ -27,13 +28,17 @@ from test_services import SETTINGS, TOKENS
 class ReviewTests(GitFixture):
     def test_schema_for_every_registered_tool(self):
         access = replace(self.access, writable=(self.root,), write_approval="never")
-        chat = chat_tools(access)
+        diagnostics = Diagnostics()
+        with patch.dict(os.environ, TOKENS):
+            chat, _ = prepare_chat(prepare(access), diagnostics, SETTINGS, History(diagnostics.secrets))
         self.assertIn("edit_file", chat)
         self.assertIn("git_status", chat)
-        with patch.dict(os.environ, TOKENS):
-            services = service_tools(SETTINGS, Diagnostics())
-        self.assertTrue(chat.keys().isdisjoint(services))
-        for tools in (chat, review_tools(), services):
+        self.assertIn("search_jira", chat)
+        self.assertIn("search_history", chat)
+        review = review_tools()
+        with self.assertRaisesRegex(ValueError, "Duplicate tool name: git_diff"):
+            tool_map([chat["git_diff"], review["git_diff"]])
+        for tools in (chat, review):
             for name, tool in tools.items():
                 with self.subTest(tool=name):
                     self.assertRegex(name, r"^[a-z][a-z0-9_]*\Z")

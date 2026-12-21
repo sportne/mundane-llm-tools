@@ -83,6 +83,10 @@ class ReadMergeRequest(RemoteTool):
         result["changes"] = [selected(c, "old_path", "new_path", "new_file", "deleted_file",
                                       "renamed_file", "diff", "collapsed", "too_large")
                              for c in changes[:20]]
+        # Give the pager real line boundaries instead of one escaped JSON string.
+        for change in result["changes"]:
+            if isinstance(change.get("diff"), str):
+                change["diff"] = change["diff"].splitlines(keepends=True)
         return show(result, args.start)
 
 

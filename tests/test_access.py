@@ -439,6 +439,17 @@ class AccessTests(unittest.TestCase):
         self.assertNotIn("private marker", run("search_text", query="marker"))
         self.assertIn("ordinary", run("search_text", query="ordinary"))
 
+    def test_nested_grant_replaced_by_link_does_not_redirect_discovery(self):
+        child = self.root / "read/sub"
+        child.mkdir()
+        _, access = self.settings('readable_dirs=[".", "read/sub"]')
+        child.rmdir()
+        link_directory(self.root / "write", child)
+        (self.root / "write/other.txt").touch()
+        find = chat_tools(access)["find_files"]
+        args = find.validate({"path": "read", "pattern": "*.txt"})
+        self.assertEqual(find.execute(access, args), "(no lines)")
+
     def test_plain_find_checks_directories_but_not_each_match(self):
         _, access = self.settings('readable_dirs=["read"]')
         folder = self.root / "read"

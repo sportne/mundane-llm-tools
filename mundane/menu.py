@@ -98,13 +98,18 @@ def menu_lines(query, options, selected, rows, width):
 
 def draw(text, cursor, lines, width, height):
     visible, offset = visible_input(text, cursor, width - 4)
-    footer = "\r\n".join(line[:width-1] for line in lines)
-    write(f"\x1b[{height-len(lines)};1H\x1b[J{footer}\r\n> {visible}\x1b[{offset+3}G")
+    footer = "".join(line[:width-1] + "\r\n" for line in lines)
+    row = max(1, height - len(lines))
+    write(f"\x1b[{row};1H\x1b[J{footer}> {visible}\x1b[{offset+3}G")
+
+
+def menu_rows(width, height):
+    return min(5, height - 4) if width >= 40 and height >= 6 else 0
 
 
 def read_line(session_choices):
     width, height = terminal_size()
-    rows = min(5, height - 4)
+    rows = menu_rows(width, height)
     text = ""
     cursor = selected = 0
     menu = False
@@ -112,7 +117,7 @@ def read_line(session_choices):
     with keyboard() as keys:
         while True:
             query = normalize(text)
-            active = query.startswith("/") and not query.startswith("//")
+            active = rows > 0 and query.startswith("/") and not query.startswith("//")
             if active and not menu:
                 open_menu(width, height, rows)
             elif menu and not active:
@@ -124,12 +129,24 @@ def read_line(session_choices):
                 except (OSError, ValueError, RuntimeError):
                     names = []
             options = []
-            lines = ["Ready   / commands"]
+            lines = ["Ready   / commands"] if rows else []
             if menu:
                 options = choices(query, names or [])
                 lines = menu_lines(query, options, selected, rows, width)
             draw(text, cursor, lines, width, height)
             k = next(keys)
+            size = terminal_size()
+            if size != (width, height):
+                # Reflow can move the transcript into the old menu rows.
+                # Reserve fresh space at the bottom before drawing again.
+                width, height = size
+                rows = menu_rows(width, height)
+                if not rows:
+                    options = []
+                menu = False
+                write("\x1b[999B\r")
+                if not banner(size=size):
+                    write("\n\n")
             if k == "\x03":
                 raise KeyboardInterrupt
             if k in ("\x04", "\x1a"):
@@ -151,9 +168,9 @@ def read_line(session_choices):
                     continue
                 if menu:
                     close_menu(height, rows)
-                write(f"\x1b[{height-1};1H\x1b[JReady\r\n> {text}\r\n")
+                write(f"\x1b[{max(1, height-1)};1H\x1b[JReady\r\n> {text}\r\n")
                 return text
-            if k == "\x1b" and menu:
+            if k == "\x1b" and active:
                 text, cursor = "", 0
             else:
                 text, cursor = edit(text, cursor, k)

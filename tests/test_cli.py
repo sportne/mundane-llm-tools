@@ -7,12 +7,14 @@ status and files so a plausible scripted reply alone cannot pass a test.
 
 import io
 import json
+import os
 import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from fake_provider import EDIT, READ, STOCK, example_steps, running_provider
+from fake_provider import EDIT, READ, STOCK, demo_workspace, example_steps, running_provider
 from mundane.session_store import metadata
 from scratch import scratch_workspace
 from test_client import call
@@ -45,6 +47,15 @@ class CliTests(unittest.TestCase):
         path, = (self.root / ".mundane-llm-tools/sessions").glob("*/metadata.json")
         info = metadata(path.parent)
         return info.name, path.parent / info.context
+
+    def test_demo_discovery_from_another_terminal(self):
+        demo_workspace(self.root)
+        steps = [{"call": "find_files", "args": {"pattern": "*.py"}}, {"echo": True}]
+        with patch.dict(os.environ):
+            os.environ.pop("GIT_CEILING_DIRECTORIES", None)
+            result, _ = session(self.root, steps, questions="Find Python files\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("stock.py", result.stdout)
 
     def test_scripted_session_picker_example(self):
         steps = example_steps("sessions")
@@ -269,6 +280,16 @@ class CliTests(unittest.TestCase):
         self.assertLess(requests[1]["max_tokens"], 9500)
         self.assertIn("2:     return available > requested", requests[2]["messages"][-1]["content"])
         self.assertEqual(requests[-1]["messages"][-2]["content"], "Exact stock fails.")
+
+    def test_invalid_unicode_stops_before_edit(self):
+        access = 'writable_dirs=["."]\nwrite_approval="never"\n'
+        for content in ("\ud800", [{"type": "text", "text": "\ud800"}]):
+            with self.subTest(content=content):
+                result, _ = session(self.root, [dict(EDIT, text=content)], questions="Fix it\n", access=access)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("Invalid UTF-8", result.stderr)
+                self.assertNotIn("Running edit_file", result.stderr)
+                self.assertEqual(self.file.read_text(encoding="utf-8"), STOCK)
 
     def test_delegated_clarification_and_read(self):
         steps = [{"text": "Read something."}, {"text": "CLARIFY"},

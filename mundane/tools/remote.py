@@ -17,7 +17,7 @@ from ..client import send
 from ..config import DEFAULT_CONNECT_TIMEOUT
 from ..diagnostics import redact
 from ..network import make_opener
-from . import Tool, page
+from . import Tool, page, tool_map
 
 
 def segment(value):
@@ -102,7 +102,7 @@ def service_tools(settings, diagnostics):
                "confluence": confluence, "sonarqube": sonarqube}
     if not isinstance(settings, dict) or settings.keys() - modules.keys():
         raise ValueError("Invalid [services] configuration.")
-    tools = {}
+    tools = []
     for name, module in modules.items():
         if name not in settings:
             continue
@@ -121,5 +121,5 @@ def service_tools(settings, diagnostics):
             raise ValueError(f"Missing {name} base_url.")
         client = Service(name, url, token, diagnostics)
         for tool in module.TOOLS:
-            tools[tool.name] = tool(client)
-    return tools
+            tools.append(tool(client))
+    return tool_map(tools)

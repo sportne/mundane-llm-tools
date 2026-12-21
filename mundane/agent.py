@@ -14,7 +14,7 @@ from .context import next_message
 from .delegated import has_tool_request, translate
 from .diagnostics import redact
 from .terminal import progress, tool_started, track_context
-from .tools import ARGUMENTS, tool_error, unpack_call
+from .tools import ARGUMENTS, tool_error, tool_schemas, unpack_call
 
 
 def tool_activity(name, args, secrets):
@@ -85,7 +85,7 @@ def run_turn(client, messages, tools, context, *, base_prompt, review=False, his
     """
     client.diagnostics.turn += 1
     track_context(client.model, messages, tools)
-    schemas = [tool.schema() for tool in tools.values()]
+    schemas = tool_schemas(tools)
     previous = None
     repeats = 0
     limit = client.model.max_rounds

@@ -17,6 +17,14 @@ from ..access import PROTECTED_NAMES, relative_path
 from . import page
 
 
+def page_patch(text, start):
+    # Keep CRLF changes visible and distinct from a literal backslash followed by r.
+    if "\r" not in text:
+        return page(text, start)
+    text = text.replace("\\", "\\\\").replace("\r", "\\r")
+    return "[Patch shows carriage returns as \\r and backslashes as \\\\]\n" + page(text, start)
+
+
 def find_git(writable):
     """Trust absolute PATH entries, never a working-directory search or PATHEXT."""
     name = "git.exe" if os.name == "nt" else "git"
@@ -250,7 +258,9 @@ class Repository(WorkingTree):
     def diff(self, path="", start=1, *, names=False):
         text = self.run("changed" if names else "patch", commits=(self.base, self.head),
                         paths=self.paths(path))
-        return page(text, start) if text else ""
+        if not text:
+            return ""
+        return page(text, start) if names else page_patch(text, start)
 
     def read(self, revision, path, start=1, *, optional=False):
         rev = self.revision(revision)

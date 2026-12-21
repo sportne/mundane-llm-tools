@@ -82,8 +82,15 @@ def tool_error(error):
     return str(error)
 
 
+def source_lines(text):
+    """Count LF boundaries like Git, hiding the CR of ordinary CRLF lines."""
+    if not text:
+        return []
+    return text.replace("\r\n", "\n").removesuffix("\n").split("\n")
+
+
 def page(text, start, *, numbered=False, limit=12000):
-    return page_lines(text.splitlines(), start, numbered=numbered, limit=limit)
+    return page_lines(source_lines(text), start, numbered=numbered, limit=limit)
 
 
 def page_lines(source, start, *, numbered=False, limit=12000):

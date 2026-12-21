@@ -6,7 +6,9 @@ filename so the credential stays at the configured site. Reading an
 attachment never writes it to the workspace.
 """
 
+import re
 from dataclasses import dataclass
+from html import escape
 from html.parser import HTMLParser
 
 from . import page
@@ -22,7 +24,7 @@ class PageText(HTMLParser):
         self.parts.append(data)
 
     def handle_starttag(self, tag, attrs):
-        if tag in ("p", "br", "tr", "li", "pre", "h1", "h2", "h3", "h4"):
+        if tag in ("p", "br", "tr", "li", "pre", "h1", "h2", "h3", "h4", "ac:plain-text-body"):
             self.parts.append("\n")
         if tag in ("th", "td"):
             self.parts.append("\t")
@@ -62,14 +64,16 @@ class ReadPage(RemoteTool):
         data = self.client.fetch("rest/api/content/" + segment(args.page_id),
                                  {"expand": "body.storage,version,children.attachment"})
         parser = PageText()
-        parser.feed(data["body"]["storage"]["value"])
+        # HTMLParser can discard CDATA. Feed code as escaped literal text instead.
+        markup = data["body"]["storage"]["value"]
+        parser.feed(re.sub(r"<!\[CDATA\[(.*?)\]\]>", lambda m: escape(m[1]), markup, flags=re.S))
         parser.close()
         attachments = data.get("children", {}).get("attachment", {}).get("results", [])
         header = selected(data, "title", "id")
         header["version"] = data.get("version", {}).get("number")
         header["attachments"] = [a["title"] for a in attachments[:20]]
-        return show(header)[:2000] + "\n" + page("".join(parser.parts).strip(), args.start,
-                                                  numbered=True, limit=10000)
+        text = "".join(parser.parts).strip("\r\n")
+        return show(header)[:2000] + "\n" + page(text, args.start, numbered=True, limit=10000)
 
 
 @dataclass

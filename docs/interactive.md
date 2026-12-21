@@ -20,7 +20,8 @@ python -m mundane review a31bc42 f891da0 --workspace C:/Projects/example > revie
   can_fulfill” and then “Show me the tests for the exact-stock case.”
   With default settings review the diff before typing `yes`. Mundane
   ignores case and surrounding whitespace. Any other reply declines the
-  edit. Use `/save` to keep the conversation before `/exit`.
+  edit. Use `/save` to keep the conversation before `/exit`. Send piped
+  questions as UTF-8, including on Windows.
 - **Review** takes a base and head commit ID or simple local ref. Replace
   the example hashes and use the repository root as the workspace. Findings
   go to stdout and progress to stderr. A completed review exits zero even
@@ -114,8 +115,10 @@ Deleting the imported session leaves that original available for import.
 
 **Keep sessions private.** The files contain plaintext messages,
 summaries and tool results, which can include source code and sensitive
-data. Known credentials are redacted. On first save the CLI creates a
-`.gitignore` in the session directory if one is missing. File and Git tools
+data. Mundane masks configured credentials. Pasted examples of HTTP
+headers are preserved, so other tokens in them can be saved in plaintext.
+On first save the CLI creates a `.gitignore` in the session directory if
+one is missing. File and Git tools
 exclude all `.mundane-llm-tools` directories, even after you switch configs.
 Only load trusted sessions. The next question sends restored history to
 the configured model.
@@ -186,11 +189,12 @@ from the start. The percentage can drop after compaction.
 Chat places the prompt below a status line at the bottom of the terminal. Wait for
 `Ready` to ask a question. While a request is running, input is paused.
 Press Ctrl+C during a turn or command to cancel it and return to chat.
-Earlier turns stay in context. Edits already applied remain on disk.
+Earlier turns stay in context. Chat reports each confirmed save on stderr.
+Edits already applied remain on disk even if a later request fails.
+If writing or closing the file fails, check it for partial changes.
 If you press Ctrl+C during a local file write, Mundane finishes the write
 and reports the saved path before returning to chat.
-If the write fails, check the file for partial changes. Cancellation
-still stops the turn. If an SSH write is interrupted, the remote file may
+Cancellation still stops the turn. If an SSH write is interrupted, the remote file may
 have changed. Check it with `read_file` before requesting another edit.
 At the idle prompt, Ctrl+C exits. A provider may continue processing
 an interrupted request.

@@ -66,16 +66,17 @@ class GitFixture(unittest.TestCase):
         src = self.root / "src"
         src.mkdir()
         self.git("init", "-q")
-        (self.root / "outside.txt").write_text("private evidence\n")
+        self.git("config", "core.autocrlf", "false")
+        (self.root / "outside.txt").write_text("private evidence\n", newline="\n")
         (self.root / "AGENTS.md").write_text("base guidance\n")
-        (src / "file.txt").write_text("old\n")
+        (src / "file.txt").write_text("old\n", newline="\n")
         (src / "caller.py").write_text("assert read_text() == 'old'\n")
         self.git("add", ".")
         self.git("commit", "-qm", "first")
         self.base = self.git("rev-parse", "HEAD")
         self.git("mv", "outside.txt", "src/moved.txt")
-        (self.root / "AGENTS.md").write_text("head guidance\n")
-        (src / "file.txt").write_text("new\n" + "long content\n" * 1500)
+        (self.root / "AGENTS.md").write_text("head guidance\n", newline="\n")
+        (src / "file.txt").write_text("new\n" + "long content\n" * 1500, newline="\n")
         self.git("add", ".")
         oid = self.git("hash-object", "-w", "AGENTS.md")
         self.git("update-index", "--add", "--cacheinfo", f"120000,{oid},src/link")
@@ -286,7 +287,8 @@ class GitTests(GitFixture):
 
     def test_hard_link_name_is_visible_but_only_snapshots_supply_contents(self):
         target = self.root / "src/file.txt"
-        target.write_text(self.git("show", "HEAD:src/file.txt").replace("new", "staged text", 1) + "\n")
+        target.write_text(self.git("show", "HEAD:src/file.txt").replace("new", "staged text", 1) + "\n",
+                          newline="\n")
         self.git("add", "src/file.txt")
         target.unlink()
         private = self.root / "outside.txt"
@@ -480,6 +482,45 @@ class GitTests(GitFixture):
                 repo.diff(names=True)
             launch.assert_called_once()
 
+    def test_numbered_reads_and_search_use_gits_lf_boundaries(self):
+        name = "src/lines.txt"
+        (self.root / name).write_bytes("one\ftwo\u2028three\rfour\r\nneedle\n".encode())
+        self.git("add", name)
+        self.git("commit", "-qm", "add unusual separators")
+        repo = Repository(self.access, self.head, "HEAD")
+        tools = chat_tools(self.access)
+        read = tools["read_file"]
+        search = tools["search_text"]
+        expected = "1: one\ftwo\u2028three\rfour\n2: needle"
+        self.assertTrue(repo.read("head", name).endswith(expected))
+        self.assertTrue(read.execute(self.access, read.validate({"path": name})).endswith(expected))
+        self.assertIn(name + ":2:needle", repo.search("head", "needle"))
+        self.assertIn(name + ":2: needle", search.execute(self.access, search.validate({"query": "needle"})))
+
+    def test_patches_distinguish_line_endings_and_literal_escapes(self):
+        name = "src/lines.txt"
+        path = self.root / name
+        (self.root / ".gitattributes").write_text("*.txt -text\n")
+        path.write_bytes(b"one\r\ntwo\\r\n")
+        self.git("add", ".gitattributes", name)
+        self.git("commit", "-qm", "add mixed line endings")
+        path.write_bytes(b"one\ntwo\r\n")
+        diff = chat_tools(self.access)["git_diff"]
+        expected = "-one\\r\n-two\\\\r\n+one\n+two\\r"
+        for staged in (False, True):
+            if staged:
+                self.git("add", name)
+            args = diff.validate({"path": name, "staged": staged})
+            self.assertIn(expected, diff.execute(self.access, args))
+        self.git("commit", "-qm", "change line endings")
+        repo = Repository(self.access, self.git("rev-parse", "HEAD^"), "HEAD")
+        patch = repo.diff(name)
+        self.assertIn(expected, patch)
+        label, _, lines = patch.split("\n", 2)
+        self.assertIn(r"\r", label)
+        self.assertIn(r"\\", label)
+        self.assertEqual(repo.diff(name, start=2), label + "\n" + lines)
+
     def test_revisions(self):
         repo = Repository(self.access, self.base[:12], "HEAD")
         self.assertEqual(repo.base, self.base)
@@ -497,7 +538,8 @@ class GitTests(GitFixture):
 
     def test_following_diff_page_markers_reconstructs_the_scoped_patch(self):
         for name in ("a.txt", "z.txt"):
-            (self.root / "src" / name).write_text("".join(f"{name} line {n}\n" for n in range(1200)))
+            lines = "".join(f"{name} line {n}\n" for n in range(1200))
+            (self.root / "src" / name).write_text(lines, newline="\n")
         self.git("add", "src/a.txt", "src/z.txt")
         self.git("commit", "-qm", "add distinct lines around the original change")
         repo = Repository(self.access, self.base, "HEAD")

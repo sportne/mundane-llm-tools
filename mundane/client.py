@@ -136,6 +136,12 @@ class Client:
         if choice.get("finish_reason") not in (None, "stop", "tool_calls"):
             raise RuntimeError("Model stopped before completing the response.")
         message["content"] = message_text(message.get("content"))
+        if message.get("tool_calls"):
+            # Check the entire batch before execution. Validate each envelope in order.
+            try:
+                json.dumps(message["tool_calls"], ensure_ascii=False).encode("utf-8")
+            except UnicodeEncodeError:
+                raise ValueError("Invalid UTF-8 in tool calls.") from None
         return message
 
 

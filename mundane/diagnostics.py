@@ -27,14 +27,14 @@ def open_trace(access, name):
     return target.open("x", encoding="utf-8")
 
 
-def redact(value, secrets, *, fixed_keys=False):
-    """Drop fields with sensitive names unless we own the storage schema."""
+def redact(value, secrets, *, session=False):
+    """Keep session labels and header examples. Mask configured credentials everywhere."""
     if isinstance(value, dict):
-        return {k: redact(v, secrets, fixed_keys=fixed_keys) for k, v in value.items()
-                if k.lower() not in ("authorization", "private-token", "x-api-key")
-                and (fixed_keys or redact(k, secrets) == k)}
+        return {k: redact(v, secrets, session=session) for k, v in value.items()
+                if session or (k.lower() not in ("authorization", "private-token", "x-api-key")
+                               and redact(k, secrets) == k)}
     if isinstance(value, list):
-        return [redact(v, secrets, fixed_keys=fixed_keys) for v in value]
+        return [redact(v, secrets, session=session) for v in value]
     if not isinstance(value, str):
         return value
     for secret in secrets:
@@ -42,6 +42,9 @@ def redact(value, secrets, *, fixed_keys=False):
         if '"' in secret or "\\" in secret:
             value = value.replace(json.dumps(secret)[1:-1], "[redacted]")
         value = value.replace(secret, "[redacted]")
+    if session:
+        # A header match could consume the closing syntax of serialized arguments.
+        return value
     return re.sub(r"(?i)\b(authorization|private-token|x-api-key)\s*:\s*[^\r\n]*",
                   "[redacted]", value)
 

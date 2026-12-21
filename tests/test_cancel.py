@@ -170,6 +170,26 @@ class CancellationTests(unittest.TestCase):
         self.assertIn("User declined", requests[1]["messages"][-1]["content"])
         self.assertEqual(self.stock.read_text(), STOCK)
 
+    def test_close_failure_warns_about_partial_changes_without_cancellation(self):
+        original_open = Path.open
+
+        def fail_close(path, mode="r", *args, **kwargs):
+            if path == self.stock and mode == "w":
+                return BrokenStream()
+            return original_open(path, mode, *args, **kwargs)
+
+        class BrokenStream(io.StringIO):
+            def close(self):
+                super().close()
+                raise OSError("simulated flush failure")
+
+        with patch.object(Path, "open", fail_close):
+            requests = self.chat("Edit\n/exit\n", [EDIT, {"text": "Failed"}])
+        self.assertIn("stock.py", self.err.getvalue())
+        self.assertIn("partial changes", self.err.getvalue())
+        self.assertNotIn("Saved", self.err.getvalue())
+        self.assertIn("partial changes", requests[1]["messages"][-1]["content"])
+
     def test_interrupt_and_write_failure_stop_the_turn(self):
         original_open = Path.open
         previous = signal.getsignal(signal.SIGINT)

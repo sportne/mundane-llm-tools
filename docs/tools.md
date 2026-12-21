@@ -43,6 +43,10 @@ the workspace host so an uncommitted `.gitattributes` cannot hide changes.
 Diffs use the head commit's attributes. Searches use the revision being
 searched.
 
+Numbered file reads and searches count lines at LF boundaries, including
+CRLF. In Git patches that contain carriage returns, Mundane displays each
+one as `\r` and doubles literal backslashes to keep the two cases distinct.
+
 `search_history` searches the current session for literal text, ignoring
 case. For example, `{"query":"migration_ticket","role":"tool","start":1}`
 returns excerpts of matching tool output with turn and message numbers.
@@ -88,7 +92,7 @@ token_env = "SONAR_TOKEN"
 | [GitLab](https://docs.gitlab.com/api/search/) | Search project code, read files and inspect merge requests |
 | [Bitbucket Data Center](https://support.atlassian.com/bitbucket-data-center/kb/bitbucket-search-api-results-do-not-go-beyond-999-records/) | Search indexed code, read files and inspect pull requests |
 | [Jira Data Center](https://developer.atlassian.com/server/jira/platform/jira-rest-api-examples/) | Search with JQL and read issues |
-| [Confluence Data Center](https://developer.atlassian.com/server/confluence/rest/v9230/api-group-content-resource/) | Search with CQL and read pages and UTF-8 text attachments |
+| [Confluence Data Center](https://developer.atlassian.com/server/confluence/rest/v9230/api-group-content-resource/) | Search with CQL, read pages including CDATA code blocks and retrieve UTF-8 text attachments |
 | [SonarQube Server](https://docs.sonarsource.com/sonarqube-server/extension-guide/web-api) | Find projects, search issues, inspect quality gates and measures, and explain rules |
 
 For SonarQube, set `SONAR_TOKEN` to a user token with Browse access to the

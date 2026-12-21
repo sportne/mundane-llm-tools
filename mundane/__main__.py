@@ -222,7 +222,9 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    # Redirected Windows reports should preserve Unicode paths and findings.
+    # Windows pipes can otherwise use a legacy code page.
+    if not sys.stdin.isatty():
+        sys.stdin.reconfigure(encoding="utf-8")
     if not sys.stdout.isatty():
         sys.stdout.reconfigure(encoding="utf-8")
     sys.exit(main())

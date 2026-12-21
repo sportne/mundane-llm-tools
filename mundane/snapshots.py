@@ -16,9 +16,9 @@ def snapshot_message(message, secrets):
     if not isinstance(message, dict) or "content" not in message:
         raise ValueError("Invalid conversation message.")
     saved = message.copy()
-    saved["content"] = redact(message_text(message["content"]), secrets)
+    saved["content"] = redact(message_text(message["content"]), secrets, session=True)
     if "tool_call_id" in message:
-        saved["tool_call_id"] = redact(message["tool_call_id"], secrets)
+        saved["tool_call_id"] = redact(message["tool_call_id"], secrets, session=True)
     if "tool_calls" in message:
         if not isinstance(message["tool_calls"], list):
             raise ValueError("Invalid tool calls in session.")
@@ -26,8 +26,8 @@ def snapshot_message(message, secrets):
         for call in message["tool_calls"]:
             call_id, name, arguments = unpack_call(call)
             saved["tool_calls"].append({
-                "id": redact(call_id, secrets), "type": "function",
-                "function": {"name": redact(name, secrets), "arguments": redact(arguments, secrets)},
+                "id": redact(call_id, secrets, session=True), "type": "function",
+                "function": redact({"name": name, "arguments": arguments}, secrets, session=True),
             })
     return saved
 

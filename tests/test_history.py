@@ -186,6 +186,22 @@ class HistoryTests(unittest.TestCase):
                 self.assertEqual(run.call_args.args[0].name, "read_file")
         self.assertFalse(list(self.logs.rglob("*.jsonl")))
 
+    def test_header_examples_survive_session_and_history_redaction(self):
+        query = "Authorization: Bearer example-key"
+        diagnostics = Diagnostics()
+        diagnostics.secrets.append("example-key")
+        search = {"call": "search_text", "args": {"query": query, "path": "stock.py"}}
+        with patch("mundane.__main__.Diagnostics", return_value=diagnostics):
+            self.chat(query + "\n", [search, {"text": "Done"}])
+            requests = self.chat("Continue\n", [{"text": "OK"}], resume=True)
+        messages = requests[0]["messages"]
+        records = self.records()
+        self.assertEqual(messages[1]["content"], "Authorization: Bearer [redacted]")
+        self.assertEqual(records[0]["content"], messages[1]["content"])
+        for raw in (messages[2]["tool_calls"][0]["function"]["arguments"],
+                    records[1]["calls"][0]["arguments"]):
+            self.assertEqual(json.loads(raw), {"query": messages[1]["content"], "path": "stock.py"})
+
     def test_escaped_credentials_do_not_survive_in_tool_arguments(self):
         secret = 'private"key\\part'
         diagnostics = Diagnostics()
@@ -276,11 +292,11 @@ class HistoryTests(unittest.TestCase):
     def test_bounded_literal_search_and_redaction(self):
         history = History(["key-123"])
         history.begin("key-123\n" + "x" * 1500 + "ABC.*\n" + "abc.*\n" * 250, 1)
-        self.commit(history, "Authorization: private\nabc.*")
+        self.commit(history, "Authorization: key-123\nabc.*")
         tool = SearchHistory(history)
         data = str(self.records())
         self.assertNotIn("key-123", data)
-        self.assertNotIn("private", data)
+        self.assertIn("Authorization: [redacted]", data)
         result = tool.execute(self.access, Search("abc.*", role="user"))
         self.assertLess(len(result), 3100)
         self.assertIn("ABC.*", result)

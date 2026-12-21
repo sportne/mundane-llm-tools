@@ -58,6 +58,10 @@ and leaves the file unchanged.
 All modes retain directory and file safety checks. Explicit CLI trace output
 is independent of chat approvals. Review and doctor never gain write tools.
 
+Report each confirmed local or SSH save on stderr immediately, even if
+the next model request fails. If writing or closing an opened file fails,
+warn the user and the model to check that file for partial changes.
+
 For a small change, prefer `edit_file(path, old_text, new_text)`. Require
 one exact match for a nonempty `old_text`. If the match is missing or
 ambiguous, ask the model for more context. If the file changes while
@@ -148,8 +152,8 @@ for each turn. HTTP retries stay within the current round.
 2. Check the context budget, then ask the reasoning model what to do next.
 3. Return its answer or obtain tool calls using the configured mode below.
    Join text parts into one string. Allow absent or null content alongside
-   calls. Reject unsupported content and text that cannot be encoded as
-   UTF-8 before executing any call in that response.
+   calls. Reject unsupported content. Before executing the first call,
+   verify that message content and tool calls can be encoded as UTF-8.
 4. Process calls sequentially in the order returned. For each, check the
    allowed tools, arguments, permissions and any required approval. Record
    the result or tool error and continue with the next call. Send all
@@ -183,8 +187,9 @@ and token waits. Clear it before further output, including on failure.
 Retain tool activity and retry notices in normal scrollback. Separate
 answers and review reports with blank lines. Keep native terminal scrollback.
 The fixed prompt handles line editing. Redirected stderr gets plain progress
-lines and redirected stdout gets just the answers or report. Model requests
-use non-streaming responses.
+lines and redirected stdout gets just the answers or report. Use UTF-8
+for piped questions and redirected stdout. Model requests use
+non-streaming responses.
 
 ### Interactive layout
 
@@ -332,9 +337,12 @@ operations, discovery and Git tools. Create a local `.gitignore`. Keep
 session files private and warn about plaintext code and conversation
 content. Reject unsafe links and invalid session data. Redact known
 credentials without changing message roles or protocol labels.
+Preserve header examples in saved conversation text and tool arguments.
+Only mask configured credentials in those strings. An unconfigured secret
+in a pasted header may therefore be stored in plaintext.
 Validate UTF-8, supported versions and one result per native call,
 including repeated IDs, before saving and restoring context. Support text
-parts in native tool-call messages. Exclude the system prompt and secrets.
+parts in native tool-call messages. Exclude the system prompt and configured secrets.
 
 ### Optional interactive history
 
@@ -593,6 +601,11 @@ line numbers, and the commit ID or working-tree label. Preserve these
 references when shortening results. Respect Git ignore rules during
 working-tree discovery and search. Explicit reads still require permission.
 Review uses tracked content from the selected commits.
+Count LF boundaries for file reads and searches, as Git does. Treat CRLF
+as one line ending. When a Git patch contains carriage returns, show
+them as `\r` and double backslashes to distinguish literal escapes.
+Explain this formatting on each page without counting the note as a patch line.
+Preserve Confluence CDATA code blocks as literal text.
 Page GitLab merge request patches by formatting each diff line separately
 so the model can request the rest of a large patch with `start`. Preserve
 line endings so changes between CRLF and LF remain visible across pages.

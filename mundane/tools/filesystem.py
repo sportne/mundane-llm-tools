@@ -14,9 +14,9 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 
 from ..access import PROTECTED_NAMES, protected, within
-from . import Tool, page, page_lines, text_file, tool_map
+from . import Tool, page, page_lines, source_lines, text_file, tool_map
 from .edits import EditFile, WriteFile, writes_enabled
-from .git import WorkingTree
+from .git import WorkingTree, page_patch
 
 
 def in_git(access):
@@ -185,7 +185,7 @@ class ReadFile(Tool):
         if args.end and args.end < args.start:
             raise ValueError("end must be at least start.")
         content = text_file(access.check_read(args.path))
-        lines = content.splitlines()[:args.end or None]
+        lines = source_lines(content)[:args.end or None]
         return f"working tree:{args.path}\n" + page_lines(lines, args.start, numbered=True)
 
 
@@ -204,7 +204,7 @@ class SearchText(TreeTool):
                     content = text_file(access.check_read(name))
                 except (OSError, ValueError):
                     continue
-                for number, line in enumerate(content.splitlines(), 1):
+                for number, line in enumerate(source_lines(content), 1):
                     if args.query in line:
                         yield f"{name}:{number}: {line}"
 
@@ -232,7 +232,7 @@ class WorkingDiff(TreeTool):
 
     def execute(self, access, args):
         paths = self.git.paths(args.path)
-        return page(self.git.working_diff(paths, staged=args.staged), args.start)
+        return page_patch(self.git.working_diff(paths, staged=args.staged), args.start)
 
 
 def chat_definitions(git=None):

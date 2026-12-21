@@ -35,8 +35,8 @@ class History:
             "id": self.count + len(self.pending) + 1,
             "turn": self.turn,
             "role": role,
-            "content": redact(content, self.credentials),
-            **redact(details, self.credentials, fixed_keys=True),
+            "content": redact(content, self.credentials, session=True),
+            **redact(details, self.credentials, session=True),
         })
 
     def record_round(self, content, completed):

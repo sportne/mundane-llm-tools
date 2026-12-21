@@ -47,6 +47,10 @@ def execute_tool(tool, context, raw, call_id, diagnostics):
     except (OSError, ValueError, RuntimeError) as error:
         result = f"Tool error: {tool_error(error)}"
         progress("Tool request failed.")
+    else:
+        if tool.writes:
+            # Local and SSH writes return a short status. A later request can fail.
+            progress(redact(result, diagnostics.secrets))
     diagnostics.record("tool", tool.name if tool is not None else "unavailable",
                        seconds=time.monotonic() - started, call_id=call_id,
                        arguments=raw, result=result)

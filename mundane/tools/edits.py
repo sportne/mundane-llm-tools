@@ -73,6 +73,7 @@ def write_change(path, name, proposed, *, create):
     # Tools run on the main thread. Defer Ctrl+C only from open through close
     # so it cannot leave an approved file truncated or partially written.
     cancelled = False
+    opened = False
 
     def cancel(signum, frame):
         nonlocal cancelled
@@ -81,17 +82,22 @@ def write_change(path, name, proposed, *, create):
     previous = signal.signal(signal.SIGINT, cancel)
     try:
         with path.open("x" if create else "w", encoding="utf-8", newline="") as stream:
+            opened = True
             stream.write(proposed)
     except OSError as error:
+        warning = f"Write failed for {name!r}. Check the file for partial changes."
         if cancelled:
-            progress(f"Write failed for {name!r}. Check the file for partial changes.")
+            progress(warning)
             raise KeyboardInterrupt from error
+        if opened:
+            return "Tool error: " + warning
         raise
     finally:
         signal.signal(signal.SIGINT, previous)
     if cancelled:
         progress(f"Saved {name!r} before cancellation.")
         raise KeyboardInterrupt
+    return f"Saved {name}."
 
 
 def apply_change(access, name, path, original, proposed):
@@ -111,8 +117,7 @@ def apply_change(access, name, path, original, proposed):
         raise PermissionError("Target changed. Request a new preview.")
     if original is not None and read_original(access, name, path) != original:
         raise ValueError("Stale proposal. Re-read the file and request a new preview.")
-    write_change(path, name, proposed, create=original is None)
-    return f"Saved {name}."
+    return write_change(path, name, proposed, create=original is None)
 
 
 @dataclass

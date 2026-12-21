@@ -140,6 +140,14 @@ class ServiceTests(unittest.TestCase):
         page = self.run_tool("read_confluence_page", {"page_id": "3"}, data)
         self.assertIn("abc & 123", page)
         self.assertIn("test.txt", page)
+        code = "if x < y && y > 0:\n    print('&amp;')"
+        data["body"]["storage"]["value"] = (
+            f"<p>Before</p><ac:plain-text-body><![CDATA[{code}]]></ac:plain-text-body><p>After</p>")
+        page = self.run_tool("read_confluence_page", {"page_id": "3"}, data)
+        self.assertIn("1: Before\n2: if x < y && y > 0:\n3:     print('&amp;')\n4: After", page)
+        data["body"]["storage"]["value"] = "<ac:plain-text-body><![CDATA[    pass]]></ac:plain-text-body>"
+        page = self.run_tool("read_confluence_page", {"page_id": "3"}, data)
+        self.assertIn("1:     pass", page)
         args = {"page_id": "3", "filename": "a b.txt"}
         result = self.run_tool("read_confluence_attachment", args, b"alpha\nbeta")
         self.assertIn("2: beta", result)

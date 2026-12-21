@@ -281,6 +281,35 @@ class CliTests(unittest.TestCase):
         self.assertIn("2:     return available > requested", requests[2]["messages"][-1]["content"])
         self.assertEqual(requests[-1]["messages"][-2]["content"], "Exact stock fails.")
 
+    def test_piped_chat_uses_utf8_even_with_a_legacy_stream_encoding(self):
+        question = "Find café in 東京"
+        with patch.dict(os.environ, PYTHONIOENCODING="cp1252"):
+            result, requests = session(self.root, [{"echo": True}], questions=question + "\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(requests[0]["messages"][-1]["content"], question)
+        self.assertEqual(result.stdout, question + "\n")
+
+    def test_save_reported_before_failed_request(self):
+        access = 'writable_dirs=["."]\nwrite_approval="never"\n'
+        result, _ = session(self.root, [EDIT, {"status": 401}], questions="Edit\n", access=access)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("available >= requested", self.file.read_text(encoding="utf-8"))
+        self.assertLess(result.stderr.index("Saved stock.py"), result.stderr.index("HTTP 401"))
+
+    def test_invalid_unicode_in_later_call_stops_before_first_edit(self):
+        access = 'writable_dirs=["."]\nwrite_approval="never"\n'
+        batch = {"role": "assistant", "tool_calls": [
+            call("edit_file", EDIT["args"]), call("read_file", READ["args"], "\ud800")]}
+        for delegated in (False, True):
+            steps = [{"text": "Edit and read stock.py"}] if delegated else []
+            steps.append({"message": batch})
+            result, _ = session(self.root, steps, questions="Edit\n", access=access, delegated=delegated)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("Invalid UTF-8", result.stderr)
+            self.assertNotIn("Running edit_file", result.stderr)
+            self.assertEqual(self.file.read_text(encoding="utf-8"), STOCK)
+
     def test_invalid_unicode_stops_before_edit(self):
         access = 'writable_dirs=["."]\nwrite_approval="never"\n'
         for content in ("\ud800", [{"type": "text", "text": "\ud800"}]):

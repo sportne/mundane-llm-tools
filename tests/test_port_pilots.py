@@ -11,35 +11,8 @@ from unittest.mock import patch
 
 from fake_provider import running_provider
 from mundane.__main__ import main
+from port_case import done, passed, read, save, tools
 from scratch import scratch_workspace
-
-
-def read(path):
-    return {"call": "read_file", "args": {"path": path}}
-
-
-def save(path, content, **args):
-    return {"call": "save_target", "args": dict(path=path, content=content, **args)}
-
-
-def done(summary):
-    return {"call": "submit_conversion", "args": dict(status="done", summary=summary)}
-
-
-def blocked(summary):
-    return {"call": "submit_conversion", "args": dict(status="blocked", summary=summary)}
-
-
-def passed(evidence):
-    return {"call": "submit_review", "args": dict(evidence=evidence, findings=[])}
-
-
-def fix(issue):
-    return {"call": "submit_review", "args": dict(evidence="Inspected files", findings=[dict(issue=issue)])}
-
-
-def tools(request):
-    return {tool["function"]["name"] for tool in request.get("tools", [])}
 
 
 class PortPilots(unittest.TestCase):

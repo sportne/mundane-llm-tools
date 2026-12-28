@@ -8,6 +8,7 @@ from unittest.mock import patch
 from mundane import session_store
 from mundane.access import Access
 from mundane.port import store
+from mundane.port.host import LocalHost
 from scratch import scratch_workspace
 from test_access import link_directory
 
@@ -22,10 +23,10 @@ class PortStoreTests(unittest.TestCase):
         self.access = Access(self.root, (self.root,), (self.root,), self.root / "config.toml")
 
     def create(self):
-        return store.create(self.access, "java", self.source, self.target)
+        return store.create(LocalHost(self.access, {}), "java", self.source, self.target)
 
     def resume(self):
-        return store.resume(self.access, "java")
+        return store.resume(LocalHost(self.access, {}), "java")
 
     def test_named_migrations_have_independent_state_and_locks(self):
         other = self.root / "qt"
@@ -34,12 +35,12 @@ class PortStoreTests(unittest.TestCase):
             first.begin("Convert account")
             with self.assertRaisesRegex(ValueError, "busy"), self.resume():
                 self.fail()
-            with store.create(self.access, "gui", self.source, other) as second:
+            with store.create(LocalHost(self.access, {}), "gui", self.source, other) as second:
                 self.assertEqual(second.status, "idle")
                 second.begin("Convert dialog")
         with self.assertRaisesRegex(ValueError, "already exists"), self.create():
             self.fail()
-        with self.resume() as first, store.resume(self.access, "gui") as second:
+        with self.resume() as first, store.resume(LocalHost(self.access, {}), "gui") as second:
             self.assertEqual((first.target, first.operation), (self.target, "Convert account"))
             self.assertEqual((second.target, second.operation), (other, "Convert dialog"))
         with self.assertRaisesRegex(ValueError, "Resume"):
@@ -91,10 +92,10 @@ class PortStoreTests(unittest.TestCase):
         with self.create() as item:
             item.begin("sensitive details")
         restricted = replace(self.access, readable=(child, self.target))
-        with self.assertRaisesRegex(ValueError, "read access"), store.resume(restricted, "java"):
+        with self.assertRaisesRegex(ValueError, "read access"), store.resume(LocalHost(restricted, {}), "java"):
             self.fail()
         readonly = replace(self.access, writable=(), write_approval="disabled")
-        with store.resume(readonly, "java") as item:
+        with store.resume(LocalHost(readonly, {}), "java") as item:
             self.assertFalse(item.workspace.access.writable)
             self.assertEqual(item.workspace.access.write_approval, "disabled")
 
@@ -102,7 +103,7 @@ class PortStoreTests(unittest.TestCase):
         with self.create():
             pass
         for other in (replace(self.access, workspace=self.root.parent), replace(self.access, ssh_host="other")):
-            with self.assertRaisesRegex(ValueError, "No migration"), store.resume(other, "java"):
+            with self.assertRaisesRegex(ValueError, "No migration"), store.resume(LocalHost(other, {}), "java"):
                 self.fail()
         moved = self.root / "moved"
         self.source.rename(moved)
@@ -125,7 +126,8 @@ class PortStoreTests(unittest.TestCase):
     def test_storage_never_writes_inside_either_project(self):
         for path in (self.source, self.target):
             access = replace(self.access, config=path / "config.toml")
-            with self.assertRaisesRegex(ValueError, "outside both"), store.create(access, "x", "legacy", "new"):
+            host = LocalHost(access, {})
+            with self.assertRaisesRegex(ValueError, "outside both"), store.create(host, "x", "legacy", "new"):
                 self.fail()
             self.assertFalse(access.session_dir.exists())
         link_directory(self.target, self.access.session_dir)
@@ -141,7 +143,7 @@ class PortStoreTests(unittest.TestCase):
         folder = store.location(moved, "java")
         folder.mkdir(parents=True)
         (folder / saved.name).write_bytes(saved.read_bytes())
-        with self.assertRaises(ValueError), store.resume(moved, "java"):
+        with self.assertRaises(ValueError), store.resume(LocalHost(moved, {}), "java"):
             self.fail()
         self.assertFalse((folder / ".lock").exists())
 
@@ -149,7 +151,7 @@ class PortStoreTests(unittest.TestCase):
         for invalid in ("", " ", "sent\n", " name", "x" * 65):
             with self.assertRaisesRegex(ValueError, "migration name"):
                 store.location(self.access, invalid)
-        with store.create(self.access, "../outside", "legacy", "new"):
+        with store.create(LocalHost(self.access, {}), "../outside", "legacy", "new"):
             pass
         directory = store.location(self.access, "../outside")
         self.assertEqual(directory.parent, self.access.session_dir / "ports")

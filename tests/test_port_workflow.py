@@ -10,21 +10,8 @@ from unittest.mock import patch
 
 from fake_provider import running_provider
 from mundane.__main__ import main
+from port_case import blocked, component, done, fix, passed, plan, save, say, tools
 from scratch import scratch_workspace
-from test_port_pilots import blocked, done, fix, passed, save, tools
-
-
-def say(text):
-    return {"text": text}
-
-
-def component(name, *depends):
-    return dict(id=name, description="Convert " + name, depends=depends,
-                targets=["dst/" + name], sources=["src/x"])
-
-
-def plan(*parts):
-    return {"call": "submit_plan", "args": {"components": parts}}
 
 
 class WorkflowTests(unittest.TestCase):

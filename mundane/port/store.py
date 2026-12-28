@@ -15,7 +15,6 @@ from typing import BinaryIO
 from .. import session_store
 from ..access import within
 from ..workspace import Workspace
-from .tools import prepare, resolve_roots
 from .report import render
 
 
@@ -41,13 +40,6 @@ def lock(directory, *, create):
 def check_location(access, source, target):
     if not access.ssh_host and (within(access.session_dir, source) or within(access.session_dir, target)):
         raise ValueError("Use a configuration file outside both projects for migration storage.")
-
-
-def open_workspace(access, source, target, host):
-    if host is not None:
-        return host.prepare(source, target)
-    source, target = resolve_roots(access, source, target)
-    return source, target, prepare(access, source, target, stage="planning")
 
 
 @dataclass
@@ -131,9 +123,10 @@ class Migration:
 
 
 @contextmanager
-def create(access, name, source, target, *, host=None):
+def create(host, name, source, target):
+    access = host.access
     directory = location(access, name)
-    source, target, workspace = open_workspace(access, source, target, host)
+    source, target, workspace = host.prepare(source, target)
     check_location(access, source, target)
     session_store.prepare_directory(access.session_dir)
     for folder in (directory.parent, directory):
@@ -143,19 +136,19 @@ def create(access, name, source, target, *, host=None):
         path = directory / "migration.json"
         if path.exists() or path.is_symlink():
             raise ValueError("Migration already exists. Resume it or choose another name.")
-        migration = Migration(name, source, target, workspace, path, writer,
-                              commands=host.commands if host else {})
+        migration = Migration(name, source, target, workspace, path, writer, commands=host.commands)
         migration._save("idle", "")
         yield migration
 
 
-def read_record(path, access, name, writer, host):
+def read_record(path, host, name, writer):
+    access = host.access
     session_store.check_file(path)
     data = json.loads(path.read_text(encoding="utf-8"))
     if (type(data["version"]) is not int or data["version"] not in (1, 2) or data["name"] != name
             or data["workspace"] != str(access.workspace) or data["host"] != access.ssh_host):
         raise ValueError("Incompatible migration.")
-    source, target, workspace = open_workspace(access, data["source"], data["target"], host)
+    source, target, workspace = host.prepare(data["source"], data["target"])
     if str(source) != data["source"] or str(target) != data["target"]:
         raise ValueError("Project roots changed.")
     check_location(access, source, target)
@@ -183,19 +176,19 @@ def read_record(path, access, name, writer, host):
             raise ValueError("Missing diagnostic log access.")
     return Migration(name, source, target, workspace, path, writer, status, operation, outcome,
                      state, float(data.get("updated", path.stat().st_mtime)),
-                     commands=host.commands if host else {})
+                     commands=host.commands)
 
 
 @contextmanager
-def resume(access, name, *, host=None, refresh=True):
-    directory = location(access, name)
+def resume(host, name, *, refresh=True):
+    directory = location(host.access, name)
     if not directory.is_dir():
         raise ValueError("No migration with that name in this workspace.")
     # A restored record may be inside one of its own project trees. Avoid
     # creating anything before read_record checks the actual saved roots.
     with lock(directory, create=False) as writer:
         try:
-            migration = read_record(directory / "migration.json", access, name, writer, host)
+            migration = read_record(directory / "migration.json", host, name, writer)
         except (OSError, ValueError, TypeError, RuntimeError, KeyError) as error:
             raise ValueError("Cannot resume migration. Check saved record, project paths and read access.") from error
         if refresh:
@@ -203,8 +196,9 @@ def resume(access, name, *, host=None, refresh=True):
         yield migration
 
 
-def choices(access, host):
+def choices(host):
     """Show only records that could actually be opened with today's grants."""
+    access = host.access
     root = access.session_dir / "ports"
     if not root.exists():
         return []
@@ -217,7 +211,7 @@ def choices(access, host):
             name = json.loads(path.read_text(encoding="utf-8"))["name"]
             if location(access, name) != folder:
                 continue
-            with resume(access, name, host=host, refresh=False) as item:
+            with resume(host, name, refresh=False) as item:
                 parts = [p for p in item.state.get("components", []) if not p["excluded"]]
                 complete = sum(p["status"] == "complete" for p in parts)
                 rows.append((item.updated, name, complete, len(parts)))

@@ -3,7 +3,6 @@
 import io
 import json
 import os
-import sys
 import unittest
 from contextlib import redirect_stderr
 from unittest.mock import patch
@@ -12,11 +11,8 @@ from mundane.access import Access
 from mundane.port import checks, runner, store
 from mundane.port.host import LocalHost
 from mundane.workspace import WorkspaceError
+from port_case import python
 from scratch import scratch_workspace
-
-
-def python(code):
-    return [sys.executable, "-I", "-B", "-c", code]
 
 
 class RunnerTests(unittest.TestCase):
@@ -71,18 +67,18 @@ class CheckTests(unittest.TestCase):
         self.target = self.root / "project"
         self.source.mkdir()
         self.target.mkdir()
-        self.access = Access(self.root, (self.root,), (self.target,), self.root / "config.toml")
-        self.host = LocalHost(self.access, {
+        access = Access(self.root, (self.root,), (self.target,), self.root / "config.toml")
+        self.host = LocalHost(access, {
             "build": python("import sys; print('pre-existing'); sys.exit(1)"),
             "test": python("from pathlib import Path; assert not Path('missing').exists()"),
             "format": {"argv": python("from pathlib import Path; Path('formatted').touch()"), "writes": True}})
         self.enterContext(redirect_stderr(io.StringIO()))
 
     def create(self):
-        return store.create(self.access, "new", self.source, self.target, host=self.host)
+        return store.create(self.host, "new", self.source, self.target)
 
     def resume(self):
-        return store.resume(self.access, "new", host=self.host)
+        return store.resume(self.host, "new")
 
     def test_baseline_separate_from_model_checks_and_resume(self):
         prompts = []

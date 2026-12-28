@@ -2,10 +2,8 @@
 
 import json
 
-from port_case import AUTOMATIC, NEW, RESUME, PortCase
-from test_port_pilots import blocked, done, fix, passed, save, tools
-from test_port_runner import python
-from test_port_workflow import component, plan
+from port_case import (AUTOMATIC, NEW, RESUME, PortCase, blocked, component, done,
+                       fix, passed, plan, python, save, tools)
 
 
 GUIDED = "Port\n\napprove\nguided\ndestination\nyes\n"

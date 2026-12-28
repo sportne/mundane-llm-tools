@@ -5,9 +5,8 @@ import sys
 
 from mundane.context import split_history
 from mundane.prompts import PORT_PLAN, PORT_REVIEW
-from port_case import NEW, RESUME, PortCase
-from test_port_pilots import blocked, done, fix, passed, read, save, tools
-from test_port_workflow import component, plan, say
+from port_case import (NEW, RESUME, PortCase, blocked, component, done,
+                       fix, passed, plan, read, save, say, tools)
 
 
 APPROVE = "Port the feature\n\napprove\nunattended\ndestination\nyes\n"

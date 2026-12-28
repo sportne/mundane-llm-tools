@@ -108,20 +108,19 @@ def run(args, settings, model, options):
 def migrate(args, host, model, review, policy, retries):
     from . import store
 
-    access = host.access
     if all(value is None for value in (args.resume, args.migration_name, args.source, args.target)):
-        args.resume = select(store.choices(access, host))
+        args.resume = select(store.choices(host))
 
     if args.resume is not None:
         if args.source is not None or args.target is not None:
             raise ValueError("--resume uses saved paths. Omit --source and --target.")
-        migration = store.resume(access, args.resume, host=host)
+        migration = store.resume(host, args.resume)
         action = "Reopened"
     else:
         source = project_path(args.source, "Source")
         target = project_path(args.target, "Destination")
-        name = args.migration_name if args.migration_name is not None else type(access.workspace)(target).name
-        migration = store.create(access, name, source, target, host=host)
+        name = args.migration_name if args.migration_name is not None else type(host.access.workspace)(target).name
+        migration = store.create(host, name, source, target)
         action = "Created"
 
     with migration as record:

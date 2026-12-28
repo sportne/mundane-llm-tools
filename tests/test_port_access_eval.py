@@ -13,10 +13,8 @@ from mundane.config import load
 from mundane.port import changes, store
 from mundane.port.host import LocalHost
 from mundane.ssh_transport import Channel, Disconnected
-from port_case import AUTOMATIC, NEW, RESUME, PortCase
-from test_port_pilots import blocked, done, passed, save
-from test_port_runner import python
-from test_port_workflow import component, plan
+from port_case import (AUTOMATIC, NEW, RESUME, PortCase, blocked, component, done,
+                       passed, plan, python, save)
 from test_ssh import LOCAL
 
 
@@ -109,7 +107,7 @@ class PortAccessEvaluation(PortCase):
         host = LocalHost(access, {})
         proposals = {"dst/vcpkg.json": '{"dependencies":["fmt"]}', "dst/widgets.pri": "LIBS += -lwidget",
                      "dst/conanfile.txt": "[requires]\nfmt/10.0", "dst/MODULE.bazel": 'bazel_dep(name="fmt")'}
-        with store.create(access, "app", "src", "dst", host=host) as record:
+        with store.create(host, "app", "src", "dst") as record:
             record.state.update(mode="unattended", write_policy="destination", decisions=[],
                                 current="app", revision=0, components=[])
             host.stage("conversion")

@@ -1,4 +1,4 @@
-"""Run an offline port scenario across fresh CLI processes."""
+"""Build scripted replies and run offline port scenarios across CLI processes."""
 
 import json
 import subprocess
@@ -14,6 +14,51 @@ ROOT = Path(__file__).resolve().parents[1]
 NEW = ["--source", "src", "--target", "dst"]
 RESUME = ["--resume", "dst"]
 AUTOMATIC = "Port\n\napprove\nautomatic\ndestination\nyes\n"
+
+
+def python(code):
+    return [sys.executable, "-I", "-B", "-c", code]
+
+
+def say(text):
+    return {"text": text}
+
+
+def component(name, *depends):
+    return dict(id=name, description="Convert " + name, depends=depends,
+                targets=["dst/" + name], sources=["src/x"])
+
+
+def plan(*parts):
+    return {"call": "submit_plan", "args": {"components": parts}}
+
+
+def read(path):
+    return {"call": "read_file", "args": {"path": path}}
+
+
+def save(path, content, **args):
+    return {"call": "save_target", "args": dict(path=path, content=content, **args)}
+
+
+def done(summary):
+    return {"call": "submit_conversion", "args": dict(status="done", summary=summary)}
+
+
+def blocked(summary):
+    return {"call": "submit_conversion", "args": dict(status="blocked", summary=summary)}
+
+
+def passed(evidence):
+    return {"call": "submit_review", "args": dict(evidence=evidence, findings=[])}
+
+
+def fix(issue):
+    return {"call": "submit_review", "args": dict(evidence="Inspected files", findings=[dict(issue=issue)])}
+
+
+def tools(request):
+    return {tool["function"]["name"] for tool in request.get("tools", [])}
 
 
 class PortCase(unittest.TestCase):

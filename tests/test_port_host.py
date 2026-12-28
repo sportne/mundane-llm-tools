@@ -18,9 +18,9 @@ from mundane.port.host import connect
 from mundane.ssh_transport import Disconnected, archive
 from mundane.tools import tool_schemas
 from mundane.workspace import WorkspaceError
+from port_case import done, passed
 from scratch import scratch_workspace
 from test_access import link_directory
-from test_port_pilots import done, passed
 from test_ssh import LOCAL, execute, settings
 
 
@@ -164,7 +164,7 @@ class PortHostTests(unittest.TestCase):
         host = self.open()
         path = "target/file"
         (self.target / "file").write_text("before")
-        with store.create(host.access, "app", "source", "target", host=host) as record:
+        with store.create(host, "app", "source", "target") as record:
             record.state.update(mode="guided", write_policy="file", components=[],
                                 revision=0, current="app")
             changes.observe(record, host, [path])
@@ -196,7 +196,7 @@ class PortHostTests(unittest.TestCase):
                 save.execute(None, args)
             self.assertEqual(record.status, "unknown")
         reopened = self.open()
-        with store.resume(reopened.access, "app", host=reopened) as record:
+        with store.resume(reopened, "app") as record:
             changes.recover(record, reopened)
             self.assertEqual(record.status, "confirmed")
             self.assertEqual(record.state["files"][path], "after")

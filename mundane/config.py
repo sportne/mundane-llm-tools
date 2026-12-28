@@ -5,6 +5,7 @@ directory. SSH sends grants to the worker for resolution. An explicit file
 bypasses discovery. HTTP clients look up credentials after merging settings.
 """
 
+import os
 import re
 import tomllib
 from dataclasses import dataclass, replace
@@ -61,7 +62,7 @@ def check_overrides(settings, data, *, discover, chat):
             check_endpoint(services.get(name), override, "token_env")
 
 
-def read_settings(explicit, *, discover, chat):
+def read_settings(explicit, *, discover, command):
     """Read each file once and keep both default write targets, even if absent."""
     launch = Path.cwd()
     home = Path.home() / ".mundane" / "config.toml"
@@ -86,8 +87,13 @@ def read_settings(explicit, *, discover, chat):
             raise ValueError(f"Cannot read TOML configuration {candidate}. Check --config.") from None
         if not isinstance(data.get("access", {}), dict):
             raise ValueError(f"Invalid [access] settings in {candidate}.")
+        if command == "port" and not isinstance(data.get("port", {}), dict):
+            raise ValueError(f"Invalid [port] settings in {candidate}.")
         if config:
-            check_overrides(settings, data, discover=discover, chat=chat)
+            check_overrides(settings, data, discover=discover, chat=command == "chat")
+            if command == "port":
+                check_endpoint(settings.get("port", {}).get("review_model"),
+                               data.get("port", {}).get("review_model"), "api_key_env")
         merge(settings, data)
         config = path
     if not config:
@@ -123,6 +129,22 @@ class SSHSettings:
     credentials: tuple[str, ...] = ()
 
 
+def credential_names(data):
+    port = data.get("port")
+    reviewer = port.get("review_model") if isinstance(port, dict) else None
+    sections = (data.get("model"), data.get("translator"), reviewer)
+    keys = [s.get("api_key_env") for s in sections if isinstance(s, dict)]
+    services = data.get("services", {})
+    if isinstance(services, dict):
+        keys.extend(s.get("token_env") for s in services.values() if isinstance(s, dict))
+    return tuple(key for key in keys if isinstance(key, str) and key)
+
+
+def credential_values(names):
+    """Mask longer values first when one credential is a prefix of another."""
+    return sorted({value for key in names if (value := os.getenv(key))}, key=len, reverse=True)
+
+
 def ssh_settings(args, data, access, config, days):
     settings = data.get("ssh", {})
     if not isinstance(settings, dict) or settings.keys() - {"host", "workspace", "python"}:
@@ -136,25 +158,22 @@ def ssh_settings(args, data, access, config, days):
     path = args.workspace if args.workspace is not None else settings.get("workspace")
     if not isinstance(path, str) or not path or not path.isprintable():
         raise ValueError("Set ssh.workspace or pass --workspace with an absolute remote path.")
-    if args.trace:
+    if getattr(args, "trace", None):
         raise ValueError("Remote grants cannot authorize a local --trace file.")
     for key in ("readable_dirs", "writable_dirs"):
         grant_names(access, key)
-    credentials = [data.get(section, {}).get("api_key_env") for section in ("model", "translator")]
-    services = data.get("services", {})
-    if isinstance(services, dict):
-        credentials.extend(s.get("token_env") for s in services.values() if isinstance(s, dict))
-    return SSHSettings(host, python, path, access, config, days,
-                       tuple(key for key in credentials if isinstance(key, str) and key))
+    return SSHSettings(host, python, path, access, config, days, credential_names(data))
 
 
 def load(args):
     discover = args.command == "doctor" and (args.list_models or args.probe_all)
-    data, config, base, defaults = read_settings(args.config, discover=discover, chat=args.command == "chat")
-    model = load_model(data.get("model", {}), "model", args, discover=discover)
-    if not discover and "translator" in data:
-        translator = load_model(data["translator"], "translator")
-        model = replace(model, translator=translator)
+    data, config, base, defaults = read_settings(args.config, discover=discover, command=args.command)
+    model = None
+    if args.command != "port" or (not args.setup and ("model" in data or args.name or args.base_url)):
+        model = load_model(data.get("model", {}), "model", args, discover=discover)
+        if not discover and "translator" in data:
+            translator = load_model(data["translator"], "translator")
+            model = replace(model, translator=translator)
     access = data.get("access", {})
     unknown = access.keys() - {"readable_dirs", "writable_dirs", "write_approval"}
     if unknown:
@@ -164,10 +183,10 @@ def load(args):
         raise ValueError("access.write_approval must be always, never or disabled.")
     if args.command == "doctor":
         return model, None, {}
-    if args.command not in ("chat", "review"):
+    if args.command not in ("chat", "review", "port"):
         raise ValueError(f"Unsupported command: {args.command}")
     days = history_days(data.get("history", {})) if args.command == "chat" else 0
-    if args.ssh:
+    if getattr(args, "ssh", False):
         # Remote paths must reach the worker unchanged, even across OSes.
         permissions = ssh_settings(args, data, access, config, days)
     else:
@@ -177,6 +196,8 @@ def load(args):
                              roots(access, "writable_dirs", base),
                              config, write_approval=approval, default_configs=defaults,
                              history_days=days)
+    if args.command == "port":
+        return model, permissions, dict(data.get("port", {}), credentials=credential_names(data))
     return model, permissions, data.get("services", {}) if args.command == "chat" else {}
 
 

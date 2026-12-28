@@ -9,7 +9,8 @@ Mundane is a terminal assistant for reviewing and changing code. A developer
 can ask questions, approve edits, or run a review between two commits and
 redirect the findings to a file. Chat and review share a conversation
 loop and model client. Each command selects its own allowed tools.
-Doctor probes the endpoint separately.
+Doctor probes the endpoint separately. Port coordinates bounded planning,
+conversion, repair and review turns over a saved migration.
 
 Keep the implementation and its specification in this repository. The earlier
 projects are references. Running Mundane requires no sibling checkouts, Python
@@ -35,6 +36,41 @@ directory. Explain which files load and how workspace, grants and approval
 limit each example. Include one run with separate checkout, launch and
 workspace directories. Demonstrate tool registration and the review mode's
 restricted set of tools using the existing implementations.
+
+### Software migration
+
+Run [port](PORT.md#local-setup) to create or reopen a named local or SSH
+migration. Prompt independently for missing source and destination paths.
+Resolve the two existing directories inside the workspace and reject
+overlap, including aliases. Require a readable grant in each tree. Clip
+write grants to the destination. The planning workspace has only directory
+listing, file discovery, metadata, reading and text search. Read live
+files directly without Git filtering, snapshots or source monitoring.
+
+Use the active configuration directory outside both trees for protected
+migration storage. Key each record by host, workspace and name. Check its
+version, canonical paths and previous read scope before resuming with
+current permissions. Allow one writer per record and replace each JSON
+checkpoint atomically. A new migration starts idle. Mark work pending
+before launch, mark the outcome unknown just before a side effect and
+record confirmation only after execution or reconciliation. Never
+automatically repeat an operation with an unknown outcome.
+
+With `--setup` or no configured model, report the scope and checkpoint and
+exit. With a model, follow the [migration workflow](PORT.md). Keep planning,
+dry runs and independent reviews read-only. Save the approved component
+order, exclusions, decisions, test strategy and approvals. Refresh the
+Markdown report from each durable record. In conversion and repair, permit
+only planned destination files under current grants. Verify uncertain edits
+against disk before proceeding. Preserve manual changes on resume.
+
+Configured commands are opt-in. Only the port controller may run the
+approved build and test baseline before editing. In conversion and repair
+the model can request configured operations by name. Bind command approval
+to the host, destination and definition. Run fixed argument arrays without
+a shell, enforce time and output limits and retain uncertain outcomes for
+explicit reconciliation. A working directory does not confine project code.
+Keep source review, baseline outcomes and subsequent checks distinct.
 
 ### Chat
 
@@ -592,6 +628,7 @@ it was never shown.
 | Module | Operations |
 | --- | --- |
 | Filesystem | List directories, find and inspect files, search text, read ranges, create, edit or overwrite text files |
+| Port | Save approved destination changes and request named operations in conversion and repair |
 | Chat history | Search earlier messages and tool results in this interactive chat when enabled |
 | Git | Status, log, diff, read and search files at a revision |
 | GitLab | Search code, read files and merge requests |
@@ -603,7 +640,7 @@ it was never shown.
 Label source excerpts and search matches with a workspace-relative path,
 line numbers, and the commit ID or working-tree label. Preserve these
 references when shortening results. Respect Git ignore rules during
-working-tree discovery and search. Explicit reads still require permission.
+chat discovery and search in Git. Explicit reads still require permission.
 Review uses tracked content from the selected commits.
 Count LF boundaries for file reads and searches, as Git does. Treat CRLF
 as one line ending. When a Git patch contains carriage returns, show
@@ -644,10 +681,10 @@ inputs and allowed tools to `run_turn`. Review is the first example.
 
 ## SSH workspaces
 
-Chat and review run locally by default. Add `--ssh` to use a remote
+Chat, review and port run locally by default. Add `--ssh` to use a remote
 workspace. Target Linux first and support Windows with the same protocol.
 Use the system SSH client and the Python standard library. The remote
-account needs SSH access, Python 3.11+, Git and a writable temporary
+account needs SSH access, Python 3.11+, Git for Git tools and a writable temporary
 directory. It needs no Mundane checkout, installation, config or service.
 
 ### Selecting the workspace
@@ -772,8 +809,8 @@ as a unit. An empty list revokes the inherited grant. Apply CLI flags
 last. Reject unknown keys in `[access]` and name them in the error.
 Changing a `base_url` with inherited credentials requires setting the
 corresponding `api_key_env` or `token_env` explicitly in the override.
-Check this before merging, only for clients the command uses. Every command
-uses the primary model. Only chat uses services. Model discovery with
+Check this before merging, including a separate port review endpoint.
+Only chat uses services. Model discovery with
 `doctor --list` or `doctor --probe-all` skips the translator.
 Both files must be trusted because either can grant access or configure
 an endpoint. Read credentials from environment variables.

@@ -62,12 +62,15 @@ with tempfile.TemporaryDirectory(prefix='mundane-worker-') as folder:
 """
 
 
-def archive():
+def archive(*, port=False):
     data = io.BytesIO()
     package = Path(__file__).parent
+    modules = MODULES
+    if port:
+        modules += ("port/__init__", "port/tools", "port/host", "port/runner")
     with zipfile.ZipFile(data, "w", zipfile.ZIP_DEFLATED) as bundle:
         bundle.writestr("__main__.py", "from mundane.worker import main\nmain(request)\n")
-        for name in MODULES:
+        for name in modules:
             bundle.write(package / (name + ".py"), "mundane/" + name + ".py")
     return data.getvalue()
 

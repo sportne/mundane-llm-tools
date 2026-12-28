@@ -35,7 +35,7 @@ def write_target(access, name):
     return access.check_write(name)
 
 
-def confirm(name, original, proposed):
+def preview(name, original, proposed):
     def only_crlf(text):
         rest = text.replace("\r\n", "")
         return "\n" not in rest and "\r" not in rest
@@ -57,6 +57,10 @@ def confirm(name, original, proposed):
         print(clean, file=sys.stderr)
         if not line.endswith("\n"):
             print("\\ No newline at end of file", file=sys.stderr)
+
+
+def confirm(name, original, proposed):
+    preview(name, original, proposed)
     try:
         return read_approval(name).strip().lower() == "yes"
     except EOFError:
@@ -127,6 +131,17 @@ class Edit:
     new_text: str
 
 
+def replace_block(original, old, new):
+    """Require a unique match and preserve uniform Windows line endings."""
+    if "\r\n" in original and "\n" not in original.replace("\r\n", ""):
+        old = old.replace("\r\n", "\n").replace("\n", "\r\n")
+        new = new.replace("\r\n", "\n").replace("\n", "\r\n")
+    index = original.find(old)
+    if not old or index < 0 or original.find(old, index + 1) >= 0:
+        raise ValueError("Expected exactly one match. Read the file and include more context.")
+    return original.replace(old, new, 1)
+
+
 class EditFile(Tool):
     name = "edit_file"
     description = "Replace one unique exact block of text. Omit line numbers."
@@ -136,14 +151,7 @@ class EditFile(Tool):
     def execute(self, access, args):
         path = write_target(access, args.path)
         original = read_original(access, args.path, path)
-        old, new = args.old_text, args.new_text
-        if "\r\n" in original and "\n" not in original.replace("\r\n", ""):
-            old = old.replace("\r\n", "\n").replace("\n", "\r\n")
-            new = new.replace("\r\n", "\n").replace("\n", "\r\n")
-        index = original.find(old)
-        if not old or index < 0 or original.find(old, index + 1) >= 0:
-            raise ValueError("Expected exactly one match. Read the file and include more context.")
-        proposed = original.replace(old, new, 1)
+        proposed = replace_block(original, args.old_text, args.new_text)
         return apply_change(access, args.path, path, original, proposed)
 
 

@@ -1043,3 +1043,37 @@ saved sessions and scrollback remain available.
 
 On Windows, 320 of 322 tests passed. Two filename tests were skipped
 because Windows disallows colons and newlines in filenames.
+
+## Port phase 1 — Local workspace and checkpoints
+
+The [local port command](PORT.md#local-setup) creates and reopens named
+migrations without a model or project edits. The planning workspace uses
+five read tools and keeps its grants inside two separate project trees.
+Each migration has a protected record and a single writer. Resume checks
+the current grants and preserves uncertain outcomes for reconciliation.
+
+Independent review found that resume could create a missing lock inside a
+restored source tree and that search descriptions implied Git filtering.
+Regression tests reproduced both issues before the fixes. A separate
+process check verified lock contention, recovery and unchanged projects.
+On Windows, 338 tests passed, including 18 port tests, and two were skipped.
+
+## Port phases 2–9 — Plan, convert, review and repair
+
+The [port workflow](PORT.md) now saves a proposed migration for approval,
+converts selected components and reviews each component and the combined
+result. Guided, automatic and unattended runs share the same checkpoints.
+Developers can revise instructions, supply external diagnostics and resume
+after manual edits. Optional commands use separate approval and preserve
+the destination's original build and test results for comparison.
+
+Independent review led to tighter repair scope, fresh plans after test
+strategy changes and stronger checks on diagnostic paths and approvals.
+The [walkthrough](../examples/port/README.md) includes two offline pilots
+for C++ to Java with Gradle and BX/Motif to Qt with CMake. A separate
+process check saved a dry run and resumed it without changing the source.
+These checks used scripted model responses. SSH tests exercised the
+packaged worker over local pipes. Live SSH connections, model quality and
+compilation of the Java and Qt applications remain unverified.
+
+On Windows, 375 of 377 tests passed. Two filename tests were skipped.

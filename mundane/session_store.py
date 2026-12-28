@@ -147,13 +147,17 @@ def check_current(directory, info):
         raise ValueError("Session changed on disk. Reload it before continuing.")
 
 
-def acquire(directory, *, wait=False):
-    """Wait for brief catalog changes, fail immediately for an active chat."""
+def acquire(directory, *, wait=False, create=True):
+    """Lock a directory. Use create=False when opening must not create files."""
     check_directory(directory)
     path = directory / ".lock"
-    try:
-        file = open(path, "x+b", opener=lambda p, flags: os.open(p, flags, 0o600))
-    except FileExistsError:
+    file = None
+    if create:
+        try:
+            file = open(path, "x+b", opener=lambda p, flags: os.open(p, flags, 0o600))
+        except FileExistsError:
+            pass
+    if file is None:
         check_file(path)
         file = path.open("r+b")
     try:

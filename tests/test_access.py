@@ -317,7 +317,7 @@ class AccessTests(unittest.TestCase):
         text = EXAMPLE.read_text(encoding="utf-8")
         full = "\n".join(line.removeprefix("# ") for line in text.splitlines())
         # Keyed models require HTTPS. Leave service URLs exactly as written.
-        full = full.replace("http://127.0.0.1:11434/v1", "https://model.invalid/v1", 2)
+        full = full.replace("http://127.0.0.1:11434/v1", "https://model.invalid/v1")
         model, _, services = self.load_example(full)
         data = tomllib.loads(full)
         primary = {field.name for field in fields(Model)} - {"translator"}

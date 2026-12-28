@@ -45,6 +45,7 @@ Start with [running from a checkout](examples/README.md), then choose a task.
 | --- | --- |
 | Investigate a bug, edit a file and resume later | [Interactive chat](examples/interactive-chat/README.md) |
 | Review a base and head commit and save the report | [Code review](examples/code-review/README.md) |
+| Plan a port, convert components and repair failures | [Port walkthrough](examples/port/README.md) · [Migration reference](docs/PORT.md) |
 | Use a reasoning model with a separate tool caller | [Delegated chat](examples/delegated-chat/README.md) |
 | Limit tools to part of another project | [Project overrides](examples/project-overrides/README.md) |
 | Chat or review a project on a Linux or Windows host | [SSH walkthrough](examples/ssh-workspace/README.md) · [Execution and recovery](docs/configuration.md#ssh-workspaces) |

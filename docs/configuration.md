@@ -96,6 +96,15 @@ Unkeyed HTTP sends source code and prompts in clear text. Use HTTPS for
 keyed endpoints and set `api_key_env = "MUNDANE_MODEL_API_KEY"` in
 `[model]`. Supply the actual key in that environment variable.
 
+## Port settings
+
+Port uses the common model and access settings. It asks for migration
+write approvals independently and honors disabled writes. To configure
+a reviewer, correction limit or named commands, see the
+[port reference](PORT.md#optional-commands-and-baseline) and
+[sample TOML](../config.example.toml). Commands are disabled by default.
+Only enable them for projects you trust to run code on the workspace host.
+
 ## SSH workspaces
 
 Start with the [SSH walkthrough](../examples/ssh-workspace/README.md)
@@ -109,7 +118,7 @@ With `--ssh`, the worker resolves **all** grants on the host. Relative
 grants start at the remote workspace, even with `--config`. Overriding
 `--workspace` moves relative grants with it. Absolute grants stay fixed.
 Review inherited grants and approvals before switching hosts. Without
-`--ssh`, chat and review ignore `[ssh]` and apply `[access]` locally.
+`--ssh`, chat, review and port ignore `[ssh]` and apply `[access]` locally.
 Doctor always runs locally.
 
 ### Where SSH operations run
@@ -119,6 +128,8 @@ Doctor always runs locally.
 | Load TOML, look up credentials and launch SSH | Local CLI |
 | Send requests to models and services such as Jira | Local CLI, using the configured endpoints |
 | Store sessions and search chat history | Local disk beside the active config |
+| Store migration progress, report and approvals | Local disk beside the active config |
+| Execute approved named port commands | Remote worker in the destination directory |
 | Resolve grants, read `AGENTS.md`, search files and run Git | Remote worker |
 | Prepare the proposed text, check permissions and apply the edit | Remote worker |
 | Generate and display the diff and ask for approval | Local CLI |

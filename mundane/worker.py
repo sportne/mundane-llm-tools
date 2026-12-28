@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .access import Access, directory, roots
 from .tools import ARGUMENTS, tool_error
-from .workspace import prepare
+from .workspace import WorkspaceError, prepare
 
 
 def receive():
@@ -35,7 +35,7 @@ def approve(name, original, proposed):
     return reply.keys() == {"approved"} and reply["approved"] is True
 
 
-def setup(request):
+def workspace_access(request):
     root = Path(request["workspace"])
     if not root.is_absolute():
         raise ValueError("Use an absolute remote workspace path.")
@@ -45,11 +45,15 @@ def setup(request):
     if policy not in ("always", "never", "disabled"):
         raise ValueError("Invalid write policy.")
     defaults = tuple((p / ".mundane/config.toml").resolve() for p in (Path.home(), root))
-    access = Access(root, roots(grants, "readable_dirs", root), roots(grants, "writable_dirs", root),
-                    config=None, default_configs=defaults, write_approval=policy,
-                    approve=approve if request["interactive"] else None)
+    return Access(root, roots(grants, "readable_dirs", root), roots(grants, "writable_dirs", root),
+                  config=None, default_configs=defaults, write_approval=policy,
+                  approve=approve if request["interactive"] else None)
+
+
+def setup(request):
+    access = workspace_access(request)
     workspace = prepare(access, request["base"], request["head"])
-    send(ready={"workspace": str(root), "windows": os.name == "nt",
+    send(ready={"workspace": str(access.workspace), "windows": os.name == "nt",
                 "readable": access.relative_roots(access.readable),
                 "writable": access.relative_roots(access.writable),
                 "tools": list(workspace.tools), "guidance": workspace.guidance,
@@ -59,6 +63,20 @@ def setup(request):
 
 def serve(request):
     try:
+        if request.get("mode") == "port":
+            from .port.host import LocalHost
+            host = LocalHost(workspace_access(request), request["commands"], remote=True)
+            send(ready=host.description())
+            while True:
+                message = receive()
+                try:
+                    result = host.dispatch(message)
+                except WorkspaceError as error:
+                    send(uncertain=str(error))
+                except (OSError, RuntimeError, TypeError, ValueError) as error:
+                    send(error=tool_error(error))
+                else:
+                    send(result=result)
         workspace = setup(request)
     except (OSError, RuntimeError, ValueError) as error:
         send(error=str(error))

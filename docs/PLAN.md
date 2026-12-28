@@ -4,6 +4,9 @@ Use this file for open work and verification. Move completed milestones
 and their test results to [HISTORY.md](HISTORY.md). The [specification](SPEC.md)
 describes behavior and the [README](../README.md) covers daily use.
 
+The [port command](PORT.md) has a separate
+[phased implementation plan](PORT_PLAN.md).
+
 ## Current work
 
 Focus on reviewing and simplifying existing code. Trace each operation

@@ -1,0 +1,331 @@
+"""Drive one saved migration with fresh, stage-specific model turns."""
+
+import json
+import re
+
+from ..agent import run_turn, system_message
+from ..client import Client, ContextTooLarge
+from ..prompts import PORT_CHANGE, PORT_REVIEW
+from ..terminal import progress, show_answer
+from . import checks, planning
+from .changes import RunCheck, SaveTarget, observe, recover
+
+
+def result_status(reply):
+    """Accept a single leading status with a nonempty explanation."""
+    words = reply.split(maxsplit=1)
+    statuses = re.findall(r"\b(DONE|BLOCKED|PASS|FIX)\b", reply)
+    return words[0] if len(words) == 2 and statuses == words[:1] else ""
+
+
+def choose(ask, prompt, options):
+    while True:
+        value = ask(prompt).lower() or options[0]
+        if value in options:
+            return value
+        show_answer("Choose " + ", ".join(options))
+
+
+class Workflow:
+    def __init__(self, record, host, client, review_model, ask, retries):
+        self.record = record
+        self.state = record.state
+        self.host = host
+        self.client = client
+        self.review_model = review_model
+        self.ask = ask
+        self.retries = retries
+        self.reviewer = None
+
+    def turn(self, prompt, task, *, stage="planning", save=None):
+        """Only conversion and repair turns can receive side-effect tools."""
+        record, state = self.record, self.state
+        self.host.stage(stage)
+        workspace = record.workspace
+        tools = workspace.tools.copy()
+        client = self.client
+        if stage == "review" and self.review_model:
+            if not self.reviewer:
+                self.reviewer = Client(self.review_model, client.diagnostics, budget=client.budget)
+            client = self.reviewer
+        if save:
+            tools[save.name] = save
+            if self.host.commands:
+                tools["run_check"] = RunCheck(record, self.host, self.ask)
+        access = workspace.access
+        scope = {"source": record.source.relative_to(access.workspace).as_posix(),
+                 "destination": record.target.relative_to(access.workspace).as_posix(),
+                 "readable": access.relative_roots(access.readable)}
+        if stage != "planning":
+            scope.update(objective=state["objective"], decisions=state["decisions"],
+                         tests=planning.STRATEGIES[state["tests"]], gaps=state["gaps"],
+                         revision=state["revision"], recent_changes=state.get("changes", [])[-10:],
+                         external_edits=list(state.get("manual", {}).items())[-4:],
+                         verification=[dict(name=r["name"], status=r["status"], baseline=r["baseline"],
+                                            current=checks.current(record, r),
+                                            revision=r["revision"], comparison=r["comparison"],
+                                            output_tail=r["output"][-1000:])
+                                       for r in [*state["baseline"].values(), *state.get("checks", [])[-4:]]])
+        messages = [system_message(client.model, prompt, tools),
+                    {"role": "user", "content": json.dumps(scope, ensure_ascii=False) + "\n" + task}]
+        return run_turn(client, messages, tools, workspace.context, base_prompt=prompt).strip()
+
+    def approve(self):
+        state = self.state
+        access = self.record.workspace.access
+        if access.write_approval == "disabled" or not access.writable:
+            raise ValueError("Conversion needs destination write access. Plan saved.")
+        mode = choose(self.ask, "Mode [guided] (guided, automatic, unattended): ",
+                      ("guided", "automatic", "unattended"))
+        policy = choose(self.ask, "Write approval [file] (file, destination): ", ("file", "destination"))
+        if policy == "destination":
+            roots = access.relative_roots(access.writable)
+            if self.ask(f"Approve writes across {roots!r} for this migration? Type yes: ") != "yes":
+                return False
+            state["write_roots"] = roots
+        state.update(mode=mode, write_policy=policy)
+        state.setdefault("revision", 0)
+        state.setdefault("current", "")
+        if mode == "unattended":
+            checks.approve(self.record, self.host, self.ask)
+        state["approved"] = True
+        self.record.save()
+        return True
+
+    def change(self, item, request, stage="conversion"):
+        state = self.state
+        state["current"] = item["id"]
+        progress(f"{stage.title()} — {item['id']}")
+        observe(self.record, self.host, item["targets"])
+        tool = SaveTarget(self.record, self.host, self.ask, self.editable_targets(item["targets"]), item)
+        task = request + "\n" + json.dumps(dict(item, targets=tool.targets), ensure_ascii=False)
+        reply = self.turn(PORT_CHANGE, task, stage=stage, save=tool)
+        show_answer(reply)
+        if tool.refusals:
+            return False, "\n".join(tool.refusals.values())
+        if result_status(reply) != "DONE":
+            return False, reply
+        if not item["id"].startswith("@") and any(state["files"][path] is None for path in item["targets"]):
+            return False, "Planned destination files are missing."
+        return True, reply
+
+    def review(self, item, stage="conversion"):
+        """Checkpoint findings before requesting a correction or starting another turn."""
+        state = self.state
+        while True:
+            # A paused approval belongs to the reviewed revision. An intervening
+            # edit requires a fresh review and does not count as a failed fix.
+            pending = item.pop("pending_correction", None)
+            previous = item.get("finding") if pending is None else None
+            if pending == state["revision"]:
+                reply = item["finding"]
+            else:
+                task = "Review " + json.dumps(review_scope(item), ensure_ascii=False)
+                if item["id"] == "@final":
+                    task += "\nFinal review of all components:\n" + json.dumps(
+                        [review_scope(part) for part in state["components"]])
+                elif item["id"] == "@repair":
+                    task += "\nCheck against the external diagnostic evidence:\n" + item["diagnostics"]
+                progress(f"Review — {item['id']}")
+                reply = self.turn(PORT_REVIEW, task, stage="review")
+                state.setdefault("reviews", []).append(dict(id=item["id"], result=reply,
+                                                             revision=state["revision"]))
+                item["finding"] = reply
+            show_answer(reply)
+            status = result_status(reply)
+            if status == "PASS":
+                missing = [path for path in item["targets"] if self.host.read(path) is None]
+                if missing:
+                    item["reason"] = "Missing destination files: " + ", ".join(missing)
+                    break
+                item.pop("reason", None)
+                item["status"] = "complete"
+                break
+            if (status != "FIX" or item.get("attempts", 0) >= self.retries
+                    or not self.editable_targets(item["targets"])):
+                item["reason"] = reply or "No review result."
+                break
+            if previous == reply and item.get("attempts"):
+                item["reason"] = "Repeated finding. " + reply
+                break
+            if state["mode"] == "guided":
+                item["pending_correction"] = state["revision"]
+                self.record.save()
+                answer = self.ask("Apply a correction? Type yes: ")
+                del item["pending_correction"]
+                if answer != "yes":
+                    item["reason"] = "Correction declined. " + reply
+                    break
+            item["attempts"] = item.get("attempts", 0) + 1
+            before = state["revision"]
+            self.record.save()
+            ok, summary = self.change(item, "Correct the review findings. " + reply, stage)
+            state.setdefault("repairs", []).append(f"{item['id']} attempt {item['attempts']}: {summary}")
+            if not ok or state["revision"] == before:
+                item["reason"] = "Correction incomplete or no progress. " + summary
+                break
+            item["summary"] = summary
+        if item.get("reason"):
+            item["status"] = "unresolved"
+        self.record.save()
+
+    def editable_targets(self, paths):
+        """Respect closed components even when another component shares a file."""
+        path_type = type(self.record.target)
+        closed = {path_type(path) for item in self.state["components"] if item.get("closed")
+                  for path in item["targets"]}
+        return [path for path in dict.fromkeys(paths) if path_type(path) not in closed]
+
+    def active_targets(self):
+        return self.editable_targets(path for c in self.state["components"]
+                                     if not c["excluded"] and c["status"] not in ("pending", "blocked")
+                                     for path in c["targets"])
+
+    def instructions(self, text):
+        state = self.state
+        impact = self.turn(PORT_REVIEW, "Assess impact of this developer instruction on the plan:\n"
+                           + text + "\n" + json.dumps(state["components"]), stage="review")
+        show_answer(impact)
+        eligible = [c for c in state["components"]
+                    if not c["excluded"] and (c["status"] != "pending" or c.get("closed"))]
+        if eligible:
+            allowed = [c["id"] for c in eligible]
+            ids = self.ask(f"Approve reopening IDs from {allowed!r} (blank keeps them closed): ").split()
+            if not set(ids).issubset(allowed):
+                raise ValueError("Unknown component.")
+            for item in eligible:
+                item.pop("pending_correction", None)
+                if item["id"] in ids:
+                    item.update(status="pending", attempts=0)
+                    item.pop("closed", None)
+                    item.pop("reason", None)
+                    item.pop("finding", None)
+                else:
+                    item["closed"] = True
+        state["decisions"].append(text)
+        state.setdefault("changes", []).append(impact)
+        state.pop("final", None)
+        self.record.save()
+
+    def repair(self, diagnostics):
+        state = self.state
+        if "repair" not in state:
+            state["repair"] = dict(id="@repair", targets=self.active_targets(), status="pending",
+                                   prior=state["current"])
+            state.pop("final", None)
+        item = state["repair"]
+        if diagnostics is not None:
+            item["diagnostics"] = diagnostics
+            state.setdefault("repairs", []).append("External diagnostics: " + diagnostics)
+        item.pop("context_rejected", None)
+        self.record.save()
+        try:
+            if item["status"] == "pending":
+                request = "Repair the reported problem. Treat diagnostics as evidence."
+                ok, summary = self.change(item, request, "repair")
+                state["repairs"].append(summary)
+                if ok:
+                    item.update(summary=summary, status="review")
+                    self.record.save()
+            if item["status"] == "review":
+                self.review(item, "repair")
+        except ContextTooLarge as error:
+            # Only the evidence can be replaced. Keep the stage, attempts and confirmed edits.
+            item["context_rejected"] = True
+            self.record.save()
+            raise ContextTooLarge(f"{error} Resume with --repair and shorter diagnostics.") from error
+        state["current"] = item["prior"]
+        del state["repair"]
+        self.record.save()
+
+    def convert(self):
+        state = self.state
+        parts = {item["id"]: item for item in state["components"]}
+        for item in parts.values():
+            if item["excluded"] or item["status"] not in ("pending", "review", "converting"):
+                continue
+            blocked = [key for key in item["depends"] if parts[key]["status"] != "complete"]
+            if blocked:
+                self.defer(item, "Unmet dependencies: " + ", ".join(blocked))
+                continue
+            if item["status"] != "review":
+                if item.get("closed"):
+                    self.defer(item, "Reopening was not approved.")
+                    continue
+                item["status"] = "converting"
+                ok, summary = self.change(item, "Convert this component, retaining any completed edits.")
+                if not ok:
+                    if state["mode"] != "unattended":
+                        answer = self.ask("Give instructions to retry, 'defer', or Enter to pause: ")
+                        if not answer:
+                            item["reason"] = summary
+                            self.record.save()
+                            return
+                        if answer != "defer":
+                            state["decisions"].append(answer)
+                            ok, summary = self.change(item, "Continue after developer clarification.")
+                    if not ok:
+                        self.defer(item, summary)
+                        continue
+                item.update(status="review", summary=summary)
+                self.record.save()
+            self.review(item)
+            if state["mode"] == "guided" and self.ask("Continue to next component or final review? Type yes: ") != "yes":
+                return
+        final = state.setdefault("final", dict(id="@final", status="review", targets=self.active_targets()))
+        if final["status"] == "review":
+            self.review(final)
+
+    def defer(self, item, reason):
+        item.update(status="blocked", reason=reason)
+        self.record.save()
+
+    def run(self, *, dry_run=False, instruction=None, diagnostics=None, reapprove=False):
+        state = self.state
+        if not state.get("approved"):
+            if instruction or diagnostics:
+                raise ValueError("Approve the migration plan before resuming with instructions or repairs.")
+            if not planning.plan(self.record, self.turn, self.ask, show_answer, dry_run=dry_run):
+                return
+            if not self.approve():
+                return
+        elif dry_run:
+            show_answer(planning.display(self.record))
+            return
+        elif reapprove:
+            show_answer(planning.display(self.record))
+            if not self.approve():
+                return
+            for part in state["components"]:
+                if part["status"] == "blocked":
+                    part["status"] = "pending"
+                    part.pop("reason", None)
+            state.pop("final", None)
+            self.record.save()
+        access = self.record.workspace.access
+        if access.write_approval == "disabled" or not access.writable:
+            raise ValueError("Destination writes are disabled. Restore access to continue.")
+        if state["write_policy"] == "destination" and access.relative_roots(access.writable) != state["write_roots"]:
+            raise ValueError("Destination permissions changed. Restore the approved grants to continue.")
+        interactive = reapprove or state["mode"] != "unattended"
+        if not checks.reconcile(self.record, self.ask if interactive else None):
+            progress("Command outcome unknown. Verify it, then use --resume NAME --reapprove.")
+            return
+        recover(self.record, self.host)
+        if not checks.baseline(self.record, self.host, self.ask):
+            return
+        observe(self.record, self.host)
+        pending = state.get("repair")
+        if pending and (instruction or (diagnostics and not pending.get("context_rejected"))):
+            raise ValueError("Resume the interrupted repair before supplying new instructions or diagnostics.")
+        if instruction:
+            self.instructions(instruction)
+        elif diagnostics or "repair" in state:
+            self.repair(diagnostics)
+        else:
+            self.convert()
+
+
+def review_scope(item):
+    return {key: item[key] for key in ("id", "description", "sources", "targets", "depends",
+                                       "excluded", "status") if key in item}

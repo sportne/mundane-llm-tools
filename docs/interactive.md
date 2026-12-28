@@ -11,11 +11,15 @@ command for a [remote workspace](configuration.md#ssh-workspaces).
 ```sh
 python -m mundane doctor
 python -m mundane chat --workspace C:/Projects/example
+python -m mundane port --source legacy --target replacement --dry-run
 python -m mundane review a31bc42 f891da0 --workspace C:/Projects/example > review.md
 ```
 
 - **Doctor** probes a harmless tool call without reading project files.
   With a translator configured it also checks the two-model handoff.
+- **Port** creates or reopens a migration. Describe the goal, edit the
+  proposed plan and choose approvals before making changes. See the
+  [walkthrough](../examples/port/README.md) for repairs and resumption.
 - **Chat** accepts one question per line. Try “Find the callers of
   can_fulfill” and then “Show me the tests for the exact-stock case.”
   With default settings review the diff before typing `yes`. Mundane

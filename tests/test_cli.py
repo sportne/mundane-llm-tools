@@ -520,6 +520,15 @@ class CliTests(unittest.TestCase):
 
 
 class ReviewCliTests(GitFixture):
+    def test_migration_tools_and_storage_are_isolated(self):
+        for command in (("chat",), ("review", self.base, self.head)):
+            result, requests = session(self.root, [{"text": "ok"}], command=command,
+                                       questions="inspect\n", access='[port.commands]\ntest=["unused"]\n')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            names = {t["function"]["name"] for t in requests[0]["tools"]}
+            self.assertTrue({"save_target", "run_check"}.isdisjoint(names))
+            self.assertFalse((self.root / ".mundane-llm-tools/ports").exists())
+
     def test_delegated_review_can_gather_two_results_in_one_round(self):
         text = ('REQUEST: git_diff {"path":"src/file.txt"}\n'
                 'REQUEST: git_read_file {"path":"src/caller.py","revision":"head"}\nEND_REQUEST')

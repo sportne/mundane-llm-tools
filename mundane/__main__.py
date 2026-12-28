@@ -1,4 +1,4 @@
-"""Start chat, a two-commit review or an endpoint check from the command line.
+"""Start chat, commit review, migration or an endpoint check.
 
 This is where trusted configuration, repository guidance and command-specific
 tools come together. Chat owns its conversation across turns. Review builds
@@ -12,17 +12,17 @@ from dataclasses import replace
 from pathlib import Path
 
 from . import commands
-from .agent import run_turn
+from .agent import run_turn, system_message
 from .client import Client, doctor
 from .config import load
 from .workspace import WorkspaceError, prepare
 from .diagnostics import Diagnostics, open_trace
 from .sessions import Session
 from .models import show_models
-from .delegated import instructions as delegated_instructions
+from .port import cli as port
 from .prompts import CHAT, HISTORY, REVIEW
 from .terminal import banner, fixed_layout, progress, read_question, show_answer, track_context
-from .tools import tool_map, tool_schemas
+from .tools import tool_map
 from .tools.history import SearchHistory
 from .tools.remote import service_tools
 
@@ -41,6 +41,7 @@ def parse_args(argv):
                            help="Test native tool calling on every listed model (may incur charges)")
     chat = commands.add_parser("chat", help="Chat about the working tree")
     chat.add_argument("--resume", action="store_true", help="Continue the most recent compatible chat")
+    migration = port.register(commands)
     for command in (review, chat):
         command.add_argument("--ssh", action="store_true", help="Use the [ssh] workspace from local config")
         command.add_argument("--workspace",
@@ -50,11 +51,12 @@ def parse_args(argv):
                              help="Use the fixed layout on supported terminals (default). "
                                   "Use --no-fixed for line-by-line output.")
         command.add_argument("--trace", metavar="PATH", help="New JSONL file inside a writable local workspace directory (local mode only)")
-    for command in (review, doctor, chat):
-        command.add_argument("--verbose", action="store_true", help="Show model and tool timings")
+    for command in (review, doctor, chat, migration):
         command.add_argument("--config", type=Path,
                              help="Use only this TOML file. Default: ~/.mundane/config.toml "
                                   "with overrides from ./.mundane/config.toml.")
+    for command in (review, doctor, chat, migration):
+        command.add_argument("--verbose", action="store_true", help="Show model and tool timings")
         command.add_argument("--model", dest="name")
         command.add_argument("--base-url")
         command.add_argument("--context-window", type=int)
@@ -87,12 +89,6 @@ def review(model, workspace, diagnostics):
     messages = [system_message(model, REVIEW, tools), {"role": "user", "content": task}]
     client = Client(model, diagnostics)
     return scope + run_turn(client, messages, tools, workspace.context, base_prompt=REVIEW, review=True)
-
-
-def system_message(model, text, tools):
-    if model.translator:
-        text += "\n\n" + delegated_instructions(tool_schemas(tools))
-    return {"role": "system", "content": text}
 
 
 def prepare_chat(workspace, diagnostics, services, history):
@@ -174,6 +170,9 @@ def main(argv=None):
     args = parse_args(argv)
     try:
         model, access, services = load(args)
+        if args.command == "port":
+            port.run(args, access, model, services)
+            return 0
         with ExitStack() as stack:
             trace = None
             if getattr(args, "trace", None):

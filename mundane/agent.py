@@ -1,4 +1,4 @@
-"""Run a chat question or a commit review through the same sequence of rounds.
+"""Run a chat question, commit review or migration turn through the same loop.
 
 Native models return calls directly. In delegated mode a translator supplies
 the calls and the primary sees plain-text results. Both paths run the same
@@ -11,10 +11,16 @@ import re
 import time
 
 from .context import next_message
-from .delegated import has_tool_request, translate
+from .delegated import has_tool_request, instructions, translate
 from .diagnostics import redact
 from .terminal import progress, tool_started, track_context
 from .tools import ARGUMENTS, tool_error, tool_schemas, unpack_call
+
+
+def system_message(model, text, tools):
+    if model.translator:
+        text += "\n\n" + instructions(tool_schemas(tools))
+    return {"role": "system", "content": text}
 
 
 def tool_activity(name, args, secrets):
@@ -36,6 +42,7 @@ def execute_tool(tool, context, raw, call_id, diagnostics):
     """
     started = time.monotonic()
     key = raw
+    values = None
     try:
         if tool is None:
             raise ValueError("Tool unavailable for this command.")
@@ -45,7 +52,10 @@ def execute_tool(tool, context, raw, call_id, diagnostics):
         tool_started(tool.name, tool_activity(tool.name, args, diagnostics.secrets))
         result = tool.execute(context, args) or "(no results)"
     except (OSError, ValueError, RuntimeError) as error:
-        result = f"Tool error: {tool_error(error)}"
+        reason = tool_error(error)
+        if handler := getattr(tool, "on_error", None):
+            handler(values, reason)
+        result = f"Tool error: {reason}"
         progress("Tool request failed.")
     else:
         if tool.writes:

@@ -1,0 +1,212 @@
+"""Client-side approval and durable evidence for destination edits."""
+
+import difflib
+import re
+from dataclasses import dataclass
+from pathlib import PurePosixPath
+
+from ..tools import Tool
+from ..tools.edits import confirm, preview, replace_block
+from ..workspace import WorkspaceError
+from . import checks
+
+
+def observe(record, host, paths=()):
+    """Compare tracked files with disk before continuing a migration."""
+    state = record.state
+    saved = state.setdefault("files", {})
+    for path in paths or list(saved):
+        current = host.read(path)
+        if path in saved and current != saved[path]:
+            old = saved[path] or ""
+            diff = difflib.unified_diff(old.splitlines(), (current or "").splitlines(), n=1)
+            detail = f"External change to {path}. Preserve it and apply relevant corrections elsewhere."
+            state.setdefault("changes", []).append(detail)
+            state.setdefault("manual", {})[path] = "\n".join(diff)[:3000]
+            state["revision"] += 1
+            state.pop("final", None)
+            resolve_failure(state, path)
+            for part in state["components"]:
+                if path in part["targets"] and part["status"] == "complete":
+                    part["status"] = "review"
+        saved[path] = current
+    record.save()
+
+
+def dependency_keys(record, path):
+    """Compare existing keys with the destination host's path rules, keeping saved spellings."""
+    host_path = type(record.target)
+    target = host_path(path)
+    return [key for key in record.state.get("pending_dependencies", {}) if host_path(key) == target]
+
+
+def resolve_failure(state, path):
+    for item in (*state.get("components", ()), state.get("repair", {}), state.get("final", {})):
+        item.get("failed_edits", {}).pop(path, None)
+
+
+def note_edit(record, path, content):
+    state = record.state
+    state["files"][path] = content
+    resolve_failure(state, path)
+    for key in dependency_keys(record, path):
+        del state["pending_dependencies"][key]
+    state["revision"] += 1
+    state.setdefault("changes", []).append(f"Revision {state['revision']} — {state['current']} saved {path}")
+
+
+def recover(record, host):
+    """Read back an interrupted write. Never infer success from a missing reply."""
+    state = record.state
+    edit = state.get("pending_edit")
+    if not edit:
+        if record.status in ("pending", "unknown"):
+            raise WorkspaceError("An operation needs reconciliation before continuing.")
+        return
+    path = edit["path"]
+    disk = host.read(path)
+    if disk == edit["content"]:
+        note_edit(record, path, disk)
+        result = "Saved content verified on disk."
+    elif disk == state["files"][path]:
+        result = "Write did not change the file."
+    else:
+        result = "Destination changed during interruption. Preserve the current file."
+    state.setdefault("changes", []).append(f"{path}: {result}")
+    del state["pending_edit"]
+    if record.status == "pending":
+        record.launch()
+    record.confirm(result)
+
+
+def dependency_change(path, original, proposed):
+    """Require a separate decision for potential package/build dependency changes."""
+    name = PurePosixPath(path).name.lower()
+    if name.endswith((
+        ".gradle", ".gradle.kts", ".versions.toml", ".cmake", ".cmake.in", ".mk", ".bzl", ".bazel",
+        ".csproj", ".vcxproj", ".props", ".targets", ".pro", ".pri", ".prf", ".qbs", ".gemspec",
+    )) or name in {
+        "cmakelists.txt", "makefile", "gnumakefile", "meson.build", "build", "workspace",
+        "vcpkg.json", "vcpkg-configuration.json", "conanfile.txt", "conanfile.py", "conan.lock",
+        "pom.xml", "build.xml", "build.sbt", "gradle.lockfile", "cargo.toml", "cargo.lock", "go.mod",
+        "package.json", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "gemfile", "gemfile.lock",
+        "pyproject.toml", "setup.py", "setup.cfg", "pipfile", "pipfile.lock", "poetry.lock", "uv.lock",
+    } or name.startswith("requirements"):
+        return True
+    return any(re.search(r"\b(find_package|fetchcontent_declare|add_dependency|externalproject_add)\s*\(",
+                         line, re.I) for line in set(proposed.splitlines()) - set((original or "").splitlines()))
+
+
+@dataclass
+class Change:
+    path: str
+    content: str
+    old_text: str = ""
+    dependency: str = ""
+
+
+class SaveTarget(Tool):
+    name = "save_target"
+    description = ("Create a planned destination file with content. For an existing file supply old_text "
+                   "to replace one unique exact block with content. Declare any new third-party dependency "
+                   "and rationale in dependency.")
+    input_model = Change
+    writes = True
+
+    def __init__(self, record, host, ask, targets, item=None):
+        self.record, self.host, self.ask, self.targets = record, host, ask, targets
+        self.item = item
+        self.refusals = dict(item.get("failed_edits", {})) if item else {}
+
+    def refuse(self, path, reason):
+        message = f"{path}: {reason}"
+        self.refusals[path] = message
+        if self.item is not None and path in self.targets:
+            self.item.setdefault("failed_edits", {})[path] = message
+            self.record.save()
+        return message
+
+    def on_error(self, values, reason):
+        """Remember failed edits even when decoding or validation prevented execution."""
+        path = values.get("path") if isinstance(values, dict) else None
+        self.refuse(path if isinstance(path, str) else self.name, reason)
+
+    def execute(self, context, args):
+        record, path = self.record, args.path
+        state = record.state
+        if path not in self.targets:
+            raise ValueError("Choose an approved destination file for this component.")
+        if state.get("pending_edit") or record.status in ("pending", "unknown"):
+            raise WorkspaceError("Resume to reconcile the last operation.")
+        old = self.host.read(path)
+        if old != state["files"][path]:
+            raise WorkspaceError(f"{path} changed. Resume to inspect the manual change.")
+        content = args.content
+        if old is not None:
+            content = replace_block(old, args.old_text, content)
+        elif args.old_text:
+            raise ValueError("File does not exist. Omit old_text to create it.")
+        if old == content:
+            return "No change needed."
+        if "\0" in content or len(content.encode()) > 4_000_000:
+            raise ValueError("Expected UTF-8 text up to 4 MB.")
+        unattended = state["mode"] == "unattended"
+        keys = dependency_keys(record, path)
+        key = keys[0] if keys else path
+        reason = args.dependency.strip() or state.get("pending_dependencies", {}).get(key)
+        if reason or dependency_change(path, old, content):
+            reason = reason or "Build or dependency file change"
+            # A pause or refusal must survive a retry that omits the declaration.
+            # Keep the guard until this exact proposal is approved and saved.
+            state.setdefault("pending_dependencies", {})[key] = reason
+            record.save()
+            if not unattended:
+                preview(path, old, content)
+            if unattended or self.ask(f"{reason!r}. Approve dependency change to {path!r} (yes/no)? ") != "yes":
+                return self.refuse(path, "Dependency approval missing.")
+            state["decisions"].append(f"Approved {path}: {reason}")
+        if state["write_policy"] == "file" and (unattended or not confirm(path, old, content)):
+            return self.refuse(path, "File approval missing.")
+        state["pending_edit"] = {"path": path, "content": content}
+        try:
+            record.begin(f"Save {path}")
+            record.launch()
+            try:
+                self.host.apply(path, old, content)
+            except (OSError, ValueError) as error:
+                del state["pending_edit"]
+                record.confirm(f"Rejected {path}: {error}")
+                return self.refuse(path, str(error))
+            note_edit(record, path, content)
+            del state["pending_edit"]
+            record.confirm(f"Saved {path}")
+        except (ValueError, OSError, RuntimeError) as error:
+            raise WorkspaceError("Checkpoint failed. Resume before continuing.") from error
+        self.refusals.pop(path, None)
+        return f"Saved {path}."
+
+
+@dataclass
+class Operation:
+    name: str
+
+
+class RunCheck(Tool):
+    name = "run_check"
+    input_model = Operation
+
+    def __init__(self, record, host, ask):
+        self.record, self.host, self.ask = record, host, ask
+        self.description = "Run one approved destination operation by name: " + ", ".join(host.commands)
+
+    def execute(self, context, args):
+        if args.name not in self.host.commands:
+            raise ValueError("Unknown destination operation.")
+        # A build can depend on files assigned to later components. Establish
+        # their pre-check contents too, so edits during a pause invalidate it.
+        paths = dict.fromkeys(path for item in self.record.state["components"] if not item["excluded"]
+                              for path in item["targets"])
+        observe(self.record, self.host, paths)
+        result = checks.run(self.record, self.host, args.name, self.ask)
+        observe(self.record, self.host)
+        return result

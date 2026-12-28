@@ -1,0 +1,150 @@
+"""Plan and perform a named migration between two existing projects."""
+
+import sys
+from datetime import datetime
+
+from ..client import Client
+from ..config import credential_values, load_model
+from ..diagnostics import Diagnostics, redact
+from ..terminal import show_answer
+
+
+def register(commands):
+    parser = commands.add_parser("port", help="Plan or resume a software migration",
+                                 description=__doc__)
+    parser.add_argument("--ssh", action="store_true", help="Use the configured remote workspace")
+    task = parser.add_mutually_exclusive_group()
+    task.add_argument("--setup", action="store_true", help="Only create or inspect the migration record")
+    task.add_argument("--dry-run", action="store_true", help="Save a plan without edits or execution")
+    task.add_argument("--repair", metavar="LOG", help="Repair from a workspace log path or - for pasted text")
+    task.add_argument("--instruct", metavar="TEXT", help="Assess revised instructions for a saved plan")
+    task.add_argument("--reapprove", action="store_true", help="Change approvals and retry deferred components")
+    parser.add_argument("--workspace", help="Root containing both projects (default: launch directory or ssh.workspace)")
+    parser.add_argument("--source", help="Existing source directory, relative to the workspace or absolute")
+    parser.add_argument("--target", help="Existing destination directory, relative to the workspace or absolute")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--name", dest="migration_name", metavar="NAME",
+                        help="New migration name (default: destination directory name)")
+    action.add_argument("--resume", metavar="NAME", help="Reopen a migration using its saved paths")
+    return parser
+
+
+def project_path(value, label):
+    if value is None:
+        print(f"{label} directory: ", file=sys.stderr, end="", flush=True)
+        try:
+            value = input().strip()
+        except EOFError:
+            raise ValueError(f"Missing {label.lower()} directory.") from None
+    if not value.strip():
+        raise ValueError(f"Missing {label.lower()} directory.")
+    return value
+
+
+def ask(prompt):
+    print(prompt, file=sys.stderr, end="", flush=True)
+    value = input().strip()
+    if value == "/pause":
+        raise EOFError
+    return value
+
+
+def select(rows):
+    if not rows:
+        return None
+    for number, (updated, name, done, total) in enumerate(rows, 1):
+        when = datetime.fromtimestamp(updated).strftime("%Y-%m-%d %H:%M")
+        show_answer(f"{number}. {name}  {done}/{total} complete  {when}")
+    answer = ask("Migration number or Enter for new: ")
+    if not answer:
+        return None
+    if answer.isdecimal() and 1 <= int(answer) <= len(rows):
+        return rows[int(answer) - 1][1]
+    raise ValueError("Unknown migration number.")
+
+
+def read_log(record, host, path):
+    if path == "-":
+        print("Paste diagnostics. Finish with a line containing only a dot.", file=sys.stderr)
+        lines = []
+        while (line := input()) != ".":
+            lines.append(line)
+        text = "\n".join(lines)
+    else:
+        text = host.log(path)
+        record.state.setdefault("log_paths", []).append(str(host.access.workspace / path))
+    if not text.strip():
+        raise ValueError("Empty repair diagnostics.")
+    return redact(text, credential_values(host.credentials))
+
+
+def run(args, settings, model, options):
+    from .host import connect
+
+    unknown = options.keys() - {"commands", "execution_approval", "correction_retries", "review_model", "credentials"}
+    if unknown:
+        raise ValueError(f"Unknown port settings: {sorted(unknown)}")
+    retries = options.get("correction_retries", 2)
+    policy = options.get("execution_approval", "migration")
+    if type(retries) is not int or retries < 0 or policy not in ("always", "migration", "never"):
+        raise ValueError("Use nonnegative port.correction_retries and execution_approval always, migration or never.")
+    if model is None and (args.dry_run or args.repair or args.instruct or args.reapprove):
+        raise ValueError("Configure a model to plan, revise or repair a migration.")
+    if args.repair == "" or (args.instruct is not None and not args.instruct.strip()):
+        raise ValueError("Specify nonempty instructions or a diagnostic path.")
+    if (args.repair or args.instruct or args.reapprove) and not args.resume:
+        raise ValueError("Specify --resume NAME for repairs, approvals or new instructions.")
+    if not isinstance(options.get("review_model", {}), dict):
+        raise ValueError("Use a [port.review_model] table.")
+    review = load_model(options["review_model"], "review_model") if "review_model" in options else None
+    credentials = options["credentials"]
+    try:
+        with connect(settings, options.get("commands", {}), model=model, credentials=credentials) as host:
+            migrate(args, host, model, review, policy, retries)
+    except EOFError:
+        print("Paused. Reopen the saved migration with --resume NAME.", file=sys.stderr)
+
+
+def migrate(args, host, model, review, policy, retries):
+    from . import store
+
+    access = host.access
+    if all(value is None for value in (args.resume, args.migration_name, args.source, args.target)):
+        args.resume = select(store.choices(access, host))
+
+    if args.resume is not None:
+        if args.source is not None or args.target is not None:
+            raise ValueError("--resume uses saved paths. Omit --source and --target.")
+        migration = store.resume(access, args.resume, host=host)
+        action = "Reopened"
+    else:
+        source = project_path(args.source, "Source")
+        target = project_path(args.target, "Destination")
+        name = args.migration_name if args.migration_name is not None else type(access.workspace)(target).name
+        migration = store.create(access, name, source, target, host=host)
+        action = "Created"
+
+    with migration as record:
+        if (model is None or args.dry_run) and record.state.get("files") and record.status in ("idle", "confirmed"):
+            # Inspection still needs to retire stale verification after a manual edit.
+            from .changes import observe
+            observe(record, host)
+        scoped = record.workspace.access
+        reads = ", ".join(scoped.relative_roots(scoped.readable))
+        show_answer(f"{action} migration {record.name!r}.\n"
+                    f"Source: {record.source}\nDestination: {record.target}\n"
+                    f"Readable roots: {reads}\nCheckpoint: {record.status}\nReport: {record.report}")
+        if model is None:
+            show_answer("Setup only. No project files changed.")
+            return
+        from .workflow import Workflow
+        record.state["execution_approval"] = policy
+        diagnostics = read_log(record, host, args.repair) if args.repair else None
+        workflow = Workflow(record, host, Client(model, Diagnostics(args.verbose)), review, ask, retries)
+        workflow.run(dry_run=args.dry_run, instruction=args.instruct, diagnostics=diagnostics,
+                     reapprove=args.reapprove)
+        parts = [p for p in record.state.get("components", []) if not p["excluded"]]
+        done = sum(p["status"] == "complete" for p in parts)
+        final = record.state.get("final", {}).get("status", "pending")
+        show_answer(f"Saved {record.name!r}. {done}/{len(parts)} components complete. "
+                    f"Integration review: {final}.\nReport: {record.report}")

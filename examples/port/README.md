@@ -3,21 +3,21 @@
 To try the full approval flow without a model, start with the
 [scripted stock migration](../fake-provider/README.md#port-a-file-and-resume).
 
-For a live run, create `projects/` beside the Mundane checkout. Use
-your own two projects or copy the supplied [C++ source](benchmarks/account/legacy)
-and [Gradle project](benchmarks/account/target) into this layout.
+For a live run, choose a workspace containing your source project and
+an existing destination project with its build system set up. This
+walkthrough assumes the following layout beside the Mundane checkout.
 
 ```text
 projects/
   port.toml
-  legacy/         account.cpp, account.h, account_test.cpp
-  replacement/    build.gradle, settings.gradle, src/
+  legacy/         original source and tests
+  replacement/    destination project
 ```
 
-Copy [config.toml](config.toml) to `../projects/port.toml` and set an
-available tool-capable model. Keep a clean checkpoint of the destination
-and leave the source unchanged throughout the migration. Run these commands
-from the Mundane checkout.
+Copy [config.toml](config.toml) to `../projects/port.toml` and choose a
+tool-capable model. Adjust the paths in both the config and the commands
+to match your directories. Keep a clean checkpoint of the destination
+and leave the source unchanged. Run the commands from the Mundane checkout.
 
 ## Inspect the plan first
 
@@ -30,20 +30,19 @@ python -m mundane port --workspace ../projects --config ../projects/port.toml --
 python -m mundane port --workspace ../projects --config ../projects/port.toml --resume pilot --dry-run
 ```
 
-For the supplied files, ask “Port Account to Java as ledger.Account,
-implement the existing Ledger interface and preserve unsigned 32-bit
-limits. Keep the Gradle setup unchanged.” For a separate UI migration, try
-“Move the edit dialog from BX Motif to Qt Widgets. Keep the C++ backend
-and preserve callback behavior.”
+Start with one component. Describe what to move, what behavior to
+preserve and what to leave alone. For example, adapt one of these requests.
 
-Press Enter to port tests and add missing coverage. Answer any questions,
-one at a time. Check the proposed source files, targets, build definitions
-and dependencies. For example, `legacy/account.cpp` belongs in sources
-and `replacement/src/main/java/ledger/Account.java` in targets. The existing
-`Ledger.java` is useful context. If the plan replaces it, enter
-`revise Keep Ledger.java unchanged and implement its interface in Account.java`.
-Use `exclude` followed by a component ID to omit it and see dependency gaps.
-Enter `save`. No commands or project edits run during planning.
+- “Port the C++ account class to Java. Preserve unsigned 32-bit limits
+  and keep the Gradle setup unchanged.”
+- “Move the edit dialog from BX Motif to Qt Widgets. Keep the C++ backend
+  and preserve callback behavior.”
+
+Press Enter to port tests and add missing coverage. Check that sources
+point into `legacy/` and targets list only files you want changed under
+`replacement/`. Use `revise` followed by instructions to correct the plan,
+or `exclude` followed by a component ID to see the resulting dependency gaps.
+Enter `save`. Planning leaves both projects unchanged.
 
 ## Approve a component
 
@@ -99,5 +98,3 @@ Run `python -B -m unittest discover -s tests -p test_port_pilots.py -v`
 to replay both pilots using a scripted loopback model in disposable
 workspaces. They check plans, generated files, reviews and recovery.
 They do not invoke Java, C++, Gradle, CMake or Qt.
-
-For controlled experiments, see the [optional real-model benchmarks](benchmarks/README.md).

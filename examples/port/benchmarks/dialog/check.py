@@ -1,4 +1,8 @@
-"""Check reviewed Qt code against the dialog specification, offscreen."""
+"""Pass a reviewed target directory to test eight Qt interactions offscreen.
+
+The fixture supplies the interface and tests. Visual fidelity needs a
+separate review. With no target, verify that duplicate saves are caught.
+"""
 import os
 import shutil
 import subprocess

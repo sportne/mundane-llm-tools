@@ -5,9 +5,15 @@ name = "gemma4:26b"
 
 [access]
 readable_dirs = ["legacy", "replacement"]
-writable_dirs = ["replacement"]
+writable_dirs = ["replacement"]  # Port asks for file or destination approval after planning.
 write_approval = "always"
 
 [port]
-correction_retries = 2
-execution_approval = "migration"
+correction_retries = 2  # Each component gets up to two fixes after conversion.
+execution_approval = "migration"  # Approve each unchanged command once per migration.
+
+# No commands run unless you configure them. Enable only for trusted projects.
+# Commands run in the destination and can access files outside the grants.
+# [port.commands]
+# build = ["cmake", "--build", "build"]
+# test = ["ctest", "--test-dir", "build"]

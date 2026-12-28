@@ -1,11 +1,14 @@
+# The primary model can be text-only. It keeps the conversation and tool results.
 [model]
 base_url = "http://127.0.0.1:11434/v1"
 name = "gemma4:26b"
 
 [translator]
+# Choose a model with native tool support. It sees only the latest primary
+# reply alongside its instructions and available tools.
 base_url = "http://127.0.0.1:11434/v1"
 name = "gemma4:e4b"
 
 [access]
 readable_dirs = ["src"]
-writable_dirs = []
+writable_dirs = []  # Try the handoff read-only before enabling edits.

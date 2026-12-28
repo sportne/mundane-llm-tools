@@ -1,4 +1,4 @@
 # Partial override for the launch directory. The model comes from home.
 [access]
-readable_dirs = ["../my-app/src"]
-writable_dirs = []
+readable_dirs = ["../my-app/src"]  # Relative to launch, even with --workspace ../my-app.
+writable_dirs = []  # Replace any write grants inherited from home.

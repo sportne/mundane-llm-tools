@@ -1,4 +1,9 @@
-"""Run one synthetic case through Mundane. Never execute generated code here."""
+"""Run one synthetic case with a live model in .scratch/port-trials/<label>.
+
+A uses chat. B uses port without corrections. C allows two corrections
+and D adds a separate reviewer. The runner approves writes in the copied
+target and records usage. Review the diff before running any checks.
+"""
 
 import argparse
 import io
@@ -94,6 +99,11 @@ write_approval = "never"
     stats["limits"] = dict(interval=interval, seconds=seconds, requests=requests, tokens=tokens)
 
     def measured(*args, **kwargs):
+        """Count primary, translator and reviewer requests at the shared HTTP boundary.
+
+        Limits apply before each request. The last response can exceed the
+        token or time budget, and missing provider counts remain unknown.
+        """
         nonlocal next_request
         if (stats["requests"] >= requests or stats["tokens"] >= tokens
                 or max(next_request, time.monotonic()) - start >= seconds):

@@ -167,6 +167,12 @@ def ssh_settings(args, data, access, config, days):
 
 
 def load(args):
+    """Return the model, workspace settings and command-specific options.
+
+    Chat gets service definitions. Port gets migration settings and the
+    names of credential variables used to redact diagnostics. Port setup
+    can run without a model, and doctor needs no workspace.
+    """
     discover = args.command == "doctor" and (args.list_models or args.probe_all)
     data, config, base, defaults = read_settings(args.config, discover=discover, command=args.command)
     model = None

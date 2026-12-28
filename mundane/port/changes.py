@@ -106,6 +106,12 @@ class Change:
 
 
 class SaveTarget(Tool):
+    """Keep failed saves visible to the workflow even if the model reports success.
+
+    A preexisting target can still contain the old code. Remember failures
+    on planned paths across turns until a save or observed change clears them.
+    """
+
     name = "save_target"
     description = ("Create a planned destination file with content. For an existing file supply old_text "
                    "to replace one unique exact block with content. Declare any new third-party dependency "

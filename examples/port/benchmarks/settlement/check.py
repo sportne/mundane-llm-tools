@@ -1,4 +1,8 @@
-"""Replay the same streams against compiled C++ and a reviewed Java pilot."""
+"""Pass a reviewed target directory to compare Java and C++ after each operation.
+
+A fixed seed makes the first mismatch reproducible across runs. With no
+target, check that the C++ trace repeats and detects a late settlement.
+"""
 import os
 import random
 import subprocess

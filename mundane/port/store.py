@@ -52,6 +52,13 @@ def open_workspace(access, source, target, host):
 
 @dataclass
 class Migration:
+    """Keep component progress in state and the latest operation in status.
+
+    An edit or command moves from pending to unknown just before launch.
+    Confirmed means its outcome was recorded, even if the operation failed.
+    Resume reads the JSON checkpoint. The Markdown report can be rebuilt.
+    """
+
     name: str
     source: Path
     target: Path

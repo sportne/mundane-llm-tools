@@ -82,6 +82,8 @@ def compare(result, before):
 
 def finish(record, result):
     state = record.state
+    # A rewriting command can change files before failing. Earlier checks
+    # can no longer verify the destination once that command has run.
     if not result["baseline"] and result["writes"] and result["status"] not in ("unrun", "launch_error"):
         state["revision"] = state.get("revision", 0) + 1
     if result["baseline"]:

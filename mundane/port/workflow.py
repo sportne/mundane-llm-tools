@@ -20,6 +20,13 @@ def choose(ask, prompt, options):
 
 
 class Workflow:
+    """Resume from saved component states with a fresh conversation per stage.
+
+    A successful conversion advances to review. A component is complete
+    when review finds no issues and its targets exist. Build and test
+    results are tracked separately for each destination revision.
+    """
+
     def __init__(self, record, host, client, review_model, ask, retries):
         self.record = record
         self.state = record.state
@@ -71,6 +78,11 @@ class Workflow:
         return run_turn(client, messages, tools, workspace.context, base_prompt=prompt, submission=submission)
 
     def approve(self):
+        """Choose how often to pause and which writes require a preview.
+
+        Destination approval covers the saved writable roots. Dependency
+        changes and command execution have their own approval rules.
+        """
         state = self.state
         access = self.record.workspace.access
         if access.write_approval == "disabled" or not access.writable:
@@ -245,6 +257,12 @@ class Workflow:
         self.record.save()
 
     def convert(self):
+        """Continue unfinished components in plan order, then review them together.
+
+        Resuming at review skips conversion so edits are preserved. A blocked
+        component waits for reapproval or explicit reopening. An unresolved
+        review also prevents dependent components from starting.
+        """
         state = self.state
         parts = {item["id"]: item for item in state["components"]}
         for item in parts.values():
@@ -314,6 +332,8 @@ class Workflow:
         if state["write_policy"] == "destination" and access.relative_roots(access.writable) != state["write_roots"]:
             raise ValueError("Destination permissions changed. Restore the approved grants to continue.")
         interactive = reapprove or state["mode"] != "unattended"
+        # Resolve interrupted commands and edits before treating differences
+        # on disk as external changes or running any baseline commands.
         if not checks.reconcile(self.record, self.ask if interactive else None):
             progress("Command outcome unknown. Verify it, then use --resume NAME --reapprove.")
             return

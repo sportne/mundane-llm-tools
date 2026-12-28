@@ -1,8 +1,9 @@
+# Copy to .mundane/config.toml and launch from a project with a src directory.
 [model]
 base_url = "http://127.0.0.1:11434/v1"
 name = "gemma4:26b"
 
 [access]
-readable_dirs = ["."]
+readable_dirs = ["."]  # Use ["src"] to keep other project files out of chat.
 writable_dirs = ["src"]
-write_approval = "always"
+write_approval = "always"  # Each edit needs a terminal preview and a yes.

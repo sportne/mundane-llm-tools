@@ -20,6 +20,12 @@ class WorkspaceError(Exception):
 
 @dataclass
 class Workspace:
+    """Pair the tools offered to the model with the context they execute against.
+
+    Local chat passes Access to its tools. Commit review passes a Repository
+    pinned to the requested revisions. SSH keeps those objects on the worker.
+    """
+
     access: Access
     tools: dict
     context: object

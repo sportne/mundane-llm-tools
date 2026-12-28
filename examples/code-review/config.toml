@@ -1,8 +1,12 @@
+# Copy to .mundane/config.toml and launch from the repository root.
+# List IDs with python -m mundane doctor --list. Check tool support with
+# python -m mundane doctor after setting the model name below.
 [model]
 base_url = "http://127.0.0.1:11434/v1"
 name = "gemma4:26b"
 
 [access]
+# Review reads the selected commits. Uncommitted edits are excluded.
 readable_dirs = ["."]
 writable_dirs = []
 write_approval = "disabled"

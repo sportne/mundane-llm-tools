@@ -1,4 +1,9 @@
-"""Compare a reviewed Account.java against compiled C++20 on identical inputs."""
+"""Pass a reviewed target directory to compare Java and C++ account states.
+
+The probes sample unsigned boundaries and check six steps per case.
+Java also checks out-of-range inputs. With no target, verify that the
+reference port passes and a deliberately broken comparison fails.
+"""
 import itertools
 import os
 import subprocess

@@ -11,7 +11,7 @@ from unittest.mock import patch
 from fake_provider import running_provider
 from mundane.__main__ import main
 from scratch import scratch_workspace
-from test_port_pilots import save, tools
+from test_port_pilots import blocked, done, fix, passed, save, tools
 
 
 def say(text):
@@ -24,7 +24,7 @@ def component(name, *depends):
 
 
 def plan(*parts):
-    return say(json.dumps({"components": parts}))
+    return {"call": "submit_plan", "args": {"components": parts}}
 
 
 class WorkflowTests(unittest.TestCase):
@@ -55,15 +55,15 @@ class WorkflowTests(unittest.TestCase):
     def test_guided_pause_pasted_repair_and_instruction(self):
         self.invoke(self.new, "Port\n\napprove\nguided\ndestination\nyes\nno\n", [
             plan(component("a"), component("b", "a")), save("dst/a", "first"),
-            say("DONE first"), say("PASS checked")])
+            done("first"), passed("checked")])
         turns = self.invoke([*self.resume, "--repair", "-"], "failed first\n.\n", [
-            save("dst/a", "fixed", old_text="first"), say("DONE fix"), say("PASS fix")])
+            save("dst/a", "fixed", old_text="first"), done("fix"), passed("fix")])
         self.assertNotIn("dst/b", turns[0]["messages"][1]["content"])
         self.assertFalse((self.root / "dst/b").exists())
         self.assertEqual((self.root / "dst/a").read_text(), "fixed")
-        self.invoke([*self.resume, "--instruct", "Preserve IDs"], "\n", [say("PASS affects b")])
-        turns = self.invoke(self.resume, "yes\n", [save("dst/b", "second"), say("DONE b"),
-                                                  say("PASS b"), say("PASS integrated")])
+        self.invoke([*self.resume, "--instruct", "Preserve IDs"], "\n", [passed("affects b")])
+        turns = self.invoke(self.resume, "yes\n", [save("dst/b", "second"), done("b"),
+                                                  passed("b"), passed("integrated")])
         self.assertIn("Preserve IDs", turns[0]["messages"][1]["content"])
         self.assertEqual(self.state()["final"]["status"], "complete")
 
@@ -78,8 +78,8 @@ class WorkflowTests(unittest.TestCase):
                     answers += "yes\n"
                 self.invoke(flags, answers, [
                     plan(component("a"), component("b", "a"), component(mode)),
-                    say("BLOCKED unsupported"), save("dst/" + mode, "ok"),
-                    say("DONE independent"), say("PASS independent"), say("PASS noted exclusions")])
+                    blocked("unsupported"), save("dst/" + mode, "ok"),
+                    done("independent"), passed("independent"), passed("noted exclusions")])
                 self.assertTrue((self.root / "dst" / mode).exists())
                 self.assertFalse((self.root / "dst/b").exists())
 
@@ -87,9 +87,9 @@ class WorkflowTests(unittest.TestCase):
         with self.config.open("a") as config:
             config.write(f'[port.review_model]\nname="critic"\nbase_url="{self.provider.url}"\n')
         turns = self.invoke(self.new, "Port\n\napprove\nautomatic\ndestination\nyes\n", [
-            plan(component("a")), save("dst/a", "bad"), say("DONE first"), say("FIX a:1 bug"),
-            save("dst/a", "better", old_text="bad"), say("DONE fix"), say("FIX a:1 bug"),
-            say("PASS nothing else")])
+            plan(component("a")), save("dst/a", "bad"), done("first"), fix("a:1 bug"),
+            save("dst/a", "better", old_text="bad"), done("fix"), fix("a:1 bug"),
+            passed("nothing else")])
         self.assertEqual([t["model"] for t in turns].count("critic"), 3)
         self.assertTrue(all("save_target" not in tools(t) for t in turns if t["model"] == "critic"))
         part, = self.state()["components"]
@@ -99,28 +99,28 @@ class WorkflowTests(unittest.TestCase):
 
     def test_interrupted_correction_keeps_attempt_and_completed_edits(self):
         self.invoke(self.new, "Port\n\napprove\nautomatic\ndestination\nyes\n", [
-            plan(component("a")), save("dst/a", "a"), say("DONE a"), say("FIX A"),
+            plan(component("a")), save("dst/a", "a"), done("a"), fix("A"),
             save("dst/a", "b", old_text="a"), {"status": 400}], code=1)
         self.assertEqual(self.state()["components"][0]["attempts"], 1)
-        self.invoke(self.resume, "", [say("FIX B"), save("dst/a", "c", old_text="b"), say("DONE B"),
-                                      say("FIX C"), say("PASS integration")])
+        self.invoke(self.resume, "", [fix("B"), save("dst/a", "c", old_text="b"), done("B"),
+                                      fix("C"), passed("integration")])
         self.assertEqual(self.state()["components"][0]["attempts"], 2)
         self.assertEqual((self.root / "dst/a").read_text(), "c")
 
     def test_declined_dependency_and_reapproval(self):
         self.invoke(self.new, "Port\n\napprove\nautomatic\ndestination\nyes\nno\ndefer\n", [
             plan(component("build.gradle")), save("dst/build.gradle", "dependencies { }"),
-            say("DONE Gradle"), say("PASS integration")])
+            done("Gradle"), passed("integration")])
         self.assertFalse((self.root / "dst/build.gradle").exists())
         self.assertEqual(self.state()["components"][0]["status"], "blocked")
         self.invoke([*self.resume, "--reapprove"], "automatic\ndestination\nyes\nyes\n", [
-            save("dst/build.gradle", "dependencies { }"), say("DONE Gradle"), say("PASS file"), say("PASS all")])
+            save("dst/build.gradle", "dependencies { }"), done("Gradle"), passed("file"), passed("all")])
         self.assertTrue((self.root / "dst/build.gradle").exists())
 
     def test_unattended_dependency_deferred_despite_destination_grant(self):
         self.invoke(self.new, "Port\n\napprove\nunattended\ndestination\nyes\n", [
             plan(component("build.gradle"), component("b")), save("dst/build.gradle", "dependencies {}"),
-            say("DONE requested"), save("dst/b", "ok"), say("DONE b"), say("PASS b"), say("PASS final")])
+            done("requested"), save("dst/b", "ok"), done("b"), passed("b"), passed("final")])
         self.assertFalse((self.root / "dst/build.gradle").exists())
         self.assertEqual(self.state()["components"][0]["status"], "blocked")
         self.assertTrue((self.root / "dst/b").exists())
@@ -132,16 +132,16 @@ class WorkflowTests(unittest.TestCase):
             plan(pair), save("dst/a", "one"), {"status": 400}], code=1)
         (self.root / "dst/a").write_text("manual override")
         turns = self.invoke(self.resume, "", [
-            save("dst/b", "two"), say("DONE b"), say("PASS both"), say("PASS final")])
+            save("dst/b", "two"), done("b"), passed("both"), passed("final")])
         self.assertIn("manual override", turns[0]["messages"][1]["content"])
         self.assertEqual((self.root / "dst/a").read_text(), "manual override")
         self.assertEqual((self.root / "dst/b").read_text(), "two")
 
     def test_delegated_dry_run_and_menu(self):
         self.provider.write_config(self.root, delegated=True)
-        reply = plan(component("a"))["text"]
+        reply = plan(component("a"))
         turns = self.invoke([*self.new, "--dry-run"], "Port\n\nsave\n",
-                            [say("ANSWER: " + reply), say("ANSWER")])
+                            [say("REQUEST: submit_plan " + json.dumps(reply["args"])), reply])
         self.assertEqual(len(turns), 2)
         self.assertNotIn("save_target", turns[0]["messages"][0]["content"])
         self.assertNotIn("run_check", tools(turns[1]))
@@ -157,7 +157,7 @@ class WorkflowTests(unittest.TestCase):
         with patch.dict(os.environ, MY_SERVICE="private"):
             turns = self.invoke(self.new, "Port\n\napprove\nautomatic\ndestination\nyes\nyes\n", [
                 plan(component("a")), save("dst/a", "code"), {"call": "run_check", "args": {"name": "test"}},
-                say("DONE a"), say("PASS a"), say("PASS all")])
+                done("a"), passed("a"), passed("all")])
         state = self.state()
         self.assertEqual(state["baseline"]["test"]["output"].strip(), "False False")
         self.assertEqual(state["checks"][0]["output"].strip(), "True False")

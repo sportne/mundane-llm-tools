@@ -211,6 +211,11 @@ later turns and saved sessions. A limit of one makes the entire turn
 answer-only. Accept HTTP examples such as `Request: GET /health` in answers.
 Reject a request for a named tool or an explicit tool call with JSON arguments.
 
+The [port stages](PORT.md#how-a-model-finishes-a-stage) require a
+structured submission instead of a final text answer. They reserve the
+last round for their submission tool and keep translation enabled when
+configured.
+
 Detect consecutive identical calls with the same arguments and unchanged
 results, including errors. Warn the model on repetition. If it repeats the
 same call again without progress, stop the turn and explain why. Keep the

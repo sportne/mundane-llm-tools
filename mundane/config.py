@@ -31,6 +31,7 @@ class Model:
     connect_timeout_seconds: int = DEFAULT_CONNECT_TIMEOUT
     compaction_buffer_percent: int = 15
     max_output_tokens: int = 0
+    reasoning_effort: str | None = None
 
 
 def merge(settings, overrides):
@@ -203,7 +204,7 @@ def load(args):
 
 def load_model(settings, section, args=None, *, discover=False):
     allowed = {"base_url", "name", "api_key_env", "connect_timeout_seconds", "timeout_seconds",
-               "retries", "context_window", "max_output_tokens"}
+               "retries", "context_window", "max_output_tokens", "reasoning_effort"}
     if args:
         allowed.update(("max_rounds", "tokens_per_minute", "compaction_buffer_percent"))
     if not isinstance(settings, dict) or settings.keys() - allowed:
@@ -222,6 +223,8 @@ def load_model(settings, section, args=None, *, discover=False):
         if not isinstance(settings.get(name), str) or not settings[name].strip():
             raise ValueError(f"Set {section}.{name} in the configuration.")
     model = Model(**settings)
+    if model.reasoning_effort not in (None, "none", "minimal", "low", "medium", "high", "xhigh"):
+        raise ValueError(f"Invalid {section}.reasoning_effort.")
     for name in ("tokens_per_minute", "max_output_tokens"):
         value = getattr(model, name)
         if type(value) is not int or value < 0:

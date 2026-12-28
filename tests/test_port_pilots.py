@@ -5,7 +5,6 @@ toolchain is invoked, so the report must keep verification marked unrun.
 """
 
 import io
-import json
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
@@ -21,6 +20,22 @@ def read(path):
 
 def save(path, content, **args):
     return {"call": "save_target", "args": dict(path=path, content=content, **args)}
+
+
+def done(summary):
+    return {"call": "submit_conversion", "args": dict(status="done", summary=summary)}
+
+
+def blocked(summary):
+    return {"call": "submit_conversion", "args": dict(status="blocked", summary=summary)}
+
+
+def passed(evidence):
+    return {"call": "submit_review", "args": dict(evidence=evidence, findings=[])}
+
+
+def fix(issue):
+    return {"call": "submit_review", "args": dict(evidence="Inspected files", findings=[dict(issue=issue)])}
 
 
 def tools(request):
@@ -61,7 +76,7 @@ class PortPilots(unittest.TestCase):
         self.source = self.snapshot("src")
         target = self.snapshot("dst")
         steps = [read(path) for path in (*self.source, *target)]
-        steps.append({"text": json.dumps({"components": components})})
+        steps.append({"call": "submit_plan", "args": {"components": components}})
         requests = self.invoke(steps, f"{objective}\nextend\n{edits}save\n",
                                "--name", "pilot", "--source", "src", "--target", "dst", "--dry-run")
         for request in requests:
@@ -103,9 +118,9 @@ class PortPilots(unittest.TestCase):
                  "@Test void over() { assertFalse(Account.covers(50, 51)); } }\n")
         self.convert([read("src/account.cpp"), save(java, code), save(test, tests),
                       save(build, gradle, old_text=original, dependency="Use JUnit Jupiter for existing tests"),
-                      {"text": "DONE Created the account implementation and tests."},
-                      {"text": "PASS Account methods and tests present."},
-                      {"text": "PASS Account integrated with Gradle."}])
+                      done("Created the account implementation and tests."),
+                      passed("Account methods and tests present."),
+                      passed("Account integrated with Gradle.")])
         self.assertEqual((self.root / build).read_text(), gradle)
         self.assertEqual((self.root / test).read_text(), tests)
         self.assertEqual((self.root / java).read_text(), code)
@@ -117,8 +132,8 @@ class PortPilots(unittest.TestCase):
         diagnostic = "AccountTest.exact FAILED: expected true but got false for 50, 50"
         self.write("test.log", diagnostic)
         repair = self.invoke([read(java), save(java, "b >= n", old_text="b > n"),
-                              {"text": "DONE Reinstated the equality case."},
-                              {"text": "PASS Exact balance matches the C++ comparison."}],
+                              done("Reinstated the equality case."),
+                              passed("Exact balance matches the C++ comparison.")],
                              "", "--resume", "pilot", "--repair", "test.log")
         self.assertIn(diagnostic, repair[0]["messages"][-1]["content"])
         self.assertIn("Input amounts are in cents", repair[1]["messages"][-1]["content"])
@@ -158,9 +173,9 @@ class PortPilots(unittest.TestCase):
               '    QObject::connect(save, &QPushButton::clicked, dialog, [backend]{ backend->save(); });\n}\n')
         project = original + "add_library(dialog STATIC dialog.cpp)\ntarget_link_libraries(dialog Qt6::Widgets)\n"
         self.convert([read("src/callbacks.cpp"), save(dialog, qt), save(cmake, project, old_text=original),
-                      {"text": "DONE Wired Save and registered the dialog target."},
-                      {"text": "PASS Save calls the original backend."},
-                      {"text": "PASS Dialog ported. Chart selection remains unavailable."}])
+                      done("Wired Save and registered the dialog target."),
+                      passed("Save calls the original backend."),
+                      passed("Dialog ported. Chart selection remains unavailable.")])
         self.assertEqual(self.snapshot("dst"), {"dst/backend.h": backend.encode(), dialog: qt.encode(),
                                                 cmake: project.encode()})
         self.assertIn("schedule requires excluded component gantt", self.report())

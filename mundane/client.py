@@ -93,6 +93,8 @@ class Client:
 
     def complete(self, messages, tools, *, stop=None, max_tokens=None, model_name=None):
         body = {"model": model_name or self.model.name, "messages": messages, "stream": False}
+        if self.model.reasoning_effort is not None:
+            body["reasoning_effort"] = self.model.reasoning_effort
         if tools:
             body["tools"] = tools
         if stop:

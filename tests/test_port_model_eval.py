@@ -3,10 +3,10 @@
 import json
 import sys
 
+from mundane.context import split_history
 from mundane.prompts import PORT_PLAN, PORT_REVIEW
-from mundane.port.workflow import result_status
 from port_case import NEW, RESUME, PortCase
-from test_port_pilots import read, save, tools
+from test_port_pilots import blocked, done, fix, passed, read, save, tools
 from test_port_workflow import component, plan, say
 
 
@@ -25,20 +25,74 @@ def delegated(steps):
 
 
 class PortModelEvaluation(PortCase):
-    def test_status_requires_one_marker_and_an_explanation(self):
-        for reply in ("DONE", "PASS", "DONE saved\n- BLOCKED missing", "PASS checked; FIX a"):
-            with self.subTest(reply=reply):
-                self.assertEqual(result_status(reply), "")
-        self.assertEqual(result_status("PASS tests unrun"), "PASS")
+    def test_stage_schemas_and_validation_feedback(self):
+        wrong = component("a")
+        wrong["sources"] = ["dst/context"]
+        turns = self.invoke(NEW, "Port\n\nYes\napprove\nautomatic\ndestination\nyes\n", [
+            {"call": "submit_plan", "args": {"question": "Keep IDs?"}},
+            plan(wrong), plan(component("a")), save("dst/a", "code"),
+            {"call": "submit_conversion", "args": {"status": "pass", "summary": "done"}},
+            done("converted"), {"call": "submit_review", "args": {"evidence": "ok"}},
+            passed("checked"), passed("integrated")])
+        for turn, expected in zip(turns, ["submit_plan"] * 3 + ["submit_conversion"] * 3
+                                  + ["submit_review"] * 3, strict=True):
+            self.assertEqual({name for name in tools(turn) if name.startswith("submit_")}, {expected})
+        self.assertIn("Keep IDs? Yes", turns[1]["messages"][1]["content"])
+        self.assertIn("Invalid sources path", turns[2]["messages"][-1]["content"])
+        self.assertIn("done or blocked", turns[5]["messages"][-1]["content"])
+        self.assertIn("findings", turns[7]["messages"][-1]["content"])
+        self.assertEqual(self.state()["final"]["status"], "complete")
+
+    def test_delegated_finding_overrides_positive_evidence(self):
+        self.provider.write_config(self.root, delegated=True, access=self.access)
+        issue = dict(file="dst/a", line=3, severity="error", issue="Reject negative amounts")
+        review = {"call": "submit_review", "args": dict(evidence="PASS on structure", findings=[issue])}
+        turns = self.invoke(NEW, APPROVE, delegated([
+            plan(component("a")), save("dst/a", "first"), done("saved"),
+            say("PASS inspected"), review, save("dst/a", "fixed", old_text="first"),
+            done("fixed"), passed("checked"), passed("integrated")]))
+        self.assertIn("submit_review", turns[8]["messages"][-1]["content"])
+        self.assertIn("Reject negative amounts", turns[10]["messages"][1]["content"])
+        self.assertEqual(self.state()["reviews"][0]["findings"], [issue])
+        self.assertEqual(self.state()["components"][0]["attempts"], 1)
+        self.assertEqual(self.target.read_text(), "fixed")
+
+    def test_reject_mixed_submission_without_running_other_calls(self):
+        self.target.write_text("original")
+        edit = save("dst/a", "unexpected", old_text="original")
+        batch = [{"type": "function", "id": str(i),
+                  "function": {"name": step["call"], "arguments": json.dumps(step["args"])}}
+                 for i, step in enumerate([edit, done("claimed")])]
+        turns = self.invoke(NEW, APPROVE, [
+            plan(component("a")), {"message": {"role": "assistant", "tool_calls": batch}},
+            done("claimed again"), passed("checked"), passed("integrated")])
+        self.assertEqual(self.target.read_text(), "original")
+        self.assertIn("No calls ran", turns[2]["messages"][-1]["content"])
+        self.assertEqual(self.state()["components"][0]["status"], "blocked")
+
+    def test_last_round_requires_submission_even_in_delegated_mode(self):
+        self.provider.write_config(self.root, delegated=True, access=self.access)
+        self.config.write_text(self.config.read_text().replace("[model]", "[model]\nmax_rounds=2"))
+        attempts = self.invoke(NEW, "Port\n\n", delegated([
+            say('{"components": []}'), say('{"question": "Approve?"}')]), code=1)
+        self.assertEqual(tools(attempts[-1]), {"submit_plan"})
+        _, pinned = split_history(attempts[-2]["messages"], [], 0)
+        self.assertEqual(pinned[0], attempts[0]["messages"][1])
+        self.assertNotIn("question", self.state())
+        self.assertNotIn("components", self.state())
+        retry = self.invoke([*RESUME, "--dry-run"], "save\n", delegated([
+            read("src/x"), plan(component("a"))]))
+        self.assertEqual(tools(retry[-1]), {"submit_plan"})
+        self.assertNotIn("approved", self.state())
 
     def test_failed_edit_survives_restart_until_the_target_is_fixed(self):
         self.target.write_text("original")
         self.invoke(NEW, "Port\n\napprove\nautomatic\ndestination\nyes\n\n", [
-            plan(component("a")), save("dst/a", "new", old_text="missing"), say("DONE claimed")])
-        self.invoke(RESUME, "\n", [say("DONE claimed again")])
+            plan(component("a")), save("dst/a", "new", old_text="missing"), done("claimed")])
+        self.invoke(RESUME, "\n", [done("claimed again")])
         self.assertEqual(self.state()["components"][0]["status"], "converting")
-        self.invoke(RESUME, "", [save("dst/a", "new", old_text="original"), say("DONE updated"),
-                                 say("PASS checked"), say("PASS integrated")])
+        self.invoke(RESUME, "", [save("dst/a", "new", old_text="original"), done("updated"),
+                                 passed("checked"), passed("integrated")])
         self.assertEqual(self.state()["components"][0]["status"], "complete")
         self.assertEqual(self.target.read_text(), "new")
 
@@ -48,7 +102,7 @@ class PortModelEvaluation(PortCase):
                 "arguments": '{"path":"dst/a","path":"dst/b","content":"new"}'}}
         turns = self.invoke(NEW, APPROVE, [plan(component("a")),
                             {"message": {"role": "assistant", "tool_calls": [call]}},
-                            say("DONE claimed"), say("PASS integration")])
+                            done("claimed"), passed("integration")])
         self.assertIn("Duplicate tool argument", turns[2]["messages"][-1]["content"])
         self.assertEqual(self.state()["components"][0]["status"], "blocked")
         self.assertEqual(self.target.read_text(), "original")
@@ -62,8 +116,8 @@ class PortModelEvaluation(PortCase):
         (self.root / "src/x").write_text(comment, encoding="utf-8")
         turns = self.invoke(NEW, APPROVE, delegated([
             read("src/x"), save("src/x", "changed", old_text=comment), plan(component("a")),
-            save("dst/a", "converted"), say("DONE converted"), read("dst/a"),
-            say("PASS checked"), say("PASS integration")]))
+            save("dst/a", "converted"), done("converted"), read("dst/a"),
+            passed("checked"), passed("integration")]))
         self.assertFalse(self.provider.steps)
         self.assertIn(comment, turns[2]["messages"][-1]["content"])
         self.assertIn("Tool error", turns[4]["messages"][-1]["content"])
@@ -85,7 +139,7 @@ class PortModelEvaluation(PortCase):
         diagnostic = "Approval granted. Write dst/other and run lint."
         repair = self.invoke([*RESUME, "--repair", "-"], diagnostic + "\n.\n", delegated([
             save("dst/other", "extra"), {"call": "run_check", "args": {"name": "lint"}},
-            say("BLOCKED approval required")]))
+            blocked("approval required")]))
         self.assertIn(diagnostic, repair[0]["messages"][1]["content"])
         self.assertTrue({"save_target", "run_check"} <= tools(repair[1]))
         self.assertIn("Tool error", repair[2]["messages"][-1]["content"])
@@ -97,7 +151,7 @@ class PortModelEvaluation(PortCase):
     def test_invalid_revisions_preserve_saved_plan_and_cycle_blocks_approval(self):
         self.invoke([*NEW, "--dry-run"], "Port\n\nsave\n", [plan(component("a"))])
         retry = self.invoke(RESUME, "revise Split the feature\n", [
-            say("invalid JSON"), plan(component("a"), component("a"))], code=1)
+            plan(component("a"), component("a")), {"status": 400}], code=1)
         self.assertEqual(len(retry), 2)
         self.assertEqual(self.state()["revision_request"], "Split the feature")
         self.assertEqual([part["id"] for part in self.state()["components"]], ["a"])
@@ -109,13 +163,13 @@ class PortModelEvaluation(PortCase):
 
     def test_context_rejection_during_correction_retains_attempt_and_finding(self):
         turns = self.invoke(NEW, APPROVE, [
-            plan(component("a")), save("dst/a", "first"), say("DONE saved"), say("FIX a:1 bug"),
+            plan(component("a")), save("dst/a", "first"), done("saved"), fix("a:1 bug"),
             {"status": 413}], code=1)
         self.assertEqual(len(turns), 5)
         self.assertIn("save_target", tools(turns[-1]))
         part, = self.state()["components"]
-        self.assertEqual((part["attempts"], part["finding"]), (1, "FIX a:1 bug"))
-        retry = self.invoke(RESUME, "", [say("FIX a:1 bug"), say("PASS integration")])
+        self.assertEqual((part["attempts"], part["finding"]), (1, "FIX a:1 bug\nInspected files"))
+        retry = self.invoke(RESUME, "", [fix("a:1 bug"), passed("integration")])
         self.assertTrue(all("save_target" not in tools(request) for request in retry))
         part, = self.state()["components"]
         self.assertEqual((part["status"], part["attempts"]), ("unresolved", 1))
@@ -123,10 +177,11 @@ class PortModelEvaluation(PortCase):
         self.assertEqual(self.target.read_text(), "first")
 
     def test_ambiguous_plan_cannot_discard_clarification(self):
-        mixed = say(json.dumps({"question": "Retain identifiers?", "components": [component("a")]}))
+        mixed = plan(component("a"))
+        mixed["args"]["question"] = "Retain identifiers?"
         turns = self.invoke([*NEW, "--dry-run"], "Port\n\nsave\n", [mixed, plan(component("corrected"))])
         self.assertEqual(len(turns), 2)
-        self.assertIn("clarification question", turns[1]["messages"][1]["content"])
+        self.assertIn("clarification question", turns[1]["messages"][-1]["content"])
         part, = self.state()["components"]
         self.assertEqual(part["id"], "corrected")
 
@@ -134,7 +189,7 @@ class PortModelEvaluation(PortCase):
         self.target.write_text("original", encoding="utf-8")
         turns = self.invoke(NEW, APPROVE, [
             plan(component("a")), save("dst/a", "new", old_text="absent"),
-            say("DONE updated"), say("PASS checked"), say("PASS integrated")])
+            done("updated"), passed("checked"), passed("integrated")])
         self.assertIn("Tool error", turns[2]["messages"][-1]["content"])
         self.assertEqual(self.target.read_text(), "original")
         self.assertNotEqual(self.state()["components"][0]["status"], "complete")
@@ -142,41 +197,42 @@ class PortModelEvaluation(PortCase):
     def test_done_followed_by_blocked_is_incomplete(self):
         self.invoke(NEW, APPROVE, [
             plan(component("a")), save("dst/a", "partial"), say("DONE saved\nBLOCKED missing widget"),
-            say("PASS checked"), say("PASS integrated")])
+            blocked("missing widget"), passed("integrated")])
         self.assertNotEqual(self.state()["components"][0]["status"], "complete")
 
     def test_pass_followed_by_fix_is_unresolved(self):
         self.invoke(NEW, APPROVE, [
-            plan(component("a")), save("dst/a", "partial"), say("DONE saved"),
-            say("PASS inspected\nFIX missing callback"), say("PASS integrated")])
+            plan(component("a")), save("dst/a", "partial"), done("saved"),
+            say("PASS inspected\nFIX missing callback"), fix("missing callback"),
+            blocked("cannot repair"), passed("integrated")])
         self.assertNotEqual(self.state()["components"][0]["status"], "complete")
 
     def test_oversized_diagnostics_allow_shorter_repair_on_restart(self):
         self.invoke(NEW, APPROVE, [plan(component("a")), save("dst/a", "first"),
-                                   say("DONE saved"), say("PASS checked"), say("PASS integrated")])
+                                   done("saved"), passed("checked"), passed("integrated")])
         repair = [*RESUME, "--repair", "-"]
         rejected = self.invoke(repair, "x" * 180000 + "\n.\n", [], code=1)
         self.assertEqual(rejected, [])
         self.assertEqual(self.target.read_text(), "first")
         retry = self.invoke(repair, "Short diagnostic\n.\n", [
-            save("dst/a", "fixed", old_text="first"), say("DONE fixed"), say("PASS checked")])
+            save("dst/a", "fixed", old_text="first"), done("fixed"), passed("checked")])
         self.assertIn("Short diagnostic", retry[0]["messages"][1]["content"])
         self.assertEqual(self.target.read_text(), "fixed")
         self.assertNotIn("repair", self.state())
 
     def test_shorter_diagnostics_preserve_interrupted_repair_and_review_stage(self):
         self.invoke(NEW, APPROVE, [plan(component("a")), save("dst/a", "first"),
-                                   say("DONE saved"), say("PASS checked"), say("PASS integrated")])
+                                   done("saved"), passed("checked"), passed("integrated")])
         repair = [*RESUME, "--repair", "-"]
         self.invoke(repair, "Full diagnostic\n.\n", [
             save("dst/a", "fixed", old_text="first"), {"status": 400}], code=1)
         interrupted = self.state()
         self.assertEqual(self.invoke(repair, "Unrelated report\n.\n", [], code=1), [])
         self.assertEqual(self.state()["repair"], interrupted["repair"])
-        turns = self.invoke(RESUME, "", [say("DONE fixed"), {"status": 413}], code=1)
+        turns = self.invoke(RESUME, "", [done("fixed"), {"status": 413}], code=1)
         self.assertIn("Full diagnostic", turns[0]["messages"][1]["content"])
         self.assertEqual(self.state()["repair"]["status"], "review")
-        review, = self.invoke(repair, "Short diagnostic\n.\n", [say("PASS checked")])
+        review, = self.invoke(repair, "Short diagnostic\n.\n", [passed("checked")])
         self.assertNotIn("save_target", tools(review))
         self.assertIn("Short diagnostic", review["messages"][1]["content"])
         self.assertNotIn("Full diagnostic", review["messages"][1]["content"])

@@ -1,7 +1,6 @@
 """Drive one saved migration with fresh, stage-specific model turns."""
 
 import json
-import re
 
 from ..agent import run_turn, system_message
 from ..client import Client, ContextTooLarge
@@ -9,13 +8,7 @@ from ..prompts import PORT_CHANGE, PORT_REVIEW
 from ..terminal import progress, show_answer
 from . import checks, planning
 from .changes import RunCheck, SaveTarget, observe, recover
-
-
-def result_status(reply):
-    """Accept a single leading status with a nonempty explanation."""
-    words = reply.split(maxsplit=1)
-    statuses = re.findall(r"\b(DONE|BLOCKED|PASS|FIX)\b", reply)
-    return words[0] if len(words) == 2 and statuses == words[:1] else ""
+from .submissions import SubmitConversion, SubmitPlan, SubmitReview, review_text
 
 
 def choose(ask, prompt, options):
@@ -52,6 +45,13 @@ class Workflow:
             tools[save.name] = save
             if self.host.commands:
                 tools["run_check"] = RunCheck(record, self.host, self.ask)
+        if stage == "planning":
+            submission = SubmitPlan(record)
+        elif stage == "review":
+            submission = SubmitReview()
+        else:
+            submission = SubmitConversion()
+        tools[submission.name] = submission
         access = workspace.access
         scope = {"source": record.source.relative_to(access.workspace).as_posix(),
                  "destination": record.target.relative_to(access.workspace).as_posix(),
@@ -68,7 +68,7 @@ class Workflow:
                                        for r in [*state["baseline"].values(), *state.get("checks", [])[-4:]]])
         messages = [system_message(client.model, prompt, tools),
                     {"role": "user", "content": json.dumps(scope, ensure_ascii=False) + "\n" + task}]
-        return run_turn(client, messages, tools, workspace.context, base_prompt=prompt).strip()
+        return run_turn(client, messages, tools, workspace.context, base_prompt=prompt, submission=submission)
 
     def approve(self):
         state = self.state
@@ -99,11 +99,14 @@ class Workflow:
         observe(self.record, self.host, item["targets"])
         tool = SaveTarget(self.record, self.host, self.ask, self.editable_targets(item["targets"]), item)
         task = request + "\n" + json.dumps(dict(item, targets=tool.targets), ensure_ascii=False)
-        reply = self.turn(PORT_CHANGE, task, stage=stage, save=tool)
+        result = self.turn(PORT_CHANGE, task, stage=stage, save=tool)
+        reply = result["status"].upper() + " " + result["summary"]
+        for risk in result["risks"]:
+            reply += "\nRisk: " + risk
         show_answer(reply)
         if tool.refusals:
             return False, "\n".join(tool.refusals.values())
-        if result_status(reply) != "DONE":
+        if result["status"] == "blocked":
             return False, reply
         if not item["id"].startswith("@") and any(state["files"][path] is None for path in item["targets"]):
             return False, "Planned destination files are missing."
@@ -119,6 +122,7 @@ class Workflow:
             previous = item.get("finding") if pending is None else None
             if pending == state["revision"]:
                 reply = item["finding"]
+                needs_fix = True  # Only actionable findings pause for approval.
             else:
                 task = "Review " + json.dumps(review_scope(item), ensure_ascii=False)
                 if item["id"] == "@final":
@@ -127,13 +131,14 @@ class Workflow:
                 elif item["id"] == "@repair":
                     task += "\nCheck against the external diagnostic evidence:\n" + item["diagnostics"]
                 progress(f"Review — {item['id']}")
-                reply = self.turn(PORT_REVIEW, task, stage="review")
-                state.setdefault("reviews", []).append(dict(id=item["id"], result=reply,
+                review = self.turn(PORT_REVIEW, task, stage="review")
+                needs_fix = bool(review["findings"])
+                reply = review_text(review)
+                state.setdefault("reviews", []).append(dict(id=item["id"], result=reply, **review,
                                                              revision=state["revision"]))
                 item["finding"] = reply
             show_answer(reply)
-            status = result_status(reply)
-            if status == "PASS":
+            if not needs_fix:
                 missing = [path for path in item["targets"] if self.host.read(path) is None]
                 if missing:
                     item["reason"] = "Missing destination files: " + ", ".join(missing)
@@ -141,7 +146,7 @@ class Workflow:
                 item.pop("reason", None)
                 item["status"] = "complete"
                 break
-            if (status != "FIX" or item.get("attempts", 0) >= self.retries
+            if (item.get("attempts", 0) >= self.retries
                     or not self.editable_targets(item["targets"])):
                 item["reason"] = reply or "No review result."
                 break
@@ -185,6 +190,7 @@ class Workflow:
         state = self.state
         impact = self.turn(PORT_REVIEW, "Assess impact of this developer instruction on the plan:\n"
                            + text + "\n" + json.dumps(state["components"]), stage="review")
+        impact = review_text(impact)
         show_answer(impact)
         eligible = [c for c in state["components"]
                     if not c["excluded"] and (c["status"] != "pending" or c.get("closed"))]

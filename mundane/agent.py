@@ -33,7 +33,7 @@ def tool_activity(name, args, secrets):
     return f"Running {name} {path!r}"
 
 
-def execute_tool(tool, context, raw, call_id, diagnostics):
+def execute_tool(tool, context, raw, call_id, diagnostics, *, rejection=None):
     """Run one call and return its repeat-detection key and text result.
 
     The caller unpacks the envelope first so a malformed call stops the
@@ -48,6 +48,9 @@ def execute_tool(tool, context, raw, call_id, diagnostics):
             raise ValueError("Tool unavailable for this command.")
         values = ARGUMENTS.decode(raw)
         key = json.dumps(values, sort_keys=True)
+        if rejection:
+            # Keep rejected saves on the same failed-edit path as invalid arguments.
+            raise ValueError(rejection)
         args = tool.validate(values)
         tool_started(tool.name, tool_activity(tool.name, args, diagnostics.secrets))
         result = tool.execute(context, args) or "(no results)"
@@ -89,12 +92,13 @@ def finish_turn(client, messages, schemas, base_prompt, review):
     return content
 
 
-def run_turn(client, messages, tools, context, *, base_prompt, review=False, history=None):
+def run_turn(client, messages, tools, context, *, base_prompt, review=False, history=None, submission=None):
     """Advance the caller's working history by one user request.
 
     A reasoning response, its optional translation and all resulting calls
     count as one round. A clarification also consumes a round. Stop on an
     answer, repeated identical outcomes or the reserved final round.
+    A stage requiring a submission uses its last round for that tool alone.
     Chat can discard this history on cancellation. Completed writes persist.
     """
     client.diagnostics.turn += 1
@@ -103,8 +107,15 @@ def run_turn(client, messages, tools, context, *, base_prompt, review=False, his
     previous = None
     repeats = 0
     limit = client.model.max_rounds
-    for step in range(1, limit):
+    for step in range(1, limit + 1):
         client.diagnostics.round = step
+        if step == limit:
+            if submission is None:
+                return finish_turn(client, messages, schemas, base_prompt, review)
+            tools = {submission.name: submission}
+            schemas = tool_schemas(tools)
+            messages.append({"role": "user", "name": "tool_result",
+                             "content": f"Last round. Call only {submission.name} now."})
         message = next_message(client, messages, schemas, review=review)
         calls = message.get("tool_calls") or []
         content = message.get("content")
@@ -123,6 +134,10 @@ def run_turn(client, messages, tools, context, *, base_prompt, review=False, his
             if not isinstance(content, str) or not content.strip():
                 raise RuntimeError("Model returned no answer or tool calls.")
             messages.append({"role": "assistant", "content": content})
+            if submission is not None:
+                messages.append({"role": "user", "name": "tool_result",
+                                 "content": f"Text cannot finish this stage. Call {submission.name} separately."})
+                continue
             return content
         if not isinstance(calls, list):
             raise RuntimeError("Invalid tool calls from model.")
@@ -130,9 +145,16 @@ def run_turn(client, messages, tools, context, *, base_prompt, review=False, his
         if not client.translator:
             messages[-1]["tool_calls"] = calls
         completed = []
-        for call in calls:
-            call_id, name, raw = unpack_call(call)
-            key, result = execute_tool(tools.get(name), context, raw, call_id, client.diagnostics)
+        batch = map(unpack_call, calls)
+        rejection = None
+        if submission is not None and len(calls) > 1:
+            # Reject a mixed submission before executing any side effects.
+            batch = list(batch)
+            if any(name == submission.name for _, name, _ in batch):
+                rejection = f"No calls ran. Call {submission.name} alone after other tools."
+        for call_id, name, raw in batch:
+            key, result = execute_tool(tools.get(name), context, raw, call_id, client.diagnostics,
+                                       rejection=rejection)
             current = (name, key, result)
             repeats = repeats + 1 if current == previous else 0
             previous = current
@@ -149,5 +171,6 @@ def run_turn(client, messages, tools, context, *, base_prompt, review=False, his
                 messages.append({"role": "tool", "tool_call_id": call_id, "content": result})
         if history:
             history.record_round(content, completed)
-    client.diagnostics.round = limit
-    return finish_turn(client, messages, schemas, base_prompt, review)
+        if submission is not None and submission.result is not None:
+            return submission.result
+    raise RuntimeError(f"Model round limit reached without a valid {submission.name} submission.")

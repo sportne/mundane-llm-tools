@@ -65,6 +65,22 @@ class ClientTests(unittest.TestCase):
                 load_model({"name": "a", "base_url": "http://localhost",
                             "connect_timeout_seconds": bad}, "model")
 
+    def test_optional_reasoning_effort(self):
+        settings = {"name": "a", "base_url": "http://localhost"}
+        for effort in (None, "low"):
+            values = settings if effort is None else dict(settings, reasoning_effort=effort)
+            client = Client(load_model(values, "model"))
+            with patch.object(client.opener, "open", return_value=response("answer")) as send:
+                client.complete([{"role": "user", "content": "question"}], [])
+                body = json.loads(send.call_args.args[0].data)
+                if effort is None:
+                    self.assertNotIn("reasoning_effort", body)
+                else:
+                    self.assertEqual(body["reasoning_effort"], effort)
+        for invalid in ("", "lots", True, 0):
+            with self.assertRaisesRegex(ValueError, "reasoning_effort"):
+                load_model(dict(settings, reasoning_effort=invalid), "model")
+
     def test_doctor(self):
         with patch.object(self.client.opener, "open", side_effect=[
             response(calls=[call("probe", {"number": 42})]),

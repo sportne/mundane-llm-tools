@@ -337,6 +337,25 @@ Use the same explicit stage tool lists locally and over SSH, in native and
 delegated modes. Keep planning and review read-only. Chat and commit review
 must never gain the port command runner or depend on migration state.
 
+### How a model finishes a stage
+
+Each stage exposes one submission tool in addition to its working tools.
+The developer still uses the ordinary `port` prompts.
+
+| Stage | Tool | Result |
+| --- | --- | --- |
+| Planning | `submit_plan` | One clarification question by itself, or the components, decisions and gaps. The developer approves the plan. |
+| Conversion and repair | `submit_conversion` | A status of `done` or `blocked`, a summary and optional risks. Failed edits and missing files still override a completion claim. |
+| Component, integration and repair review | `submit_review` | Evidence, optional limitations and a required list of actionable findings. Each finding gives the issue and can identify its file, line and severity. Any finding requests a correction. |
+
+Call the submission tool alone after inspecting earlier results. If a
+batch includes a submission and another call, nothing in that batch runs.
+Invalid arguments produce tool feedback within the current turn. Prose
+alone cannot complete a stage. The last round permits only the submission
+tool, including when a translator supplies the call. Exhaustion leaves
+the migration resumable. Reports render the status for people. The
+workflow uses the validated fields to decide what to do next.
+
 The following scenarios guide regression tests.
 
 | Scenario | Expected result |

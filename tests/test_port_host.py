@@ -20,6 +20,7 @@ from mundane.tools import tool_schemas
 from mundane.workspace import WorkspaceError
 from scratch import scratch_workspace
 from test_access import link_directory
+from test_port_pilots import done, passed
 from test_ssh import LOCAL, execute, settings
 
 
@@ -53,9 +54,9 @@ class PortHostTests(unittest.TestCase):
         plan = {"components": [{"id": "view", "description": "Port view",
                                 "sources": ["source/code"], "targets": ["target/view"]}]}
         provider = self.enterContext(running_provider([
-            {"call": "read_file", "args": {"path": "source/code"}}, {"text": json.dumps(plan)},
+            {"call": "read_file", "args": {"path": "source/code"}}, {"call": "submit_plan", "args": plan},
             {"call": "save_target", "args": {"path": "target/view", "content": "converted"}},
-            {"text": "DONE Updated view."}, {"text": "PASS Checked."}, {"text": "PASS Complete."}]))
+            done("Updated view."), passed("Checked."), passed("Complete.")]))
         probe = [sys.executable, "-c", "from pathlib import Path; assert not Path('view').exists(); "
                  "Path('baseline').touch()"]
         config = provider.write_config(self.root.parent, access=(

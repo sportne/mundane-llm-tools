@@ -260,6 +260,13 @@ including summary batches and tool calls. Available space, rate limits
 and smaller task limits such as the 512-token session name still apply.
 Allow room for reasoning if your provider counts it toward output.
 
+If your endpoint supports `reasoning_effort`, set it in the relevant model
+table to control the requested reasoning level. For example, try
+`reasoning_effort = "low"` when long reasoning consumes the reply budget.
+Mundane accepts `none`, `minimal`, `low`, `medium`, `high` and `xhigh`.
+Providers may only support a subset. Omit it to leave the request unchanged.
+This setting does not control billing or enforce quota limits.
+
 ## Shared token limit
 
 Set `tokens_per_minute = 30000` under `[model]` to share 30,000 tokens

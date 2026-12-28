@@ -3,14 +3,17 @@
 **Status — Phase 1 complete. Phase 2 verified on Windows.** See the
 [findings, decision matrix and test results](PORT_EVALUATION_RESULTS.md).
 All 17 original failure cases now pass after fixes. The Linux run and
-independent remote-host validation remain open. Phases 3–5 have not
-started. Evaluate C++ to Java and BX/Motif to Qt separately.
+independent remote-host validation remain open. The [first model trials](PORT_BENCHMARKS.md)
+led to planning changes. See the [previous comparison](PORT_TRIALS.md)
+and the [structured submission rerun](PORT_SUBMISSIONS.md) for the phase 3
+benchmarks, phase 4 native and delegated trials and phase 5 Java library.
+The Qt track remains at feature scale.
 
 The [implementation history](HISTORY.md) records 375 passing tests and two
 platform skips on Windows. The [offline pilots](../tests/test_port_pilots.py)
 use scripted replies and inspect real file changes. The [worker tests](../tests/test_port_host.py)
-use local pipes. These establish a starting point. Real model performance,
-compiled behavior and live SSH recovery on a separate machine remain open questions.
+use local pipes. These establish a starting point. The real-model results
+cover a local Windows workspace and synthetic examples only.
 
 | Phase | Question | Evidence to retain |
 | --- | --- | --- |
@@ -20,9 +23,9 @@ compiled behavior and live SSH recovery on a separate machine remain open questi
 | 4. Controlled comparisons | Which parts of the workflow earn their cost? | Paired results against ordinary chat |
 | 5. Application pilots | Where is the approach useful at project scale? | Recommendation by migration type, scale and mode |
 
-The next local evaluation is one small benchmark in each migration before
-expanding the comparison. The Windows tests establish workflow behavior.
-Real conversion quality still needs independent measurement.
+Use the [optional real-model fixtures and scoring instructions](../examples/port/benchmarks/README.md)
+for the first two tracks. Report small local model results separately from
+deployment candidates. Do not aggregate across tracks.
 
 ## Phase 1 — Independent implementation review
 

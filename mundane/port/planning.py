@@ -6,7 +6,6 @@ from graphlib import CycleError, TopologicalSorter
 
 from ..access import protected, within
 from ..prompts import PORT_PLAN
-from ..tools import ARGUMENTS
 
 
 STRATEGIES = {"extend": "port tests and add missing coverage", "port": "port existing tests only",
@@ -28,6 +27,10 @@ def files(record, item, key, root):
     """Check paths lexically in the host's path flavor. Tools recheck on use."""
     access = record.workspace.access
     paths = strings(item, key)
+    prefix = root.relative_to(access.workspace).as_posix() + "/"
+    if not paths:
+        raise ValueError(f"Component {item['id']} needs a nonempty '{key}' array of "
+                         f"workspace-relative filenames starting with {prefix!r}.")
     for name in paths:
         path = access.workspace / name
         if ("\\" in name or ":" in name or name.startswith("/")
@@ -35,17 +38,13 @@ def files(record, item, key, root):
                        for p in name.split("/"))
                 or protected(path) or not within(path, root) or path.parts == root.parts
                 or not any(within(path, grant) and path.parts != grant.parts for grant in access.readable)):
-            raise ValueError(f"Invalid {key} path {name!r}. Use a file within the readable project scope.")
+            raise ValueError(f"Invalid {key} path {name!r} in {item['id']}. "
+                             f"Every path in {key} must start with {prefix!r} and be within a readable grant. "
+                             "Remove context-only files. Never put a destination file in sources.")
     return paths
 
 
-def proposal(record, answer):
-    text = answer.strip()
-    if text.startswith("```") and text.endswith("```"):
-        text = text.partition("\n")[2][:-3].strip()
-    data = ARGUMENTS.decode(text)
-    if not isinstance(data, dict):
-        raise ValueError("Return a JSON object.")
+def proposal(record, data):
     if "question" in data:
         if data.keys() != {"question"} or not line(data["question"]) or data["question"].count("?") > 1:
             raise ValueError("Return one clarification question by itself, without a plan or other fields.")
@@ -57,17 +56,18 @@ def proposal(record, answer):
     components = []
     ids = set()
     for item in items:
-        if not isinstance(item, dict) or not line(item.get("description")):
-            raise ValueError("Every component must have a description.")
+        description = item.get("description") if isinstance(item, dict) else None
+        if isinstance(description, str):
+            description = re.sub(r"[\r\n\t]+", " ", description)
+        if not line(description):
+            raise ValueError("Every component needs a nonempty description string without control characters.")
         key = item.get("id")
         if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", key) or key in ids:
             raise ValueError("Use a unique short ID for each component.")
         ids.add(key)
         sources = files(record, item, "sources", record.source)
         targets = files(record, item, "targets", record.target)
-        if not sources or not targets:
-            raise ValueError(f"Component {key} needs source and destination paths.")
-        components.append(dict(id=key, description=item["description"], sources=sources,
+        components.append(dict(id=key, description=description, sources=sources,
                                targets=targets, depends=strings(item, "depends"),
                                excluded=key in excluded, status="pending"))
     return dict(components=components, plan_notes=strings(data, "gaps"),
@@ -155,16 +155,12 @@ def propose(record, turn):
     request = {key: state[key] for key in ("objective", "decisions", "revision_request", "components")
                if key in state}
     request["tests"] = STRATEGIES[state["tests"]]
-    task = "Prepare the plan using these requirements.\n" + json.dumps(request, ensure_ascii=False)
-    for attempt in range(2):
-        answer = turn(PORT_PLAN, task)
-        try:
-            update = proposal(record, answer)
-            break
-        except ValueError as error:
-            if attempt:
-                raise ValueError(f"Invalid migration plan. {error}") from error
-            task += f"\nCorrect the invalid response. {error}"
+    workspace = record.workspace.access.workspace
+    source = record.source.relative_to(workspace).as_posix()
+    target = record.target.relative_to(workspace).as_posix()
+    task = (f"Use only {source}/ paths in sources and only {target}/ paths in targets.\n"
+            "Requirements: " + json.dumps(request, ensure_ascii=False))
+    update = turn(PORT_PLAN, task)
     state.update(update)
     if "components" in update:
         if state.get("revision_request"):

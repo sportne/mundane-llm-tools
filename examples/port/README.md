@@ -96,3 +96,5 @@ Run `python -B -m unittest discover -s tests -p test_port_pilots.py -v`
 to replay both pilots using a scripted loopback model in disposable
 workspaces. They check plans, generated files, reviews and recovery.
 They do not invoke Java, C++, Gradle, CMake or Qt.
+
+For controlled experiments, see the [optional real-model benchmarks](benchmarks/README.md).

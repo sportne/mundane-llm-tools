@@ -60,7 +60,11 @@ class Diagnostics:
     def record(self, event, label, *, seconds=None, **data):
         if self.verbose:
             duration = "" if seconds is None else f" ({seconds:.2f}s)"
-            print(redact(f"{event} {label}{duration}", self.secrets), file=sys.stderr, flush=True)
+            line = f"{event} {label}{duration}"
+            if cache := data.get("cache"):
+                line += (f" cached {cache['cached_tokens']}/{cache['input_tokens']} input tokens"
+                         f" ({cache['hit_rate_pct']}%)")
+            print(redact(line, self.secrets), file=sys.stderr, flush=True)
         if self.trace:
             entry = {"event": event, "name": label, "turn": self.turn, "round": self.round, **data}
             if seconds is not None:

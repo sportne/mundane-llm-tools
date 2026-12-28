@@ -139,6 +139,11 @@ client. By default it stops before the next request at 36 requests,
 those limits and missing usage cannot be counted. Retain the terminal
 output, `usage.json`, destination diff and port report locally.
 
+In `usage.json`, `cache.hit_rate_pct` is the percentage of input tokens
+served from cache. Compare `cache.requests` with `requests` for coverage.
+Only responses with valid provider counts contribute to the cached and
+uncached totals. An explicit zero counts. If none report, `cache` is `null`.
+
 ## Score the untouched result
 
 Inspect the diff **before executing generated code**. Use a disposable,

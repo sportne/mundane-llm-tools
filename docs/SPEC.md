@@ -168,10 +168,13 @@ there were no models to probe.
 
 ### Debugging
 
-- `--verbose` adds event names, model or tool labels and available timings
-  to stderr. Retry and error messages also appear without this flag.
+- `--verbose` writes event names, model or tool labels and available timings
+  to stderr. It shows the fraction of input tokens served from cache
+  when the provider reports it.
+  Retry and error messages also appear without this flag.
 - In local mode, `--trace PATH` explicitly requests a new JSON Lines file of model
   requests, responses, and tool activity, including delegated calls.
+  Response events include `cache` statistics or `null` if unavailable.
   Require a permitted write location and refuse to overwrite an existing
   file. The application owns this output. It grants no write tool to review.
 

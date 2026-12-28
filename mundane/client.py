@@ -26,7 +26,7 @@ from .diagnostics import Diagnostics
 from .delegated import STOP, instructions, translate
 from .network import SetupError, Transfer, make_opener
 from .terminal import waiting
-from .tokens import TokenBudget, estimate
+from .tokens import TokenBudget, cache_stats, estimate
 from .tools import ARGUMENTS, Tool, message_text, unpack_call
 
 
@@ -109,13 +109,14 @@ class Client:
             body["max_tokens"] = max_tokens
         started = time.monotonic()
         try:
-            message = self._send(body)
+            message, usage = self._send(body)
         except (RuntimeError, OSError, ValueError) as error:
             self.diagnostics.record("request_failed", body["model"],
                                     seconds=time.monotonic() - started, role=self.role, error=str(error))
             raise
         self.diagnostics.record("response", body["model"],
-                                seconds=time.monotonic() - started, role=self.role, message=message)
+                                seconds=time.monotonic() - started, role=self.role, message=message,
+                                cache=cache_stats([usage]))
         return message
 
     def _send(self, body):
@@ -144,7 +145,7 @@ class Client:
                 json.dumps(message["tool_calls"], ensure_ascii=False).encode("utf-8")
             except UnicodeEncodeError:
                 raise ValueError("Invalid UTF-8 in tool calls.") from None
-        return message
+        return message, payload.get("usage")
 
 
 def retry_delay(attempt, header="", *, rate_limited=False):

@@ -31,6 +31,25 @@ def estimate(messages, tools, *, stop=None):
     return prompt + stop_tokens(stop)
 
 
+def cache_stats(usages):
+    """Weight cache hits by input tokens, excluding requests with unknown counts."""
+    requests = inputs = cached = 0
+    for usage in usages:
+        if not isinstance(usage, dict):
+            continue
+        prompt = usage.get("prompt_tokens", usage.get("input_tokens"))
+        details = usage.get("prompt_tokens_details", usage.get("input_tokens_details"))
+        hits = details.get("cached_tokens") if isinstance(details, dict) else None
+        if type(prompt) is int and type(hits) is int and prompt > 0 and 0 <= hits <= prompt:
+            requests += 1
+            inputs += prompt
+            cached += hits
+    if not requests:
+        return None
+    return dict(requests=requests, input_tokens=inputs, cached_tokens=cached,
+                uncached_tokens=inputs - cached, hit_rate_pct=round(100 * cached / inputs, 2))
+
+
 def used_tokens(payload, prompt):
     """Prefer provider counts, including generated reasoning and tool calls."""
     usage = payload.get("usage") or {}

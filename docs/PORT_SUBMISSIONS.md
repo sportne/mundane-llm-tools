@@ -198,6 +198,23 @@ Shared failures count as ties.
 | Commands C2 | 1 | 0 / 0 | Paused | No edits | 10 | 37,150 | 45.4 | Unchanged |
 | Commands C3 | 1 | 0 / 0 | Stopped | Suite | 25 | 246,316 | 309.6 | `bed61a651992` |
 
+## Prompt cache sample
+
+Three additional account runs used local Ollama with `qwen3.8:27b`,
+including the translator, in the order below. Each used a fresh workspace
+with commands disabled. All 88 requests reported cache counts. The server
+cache was left in place between runs.
+
+| Mode | Requests | Cached / input tokens | Hit rate | Outcome |
+| --- | ---: | ---: | ---: | --- |
+| Native C | 41 | 119,687 / 157,656 | 75.92% | Complete |
+| Delegated C | 39 | 50,453 / 70,523 | 71.54% | Paused for JUnit approval |
+| Chat A | 8 | 19,984 / 25,773 | 77.54% | Returned |
+| Combined | 88 | 190,124 / 253,952 | 74.87% | |
+
+These runs measured cache reuse only. The delegated sample ends during
+conversion. A single run per mode is too little to rank them.
+
 ## Reproduction
 
 Use the [fixtures and runner](../examples/port/benchmarks/README.md)

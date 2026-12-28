@@ -20,7 +20,7 @@ from mundane.context import next_message
 from mundane.diagnostics import Diagnostics
 from mundane.models import show_models
 from mundane.snapshots import encode_snapshot
-from mundane.tokens import estimate
+from mundane.tokens import cache_stats, estimate
 from scratch import scratch_workspace
 from test_client import call, response
 from test_context import history
@@ -43,6 +43,17 @@ class TokenTests(unittest.TestCase):
     def sleep(self, delay):
         self.delays.append(delay)
         self.now += delay
+
+    def test_cache_stats(self):
+        invalid = {"prompt_tokens": 50, "prompt_tokens_details": {"cached_tokens": 51}}
+        unknown = [None, {"prompt_tokens": 100}, invalid]
+        self.assertIsNone(cache_stats(unknown))
+        cold = {"prompt_tokens": 100, "prompt_tokens_details": {"cached_tokens": 0}}
+        warm = {"input_tokens": 300, "input_tokens_details": {"cached_tokens": 200}}
+        self.assertEqual(cache_stats([cold])["hit_rate_pct"], 0)
+        self.assertEqual(cache_stats([cold, warm, *unknown]),
+                         dict(requests=2, input_tokens=400, cached_tokens=200,
+                              uncached_tokens=200, hit_rate_pct=50))
 
     def test_config(self):
         tmp = self.enterContext(scratch_workspace())

@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT))
 
 from mundane import client
 from mundane.__main__ import main
+from mundane.tokens import cache_stats
 
 
 def model_table(config, name):
@@ -88,6 +89,7 @@ write_approval = "never"
     if translator:
         stats["translator"] = sections["translator"]["name"]
     send = client.send
+    usages = []
     next_request = start
     stats["limits"] = dict(interval=interval, seconds=seconds, requests=requests, tokens=tokens)
 
@@ -108,7 +110,9 @@ write_approval = "never"
             reason = result["choices"][0].get("finish_reason")
             if reason not in (None, "stop", "tool_calls"):
                 stats["stop_reason"] = reason if reason in ("length", "content_filter") else "other"
-        count = (result.get("usage") or {}).get("total_tokens")
+        usage = result.get("usage")
+        usages.append(usage)
+        count = usage.get("total_tokens") if isinstance(usage, dict) else None
         if type(count) is int:
             stats["tokens"] += count
         else:
@@ -139,6 +143,7 @@ write_approval = "never"
             stats["status"] = "error" if code else "returned"
         return code
     finally:
+        stats["cache"] = cache_stats(usages)
         stats["seconds"] = round(time.monotonic() - start, 2)
         (out / "usage.json").write_text(json.dumps(stats, indent=2), encoding="utf-8")
         print(stats, flush=True)

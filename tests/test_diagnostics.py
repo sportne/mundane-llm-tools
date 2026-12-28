@@ -33,12 +33,15 @@ class DiagnosticTests(GitFixture):
 
     def test_chat_trace(self):
         target = self.root / "src/session.jsonl"
+        payload = json.loads(response("OK").read())
+        payload["usage"] = {"prompt_tokens": 100, "prompt_tokens_details": {"cached_tokens": 75}}
         replies = [response(calls=[call("read_file", {"path": "src/file.txt"}),
                                    call("read_file", {"path": "src/session.jsonl"}, "two")]),
-                   response("OK")]
+                   io.BytesIO(json.dumps(payload).encode())]
         with patch("builtins.input", side_effect=["dummy-test-token\nAuthorization: Bearer test-2", "/exit"]):
             self.assertEqual(self.invoke(["chat", "--verbose", "--trace", str(target)], replies), 0)
         self.assertIn("response demo", self.err)
+        self.assertIn("cached 75/100 input tokens (75.0%)", self.err)
         self.assertIn("tool read_file", self.err)
         self.assertIn("source code", self.err)
         text = target.read_text(encoding="utf-8")
@@ -51,6 +54,8 @@ class DiagnosticTests(GitFixture):
         self.assertIn("Directory access denied", rows[3]["result"])
         self.assertNotIn("trace", rows[3]["result"].lower())
         self.assertIn("seconds", rows[1])
+        self.assertIsNone(rows[1]["cache"])
+        self.assertEqual(rows[-1]["cache"]["uncached_tokens"], 25)
         self.assertEqual(self.out, "OK\n")
 
     def test_review_trace(self):

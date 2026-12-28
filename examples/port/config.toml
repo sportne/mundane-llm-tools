@@ -1,0 +1,13 @@
+# Copy beside the two project directories, outside both trees.
+[model]
+base_url = "http://127.0.0.1:11434/v1"
+name = "gemma4:26b"
+
+[access]
+readable_dirs = ["legacy", "replacement"]
+writable_dirs = ["replacement"]
+write_approval = "always"
+
+[port]
+correction_retries = 2
+execution_approval = "migration"

@@ -55,8 +55,8 @@ def parse_args(argv):
         command.add_argument("--config", type=Path,
                              help="Use only this TOML file. Default: ~/.mundane/config.toml "
                                   "with overrides from ./.mundane/config.toml.")
-    for command in (review, doctor, chat, migration):
-        command.add_argument("--verbose", action="store_true", help="Show model and tool timings")
+        command.add_argument("--verbose", action="store_true",
+                             help="Show timings and provider-reported prompt cache usage")
         command.add_argument("--model", dest="name")
         command.add_argument("--base-url")
         command.add_argument("--context-window", type=int)
@@ -169,9 +169,9 @@ def chat(model, workspace, diagnostics, services, session, resume):
 def main(argv=None):
     args = parse_args(argv)
     try:
-        model, access, services = load(args)
+        model, access, options = load(args)
         if args.command == "port":
-            port.run(args, access, model, services)
+            port.run(args, access, model, options)
             return 0
         with ExitStack() as stack:
             trace = None
@@ -202,7 +202,7 @@ def main(argv=None):
                     progress("History enabled. Saving plaintext chat and tool results on disk.")
                 session = Session(access, diagnostics.secrets, automatic=automatic)
                 try:
-                    chat(model, workspace, diagnostics, services, session, args.resume)
+                    chat(model, workspace, diagnostics, options, session, args.resume)
                 finally:
                     session.reset()
             elif args.command == "review":

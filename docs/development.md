@@ -42,6 +42,28 @@ forced process kill may leave that directory behind. Check `.scratch/`
 for the specific run before removing anything. Keep intentional results
 outside the run directory.
 
+## Where to start reading
+
+Start at [main](../mundane/__main__.py). [Configuration](../mundane/config.py)
+selects the model and grants. [Access](../mundane/access.py) checks paths
+on the workspace host. Follow the command you want to change.
+
+| Command | Path through the code |
+| --- | --- |
+| `doctor` | [Model discovery](../mundane/models.py) lists the primary endpoint's model IDs. [Client probes](../mundane/client.py) check tool calls without opening a workspace. |
+| `chat` | [Commands](../mundane/commands.py) handle slash input. [Sessions](../mundane/sessions.py) manage conversation state and [snapshots](../mundane/snapshots.py) encode it for storage. |
+| `review` | [Workspace setup](../mundane/workspace.py) pins two commits. [Review tools](../mundane/tools/review.py) expose only committed evidence to a single turn. |
+| `port` | [Port CLI](../mundane/port/cli.py) opens a named migration. [Workflow](../mundane/port/workflow.py) runs fresh turns for planning, conversion and review. [Submissions](../mundane/port/submissions.py) validate each stage's result. |
+
+When debugging a resumed port, check three things separately. A component
+can finish review while its tests are still unrun.
+
+- **Progress.** `Workflow.convert` chooses the next component from its status and dependencies.
+- **Interrupted operations.** [The migration record](../mundane/port/store.py)
+  tracks whether an edit or command was prepared, may have run or has a
+  confirmed outcome. [Recovery](../mundane/port/changes.py) reads a file back before crediting a save.
+- **Verification.** [Checks](../mundane/port/checks.py) compare each result with the current destination revision and command definition.
+
 ## Following a turn
 
 Start with `test_follow_up_and_usage` in [test_cli.py](../tests/test_cli.py).

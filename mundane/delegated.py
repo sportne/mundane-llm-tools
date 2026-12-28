@@ -3,7 +3,8 @@
 The translator starts fresh with the latest response and allowed schemas.
 It can identify an answer, return ordered calls or ask for clarification.
 The primary retains the conversation, and the shared agent loop checks and
-executes calls. The reserved final round bypasses the translator.
+executes calls. Only the answer-only round in chat and commit review
+bypasses the translator. A port stage still needs its submission tool.
 """
 
 import json

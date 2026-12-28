@@ -84,6 +84,52 @@ Press Ctrl+C in B during the wait. Expect `Cancelled. Back to chat.`
 Ask “What code?” Expect “PINE-47 is still here.” The cancelled edit never
 reaches approval. Check the file in the temporary workspace before stopping A.
 
+## Port a file and resume
+
+Try a migration without a model, Java or a build system. In terminal A run
+
+```sh
+python tests/fake_provider.py --script examples/fake-provider/port.json
+```
+
+Keep A running. Ignore its chat command. In **both** commands below,
+replace `URL` with the printed loopback endpoint including `/v1`.
+
+Create a fresh `stock-demo` directory **beside** the Mundane checkout.
+Copy [the port config](../port/config.toml) to `stock-demo/port.toml`.
+Create an empty `stock-demo/replacement/` directory and put the following
+in `stock-demo/legacy/stock.py`.
+
+```python
+def can_fulfill(available, requested):
+    return available > requested
+```
+
+In terminal B, from the Mundane checkout, plan the change.
+
+```sh
+python -m mundane port --workspace ../stock-demo --config ../stock-demo/port.toml --base-url URL --source legacy --target replacement --name stock --dry-run
+```
+
+1. Enter `Port stock to Java` and choose `none` for tests.
+2. Check for `legacy/stock.py -> replacement/Stock.java`. Enter `save`.
+   The replacement directory should still be empty.
+3. Resume the saved plan in the same terminal.
+
+```sh
+python -m mundane port --workspace ../stock-demo --config ../stock-demo/port.toml --base-url URL --resume stock
+```
+
+Enter `approve`, `guided` and `file` at the respective prompts. Inspect
+the diff before typing `yes`. The Java method should keep the original
+`>` comparison, so five available and five requested still returns false.
+This exercise preserves the original behavior, including its bug.
+
+Enter `yes` to continue to final review. Expect `1/1 components complete`
+and `Integration review: complete`. Open the printed `report.md` path.
+The [script](port.json) supplies the reviews. No build or tests ran.
+Stopping A leaves your `stock-demo` files and migration record intact.
+
 ## Review a real diff
 
 Use a checkout with at least two commits. Start the scripted server in A.

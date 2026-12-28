@@ -1,44 +1,47 @@
 # Port a component into an existing project
 
-Start with sibling directories `legacy/` and `replacement/` inside
-`../projects`. Keep a clean version-control checkpoint in the destination.
-Mundane writes approved changes directly. The source must stay stable
-while a migration is in progress.
+To try the full approval flow without a model, start with the
+[scripted stock migration](../fake-provider/README.md#port-a-file-and-resume).
 
-Save this as `../projects/port.toml`. Set a tool-capable model you have
-available. Both projects can be ordinary directories.
+For a live run, create `projects/` beside the Mundane checkout. Use
+your own two projects or copy the supplied [C++ source](benchmarks/account/legacy)
+and [Gradle project](benchmarks/account/target) into this layout.
 
-```toml
-[model]
-base_url = "http://127.0.0.1:11434/v1"
-name = "gemma4:26b"
-
-[access]
-readable_dirs = ["legacy", "replacement"]
-writable_dirs = ["replacement"]
-write_approval = "always"
-
-[port]
-correction_retries = 2
-execution_approval = "migration"
+```text
+projects/
+  port.toml
+  legacy/         account.cpp, account.h, account_test.cpp
+  replacement/    build.gradle, settings.gradle, src/
 ```
+
+Copy [config.toml](config.toml) to `../projects/port.toml` and set an
+available tool-capable model. Keep a clean checkpoint of the destination
+and leave the source unchanged throughout the migration. Run these commands
+from the Mundane checkout.
 
 ## Inspect the plan first
 
-From the Mundane checkout, run the following command.
+First verify the paths and grants. `--setup` creates the migration record
+and prints the readable roots and report path without contacting a model.
+If the paths are correct, resume with `--dry-run` to request a plan.
 
 ```sh
-python -m mundane port --workspace ../projects --config ../projects/port.toml --source legacy --target replacement --name pilot --dry-run
+python -m mundane port --workspace ../projects --config ../projects/port.toml --source legacy --target replacement --name pilot --setup
+python -m mundane port --workspace ../projects --config ../projects/port.toml --resume pilot --dry-run
 ```
 
-Describe a small goal, such as “Port the account balance checks to Java
-using the existing Gradle layout. Preserve unsigned comparisons.” Or try
+For the supplied files, ask “Port Account to Java as ledger.Account,
+implement the existing Ledger interface and preserve unsigned 32-bit
+limits. Keep the Gradle setup unchanged.” For a separate UI migration, try
 “Move the edit dialog from BX Motif to Qt Widgets. Keep the C++ backend
 and preserve callback behavior.”
 
 Press Enter to port tests and add missing coverage. Answer any questions,
 one at a time. Check the proposed source files, targets, build definitions
-and dependencies. Use `revise` followed by a request to change the plan.
+and dependencies. For example, `legacy/account.cpp` belongs in sources
+and `replacement/src/main/java/ledger/Account.java` in targets. The existing
+`Ledger.java` is useful context. If the plan replaces it, enter
+`revise Keep Ledger.java unchanged and implement its interface in Account.java`.
 Use `exclude` followed by a component ID to omit it and see dependency gaps.
 Enter `save`. No commands or project edits run during planning.
 

@@ -2,8 +2,8 @@
 
 Native models return calls directly. In delegated mode a translator supplies
 the calls and the primary sees plain-text results. Both paths run the same
-tools in order, detect repeated outcomes and reserve the last round for an
-answer based on evidence already gathered.
+tools in order and detect repeated outcomes. The last round is reserved
+for an answer in chat and review, or a single submission tool in port.
 """
 
 import json

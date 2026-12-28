@@ -1,9 +1,9 @@
 # Mundane LLM Tools
 
-Chat about a working tree, approve edits one at a time, or review two Git
-commits. Run from source with Python 3.11+ and Git. No installation or
-third-party Python packages are required. For commit review, Git on the
-workspace host must support [`--attr-source`](docs/tools.md).
+Chat about a working tree, approve edits, review two Git commits or port
+software into an existing project. Run from source with Python 3.11+ and
+Git. No installation or third-party Python packages are required. For
+commit review, Git on the workspace host must support [`--attr-source`](docs/tools.md).
 
 ## Quick start
 
@@ -18,6 +18,8 @@ Ask why an order for the last five units fails. The provider scripts the
 answers. Mundane reads and edits a real file in a temporary workspace.
 Follow the [approval walkthrough](examples/fake-provider/README.md) to
 decline one edit, approve the next and inspect the result.
+You can also [port the same stock check to Java](examples/fake-provider/README.md#port-a-file-and-resume)
+without a model or Java installation.
 
 **With local Ollama**, list your models from the checkout.
 

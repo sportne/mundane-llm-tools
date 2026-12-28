@@ -9,7 +9,8 @@
 | No changes in the permitted scope | Check both revisions and readable roots. Review ignores uncommitted changes. |
 | SSH connection timed out | Check that the host is reachable with your OpenSSH settings. For slow connections check `model.connect_timeout_seconds`. |
 | SSH worker reply timed out | A worker exchange exceeded `model.timeout_seconds`. Check the remote operation and network latency. |
-| SSH connection lost | The connection closed before a reply arrived. Mundane retries interrupted reads up to `model.retries` times. |
+| SSH connection lost | Chat and review retry interrupted reads up to `model.retries` times. For port, [verify the operation before resuming](configuration.md#ssh-connection-recovery). |
+| Port exited with work outstanding | Check the printed report for blocked components and pending integration review. Use the same workspace and config with [`--resume NAME`](../examples/port/README.md#approve-a-component). |
 | Write outcome unknown | Read the same path before editing again. The remote edit may have succeeded. Mundane never retries it automatically. |
 
 ## Activity and traces
@@ -23,8 +24,13 @@ For [SSH workspaces](configuration.md#ssh-workspaces), the spinner stops
 while you review the diff. After approval, `Saving remote file` means the
 CLI is waiting for the worker to confirm the write.
 
-Use `--verbose` for model and tool timings. For local chat or review, add
-`--trace src/session.jsonl` to create a new trace under a writable directory.
+Use `--verbose` for timings and prompt cache usage. For example,
+`cached 75/100 input tokens (75.0%)` means the provider reused 75 input
+tokens on that request. If the provider omits counts, the line shows no
+cache percentage and the response trace has `"cache": null`.
+
+For local chat or review, add `--trace src/session.jsonl` to create a new
+trace under a writable directory.
 Each event includes the turn and round. Model events identify the role.
 Relative trace paths start at the workspace root. **Traces can contain
 source code, prompts, and sensitive tool results.** A path requested by

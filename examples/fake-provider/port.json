@@ -1,0 +1,15 @@
+[
+  {"call": "read_file", "args": {"path": "legacy/stock.py"}},
+  {"call": "submit_plan", "args": {"components": [{
+    "id": "stock", "description": "Preserve the strict stock comparison for integer counts in Java.",
+    "sources": ["legacy/stock.py"], "targets": ["replacement/Stock.java"], "depends": []
+  }]}},
+  {"call": "save_target", "args": {
+    "path": "replacement/Stock.java",
+    "content": "public class Stock {\n    public static boolean canFulfill(int available, int requested) {\n        return available > requested;\n    }\n}\n"
+  }},
+  {"call": "submit_conversion", "args": {"status": "done", "summary": "Created Stock.canFulfill for Java int counts."}},
+  {"call": "read_file", "args": {"path": "replacement/Stock.java"}},
+  {"call": "submit_review", "args": {"evidence": "Five available and five requested still returns false.", "findings": []}},
+  {"call": "submit_review", "args": {"evidence": "One component with no other callers.", "limitations": "No build or tests ran.", "findings": []}}
+]

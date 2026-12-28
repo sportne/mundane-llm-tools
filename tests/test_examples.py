@@ -122,6 +122,33 @@ class ChatExamples(unittest.TestCase):
             self.assertNotIn("private notes", str(provider.requests))
 
 
+class PortExample(unittest.TestCase):
+    def test_plan_then_resume(self):
+        root = self.enterContext(scratch_workspace())
+        (root / "legacy").mkdir()
+        (root / "replacement").mkdir()
+        source = root / "legacy/stock.py"
+        source.write_text(STOCK, encoding="utf-8")
+        target = root / "replacement/Stock.java"
+        config = root / "port.toml"
+        with running_provider(example_steps("port")) as provider:
+            config.write_bytes((EXAMPLES / "port/config.toml").read_bytes())
+            args = ("port", "--config", str(config), "--workspace", str(root), "--base-url", provider.url)
+            plan = launch(ROOT, root, *args, "--source", "legacy", "--target", "replacement",
+                          "--name", "stock", "--dry-run", questions="Port stock to Java\nnone\nsave\n")
+            self.assertEqual(plan.returncode, 0, plan.stderr)
+            self.assertIn("legacy/stock.py -> replacement/Stock.java", plan.stdout)
+            self.assertFalse(target.exists())
+            replies = io.StringIO("approve\nguided\nfile\nyes\nyes\n")
+            with (patch("sys.stdin", replies), patch("mundane.terminal.discard_pending_input"),
+                  redirect_stdout(io.StringIO()) as output, redirect_stderr(io.StringIO()) as log):
+                self.assertEqual(main([*args, "--resume", "stock"]), 0, log.getvalue())
+            self.assertIn("Apply ", log.getvalue())
+            self.assertIn("1/1 components complete. Integration review: complete.", output.getvalue())
+            self.assertIn("return available > requested;", target.read_text())
+            self.assertEqual(source.read_text(), STOCK)
+
+
 class ReviewExample(GitFixture):
     def test_ssh_workspace_chat_and_review(self):
         steps = [{"call": "git_status"}, {"text": "Checked"},

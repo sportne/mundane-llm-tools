@@ -11,10 +11,11 @@ your copy of each TOML file.
 | --- | --- |
 | [Interactive chat](interactive-chat/README.md) | Launch, read a file, review a proposed edit and restore a session |
 | [Code review](code-review/README.md) | Select two commits and redirect findings |
+| [Port a project](port/README.md) | Review a plan, approve changes, resume and repair a migration |
 | [Delegated chat](delegated-chat/README.md) | Give only the latest response to a tool caller |
 | [Project overrides](project-overrides/README.md) | Separate the checkout, launch directory and workspace |
 | [SSH workspace](ssh-workspace/README.md) | Run chat and review against a remote project using a local configuration |
-| [Scripted sessions](fake-provider/README.md) | Try approvals, retries, cancellation, delegation and review on loopback |
+| [Scripted sessions](fake-provider/README.md) | Try chat, review and [port](fake-provider/README.md#port-a-file-and-resume) without a model |
 | [Add a tool](adding-a-tool/README.md) | Trace a small, permission-checked chat tool |
 | [Add a mode](adding-a-mode/README.md) | Reuse the agent loop with a smaller tool list |
 
@@ -73,8 +74,8 @@ omitted fields inherit and lists replace. Grant lists missing from both
 files allow nothing. Each tool path must be inside the workspace and its
 corresponding grant. See [configuration](../docs/configuration.md).
 
-For the first three examples use **one** sample at a time. Copy it into a
-disposable project as `.mundane/config.toml`. Keep existing settings intact
-by using a fresh project. Passing `--config .mundane/config.toml` isolates
+For interactive chat, code review and delegated chat, use **one** sample
+at a time. Copy it into a fresh project as `.mundane/config.toml` to keep
+existing settings intact. Passing `--config .mundane/config.toml` isolates
 that file from home settings. A custom TOML under `examples/` would resolve
 relative grants in the example folder, so copy the file before running.

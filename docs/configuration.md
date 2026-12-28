@@ -87,8 +87,8 @@ model modes. Use `"disabled"` to turn off writes entirely.
 | `"never"` | Apply permitted edits immediately, including in piped sessions. |
 | `"disabled"` | Remove both write tools, even with writable directories configured. |
 
-The directory restrictions apply in every mode. For local work, `--trace`
-can still create a trace file in a writable directory.
+The directory restrictions apply in every mode. In local chat and review,
+`--trace` can still create a trace file in a writable directory.
 Mundane rejects unknown settings in `[access]` and reports their names.
 
 For a private Ollama server, substitute the server's private IPv4 address.
@@ -138,7 +138,7 @@ Doctor always runs locally.
 
 The model provider receives project guidance and tool results. Resume
 requires the same host name or alias, workspace and sufficient read access.
-`--trace` is available only in local mode.
+`--trace` is unavailable over SSH.
 
 ### SSH connection recovery
 
@@ -147,10 +147,13 @@ closed connection between calls, it reconnects before the next request. A fresh
 worker must report the same workspace, grants, tools and pinned review
 commits. Mundane never switches to local execution.
 
-- **Interrupted read.** The CLI shows the reason and retry count. It uses
+- **Interrupted port operation.** Check the destination and any running
+  commands before using `port --ssh --resume NAME` with the same settings.
+  The migration uses its saved checkpoint to reconcile uncertain operations.
+- **Interrupted chat or review read.** The CLI shows the reason and retry count. It uses
   the primary model's `retries` setting (default 2). If retries run out,
   the turn ends and interactive chat accepts another question.
-- **Interrupted write.** Mundane never replays a write. If the outcome is
+- **Interrupted chat write.** Mundane never replays a write. If the outcome is
   unknown, ask chat to use `read_file` on the same path. Further edits
   are blocked in that chat until the read succeeds. If the file cannot be
   read, check it yourself before starting a new chat.
@@ -170,7 +173,8 @@ directory in the host's temporary folder.
 
 By default, the primary model calls tools directly. To use a text-only
 reasoning model, add a `[translator]` section to the same config.
-Only the translator needs native tool calling in this mode.
+The translator must support native tool calling. A separately configured
+`[port.review_model]` also calls tools directly.
 
 ```toml
 [translator]
@@ -197,9 +201,11 @@ confirmation. Keep the default `always` to review each proposed edit.
 Each new chat message starts a turn. A review is a single turn. A pair
 of model requests counts as one round. Clarification consumes a round.
 Set `max_rounds` in `[model]` or override it with `--max-rounds 30`.
-The last round is reserved for an answer from the primary model using the
-evidence gathered so far. It has no tools and skips translation. The default
-of 20 allows up to 19 rounds of investigation. A limit of 1 disables tools.
+The default of 20 allows up to 19 rounds of investigation. Chat and commit
+review use the last round for an answer without tools or translation.
+Each port stage reserves its last round for its [submission tool](PORT.md#how-a-model-finishes-a-stage)
+and keeps translation enabled when configured. A limit of 1 leaves no
+round for reading files or making edits.
 
 Configure each endpoint's `api_key_env` independently. CLI model overrides
 apply to the primary model. Running two large models on one Ollama server
@@ -271,14 +277,15 @@ This setting does not control billing or enforce quota limits.
 
 Set `tokens_per_minute = 30000` under `[model]` to share 30,000 tokens
 per rolling minute across all model endpoints in one CLI run. Override
-it with `--tokens-per-minute 30000` on chat, review, or doctor. Set zero
+it with `--tokens-per-minute 30000` on chat, review, port or doctor. Set zero
 to disable an inherited limit. With no configured value there is no limit.
 Separate CLI processes have separate budgets.
 
-The budget covers input and output, including translator calls, summaries,
-and retries. A new chat turn keeps the same budget. Mundane estimates each
-prompt and its tools, reserves room for a reply, and reports any wait on
-stderr. It uses the server's usage totals when available. Failed attempts
+The budget covers input and output, including translator and port reviewer
+calls, summaries and retries. A new chat turn keeps the same budget.
+Mundane estimates each prompt and its tools, reserves room for a reply
+and reports any wait on stderr. It uses the server's usage totals when
+available. Failed attempts
 retain their estimated input charge. Cancelling during connection setup
 releases the current estimate. Once sending may have started, the
 estimate stays in the budget until it expires.

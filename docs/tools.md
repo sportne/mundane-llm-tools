@@ -12,6 +12,13 @@ on each call. The [configuration guide](configuration.md) explains grants.
 | Look up earlier chat evidence | `search_history` when [interactive history](configuration.md#interactive-history) is enabled | Unavailable |
 | Query remote services | Configured services with tokens | Unavailable |
 
+[Port](../examples/port/README.md) uses the five filesystem readers across
+the source and destination, including Git-ignored files within the grants.
+Keep credentials outside both trees. Only conversion and repair can use
+`save_target` on planned destinations or `run_check` for configured commands.
+Each stage ends with a [submission tool](PORT.md#how-a-model-finishes-a-stage).
+Port has no Git, chat history or service tools.
+
 Chat uses Git's file list in a checkout and skips ignored files during
 discovery. An explicit read of an ignored file can still succeed inside
 a readable grant. Keep secrets outside those grants. Read permissions
@@ -94,6 +101,17 @@ token_env = "SONAR_TOKEN"
 | [Jira Data Center](https://developer.atlassian.com/server/jira/platform/jira-rest-api-examples/) | Search with JQL and read issues |
 | [Confluence Data Center](https://developer.atlassian.com/server/confluence/rest/v9230/api-group-content-resource/) | Search with CQL, read pages including CDATA code blocks and retrieve UTF-8 text attachments |
 | [SonarQube Server](https://docs.sonarsource.com/sonarqube-server/extension-guide/web-api) | Find projects, search issues, inspect quality gates and measures, and explain rules |
+
+To trace a ticket to code, check that `/tools` lists `read_jira_issue`
+and `read_gitlab_file`. Substitute your issue, project, ref and path in
+this chat request.
+
+> Read Jira STOCK-42. Compare its acceptance criteria with src/stock.py
+> on main in the GitLab project shop/orders. Would an order for the last
+> five units succeed? Cite the requirement and the exact file and line.
+
+Look for evidence from both services. If only one is available, check the
+other service's token in the shell that launched Mundane.
 
 For SonarQube, set `SONAR_TOKEN` to a user token with Browse access to the
 projects you need. In chat, try “Check the quality gate for pull request

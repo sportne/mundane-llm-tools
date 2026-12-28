@@ -1,27 +1,7 @@
 # Mundane implementation plan
 
-Use this file for open work and verification. Move completed milestones
-and their test results to [HISTORY.md](HISTORY.md). The [specification](SPEC.md)
-describes behavior and the [README](../README.md) covers daily use.
-
-The [port command](PORT.md) has a separate
-[phased implementation plan](PORT_PLAN.md).
-
-## Current work
-
-Focus on reviewing and simplifying existing code. Trace each operation
-from its caller to its tests. Keep straightforward, explicit steps when
-they make the next change easier to understand. Remove code that has
-no clear purpose. Prefer a regression test before changing behavior.
-
-The [first review pass](HISTORY.md#systematic-review) covered requests,
-session storage, tool registration, Git and file discovery, service results
-and interactive prompts. Keep the existing narrower scope guidance for
-large unstaged diffs on Windows.
-
-The [review follow-up](HISTORY.md#independent-review-follow-up) covers
-the five reported edge cases. Keep the schema test tied to real chat
-setup so new tools are checked without duplicating registration logic.
+See the [specification](SPEC.md) for current behavior and the
+[port reference](PORT.md) for migration decisions.
 
 ## Open questions and verification gaps
 

@@ -168,6 +168,3 @@ python examples/port/benchmarks/dialog/check.py .scratch/port-trials/dialog-a1/t
 python examples/port/benchmarks/account/check.py .scratch/port-trials/pilot-c1/target
 python examples/port/benchmarks/settlement/check.py .scratch/port-trials/pilot-c1/target
 ```
-
-See the [evaluation plan](../../../docs/PORT_EVALUATION.md) for repetition,
-counterbalancing, developer effort and criteria for larger pilots.

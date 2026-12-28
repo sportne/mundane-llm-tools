@@ -1,7 +1,6 @@
 # Development
 
-See the [specification](SPEC.md) for behavior, the [plan](PLAN.md) for
-open work and [history](HISTORY.md) for earlier decisions and results.
+See the [specification](SPEC.md) for behavior and the [plan](PLAN.md) for open work.
 Run `python -m unittest discover -s tests -v`
 for the offline suite. Network tests use temporary loopback servers.
 Run `python -m unittest discover -s tests -p test_examples.py -v` for

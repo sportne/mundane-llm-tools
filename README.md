@@ -62,4 +62,4 @@ root. `--config FILE` selects a single config.
 - [Configuration and permissions](docs/configuration.md) · [All TOML fields](config.example.toml)
 - [CLI, chat commands and sessions](docs/interactive.md) · [Tools and services](docs/tools.md)
 - [Troubleshooting](docs/troubleshooting.md) · [Development and tests](docs/development.md)
-- [Specification](docs/SPEC.md) · [Plan](docs/PLAN.md) · [History](docs/HISTORY.md)
+- [Specification](docs/SPEC.md) · [Plan](docs/PLAN.md)

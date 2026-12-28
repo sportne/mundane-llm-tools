@@ -1,101 +1,40 @@
 # Mundane LLM Tools
 
-This specification describes the CLI, the boundaries on model actions
-and the behavior to verify when changing the code. See the
-[quick start](../README.md#quick-start) to run it and the [plan](PLAN.md)
-for known gaps. Mundane uses Python 3.11+ and the standard library.
+Mundane runs from source with Python 3.11+ and the standard library.
+This specification covers the behavior that must survive changes to the
+implementation. See the [quick start](../README.md#quick-start) for setup,
+[examples](../examples/README.md) for workflows and [plan](PLAN.md) for open work.
 
-Mundane is a terminal assistant for reviewing and changing code. A developer
-can ask questions, approve edits, or run a review between two commits and
-redirect the findings to a file. Chat and review share a conversation
-loop and model client. Each command selects its own allowed tools.
-Doctor probes the endpoint separately. Port coordinates bounded planning,
-conversion, repair and review turns over a saved migration.
-
-Keep the implementation and its specification in this repository. The earlier
-projects are references. Running Mundane requires no sibling checkouts, Python
-packages from those projects, or installation step.
-
-## Using the assistant
-
-Run these commands from the Mundane checkout after configuring a
-model. Replace the example hashes with the base and head commits to review.
-
-```sh
-python -m mundane chat --workspace ../project
-python -m mundane review a31bc42 f891da0 --workspace ../project > review.md
-python -m mundane doctor
-```
-
-The local workspace defaults to the current directory. Git operations require the
-Git executable. A local or private OpenAI-compatible endpoint supplies the model.
-
-Keep the [examples](../examples/README.md) runnable from source. Show how
-to put the checkout on the Python import path without changing the launch
-directory. Explain which files load and how workspace, grants and approval
-limit each example. Include one run with separate checkout, launch and
-workspace directories. Demonstrate tool registration and the review mode's
-restricted set of tools using the existing implementations.
+## Commands
 
 ### Software migration
 
-Run [port](PORT.md#local-setup) to create or reopen a named local or SSH
-migration. Prompt independently for missing source and destination paths.
-Resolve the two existing directories inside the workspace and reject
-overlap, including aliases. Require a readable grant in each tree. Clip
-write grants to the destination. The planning workspace has only directory
-listing, file discovery, metadata, reading and text search. Read live
-files directly without Git filtering, snapshots or source monitoring.
+[Port](PORT.md) coordinates planning, conversion, review and repair.
+Only the port package owns migration state and approvals. Each stage
+starts a fresh turn with a restricted set of tools. Planning and review
+are read-only. Conversion and repair can edit approved destinations and
+request configured commands. Chat and commit review never gain these tools.
 
-Use the active configuration directory outside both trees for protected
-migration storage. Key each record by host, workspace and name. Check its
-version, canonical paths and previous read scope before resuming with
-current permissions. Allow one writer per record and replace each JSON
-checkpoint atomically. A new migration starts idle. Mark work pending
-before launch, mark the outcome unknown just before a side effect and
-record confirmation only after execution or reconciliation. Never
-automatically repeat an operation with an unknown outcome.
+Require two separate existing trees within the workspace and readable
+grants in both. Clip writes to the destination. Port reads live files,
+including ignored files, and assumes a stable source. Store the migration
+outside both trees. Allow one writer per migration. Atomically record an
+unknown outcome before launching each edit or command. Confirm it only
+after execution or reconciliation. Never automatically replay uncertain work.
 
-With `--setup` or no configured model, report the scope and checkpoint and
-exit. With a model, follow the [migration workflow](PORT.md). Keep planning,
-dry runs and independent reviews read-only. Save the approved component
-order, exclusions, decisions, test strategy and approvals. Refresh the
-Markdown report from each durable record. In conversion and repair, permit
-only planned destination files under current grants. Verify uncertain edits
-against disk before proceeding. Preserve manual changes on resume.
-
-Configured commands are opt-in. Only the port controller may run the
-approved build and test baseline before editing. In conversion and repair
-the model can request configured operations by name. Bind command approval
-to the host, destination and definition. Run fixed argument arrays without
-a shell, enforce time and output limits and retain uncertain outcomes for
-explicit reconciliation. A working directory does not confine project code.
-Keep source review, baseline outcomes and subsequent checks distinct.
+On resume, recheck host, workspace, canonical project paths and read scope.
+Reconcile edits against disk and preserve manual changes. Bind command
+approval to the host, destination and command definition. Record baseline
+checks separately from later checks and [model reviews](PORT.md#review-and-correction).
 
 ### Chat
 
-Start a simple prompt, accept follow-up questions, and keep the conversation
-in memory by default. Support [resumable sessions](#chat-commands-and-sessions)
-with optional automatic recording. A user can ask why a test fails,
-inspect the relevant code, then ask for a fix. Permitted reads run
-automatically. The trusted `[access].write_approval` setting controls chat
-writes in both model modes.
-
-| Setting | Behavior |
-| --- | --- |
-| `"always"` (default) | Require interactive stdin and stderr. Show the path and diff and require `yes` for each change. |
-| `"never"` | Apply permitted writes without prompting, including in piped chat. |
-| `"disabled"` | Disable both write tools regardless of directory permissions. |
-
-Reject other settings. Omit unavailable tools and enforce the policy again
-at execution. In both terminal layouts, show how to approve with `yes`
-or decline with Enter. Include the target path in the prompt when it fits.
-Trim surrounding whitespace and accept only `yes`, ignoring case. For
-any other reply, report that the user declined and the file is unchanged.
-Keep the instruction to respect a refusal in the model prompt.
-
-All modes retain directory and file safety checks. Explicit CLI trace output
-is independent of chat approvals. Review and doctor never gain write tools.
+Keep a conversation in memory with optional [saved sessions](#chat-commands-and-sessions).
+Apply the [write policy](configuration.md#workspace-and-directory-permissions)
+in native and delegated modes. Omit unavailable tools and recheck permission
+at execution. Default approval requires interactive input and stderr.
+Only a case-insensitive `yes` after trimming whitespace approves the preview.
+Respect refusals. Trace output grants no edit tools.
 
 Report each confirmed local or SSH save on stderr immediately, even if
 the next model request fails. If writing or closing an opened file fails,
@@ -146,25 +85,17 @@ produce a diagnostic on stderr and a nonzero exit status.
 
 ### Endpoint diagnostics
 
-`doctor` checks connectivity and model availability with a small test
-request. Verify native tool calling with a harmless synthetic tool on the
-model responsible for tool calls. In delegated mode, also test the handoff
-from the reasoning model. Report which step failed and exit nonzero on
-failure. Run only on request, using no repository content or real tools.
+`doctor` checks the configured tool caller with a synthetic request.
+Check the handoff too when a translator is configured. Never send project
+data or run workspace tools. Identify the failing step and exit nonzero.
 
-`doctor --list` and `doctor --probe-all` use the primary endpoint's
-OpenAI-compatible `GET /models` relative to its base URL. Require no
-model name or translator for discovery. Use the same authentication,
-timeouts and retries as chat. Validate the list before probing and keep
-the first occurrence of each ID in server order. Do not require listing
-for ordinary commands or call provider-specific endpoints.
-
-Report optional context length and advertised tool, thinking and vision
-capabilities separately from live results. Missing information is unknown.
-Listing alone sends no completions. For `--probe-all`, run the native
-probe once per distinct ID with the shared token budget, without delegation.
-Continue after individual failures. Exit nonzero if any probe failed or
-there were no models to probe.
+[Model discovery](interactive.md#discover-models) uses the primary
+endpoint's `GET /models` without requiring a model name or translator.
+Validate the list before probing. Preserve the first occurrence of each
+ID in server order. Keep advertised capabilities separate from probe
+results. Listing alone sends no completions. Probe each distinct ID
+natively, continue after failures and exit nonzero for a failed probe
+or an empty probe list. Other commands do not require discovery.
 
 ### Debugging
 
@@ -229,38 +160,16 @@ Show completion or failure and make it clear when chat is ready for input.
 Include the target path for file tools. Escape control characters and keep
 credentials, search terms and file contents out of progress messages.
 
-In a terminal, animate one status line during HTTP requests, retry delays
-and token waits. Clear it before further output, including on failure.
-Retain tool activity and retry notices in normal scrollback. Separate
-answers and review reports with blank lines. Keep native terminal scrollback.
-The fixed prompt handles line editing. Redirected stderr gets plain progress
-lines and redirected stdout gets just the answers or report. Use UTF-8
-for piped questions and redirected stdout. Model requests use
-non-streaming responses.
+Send answers and reports to stdout and progress to stderr. Use UTF-8
+for piped questions and redirected stdout. Model replies are non-streaming.
 
 ### Interactive layout
 
-Use the fixed layout by default for chat and review when stdin, stdout
-and stderr are attached to an interactive ANSI terminal at least 40
-columns wide and 6 rows high. Keep `--fixed` as an explicit selection.
-Use line-by-line output for `--no-fixed`, redirected streams or unsupported
-terminals. Doctor always uses line-by-line output.
-
-Show Mundane, the command and the latest tool in a top banner. Reserve space
-on the right for `CTX 00%` through `CTX 100%`. Use the compaction token
-estimate for the primary model's current messages and tool definitions,
-divided by its full configured context window. Track the conversation
-through compaction. Exclude the temporary final reminder, separate
-translator requests and the rolling token budget.
-Place status above the bottom prompt. Show when input is paused during requests.
-On the next key after a resize, use the new dimensions for the prompt and
-menu. Keep the text and selection while the menu fits. Below the minimum
-size, hide the menu and disable completion immediately, even if the first
-key after the resize is Enter or Tab.
-Keep answers, tool activity and full diffs in normal terminal history.
-Review stays read-only. In either layout, discard pending terminal input
-after displaying a proposal and before asking for approval. If the input
-queue cannot be cleared, skip the write.
+Follow the [terminal layout rules](interactive.md#interactive-layout).
+Preserve scrollback and use plain progress on redirected stderr. Recheck
+dimensions before acting on a menu key after resize. Never accept a
+hidden completion. In either layout, clear pending input after displaying
+the diff and before requesting approval. Skip the write if clearing fails.
 
 In interactive chat, Ctrl+C during a turn or command returns to the prompt.
 Commit changes to conversation history only when the command or answer
@@ -279,50 +188,17 @@ noninteractive runs, review and doctor.
 
 ### Chat commands and sessions
 
-A session is one continuing conversation. `/save` names it and keeps it
-indefinitely. `/load` continues that same session. See the
-[interactive guide](interactive.md#chat-commands) for examples.
+Handle [slash commands](interactive.md#chat-commands) locally. Reject
+unknown commands. An initial `//` sends a literal slash to the model.
+Plain chat starts fresh. Explicit resume selects the newest compatible
+session. Never silently switch if it is busy or damaged.
 
-In fixed chat, typing `/` filters a menu above the prompt. Up and Down
-move the selection, Tab completes it, Enter accepts it and Escape cancels.
-Cancel even when ordinary typing immediately follows Escape. Show the
-position and number of results. Match commands using the same whitespace
-rules as execution. Keep commands out of model turns and approval prompts.
-Reject unknown commands locally. Use `//` to send text starting with a slash.
-
-- `/help` and `/tools` list commands and currently available tools.
-- `/models` shows the same list as `doctor --list` without changing the
-  conversation or the selected models.
-- `/context` reports estimated use and limits. `/compact` summarizes
-  completed history with the primary model and reports the change.
-- `/save` keeps the current nonempty conversation, including its recorded
-  history, until explicitly deleted. On first save ask the primary model
-  for a short name with tools disabled and a 512-token limit. Keep the
-  existing 19-character safe name, timestamp and collision handling.
-  Fall back to `session` if naming fails. Repeating `/save` updates the
-  same session without another naming request.
-- `/load` lists compatible automatic and kept sessions together, newest
-  activity first. Show name, last activity, turn count and a visible
-  kept marker. Reuse the existing prefix completion and navigation keys.
-  In line mode print the choices. `/load NAME` resumes an exact selection.
-  Prefer an exact name over longer matches. Never guess between sessions.
-- `/clearctx` starts a fresh conversation and detaches the old history.
-  Explain in help and on confirmation that saved sessions and terminal
-  scrollback are preserved. Keep current instructions, tools and rate
-  limits. `/exit` and `/quit` leave retention unchanged.
-- `/rename NAME` changes the current stored session's name without
-  changing its identity or retention. Accept 1-64 lowercase ASCII letters,
-  digits and hyphens, starting with a letter or digit. Require a unique
-  name. `/delete NAME` requires an exact selection and confirmation with
-  `yes` on an interactive terminal. Refuse to delete an active
-  session. Both commands operate locally.
-
-Plain `chat` starts fresh. `python -m mundane chat --resume` explicitly
-selects the most recently active compatible session using the same rules
-as `/load`. Report the selection. If none exists, say so. Never silently
-switch to a different session when the chosen one is busy or damaged.
-If metadata is unreadable or missing alongside a saved context or log, suggest
-starting chat and selecting a trusted session explicitly with `/load`.
+On the first `/save`, request a short name with tools disabled and a
+512-token limit. Fall back to `session` on failure. Repeated saves update
+the same session. Load and delete require unambiguous names. Deletion
+requires terminal confirmation and an inactive session. Rename preserves
+identity and retention. Clearing context detaches the session while
+preserving stored data, instructions, tools and rate limits.
 
 ### Session storage and resumption
 
@@ -337,15 +213,11 @@ Names are display labels and never determine filesystem paths.
 | `history.jsonl` | Original recorded exchanges, including evidence removed by compaction |
 | `.lock` | Operating system lock held by the active writer |
 
-With `[history].enabled = true` and terminal input, start storage on the
-first completed turn. Derive a provisional name from the redacted first
-question without a model call. Update the same session after each completed
-turn and successful `/compact`.
-
-With history disabled or input piped, remind users on save or load that
-they must run `/save` again to keep later turns. Only `/save` persists
-context in these modes. Leave existing logs untouched and disable search.
-Review and doctor never create or resume chat sessions.
+Apply the [history settings](configuration.md#interactive-history) only
+to interactive chat. When enabled, create storage on the first completed
+turn using a provisional name derived locally from the redacted question.
+Update it on completed turns and successful manual compactions. Otherwise
+only explicit saves persist context and existing logs remain untouched.
 
 Restore the saved working context directly. Reconnect the same session's
 recorded history when enabled and continue its numbering. Loading alone
@@ -394,15 +266,10 @@ parts in native tool-call messages. Exclude the system prompt and configured sec
 
 ### Optional interactive history
 
-`[history]` accepts `enabled` (boolean, default false) and `retention_days`
-(positive integer, default 30). Only interactive chat with terminal input
-can automatically record or search. On enabled chat startup, remove only
-inactive, unkept sessions past the retention period since their last
-activity. Expire context and history together. Never expire kept sessions
-or delete active, locked or unrecognized data. Warn and continue on a
-cleanup failure. For deletion and expiration, move the complete session
-out of the picker before removing individual files. Retry unfinished
-removals on the next enabled interactive startup.
+Expire only inactive, unkept sessions past their retention period.
+Keep unknown data and locked sessions. Move a session out of the picker
+before removing its files. Warn on cleanup failures and retry unfinished
+removals at the next startup with interactive history enabled.
 
 Record each successful turn after displaying its answer. Keep original
 user messages, assistant replies, tool calls and tool output even when
@@ -441,21 +308,13 @@ configuration.
 Use one HTTP client for OpenAI-compatible Chat Completions and Models. Set request
 timeouts and report endpoint errors clearly.
 
-- **Native** is the default. Send the permitted tools to the reasoning
-  model and use its native calls or final answer.
-- **Delegated** supports a reasoning model without native tool calling.
-  Describe the available tools in its prompt. Suggest one `REQUEST` line
-  per action, followed by a single `END_REQUEST` for the whole batch, or
-  an `ANSWER`. Accept ordinary prose and imperfect formatting. The
-  primary model acts as the sole assistant with the full managed
-  conversation. The second model starts fresh each investigation round with its
-  own instructions, allowed tools and only the latest primary response.
-  The translator interprets that response. It returns one or more ordered
-  native calls, marks the primary text as the answer, or requests
-  clarification. Instruct it to request clarification for the whole
-  decision if any action is ambiguous or incomplete. Clarification runs
-  no tools and uses the same round budget. Preserve the primary model's
-  answer and return each tool result to it as text.
+Native models receive the available schemas directly. In
+[delegated mode](configuration.md#optional-two-model-mode) the primary
+receives tool descriptions in its instructions and results as text. Give
+the translator just its instructions, schemas and the latest primary
+reply. It can translate prose or explicit requests into ordered calls,
+accept the primary answer or ask for clarification. If any action is
+ambiguous, clarify the whole batch without executing calls.
 
 Send the `END_REQUEST` and simulated tool-result stop strings only to
 the delegated primary during investigation and the delegated doctor
@@ -549,8 +408,7 @@ Keep the original request's tool settings and never increase the output
 limit sent on the rejected attempt. In a delegated
 investigation, preserve the primary tool instructions and both stop
 strings. The intermediate summary uses neither tools nor stop strings.
-If the request still cannot fit, explain the limitation and stop. Discard
-conversation state on exit.
+If the request still cannot fit, explain the limitation and stop the turn.
 
 ### Prompt caching
 
@@ -562,19 +420,12 @@ to reuse a matching prefix.
 
 ### Shared model rate limit
 
-`[model].tokens_per_minute` is a nonnegative integer. Zero or omission
-disables throttling. `--tokens-per-minute` overrides this setting for
-the command. All model calls in the process share one rolling 60-second
-budget across endpoints, roles, and conversation turns. Count reasoning,
-translation, compaction, diagnostics probes, and HTTP retries. Service
-tool requests are outside this budget.
-
-Estimate input tokens including tool descriptions and allow space for
-the response. Wait only until enough previous charges expire. Report
-the wait on stderr and in the optional trace. Replace estimates with
-reported input and output totals when supplied. An oversized task must
-compact or fail clearly instead of waiting forever. A wait consumes no
-extra rounds and must never repeat completed tools.
+Apply the [rolling token budget](configuration.md#shared-token-limit)
+across all model roles and turns, including probes, summaries and retries.
+Exclude service calls. Reserve input and response space per attempt,
+then replace estimates with reported totals. A wait consumes no round
+and never repeats completed tools. Compact or fail if a single request
+cannot fit.
 
 ### Slow and interrupted connections
 
@@ -591,15 +442,9 @@ the client disconnects. On Windows, a blocked read may last until the
 peer closes its end or the socket times out. Never wait for that read
 before returning to chat.
 
-Use the standard library for model and service requests. Share the retry
-loop. Only model requests consume the token budget. Apply the service
-response size limit to every service request, including POST. Open a fresh
-connection for each attempt. Allow 10 seconds to connect, including TLS,
-then 180 seconds of socket inactivity for models and 30 seconds for
-services. These are per-operation timeouts. Each of `[model]` and
-`[translator]` can set `connect_timeout_seconds` and `timeout_seconds`
-independently (1–86400 seconds). The matching CLI flags
-`--connect-timeout-seconds` and `--timeout-seconds` override the primary model.
+Model and service requests share one retry loop. Open a fresh connection
+per attempt, enforce [connection and inactivity timeouts](troubleshooting.md#slow-or-interrupted-connections)
+and apply the service response size limit to every method.
 
 - Retry temporary DNS failures, refused or interrupted connections,
   timeouts, incomplete responses, invalid JSON and HTTP 408, 429, 500,
@@ -621,29 +466,12 @@ independently (1–86400 seconds). The matching CLI flags
 
 ## Tools and commands
 
-Follow the [llm-tools](https://github.com/sportne/llm-tools/tree/main/src/llm_tools/tools)
-pattern of small tool classes. Each declares a name, description, input
-dataclass, whether it writes, and an execution method. Use the input fields
-to generate the model's argument schema and validate calls at runtime.
-Start with the types the tools actually use. Return plain text when sufficient.
-
-Register tools explicitly in Python. Reject duplicate names within a
-command, including across optional services and workspace tools.
-Pass the workspace and any service client separately from model arguments. Enforce
-the command's allowlist at execution time, even if a model requests a tool
-it was never shown.
-
-| Module | Operations |
-| --- | --- |
-| Filesystem | List directories, find and inspect files, search text, read ranges, create, edit or overwrite text files |
-| Port | Save approved destination changes and request named operations in conversion and repair |
-| Chat history | Search earlier messages and tool results in this interactive chat when enabled |
-| Git | Status, log, diff, read and search files at a revision |
-| GitLab | Search code, read files and merge requests |
-| Bitbucket | Search code, read files and pull requests |
-| Jira | Search and read issues |
-| Confluence | Search and read pages and retrieve attachments |
-| SonarQube Server | Find projects, search issues, read quality gates, measures and rule descriptions |
+Register [tools](tools.md) explicitly per command. Reject duplicate names,
+including across workspace and service tools. Enforce the allowlist at
+execution. Keep trusted workspace and service objects separate from model
+arguments. Use the same fields for schema generation and validation.
+[Port submissions](PORT.md#how-a-model-finishes-a-stage) validate their
+nested arguments before the workflow receives a result.
 
 Label source excerpts and search matches with a workspace-relative path,
 line numbers, and the commit ID or working-tree label. Preserve these
@@ -677,62 +505,13 @@ Treat repository and service content as data.
 Enable each service module separately through configuration and use
 its HTTP API directly. Report unsupported attachment formats clearly.
 
-To add a tool, implement it in the relevant module and register it for the
-appropriate commands. Mark file-changing tools with `writes = True` so chat
-can filter them by policy. Use the shared target checks and approval flow
-in `edits.py` when executing a write.
-
-To add a standalone command, define its arguments in `parse_args`, choose
-whether it needs workspace and service settings in `config.load`, and
-dispatch it explicitly in `main`. For agent commands, pass the prompt,
-inputs and allowed tools to `run_turn`. Review is the first example.
-
 ## SSH workspaces
 
-Chat, review and port run locally by default. Add `--ssh` to use a remote
-workspace. Target Linux first and support Windows with the same protocol.
-Use the system SSH client and the Python standard library. The remote
-account needs SSH access, Python 3.11+, Git for Git tools and a writable temporary
-directory. It needs no Mundane checkout, installation, config or service.
-
-### Selecting the workspace
-
-Keep a [complete SSH example](../examples/ssh-workspace/README.md) runnable
-from the local checkout. Start read-only. Show how to check noninteractive
-login, use a separate OpenSSH config through `Include`, and run chat and
-two-commit review. Link to the execution and recovery rules in the
-[configuration guide](configuration.md#ssh-workspaces).
-
-Load configuration on the CLI machine using the usual precedence. For
-example, these sections in a local TOML file select a Linux project.
-
-```toml
-[ssh]
-host = "dev-server"
-workspace = "/home/steve/projects/example"
-
-[access]
-readable_dirs = ["."]
-writable_dirs = ["src", "tests"]
-write_approval = "always"
-```
-
-```sh
-python -m mundane chat --ssh
-python -m mundane review a31bc42 f891da0 --ssh
-```
-
-Use a trusted host name or SSH config alias. SSH handles authentication
-and host key checks in batch mode. Set `ssh.python` to `"python3"`
-(default) or `"python"`. Require an absolute remote workspace, such as
-`C:/Projects/example` on Windows. An explicit `--workspace` overrides
-`ssh.workspace`. Without `--ssh`, ignore `[ssh]`. Doctor stays local.
-
-In SSH mode, pass the merged access settings as data. Resolve absolute
-grants on the remote host and relative grants against the remote workspace.
-Thus `"."` covers that workspace. Apply the same [directory checks](#directory-permissions)
-there, including link checks. Never interpret remote paths using the
-client OS or load a remote TOML file.
+Use the system SSH client in batch mode with a trusted destination.
+The [SSH configuration](configuration.md#ssh-workspaces) stays local.
+Resolve grants against the absolute workspace on the remote host and
+apply the same [directory checks](#directory-permissions) there.
+Never interpret remote paths with client OS rules or load remote TOML.
 
 ### Tool execution
 
@@ -760,7 +539,7 @@ startup message. Keep SSH controls and diagnostics out of model prompts.
 
 1. Build a small `.pyz` archive in memory from an explicit list of Mundane
    modules and a worker entry point. Reuse the existing tool code.
-2. Open one SSH connection per chat or review without a pseudo-terminal.
+2. Open one SSH connection per chat, review or port without a pseudo-terminal.
    Run a fixed Python launcher in isolated mode. Send an initialization
    line with the archive length, followed by the archive bytes over stdin.
    Keep workspace paths, revisions and model inputs out of the SSH command
@@ -782,25 +561,12 @@ worker inactivity timeout. A forced kill, host crash or locked
 file can leave temporary files. Report cleanup failures when possible.
 Never cache the worker or sweep other invocations' temporary directories.
 
-Use the primary model's `connect_timeout_seconds` for the SSH connection,
-`timeout_seconds` for each exchange and `retries` for interrupted reads.
-Animate the existing terminal wait indicator during remote tool calls.
-Clear it before showing a proposed change. Resume it after the user
-answers, including while waiting for confirmation of a save. Redirected
-activity stays plain and review output stays on stdout.
-
-Distinguish connection timeouts, reply timeouts and lost connections.
-Show the reason and read retry count together. Keep actionable startup
-errors and actual cleanup warnings. Avoid redundant SSH exit messages
-on cancellation or an interrupted exchange.
-Exclude human approval time. Never fall back to local execution.
-Reconnect before sending a new request if the idle connection has closed.
-On reconnect, transfer a fresh worker and recheck the destination,
-workspace, grants and pinned review commits before continuing.
-If a write may have started and its result is lost, stop the batch,
-report the uncertain outcome and require a successful `read_file` on the
-same path before another edit in that chat.
-Never automatically replay a write.
+For chat and review, retry interrupted reads within the configured budget.
+Exclude approval time from worker timeouts. Reconnect idle channels with
+a fresh worker and recheck workspace, grants and pinned commits. Never
+fall back to local execution. After an uncertain chat write, stop the batch
+and require a successful read of the same path before another edit.
+Port reconciles interrupted operations through its saved checkpoint.
 
 ## Configuration
 
@@ -818,92 +584,18 @@ last. Reject unknown keys in `[access]` and name them in the error.
 Changing a `base_url` with inherited credentials requires setting the
 corresponding `api_key_env` or `token_env` explicitly in the override.
 Check this before merging, including a separate port review endpoint.
-Only chat uses services. Model discovery with
-`doctor --list` or `doctor --probe-all` skips the translator.
-Both files must be trusted because either can grant access or configure
-an endpoint. Read credentials from environment variables.
 
-Keep [config.example.toml](../config.example.toml) complete and usable with
-one local model, read-only access and optional integrations commented out.
-Show both absolute and relative grants. Test the example with the
-default approval policy and initialize its optional clients offline with
-dummy credentials.
-
-This example assumes Mundane starts in the parent of `project` and uses
-a default config. The assistant can read the whole project and propose changes
-only under `src` and `tests`.
-
-```toml
-[model]
-base_url = "http://127.0.0.1:11434/v1"
-name = "your-local-model"
-context_window = 32768
-
-[access]
-readable_dirs = ["./project"]
-writable_dirs = ["./project/src", "./project/tests"]
-write_approval = "always"
-```
-
-CLI flags override the model name, endpoint, context window, compaction
-buffer, output limit and round limit.
-Delegated mode adds a translator model and endpoint, which may share the
-reasoning model's server. Remote services each have their own optional
-settings. An unconfigured service must never block local work.
+Only chat uses service settings. Keep [the sample config](../config.example.toml)
+usable for read-only chat. See [configuration](configuration.md) for
+supported options and defaults.
 
 ### Credentials
 
-Put service URLs and **environment variable names** in the trusted TOML
-file. Supply the actual keys and tokens in the environment of the process
-launching Mundane. Each client reads only its named variable. Do not accept
-secret values in TOML, CLI arguments, URLs, or model-supplied tool arguments.
-
-For example, replace the local `[model]` section above with the following
-sections for a private model and five optional integrations. Keep `[access]`
-unchanged. A service is disabled if its section is absent from the merged
-configuration. Omitting a service, translator or model key locally preserves
-the home setting. Use a standalone `--config FILE` without those settings
-to run without them.
-
-```toml
-[model]
-base_url = "https://llm.example.internal/v1"
-name = "review-model"
-context_window = 32768
-api_key_env = "MUNDANE_MODEL_API_KEY"
-
-[services.gitlab]
-base_url = "https://gitlab.example.internal"
-token_env = "GITLAB_API_TOKEN"
-
-[services.bitbucket]
-base_url = "https://bitbucket.example.internal"
-token_env = "BITBUCKET_API_TOKEN"
-
-[services.jira]
-base_url = "https://jira.example.internal"
-token_env = "JIRA_API_TOKEN"
-
-[services.confluence]
-base_url = "https://wiki.example.internal"
-token_env = "CONFLUENCE_API_TOKEN"
-
-[services.sonarqube]
-base_url = "https://sonar.example.internal"
-token_env = "SONAR_TOKEN"
-```
-
-| Client | Credential and HTTP header |
-| --- | --- |
-| [OpenAI-compatible model](https://developers.openai.com/api/reference/overview/#authentication) | Send the key from `api_key_env` as `Authorization: Bearer <key>`. Unauthenticated endpoints require that setting to be absent from the merged configuration. |
-| [GitLab](https://docs.gitlab.com/api/rest/authentication/) | Send the access token as `PRIVATE-TOKEN: <token>`. |
-| [Bitbucket Data Center](https://confluence.atlassian.com/bitbucketserver/http-access-tokens-939515499.html) | Send an HTTP access token as `Authorization: Bearer <token>`. |
-| [Jira and Confluence Data Center](https://confluence.atlassian.com/enterprise/using-personal-access-tokens-1026032365.html) | Send each service's personal access token as `Authorization: Bearer <token>`. |
-| [SonarQube Server](https://docs.sonarsource.com/sonarqube-server/extension-guide/web-api) | Send a user token as `Authorization: Bearer <token>`. |
-
-In delegated mode, `[translator]` has its own `base_url`, `name`, and
-optional `api_key_env`. To share a key, explicitly name the same variable
-in both sections. Local Git operations need no service token.
+Read secrets from named environment variables. Keep their values out of
+TOML, URLs, CLI arguments and model-controlled tool inputs. Model clients
+have independent key settings. Use Bearer authentication for keyed models
+and [services](tools.md#optional-services-for-chat) except GitLab, which
+uses `PRIVATE-TOKEN`.
 
 - If a named model key is missing or empty, fail before sending a request
   and identify the missing variable. For a service with a missing token,
@@ -912,7 +604,7 @@ in both sections. Local Git operations need no service token.
 - Bind credentials to the configured HTTPS endpoint. Refuse HTTP redirects,
   including attachment downloads. An endpoint override must
   never silently carry a key to another origin. Allow unauthenticated
-  local HTTP as in the first example.
+  HTTP only for local or private model endpoints.
 - Keep authentication in the HTTP clients. Keep authorization headers out
   of prompts and traces. Redact configured credentials in diagnostics,
   session files and service results. Drop externally supplied JSON fields
@@ -1007,68 +699,13 @@ tools filesystem access to those paths.
 
 ## Delivery and acceptance
 
-Keep disposable test, demo and benchmark files in the checkout's ignored
-`.scratch/` directory. Each invocation owns a separate run directory
-and gives tools a workspace inside it. Keep subprocess temporary files
-outside that workspace but inside the run. Stop Git discovery at the run
-directory so a plain fixture stays independent of the enclosing checkout.
-When Git is available, initialize a separate repository in the standalone
-demo workspace so file discovery works from another terminal.
-Clean up only that run on normal exit, exception or Ctrl+C. Leave explicit
-outputs such as `--record` files at the paths chosen by the developer.
-Live SSH workers keep their existing host-side cleanup rules.
+Run the [offline suite](development.md) in disposable workspaces. Exercise
+the real CLI, temporary Git repositories, packaged workers and scripted
+loopback responses with dummy credentials. Verify the evidence sent to
+each model, resulting files, exit status and recovery after interruption.
+Keep the [port acceptance cases](PORT.md#integration-and-acceptance)
+independent of live models and external builds.
 
-Exercise example configs and scripted sessions against the loopback
-provider with temporary projects and no external credentials. Check the
-tool requests, file changes and committed evidence behind the answers.
-For delegated chat, verify a permitted read, a denied read and the absence
-of write tools. Test a local override that clears a home write grant inside
-the workspace. After loading a session, check that the next model request
-includes the last committed context and excludes unrelated turns. Confirm
-that the resumed session can retrieve its own compacted evidence and
-continues under the same ID. Test that kept sessions survive cleanup.
-
-Run `python -m unittest discover -s tests -v` from the checkout. Scripted
-model responses and temporary Git repositories keep the following checks
-independent of live endpoints and credentials.
-
-- Drive the actual CLI against a test-only loopback Chat Completions server.
-  Script native and delegated turns, tool calls, usage, context limits,
-  latency, failures and retries. Capture stdout, stderr, exit status and
-  on-disk changes. Support manual replay with disposable data and optional
-  request logging. Never log HTTP headers. Scripted answers test delivery
-  and evidence flow, not a model's ability to discover a defect.
-- Check terminal-only prompts, edit previews, refusals, approvals, activity
-  during a wait and cancellation in an interactive session.
-- Review two commits with a conflicting working-tree edit. Verify the
-  model sees committed content, writes are unavailable, and redirected
-  output contains only the report.
-- Under the default policy exercise an approved edit, a declined edit,
-  an invalid argument and an ambiguous replacement. Only the approved
-  edit changes a file. Test all three policies in piped chat in both modes.
-- Check that unexpected Git operations and extra options fail before launch.
-  Verify the selected executable, literal option-like paths and search terms
-  against a temporary repository. Changing PATH must not change the selected Git.
-- Test separate read and write roots, missing lists, traversal, symlink
-  escapes, and a new file under a linked parent. Check that Git history,
-  renames, searches, and traces cannot bypass these limits.
-- Verify ignored files stay out of discovery, excerpts retain line numbers,
-  and review uses only permitted base-commit instructions.
-- Simulate a repeated tool call, a failed endpoint probe, and a successful
-  delegated probe. Check that traces are opt-in and omit credentials.
-- Have both model modes request the same read. Check delegated batches
-  from prose and structured text, ordered results, per-call errors and
-  approvals. Verify that a translator clarification runs no tools.
-- Force compaction during a review with a small context window. Verify
-  that the commit IDs, current task, and recent tool results survive.
-- Use a loopback server to delay headers and bodies, interrupt requests,
-  misstate response lengths, return invalid JSON and simulate HTTP 503
-  and 429. Verify recovery, bounded retries and immediate failure on 401.
-- Exercise each remote module against sample HTTP responses, including
-  missing credentials and service failures. With distinct dummy tokens,
-  verify the exact headers for each client, no authentication for an
-  unkeyed model, and no credential forwarding on a cross-origin redirect.
-
-Out of scope are a database, a web
-interface, user accounts, arbitrary shell execution, repository indexing,
-plugin discovery, and a separate workflow engine.
+Out of scope are a database, a web interface, user accounts, arbitrary
+shell execution, repository indexing, plugin discovery and a separate
+workflow engine.

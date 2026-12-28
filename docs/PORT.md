@@ -2,8 +2,6 @@
 
 Plan, convert, review and repair a project one component at a time. Start
 with the [walkthrough](../examples/port/README.md) to try a saved dry run.
-The [implementation plan](PORT_PLAN.md) maps the 37 decisions below to
-the code and tests.
 
 ## Local setup
 
@@ -314,8 +312,6 @@ while any component is closed. Use `--instruct` to explicitly reopen it.
 Keep migration behavior in a `mundane/port/` Python package within the
 existing application. Users enter through `python -m mundane port` and use
 the same configuration, model providers and terminal as other commands.
-The [implementation plan](PORT_PLAN.md#package-layout) shows how the
-package can grow with the feature.
 
 | Responsibility | Owner |
 | --- | --- |

@@ -1,0 +1,97 @@
+import { element } from "./format.js";
+
+// The only input is the server's unified patch. Keep the original hunk order,
+// including no-newline markers and lines whose content looks like a header.
+export function parsePatch(text) {
+  const rows = [];
+  let old, next, previous;
+  for (const line of text.split("\n")) {
+    const hunk = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
+    if (hunk) {
+      old = Number(hunk[1]);
+      next = Number(hunk[2]);
+    } else if (previous && line.startsWith("\\")) {
+      previous.note = line;
+      continue;
+    } else if (old !== undefined && /^[ +\-]/.test(line)) {
+      previous = {sign: line[0], text: line.slice(1),
+        left: line[0] === "+" ? "" : old++, right: line[0] === "-" ? "" : next++};
+      rows.push(previous);
+      continue;
+    }
+    previous = null;
+    rows.push({text: line});
+  }
+  return rows;
+}
+
+function line(row, side) {
+  if (!row) return element("div", undefined, "blank");
+  const node = element("div", undefined, "line" + (row.sign === "+" ? " plus" : row.sign === "-" ? " minus" : ""));
+  if (side !== "right") node.append(element("span", row.left));
+  if (side !== "left") node.append(element("span", row.right));
+  const code = element("code", row.text);
+  if (row.note) code.append(element("em", row.note, "endnote"));
+  node.append(element("b", row.sign), code);
+  return node;
+}
+
+function pair(left, right) {
+  const node = element("div", undefined, "diffPair");
+  node.append(line(left, "left"), line(right, "right"));
+  return node;
+}
+
+export function renderPatch(view, text, labels) {
+  const dialog = view.closest("dialog");
+  const controls = dialog.querySelector(".diffModes");
+  const large = text.length > 750000 || text.split("\n", 10001).length > 10000;
+  controls.replaceChildren();
+  controls.hidden = !text || large;
+  dialog.classList.remove("split");
+  view.replaceChildren();
+  if (controls.hidden) {
+    if (large) view.append(element("p", "Large patch shown in unified view."), element("pre", text));
+    else view.append(element("p", dialog.id === "approval" ? "Create an empty file." : "No patch available."));
+    return;
+  }
+  const rows = parsePatch(text);
+  function draw(split) {
+    dialog.classList.toggle("split", split);
+    for (const button of controls.children) {
+      button.setAttribute("aria-pressed", String(split === (button === controls.lastChild)));
+    }
+    const fragment = document.createDocumentFragment();
+    if (split) {
+      const titles = element("div", undefined, "diffPair diffTitles");
+      for (const label of labels) titles.append(element("strong", label));
+      fragment.append(titles);
+    }
+    let i = 0;
+    while (i < rows.length) {
+      const row = rows[i++];
+      if (!row.sign) fragment.append(element("div", row.text, "hunk"));
+      else if (!split) fragment.append(line(row));
+      else if (row.sign === " ") fragment.append(pair(row, row));
+      else {
+        let from = i - 1, middle = from;
+        while (rows[middle]?.sign === "-") middle++;
+        i = middle;
+        while (rows[i]?.sign === "+") i++;
+        for (let j = 0; j < Math.max(middle - from, i - middle); j++) {
+          fragment.append(pair(from + j < middle ? rows[from + j] : null, middle + j < i ? rows[middle + j] : null));
+        }
+      }
+    }
+    view.replaceChildren(fragment);
+  }
+  for (const label of ["Unified", "Side by side"]) {
+    const button = element("button", label);
+    button.onclick = () => {
+      sessionStorage.setItem("diffMode", label);
+      draw(label === "Side by side");
+    };
+    controls.append(button);
+  }
+  draw(sessionStorage.getItem("diffMode") === "Side by side");
+}

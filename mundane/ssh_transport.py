@@ -15,15 +15,16 @@ import time
 import zipfile
 from concurrent.futures import Future
 from contextlib import suppress
+from contextvars import copy_context
 from pathlib import Path
 
-from .terminal import progress
+from .interaction import Cancelled, NotDispatched, check_cancelled, progress
 from .tools import ARGUMENTS
 from .workspace import WorkspaceError
 
 
 MODULES = (
-    "__init__", "access", "terminal", "workspace", "worker",
+    "__init__", "access", "terminal", "interaction", "workspace", "worker",
     "tools/__init__", "tools/edits", "tools/filesystem", "tools/git", "tools/review",
 )
 
@@ -107,6 +108,7 @@ class Channel:
         env = os.environ.copy()
         for name in credentials:
             env.pop(name.upper() if os.name == "nt" else name, None)
+        check_cancelled()
         self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         stderr=subprocess.PIPE, shell=False, env=env)
         self.interrupted = False
@@ -139,6 +141,14 @@ class Channel:
 
         def transfer():
             try:
+                check_cancelled()
+            except Cancelled:
+                pending.cancel()
+                return
+            # A simultaneous stop can cancel the future until this point.
+            if not pending.set_running_or_notify_cancel():
+                return
+            try:
                 self.process.stdin.write(data)
                 self.process.stdin.flush()
                 # Allow two 4 MB files in an approval, including JSON escaping.
@@ -156,19 +166,27 @@ class Channel:
             except BaseException as error:
                 pending.set_exception(error)
 
-        thread = threading.Thread(target=transfer, daemon=True)
+        # The helper must see the caller's stop event even if Pause arrives
+        # after start() but before the helper gets scheduled.
+        thread = threading.Thread(target=copy_context().run, args=(transfer,), daemon=True)
+        check_cancelled(NotDispatched)
         thread.start()
         deadline = time.monotonic() + self.timeout
         try:
             while thread.is_alive():
+                check_cancelled()
                 thread.join(0.05)
                 if time.monotonic() >= deadline:
                     raise Disconnected("SSH worker reply timed out.")
+            if pending.cancelled():
+                raise NotDispatched
             return pending.result()
-        except BaseException:
+        except BaseException as error:
             # Kill SSH before closing a buffered pipe held by the I/O thread.
             self.interrupted = True
             self.process.kill()
+            if isinstance(error, Cancelled) and pending.cancel():
+                raise NotDispatched from None
             raise
 
     def close(self):

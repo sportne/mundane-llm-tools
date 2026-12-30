@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mundane</title>
+  <link rel="icon" href="/mark.svg">
+  <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/sessions.css">
+  <link rel="stylesheet" href="/approval.css">
+  <link rel="stylesheet" href="/work.css">
+  <link rel="stylesheet" href="/chat.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></symbol>
+    <symbol id="wrench" viewBox="0 0 24 24"><path d="M21 6.5A6 6 0 0 1 13.3 14L6 21.3a2.4 2.4 0 0 1-3.4-3.4L10 10.6A6 6 0 0 1 17.5 3L14 6.5 17.5 10Z"/></symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></symbol>
+    <symbol id="chat" viewBox="0 0 24 24"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 3V6a2 2 0 0 1 2-2z"/></symbol>
+    <symbol id="refresh" viewBox="0 0 24 24"><path d="M21 4v6h-6m6 0a9 9 0 1 0 0 5"/></symbol>
+    <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+    <symbol id="pencil" viewBox="0 0 24 24"><path d="m3 21 1-5L17 3l4 4L8 20Zm11-15 4 4"/></symbol>
+    <symbol id="trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15m-9 3v9m4-9v9"/></symbol>
+    <symbol id="disk" viewBox="0 0 24 24"><path d="M4 3h12l5 5v13H3V3Zm3 0v6h9V3M7 21v-8h10v8"/></symbol>
+    <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="file" viewBox="0 0 24 24"><path d="M5 2h9l5 5v15H5ZM14 2v6h5M9 12h6m-6 4h6"/></symbol>
+    <symbol id="tick" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="folder" viewBox="0 0 24 24"><path d="M3 7V5a1 1 0 0 1 1-1h6l2 3h8a1 1 0 0 1 1 1v11H3Zm0 3h18"/></symbol>
+    <symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></symbol>
+    <symbol id="moon" viewBox="0 0 24 24"><path d="M20 15A9 9 0 0 1 9 4a8.6 8.6 0 1 0 11 11Z"/></symbol>
+    <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/></symbol>
+    <symbol id="panel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></symbol>
+    <symbol id="chip" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 9h6v6H9zM9 2v3m6-3v3m-6 14v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/></symbol>
+    <symbol id="up" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></symbol>
+    <symbol id="stop" viewBox="0 0 24 24"><rect fill="currentColor" x="6" y="6" width="12" height="12" rx="1"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11"/></symbol>
+    <symbol id="map" viewBox="0 0 24 24"><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3zm6-3v15m6-12v15"/></symbol>
+    <symbol id="branch" viewBox="0 0 24 24"><circle cx="6" cy="18" r="3"/><circle cx="18" cy="6" r="3"/><path d="M6 15V3m0 12c0-6 12 0 12-6"/></symbol>
+    <symbol id="code" viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></symbol>
+    <symbol id="pulse" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></symbol>
+    <symbol id="meter" viewBox="0 0 24 24"><path d="M4 18a10 10 0 1 1 16 0Zm8-5 5-5"/></symbol>
+  </svg>
+  <header>
+    <button id="toggleSessions" aria-controls="sessions" aria-label="Toggle sessions" title="Toggle sessions"><svg><use href="#panel"/></svg></button>
+    <img src="/mark.svg" alt="" width="32"><strong>Mundane</strong>
+    <span class="slash">/</span>
+    <svg><use href="#folder"/></svg><span id="workspace">Workspace</span>
+    <div id="switch" hidden>
+      <button id="chatTab"><svg><use href="#chat"/></svg>Chat</button>
+      <button id="reviewTab"><svg><use href="#branch"/></svg>Commit review</button>
+    </div>
+    <span id="remote" hidden></span>
+    <span class="badge"><svg><use href="#lock"/></svg><span id="policy">Connecting</span></span>
+    <button id="theme" aria-label="Switch theme" title="Switch theme"><svg><use href="#moon"/></svg></button>
+    <button id="toggle" aria-controls="inspector" aria-label="Toggle workspace details" title="Toggle workspace details"><svg><use href="#panel"/></svg></button>
+  </header>
+  <div id="notice" role="alert" hidden></div>
+  <div id="uncertain" role="alert" hidden></div>
+  <div id="layout">
+    <nav id="sessions" aria-label="Chat sessions">
+      <button id="newChat"><svg><use href="#plus"/></svg>New chat</button>
+      <label class="filter"><svg><use href="#search"/></svg><input id="filter" type="search" placeholder="Find a session" aria-label="Filter session names" autocomplete="off"></label>
+      <h2>Sessions<button id="refreshList" title="Refresh sessions" aria-label="Refresh sessions"><svg><use href="#refresh"/></svg></button></h2>
+      <div id="sessionList"></div>
+      <div id="storage"></div>
+    </nav>
+    <main>
+      <div id="chatbar">
+        <strong id="chatName">New chat</strong>
+        <button id="rename" title="Rename session" aria-label="Rename session" hidden><svg><use href="#pencil"/></svg></button>
+        <span id="savedState"></span>
+        <button id="exportChat" disabled title="Download the conversation" aria-haspopup="dialog"><svg><use href="#download"/></svg>Export</button>
+        <button id="save" title="Save conversation"><svg><use href="#disk"/></svg><span>Save</span></button>
+      </div>
+      <div id="feedback" role="status" hidden></div>
+      <button id="reviewEdit" hidden><svg><use href="#pencil"/></svg>Review pending change</button>
+      <div id="scroll">
+        <section id="welcome">
+          <img class="art" data-scenes="/launch.svg /carrier.svg /submarine.svg /rescue.svg" alt="">
+          <h1>Explore your workspace</h1>
+          <p id="intro">Ask about the code, trace a workflow, or find a place to start.</p>
+          <div class="suggestions">
+            <button><svg><use href="#map"/></svg><svg><use href="#arrow"/></svg><span>Map the project</span></button>
+            <button><svg><use href="#branch"/></svg><svg><use href="#arrow"/></svg><span>Trace the entry point</span></button>
+            <button><svg><use href="#code"/></svg><svg><use href="#arrow"/></svg><span>Explain the tests</span></button>
+          </div>
+        </section>
+        <div id="paging" hidden>
+          <button id="older">← Older</button><span id="range"></span>
+          <button id="newer">Newer →</button><button id="latest">Latest</button>
+        </div>
+        <section id="transcript" aria-label="Conversation" role="log"></section>
+      </div>
+      <footer>
+        <div id="draftRecovery" hidden>
+          <span role="status"></span>
+          <button type="button" id="restoreDraft">Restore draft</button>
+          <button type="button" id="discardDraft">Discard</button>
+        </div>
+        <form>
+          <textarea rows="1" aria-label="Message Mundane" placeholder="Ask about your workspace…" maxlength="40000" disabled></textarea>
+          <div class="controls">
+            <button id="models" type="button" title="Discover models" aria-label="Discover models"><svg><use href="#chip"/></svg><span id="model">Connecting…</span><svg><use href="#down"/></svg></button>
+            <button type="button" id="tools" disabled aria-haspopup="dialog" title="Chat tools and connection status"><svg><use href="#wrench"/></svg>Tools <span id="toolBadge"></span></button>
+            <button id="send" disabled aria-label="Send message" title="Send message"><svg><use href="#up"/></svg></button>
+          </div>
+        </form>
+        <div class="hint">Enter to send <span>·</span> Shift + Enter for a new line</div>
+      </footer>
+    </main>
+    <aside id="inspector" aria-label="Workspace details">
+      <section>
+        <h2><svg><use href="#folder"/></svg>Workspace</h2>
+        <div id="path"></div>
+        <details><summary>Readable roots <span id="rootCount"></span></summary><div id="roots"></div></details>
+        <details><summary>Writable roots <span id="writeCount"></span></summary><div id="writable"></div></details>
+        <details><summary>Available tools <span id="toolCount"></span></summary><div id="toolsList"></div></details>
+      </section>
+      <section>
+        <h2><svg><use href="#meter"/></svg>Context <span id="percent"></span></h2>
+        <progress aria-label="Estimated context usage" value="0" max="100"></progress>
+        <div id="tokens"></div>
+        <button id="compact">Compact context</button>
+      </section>
+      <section class="activity">
+        <h2><svg><use href="#pulse"/></svg>Activity</h2>
+        <ol id="events"></ol>
+      </section>
+    </aside>
+  </div>
+  <section class="work" id="review" aria-label="Commit review" hidden>
+    <div class="rail">
+      <h2><svg><use href="#branch"/></svg>Compare revisions</h2>
+      <label>Base<input id="base" placeholder="Branch, tag or SHA" spellcheck="false" maxlength="512"></label>
+      <label>Head<input id="head" value="HEAD" spellcheck="false" maxlength="512"></label>
+      <button id="compare">Compare commits</button>
+      <p id="scope"></p>
+      <div id="files"></div>
+    </div>
+    <div class="desk">
+      <div class="bar">
+        <h1>Commit review</h1>
+        <button id="runReview" class="primary">Run review</button>
+        <button id="stopReview" hidden>Stop</button>
+      </div>
+      <div id="reviewStatus" role="status"></div>
+      <div id="report"></div>
+    </div>
+  </section>
+  <dialog id="evidence" aria-labelledby="sourceName">
+    <div class="bar"><h2 id="sourceName"></h2><div class="diffModes" role="group" aria-label="Diff view"></div><button id="closeSource" aria-label="Close evidence"><svg><use href="#close"/></svg></button></div>
+    <pre tabindex="0"></pre>
+    <div class="patch" tabindex="0" role="region" aria-label="Committed changes"></div>
+  </dialog>
+  <section class="work" id="port" aria-label="Migration dashboard" hidden>
+    <div class="rail">
+      <h2><svg><use href="#map"/></svg>Migrations<button id="reloadPorts" aria-label="Refresh migrations"><svg><use href="#refresh"/></svg></button></h2>
+      <div id="migrationList"></div>
+      <details id="newMigration">
+        <summary>Start a migration</summary>
+        <label>Name<input id="portName" maxlength="64"></label>
+        <label>Source directory<input id="fromDir" placeholder="legacy"></label>
+        <label>Destination directory<input id="toDir" placeholder="target"></label>
+        <button id="createPort" title="Set up a migration record using two existing directories. No project files change.">Create migration</button>
+      </details>
+      <p id="portScope"></p>
+    </div>
+    <div class="desk">
+      <div class="bar"><h1 id="portTitle">Migration dashboard</h1>
+        <button id="pendingPort" hidden>Review file</button>
+        <button id="pausePort" title="Stop the current operation and keep the saved checkpoint." hidden>Pause</button>
+      </div>
+      <div id="portStatus" role="status"></div>
+      <fieldset id="questionBox" aria-labelledby="portQuestion" hidden>
+        <h2 id="portQuestion" tabindex="-1"></h2>
+        <div id="replyChoices"></div>
+      </fieldset>
+      <div id="migration">
+        <details id="migrationPaths" hidden><summary>Source and destination</summary><pre></pre></details>
+        <div id="migrationSummary"></div>
+        <div id="migrationChecks"></div>
+        <details id="migrationReport" hidden><summary>Migration report and findings</summary><pre></pre></details>
+        <div id="migrationDownloads"></div>
+      </div>
+      <div id="portActions" hidden>
+        <div class="row"><button id="plan" title="Plan without writing files or running checks.">Edit plan only</button>
+          <button id="reapprove" title="Choose new approvals and retry deferred components.">Change approvals</button>
+          <button id="resume" class="primary">Resume</button></div>
+        <div id="repairs">
+          <textarea id="instructions" rows="3" placeholder="New instructions or pasted repair diagnostics" aria-label="Instructions or diagnostics"></textarea>
+          <div class="row"><button id="instruct" title="Ask the model how new instructions affect the existing plan.">Assess instructions</button>
+            <button id="repair" title="Use the pasted diagnostic output to attempt a repair under the current approvals.">Repair from diagnostics</button></div>
+        </div>
+      </div>
+      <div id="portLog"></div>
+    </div>
+  </section>
+  <dialog class="chatDialog" id="toolMenu" aria-labelledby="toolTitle">
+    <div class="bar"><h2 id="toolTitle">Chat tools</h2><button id="closeTools" aria-label="Close tools"><svg><use href="#close"/></svg></button></div>
+    <input type="search" id="toolSearch" placeholder="Filter tools or services…" aria-label="Filter tools or services" autofocus>
+    <div id="toolGroups"></div>
+    <p id="serviceInfo" role="status"></p>
+  </dialog>
+  <dialog class="chatDialog" id="exportMenu" aria-labelledby="exportTitle">
+    <div class="bar"><h2 id="exportTitle">Export conversation</h2><button id="closeExport" aria-label="Close export"><svg><use href="#close"/></svg></button></div>
+    <p id="exportScope"></p>
+    <button data-format="md">Markdown <small>Keep headings, lists and code blocks</small></button>
+    <button data-format="txt">Plain text <small>Conversation with speaker labels</small></button>
+    <button data-format="json">JSON <small>Structured turns, errors and file outcomes</small></button>
+    <p id="exportStatus" role="status"></p>
+  </dialog>
+  <dialog id="dialog" aria-labelledby="dialogTitle">
+    <h2 id="dialogTitle"></h2>
+    <p id="description"></p>
+    <input id="sessionName" aria-label="Session name" maxlength="64" autocomplete="off" spellcheck="false" hidden>
+    <div id="modelList"></div>
+    <div class="actions">
+      <button id="dismiss">Cancel</button>
+      <button id="confirm">Save</button>
+    </div>
+  </dialog>
+  <dialog id="approval" aria-labelledby="approvalTitle" aria-describedby="approvalInfo">
+    <div class="reviewHeading">
+      <h2 id="approvalTitle">Review file change</h2>
+      <div class="diffModes" role="group" aria-label="Diff view"></div>
+      <button id="hideEdit" aria-label="Minimize preview" title="Minimize preview (Esc)"><svg><use href="#close"/></svg></button>
+    </div>
+    <div class="reviewFile">
+      <svg><use href="#file"/></svg>
+      <strong id="editPath"></strong>
+      <small id="editType"></small>
+      <span id="added"></span><span id="removed"></span>
+    </div>
+    <div id="diff" class="patch" tabindex="0" autofocus aria-label="Proposed file changes" role="region"></div>
+    <p id="approvalInfo"></p>
+    <div class="reviewActions">
+      <button id="stopEdit">Stop turn</button>
+      <button id="rejectEdit">Reject</button>
+      <button id="approveEdit"><svg><use href="#tick"/></svg>Approve and save</button>
+    </div>
+  </dialog>
+</body>
+</html>

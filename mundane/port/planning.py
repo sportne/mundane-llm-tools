@@ -6,6 +6,7 @@ from graphlib import CycleError, TopologicalSorter
 
 from ..access import protected, within
 from ..prompts import PORT_PLAN
+from .questions import Prompt
 
 
 STRATEGIES = {"extend": "port tests and add missing coverage", "port": "port existing tests only",
@@ -174,13 +175,14 @@ def plan(record, turn, ask, show, *, dry_run):
     state = record.state
     state.setdefault("decisions", [])
     if not state.get("objective"):
-        objective = ask("Describe the migration: ").strip()
+        objective = ask(Prompt("goal", "Describe the migration:")).strip()
         if not objective:
             return False
         state["objective"] = objective
         record.save()
     while not state.get("tests"):
-        tests = ask("Tests [extend] (extend coverage, port existing only, none): ").strip().lower() or "extend"
+        prompt = Prompt("tests", "Tests [extend] (extend coverage, port existing only, none):")
+        tests = ask(prompt).strip().lower() or "extend"
         if tests in STRATEGIES:
             state["tests"] = tests
             record.save()
@@ -188,7 +190,7 @@ def plan(record, turn, ask, show, *, dry_run):
             show("Choose extend, port or none.")
     while True:
         if state.get("question"):
-            answer = ask(state["question"] + " ").strip()
+            answer = ask(Prompt("text", state["question"])).strip()
             if not answer:
                 return False
             state["decisions"].append(state.pop("question") + " " + answer)
@@ -201,8 +203,8 @@ def plan(record, turn, ask, show, *, dry_run):
         show(display(record))
         action = "save" if dry_run else "approve"
         try:
-            command = ask(f"Plan ({action}, order IDs, exclude IDs, include IDs, tests STRATEGY, "
-                          "revise TEXT, pause): ").strip()
+            prompt = f"Plan ({action}, order IDs, exclude IDs, include IDs, tests STRATEGY, revise TEXT, pause):"
+            command = ask(Prompt("dryRun" if dry_run else "plan", prompt)).strip()
         except EOFError:
             return False
         if command.lower() in ("", "save", "pause", "no"):

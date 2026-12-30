@@ -13,7 +13,7 @@ import time
 from .context import next_message
 from .delegated import has_tool_request, instructions, translate
 from .diagnostics import redact
-from .terminal import progress, tool_started, track_context
+from .interaction import check_cancelled, progress, tool_started, track_context, write_result
 from .tools import ARGUMENTS, tool_error, tool_schemas, unpack_call
 
 
@@ -59,11 +59,14 @@ def execute_tool(tool, context, raw, call_id, diagnostics, *, rejection=None):
         if handler := getattr(tool, "on_error", None):
             handler(values, reason)
         result = f"Tool error: {reason}"
-        progress("Tool request failed.")
+        if tool is not None and tool.writes:
+            write_result(redact(result, diagnostics.secrets), failed=True)
+        else:
+            progress("Tool request failed.")
     else:
         if tool.writes:
             # Local and SSH writes return a short status. A later request can fail.
-            progress(redact(result, diagnostics.secrets))
+            write_result(redact(result, diagnostics.secrets))
     diagnostics.record("tool", tool.name if tool is not None else "unavailable",
                        seconds=time.monotonic() - started, call_id=call_id,
                        arguments=raw, result=result)
@@ -108,6 +111,7 @@ def run_turn(client, messages, tools, context, *, base_prompt, review=False, his
     repeats = 0
     limit = client.model.max_rounds
     for step in range(1, limit + 1):
+        check_cancelled()
         client.diagnostics.round = step
         if step == limit:
             if submission is None:
@@ -153,6 +157,7 @@ def run_turn(client, messages, tools, context, *, base_prompt, review=False, his
             if any(name == submission.name for _, name, _ in batch):
                 rejection = f"No calls ran. Call {submission.name} alone after other tools."
         for call_id, name, raw in batch:
+            check_cancelled()
             key, result = execute_tool(tools.get(name), context, raw, call_id, client.diagnostics,
                                        rejection=rejection)
             current = (name, key, result)

@@ -1,0 +1,44 @@
+:root { --plus: #176542; --minus: #a53535; --add-bg: #e3f5e9; --remove-bg: #fce8e6 }
+:root.dark { --plus: #94deac; --minus: #ffaaa2; --add-bg: #19392c; --remove-bg: #462727 }
+.badge.automatic, .hint.automatic { color: var(--ink); font-weight: 600 }
+.badge.automatic { background: var(--tint) }
+#reviewEdit { display: flex; align-items: center; gap: 9px; margin: 9px auto 0; background: var(--tint); color: var(--ink); font-size: 14px; font-weight: 600; padding: 8px 14px }
+#approval { border: 1px solid var(--line); border-radius: 17px; padding: 0; width: min(850px, 94vw); max-width: none; max-height: 92dvh; background: var(--surface); color: var(--text); box-shadow: 0 18px 85px #13100948 }
+#approval[open] { display: flex; flex-direction: column }
+#approval::backdrop { background: #15141481 }
+.reviewHeading, .reviewFile, .reviewActions, #approveEdit { display: flex; align-items: center; gap: 10px }
+.reviewHeading { padding: 18px 21px 14px; justify-content: space-between }
+.reviewHeading h2 { font-size: 20px; margin: 0; letter-spacing: -.03em }
+#hideEdit, .reviewFile svg { color: var(--muted) }
+.reviewFile { padding: 13px 20px; border-block: 1px solid var(--line); background: var(--side); font-size: 13px; flex-wrap: wrap }
+#editPath { overflow-wrap: anywhere; font: 600 14px/1.5 ui-monospace, Consolas, monospace; max-height: 17vh; overflow: auto; white-space: pre-wrap }
+#editType { font-size: 12px; color: var(--muted) }
+#added, #removed { font: 600 13px ui-monospace, Consolas, monospace }
+#added { margin-left: auto; color: var(--plus) }
+#removed { color: var(--minus) }
+.patch { overflow: auto; font: 13px/1.9 ui-monospace, "Cascadia Mono", Consolas, monospace; border-bottom: 1px solid var(--line); min-height: 64px; outline-offset: -2px; font-variant-ligatures: none }
+.patch:focus { outline: none }
+.patch:focus-visible { box-shadow: inset 0 0 0 1px var(--muted) }
+.patch .line { display: grid; grid-template-columns: 4.3em 4.3em 2em 1fr; min-height: 1.9em }
+.patch .line span { text-align: right; padding-right: .7em; border-right: 1px solid color-mix(in srgb, var(--muted) 17%, transparent); user-select: none; color: var(--muted); font-size: 12px }
+.patch code, .patch pre { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; padding-right: 10px; unicode-bidi: isolate }
+.patch b { text-align: center }
+.patch .plus { background: var(--add-bg); color: var(--plus) }
+.patch .minus { background: var(--remove-bg); color: var(--minus) }
+.hunk, .endnote, .patch p, .patch pre { padding: 4px 20px; color: var(--muted) }
+.hunk { background: var(--side); font-size: 12px }
+.endnote { font-style: italic }
+#approvalInfo { margin: 15px 20px 0; font-size: 13px; color: var(--muted) }
+.reviewActions { padding: 16px 20px 20px; flex-wrap: wrap }
+.reviewActions button { font-size: 14px; border-radius: 9px; padding: 8px 14px; font-weight: 500 }
+#stopEdit { color: var(--muted); margin-right: auto; padding-inline: 5px }
+#rejectEdit { border: 1px solid var(--line) }
+#approveEdit { color: white; background: #c94a1c; border: 1px solid #bc441b; gap: 6px }
+#approveEdit:hover { background: #b74013 }
+#approveEdit svg { width: 17px; height: 17px }
+.reviewActions button:disabled { opacity: .55 }
+.receipt { display: flex; align-items: baseline; flex-wrap: wrap; gap: 5px 12px; border-radius: 10px; padding: 10px 14px; border: 1px solid var(--line); font-size: 13px; margin: 0 0 15px; background: var(--side) }
+.receipt.saved { background: var(--add-bg); color: var(--plus); border-color: transparent }
+.receipt.failed, .receipt.expired { background: var(--remove-bg); color: var(--minus); border-color: transparent }
+.receipt span { margin-left: auto; font-family: ui-monospace, Consolas, monospace; white-space: pre }
+.answer .receipt code { background: none; font-size: 13px; padding: 0 }

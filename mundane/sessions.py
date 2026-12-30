@@ -16,7 +16,7 @@ from .diagnostics import redact
 from .history import History, validate_log
 from .prompts import SESSION_NAME
 from .snapshots import encode_snapshot, read_snapshot, snapshot_message, text_history
-from .terminal import progress
+from .interaction import progress
 
 
 def suggest_name(client, history):
@@ -101,7 +101,7 @@ class Session:
             raise ValueError("Ambiguous session name.")
         return matches[0] if matches else None
 
-    def load(self, client, name=None, *, announce=None):
+    def load(self, client, name=None, *, announce=None, expected=None):
         """Finish validation and any interruptible output before detaching."""
         if name is None:
             items = self.available(strict=True)
@@ -110,6 +110,8 @@ class Session:
             info = items[0]
         else:
             info = self.find(name)
+        if expected is not None and info != expected:
+            raise ValueError("Session changed on disk. Refresh the list and try again.")
         if not info:
             if not store.LEGACY_NAME.fullmatch(name) or name not in dict(self.choices()):
                 raise ValueError("No compatible session with that name.")
@@ -163,7 +165,7 @@ class Session:
         if self.history:
             self.save(messages, answer=answer)
 
-    def publish_named(self, directory, info, prefix):
+    def publish_named(self, directory, info, prefix, name=None):
         # Serialize only name allocation, never the model request.
         with store.acquire(self.root, wait=True):
             items = list(store.stored(self.root))
@@ -171,6 +173,10 @@ class Session:
             if prefix:
                 names.update(store.legacy_names(self.base))
                 info = replace(info, name=unique_name(prefix, names))
+            elif name is not None:
+                if name in names or name in store.legacy_names(self.base):
+                    raise ValueError("Session name already in use.")
+                info = replace(info, name=name, kept=True)
             elif info.name in names or any(i.legacy == info.legacy for i in items):
                 raise ValueError("Session already imported. Load it again.")
             store.publish(directory, info)
@@ -193,12 +199,14 @@ class Session:
             prefix = prefix[:19].rstrip("-") or "chat"
         return info, prefix
 
-    def save(self, messages, *, client=None, answer=None):
-        """A client means explicit /save. Automatic saves never call a model."""
+    def save(self, messages, *, client=None, answer=None, name=None):
+        """Explicit saves can supply a name or ask the client to suggest one."""
+        if name is not None:
+            self.validate_name(name)
         history = [snapshot_message(m, self.credentials) for m in messages[1:]]
         data = encode_snapshot(history)
         self.prepare()
-        info, prefix = self.prepare_save(history, client)
+        info, prefix = self.prepare_save(history, None if name is not None else client)
         store.check_directory(self.root)
         directory = self.root / info.id
         if not self.info:
@@ -218,7 +226,9 @@ class Session:
             roots = self.access.relative_roots(self.access.readable)
             info = replace(info, context=slot, updated=time.time_ns(), turns=self.turns,
                            readable=[str(self.access.workspace / p) for p in roots])
-            if prefix or not self.info:
+            if name is not None:
+                info = self.publish_named(directory, info, "", name)
+            elif prefix or not self.info:
                 info = self.publish_named(directory, info, prefix)
             else:
                 store.publish(directory, info)
@@ -238,13 +248,16 @@ class Session:
                 progress(f"Could not remove previous context: {error}")
         return info.name
 
-    def rename(self, name):
-        if not self.info:
-            raise ValueError("Save or load a session first.")
+    def validate_name(self, name):
         if redact(name, self.credentials) != name:
             raise ValueError("Choose a name without credentials.")
         if not store.LABEL.fullmatch(name):
             raise ValueError("Use 1-64 lowercase letters, digits or hyphens, starting with a letter or digit.")
+
+    def rename(self, name):
+        if not self.info:
+            raise ValueError("Save or load a session first.")
+        self.validate_name(name)
         with store.acquire(self.root, wait=True):
             if name in store.legacy_names(self.base) or any(i.name == name for i in store.stored(self.root)):
                 raise ValueError("Session name already in use.")
@@ -254,8 +267,10 @@ class Session:
             store.publish(directory, info)
             self.info = info
 
-    def delete(self, name, confirm):
+    def delete(self, name, confirm, *, expected=None):
         info = self.find(name)
+        if expected is not None and info != expected:
+            raise ValueError("Session changed on disk. Refresh the list and try again.")
         if not info:
             raise ValueError("Select an exact stored session name.")
         if self.info and info.id == self.info.id:

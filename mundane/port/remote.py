@@ -31,6 +31,12 @@ class RemoteHost:
     def __exit__(self, *exc):
         self.close()
 
+    def reconnect(self):
+        """Reopen between migrations. Each record will revalidate its own scope."""
+        self.close()
+        self.scope = None
+        self.__enter__()
+
     def close(self):
         if self.channel is not None:
             channel, self.channel = self.channel, None

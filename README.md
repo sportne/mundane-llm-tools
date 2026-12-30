@@ -7,6 +7,15 @@ commit review, Git on the workspace host must support [`--attr-source`](docs/too
 
 ## Quick start
 
+For [browser chat, edit approvals, commit review and migrations](mundane/browser/README.md),
+run `python -m mundane.browser.demo` for a scripted offline walkthrough
+or `python -m mundane.browser --config config.example.toml --model MODEL_ID`
+with a local model. The example config is read-only. The terminal commands
+work without `mundane/browser/`. Choose **Commit review** to compare
+two committed snapshots. Add `--ssh` for a configured remote workspace.
+For migrations, try `python -m mundane.browser.demo --port` in a disposable
+workspace or launch `python -m mundane.browser --port` for your project.
+
 **Without a model**, run this from the checkout.
 
 ```sh

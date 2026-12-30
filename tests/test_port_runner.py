@@ -3,10 +3,12 @@
 import io
 import json
 import os
+import threading
 import unittest
 from contextlib import redirect_stderr
 from unittest.mock import patch
 
+from mundane import interaction
 from mundane.access import Access
 from mundane.port import checks, runner, store
 from mundane.port.host import LocalHost
@@ -46,6 +48,25 @@ class RunnerTests(unittest.TestCase):
         cmd = runner.commands({"test": ["./not-installed"]})["test"]
         self.assertEqual(runner.execute(cmd, self.root)["status"], "launch_error")
 
+    def test_pause_during_executable_lookup_prevents_launch(self):
+        stop = threading.Event()
+
+        def lookup(name, target):
+            stop.set()
+            return name
+
+        with (interaction.using(None, stop), patch.object(runner, "executable", lookup),
+              patch.object(runner.subprocess, "Popen", side_effect=AssertionError) as launch,
+              self.assertRaises(interaction.Cancelled)):
+            self.execute("pass")
+        launch.assert_not_called()
+
+    def test_disconnected_worker_does_not_launch_command(self):
+        command = runner.commands({"check": python("pass")})["check"]
+        with (patch.object(runner, "readable", return_value=True),
+              patch.object(runner.subprocess, "Popen", side_effect=AssertionError)):
+            self.assertEqual(runner.execute(command, self.root, monitor_stdin=True)["status"], "cancelled")
+
     def test_keyboard_interrupt_stops_child(self):
         with (patch.object(runner, "readable", side_effect=KeyboardInterrupt),
               patch.object(runner, "stop", wraps=runner.stop) as stop,
@@ -83,15 +104,15 @@ class CheckTests(unittest.TestCase):
     def test_baseline_separate_from_model_checks_and_resume(self):
         prompts = []
 
-        def ask(text):
-            prompts.append(text)
+        def ask(prompt):
+            prompts.append(prompt.kind)
             return "yes"
 
         with self.create() as record:
             with self.assertRaises(ValueError):
                 checks.run(record, self.host, "test", ask)
             self.assertTrue(checks.baseline(record, self.host, ask))
-            self.assertEqual(len(prompts), 3)  # build, test, proceed after failure
+            self.assertEqual(prompts, ["command", "command", "failures"])
             self.assertFalse((self.target / "formatted").exists())
             self.assertNotIn("checks", record.state)
         with self.resume() as record:
@@ -158,6 +179,37 @@ class CheckTests(unittest.TestCase):
             self.assertTrue(checks.baseline(record, self.host, lambda _: "yes"))
             self.assertEqual(record.state["baseline"]["build"]["status"], "failed")
             self.assertEqual(record.state["baseline"]["test"]["status"], "unknown")
+
+    def test_pause_during_checkpoint_never_dispatches_command(self):
+        for step in ("begin", "launch"):
+            stop = threading.Event()
+            with (self.subTest(step=step), store.create(self.host, step, self.source, self.target) as record,
+                  patch.object(self.host, "command", side_effect=AssertionError) as command):
+                record.state["execution_approval"] = "never"
+                original = getattr(record, step)
+
+                def pause(*args):
+                    original(*args)
+                    stop.set()
+
+                with (patch.object(record, step, pause), interaction.using(interaction.terminal, stop),
+                      self.assertRaises(interaction.Cancelled)):
+                    checks.perform(record, self.host, "build", self.fail, before=True)
+                command.assert_not_called()
+            with store.resume(self.host, step) as record:
+                self.assertTrue(checks.reconcile(record, self.fail))
+                self.assertNotIn("command_pending", record.state)
+                self.assertEqual(record.status, "confirmed")
+
+    def test_cancelled_lookup_does_not_count_as_a_baseline(self):
+        with self.create() as record, patch.object(runner, "executable", side_effect=interaction.NotDispatched):
+            record.state["execution_approval"] = "never"
+            with self.assertRaises(interaction.NotDispatched):
+                checks.baseline(record, self.host, self.fail)
+        with self.resume() as record:
+            self.assertNotIn("command_pending", record.state)
+            self.assertNotIn("build", record.state["baseline"])
+            self.assertEqual(record.status, "confirmed")
 
     def test_interrupt_before_launch_rechecks_approval(self):
         with self.create() as record, patch.object(record, "launch", side_effect=KeyboardInterrupt):

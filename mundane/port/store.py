@@ -14,8 +14,9 @@ from typing import BinaryIO
 
 from .. import session_store
 from ..access import within
+from ..interaction import NotDispatched, check_cancelled
 from ..workspace import Workspace
-from .report import render
+from . import report
 
 
 def location(access, name):
@@ -70,12 +71,23 @@ class Migration:
         return self._path.with_name("report.md")
 
     def refresh(self):
-        text = render(self).encode()
+        text = report.render(self).encode()
         if self.report.exists():
             session_store.check_file(self.report)
             if self.report.read_bytes() == text:
                 return
         session_store.atomic_write(self.report, text)
+
+    def restore_state(self):
+        """Discard unsaved decisions without reconnecting to the project host."""
+        if self._lock.closed:
+            return False  # A failed save already raised the original error.
+        session_store.check_file(self._path)
+        data = json.loads(self._path.read_text(encoding="utf-8"))
+        if data.get("updated", self._path.stat().st_mtime) != self.updated:
+            raise ValueError("Migration changed. Reopen its saved checkpoint.")
+        self.state = data.get("state", {})
+        return True
 
     def save(self):
         self._save(self.status, self.operation, self.outcome)
@@ -123,11 +135,30 @@ class Migration:
 
 
 @contextmanager
-def create(host, name, source, target):
+def dispatch(record, operation, key, details):
+    """A pause during either checkpoint must precede the host operation."""
+    check_cancelled()
+    record.state[key] = details
+    record.begin(operation)
+    check_cancelled()  # A pending checkpoint already means never dispatched.
+    record.launch()
+    try:
+        check_cancelled(NotDispatched)
+        yield
+    except NotDispatched:
+        # No side effect is possible. Resume may retry under normal approvals.
+        del record.state[key]
+        record.confirm("Interrupted before launch.")
+        raise
+
+
+@contextmanager
+def create(host, name, source, target, *, before_create=check_cancelled):
     access = host.access
     directory = location(access, name)
     source, target, workspace = host.prepare(source, target)
     check_location(access, source, target)
+    before_create()
     session_store.prepare_directory(access.session_dir)
     for folder in (directory.parent, directory):
         folder.mkdir(mode=0o700, exist_ok=True)
@@ -192,6 +223,7 @@ def resume(host, name, *, refresh=True):
         except (OSError, ValueError, TypeError, RuntimeError, KeyError) as error:
             raise ValueError("Cannot resume migration. Check saved record, project paths and read access.") from error
         if refresh:
+            check_cancelled()
             migration.refresh()
         yield migration
 

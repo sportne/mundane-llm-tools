@@ -11,8 +11,11 @@ import socket
 import threading
 from concurrent.futures import Future
 from contextlib import suppress
+from contextvars import copy_context
 from dataclasses import dataclass
 from urllib.request import HTTPHandler, HTTPRedirectHandler, HTTPSHandler, ProxyHandler, build_opener
+
+from .interaction import check_cancelled
 
 
 class NoRedirects(HTTPRedirectHandler):
@@ -50,6 +53,7 @@ class Transfer:
 
         def worker():
             try:
+                check_cancelled()
                 result.set_result(read(*args))
             except BaseException as error:
                 result.set_exception(error)
@@ -57,12 +61,14 @@ class Transfer:
                 if self.cancel_socket is not None:
                     self.cancel_socket.close()
 
-        thread = threading.Thread(target=worker, daemon=True)
+        thread = threading.Thread(target=copy_context().run, args=(worker,), daemon=True)
         try:
+            check_cancelled()
             thread.start()
             while thread.is_alive():
                 # An unbounded wait can defer Ctrl+C on Windows.
                 thread.join(0.05)
+                check_cancelled()
             return result.result()
         except KeyboardInterrupt:
             self.cancelled = True
@@ -87,10 +93,14 @@ class TimedConnection:
             raise SetupError() from error
         self.sock.settimeout(self.response_timeout)
         # http.client can send headers as soon as connect returns.
-        self.transfer.may_have_sent = True
-        if self.transfer.cancelled:
+        try:
+            check_cancelled()
+            if self.transfer.cancelled:
+                raise InterruptedError("Request cancelled.")
+        except BaseException:
             self.close()
-            raise InterruptedError("Request cancelled.")
+            raise
+        self.transfer.may_have_sent = True
 
 
 class HTTPConnection(TimedConnection, http.client.HTTPConnection):

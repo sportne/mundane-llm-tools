@@ -12,7 +12,7 @@ from pathlib import PurePosixPath, PureWindowsPath
 
 from .access import Access
 from .ssh_transport import Channel, Disconnected, archive, ssh_command
-from .terminal import progress, waiting
+from .interaction import NotDispatched, progress, waiting
 from .tools import Tool, tool_map
 from .tools.edits import confirm
 from .tools.filesystem import chat_definitions
@@ -32,13 +32,13 @@ class WorkspaceTool(Tool):
         return self.worker.execute(self, asdict(args))
 
 
-def approve_proposal(name, proposal):
+def approve_proposal(name, proposal, approve=None):
     if (not isinstance(proposal, dict) or proposal.keys() != {"name", "original", "proposed"}
             or proposal["name"] != name or not isinstance(proposal["original"], (str, type(None)))
             or not isinstance(proposal["proposed"], str)):
         raise Disconnected("Invalid edit proposal.")
     try:
-        return confirm(name, proposal["original"], proposal["proposed"])
+        return (approve or confirm)(name, proposal["original"], proposal["proposed"])
     except (OSError, ValueError, RuntimeError) as error:
         # The worker is waiting for a decision. End the exchange before any
         # subsequent tool can be mistaken for the answer.
@@ -46,13 +46,14 @@ def approve_proposal(name, proposal):
 
 
 class Worker:
-    def __init__(self, settings, model, base, head):
+    def __init__(self, settings, model, base, head, *, approve=None):
+        self.approve = approve
         self.settings = settings
         self.model = model
         self.payload = archive()
         self.command = ssh_command(settings, model.connect_timeout_seconds)
         self.request = {"workspace": settings.workspace, "access": settings.access,
-                        "interactive": sys.stdin.isatty() and sys.stderr.isatty(),
+                        "interactive": approve is not None or (sys.stdin.isatty() and sys.stderr.isatty()),
                         "base": base, "head": head}
         self.channel = None
         self.identity = None
@@ -124,13 +125,13 @@ class Worker:
                 if self.channel is None:
                     self.start(retry)
                 # Redirected output already has the agent's tool activity line.
-                with waiting(f"Waiting for remote {tool.name}") if sys.stderr.isatty() else nullcontext():
+                with waiting(f"Waiting for remote {tool.name}") if self.approve or sys.stderr.isatty() else nullcontext():
                     may_have_written = tool.writes and self.settings.access.get("write_approval") == "never"
                     reply = self.channel.exchange({"tool": tool.name, "arguments": arguments})
                 if "proposal" in reply:
                     if not tool.writes or not self.request["interactive"] or may_have_written:
                         raise Disconnected("Unexpected edit proposal.")
-                    approved = approve_proposal(arguments["path"], reply["proposal"])
+                    approved = approve_proposal(arguments["path"], reply["proposal"], self.approve)
                     with waiting("Saving remote file" if approved else "Declining remote edit"):
                         may_have_written = approved
                         reply = self.channel.exchange({"approved": approved})
@@ -142,6 +143,8 @@ class Worker:
                     self.uncertain = None
                 return reply["result"]
             except (WorkspaceError, OSError, KeyboardInterrupt) as error:
+                if isinstance(error, NotDispatched):
+                    may_have_written = False
                 if may_have_written:
                     self.uncertain = arguments["path"]
                 self.close()

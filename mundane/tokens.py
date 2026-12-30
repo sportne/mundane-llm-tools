@@ -10,7 +10,7 @@ import json
 import time
 from collections import deque
 
-from .terminal import waiting
+from .interaction import pause, waiting
 
 
 # Shared by the context estimate and the byte budget for summary batches.
@@ -107,7 +107,7 @@ class TokenBudget:
             diagnostics.record("rate_limit_wait", body["model"], role=role,
                                delay=delay, tokens_per_minute=self.limit)
             with waiting(f"Shared token limit ({self.limit}/min). Waiting {delay:.1f}s", keep=True):
-                time.sleep(delay)
+                pause(delay)
 
         # No concurrent requests. On failure retain the estimated prompt charge.
         self.charges.append((time.monotonic(), prompt))

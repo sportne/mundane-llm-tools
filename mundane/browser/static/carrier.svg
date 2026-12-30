@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 176" fill="none">
+  <title>Off the bow</title>
+  <desc>A twin-tail jet climbs away from the flight deck of a US Navy carrier in the evening sun.</desc>
+  <defs>
+    <linearGradient id="sun" x2="0" y2="1">
+      <stop stop-color="#ffcb78"/><stop offset=".6" stop-color="#ff8542"/><stop offset="1" stop-color="#d85432"/>
+    </linearGradient>
+    <pattern id="shade" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(32)">
+      <path d="M1 0v4" stroke="#142d3d" stroke-width="1.5"/>
+    </pattern>
+    <g id="parked" fill="#1c3343">
+      <path d="M0 0h14l6-7h6l4 4h7l9 3-9 2H2l-5-1Zm7 0L2-11h5l8 11z"/>
+      <path d="M12 1v4m19-4v4" stroke="#1c3343" stroke-width="2"/>
+    </g>
+  </defs>
+  <circle cx="293" cy="75" r="69" fill="url(#sun)"/>
+  <path stroke="#ffdd99" stroke-width="2" d="M224 78h138m-137 8h136m-134 9h132m-129 10h125"/>
+  <path fill="#f8b570" d="M27 71h33l12-6h19l10 6h25l-6 3H32zm157-16h27l11-5h22l11 5h17l-8 3h-75zm155 8h27l14-6h14l12 6h14l-4 3h-73Z"/>
+  <path stroke="#ef9555" stroke-linecap="round" stroke-width="2" d="M23 82h39m8-4h22m77-42h28m5-4h9m151 45h35m9 0h8m-41 10h47M11 111h418"/>
+  <path fill="#e78044" d="M12 116h416l-42 16-256 11Z"/>
+  <path stroke="#ffc47a" stroke-width="4" d="M29 119h92m190 1h100m-44 6h27"/>
+
+  <!-- Jet banking across the sun -->
+  <path fill="#ffcc7e" d="m158 88 122-44 5 6-114 40Z"/>
+  <path fill="#fff3ca" d="m175 88 107-43 2 3-85 34Z"/>
+  <g transform="translate(274 50) rotate(-21)">
+    <path fill="#f87839" d="M5-3-28 0 6 4Z"/>
+    <path fill="#fff4c9" d="M6-1-17 1 6 2Z"/>
+    <path fill="#1b3040" d="M5-2-5-21h8L22-5h10L16-29h11L65-5l10-3q8-2 14 2l25 4Q108 2 86 4L65 5 32 26H20L37 6 13 5 0 10h-8L2 3Z"/>
+    <path fill="#587688" d="m27-23 30 18H43zm14 28h18L29 21Zm-26-8L4-25h8L31-4Z"/>
+    <path fill="#253f50" d="m5 1 12-8 33 1 27 3-18 5-53 1z"/>
+    <path stroke="#8eabb4" stroke-width="1.6" d="M82-6l31 4-18 4"/>
+    <path fill="#ffce89" d="M67-5q13-6 21 0l-14 1zM5-21h6l3 5H7z"/>
+    <path stroke="#a5c5c7" stroke-width="1.6" d="m34-3 31 1m-24 12 13-4"/>
+  </g>
+
+  <!-- Island, radars and aircraft spotted along the deck -->
+  <g stroke="#203744" stroke-width="2">
+    <path d="M132 69V21m-14 26h28m-34 10h41m-29-17h17m-39 31V49m65 23V47m-10 8h20m-59-7v-9m28 9V37"/>
+    <path d="M126 28h13m-18 34 11-26 12 26" stroke-width="4"/>
+    <path d="m76 91 56-60 54 55" stroke-width="1"/>
+  </g>
+  <path stroke="#8aabba" stroke-width="1.6" d="M133 34V21m-7 5h13m-15 13h17m-23 7h28m-34 10h41m7-2h20"/>
+  <path fill="#223945" d="M91 96V76h8V66h13l-3-8h44l-3 8h19l-3 10h9v16ZM94 60a8 8 0 0 1 16 0Zm67-9a6 6 0 0 1 12 0Z"/>
+  <path fill="#5e7c89" d="M95 93V79h22V68h24v22Zm20-33h28v5h-26z"/>
+  <path fill="#f6ac69" d="M144 68h21l-2 7h-19zm1 10h23v11h-23z"/>
+  <path stroke="#1d3443" stroke-width="3" stroke-dasharray="5 2" d="M115 71h49"/>
+  <path stroke="#ffe4ac" stroke-width="1.8" d="M128 79h-6v9h6v-5h-6m10 0h6v-4h-6v9h6v-5"/>
+  <use href="#parked" transform="translate(47 92) scale(.85)"/>
+  <use href="#parked" transform="translate(172 86) scale(.8)"/>
+  <use href="#parked" transform="translate(207 85) scale(.7)"/>
+
+  <!-- Flared hull, deck overhang and catapult tracks -->
+  <path fill="#192e3c" d="m31 98 276-13 97 14-16 10-30 4-26 27-182-1-90-15-5-13-17-3Z"/>
+  <path fill="#486675" d="m60 106 196 6 16 22-203-12Zm219 6 82-6-34 29-36 4Z"/>
+  <path fill="url(#shade)" d="m60 106 196 6 16 22-203-12Z"/>
+  <path fill="#dc8047" d="m301 112 85-9-38 12-16 20h-9l15-22Z"/>
+  <path fill="#1a3343" d="M81 109h38v11H81zm58 3h41v11h-41zm62 1h38v13h-38z"/>
+  <path stroke="#bcd1ca" stroke-width="2" stroke-dasharray="6 6" d="m70 105 175 4"/>
+  <path fill="#778d93" d="m24 97 246-15 61 2 80 14-143 9-229-6Z"/>
+  <path fill="#354d5d" d="m45 97 225-13 56 1 74 12-131 7Z"/>
+  <path stroke="#ffce85" stroke-width="1.8" d="m59 97 212-10 98 10M137 98l170-7 46 7m-109 7 164-7"/>
+  <path stroke="#fff3cc" stroke-width="1.8" stroke-dasharray="9 5" d="m98 97 182-8"/>
+  <path fill="#e98d46" d="m181 96 76 3 39-2-81-2z"/>
+
+  <!-- Wake -->
+  <path fill="#ffe2a5" d="m18 127 39-10 29 7 67 6 35-4 67 9 28-8 35 3 11-9 10 4 27-12-8 12 33-5-38 21-211 5Z"/>
+  <path fill="#547d8c" d="m5 131 39-9 31 8 28-1 34 9 35-8 58 8 39-4 32 4 25-8 12 1 16-6-6 7 35-5 15 3 38-5-30 11-87 13-120 8-74-9Z"/>
+  <path fill="#213e50" d="m43 139 65-3-15 4 76 4-10-6 50 7 22-4 41 4 47-7-4 5 83-9-67 14-109 12-121-11Z"/>
+  <path fill="#ffb965" d="m217 148 77-8-10 5 49 1-43 5-19-2-3 4-52 2 34-6z"/>
+  <path stroke="#e9894d" stroke-linecap="round" stroke-width="2.5" d="M129 155h22m31 8h75m8-3h37m-52 10h22m43-16h20"/>
+  <path stroke="#9dbfc2" stroke-linecap="round" stroke-width="2.5" d="m58 132 28 1m16 13 29 2m58 1 29 2m133-10 22-4"/>
+</svg>

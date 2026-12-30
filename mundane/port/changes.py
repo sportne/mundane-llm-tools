@@ -5,10 +5,12 @@ import re
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
+from ..interaction import check_cancelled
 from ..tools import Tool
 from ..tools.edits import confirm, preview, replace_block
 from ..workspace import WorkspaceError
-from . import checks
+from .questions import Prompt
+from . import checks, store
 
 
 def observe(record, host, paths=()):
@@ -30,6 +32,7 @@ def observe(record, host, paths=()):
                 if path in part["targets"] and part["status"] == "complete":
                     part["status"] = "review"
         saved[path] = current
+    check_cancelled()
     record.save()
 
 
@@ -119,7 +122,8 @@ class SaveTarget(Tool):
     input_model = Change
     writes = True
 
-    def __init__(self, record, host, ask, targets, item=None):
+    def __init__(self, record, host, ask, targets, item=None, *, approve=None):
+        self.approve = approve
         self.record, self.host, self.ask, self.targets = record, host, ask, targets
         self.item = item
         self.refusals = dict(item.get("failed_edits", {})) if item else {}
@@ -166,23 +170,27 @@ class SaveTarget(Tool):
             # Keep the guard until this exact proposal is approved and saved.
             state.setdefault("pending_dependencies", {})[key] = reason
             record.save()
+            approved = False
             if not unattended:
-                preview(path, old, content)
-            if unattended or self.ask(f"{reason!r}. Approve dependency change to {path!r} (yes/no)? ") != "yes":
+                if self.approve:
+                    approved = self.approve(path, old, content, dependency=reason)
+                else:
+                    preview(path, old, content)
+                    prompt = Prompt("dependency", f"{reason!r}. Approve dependency change to {path!r} (yes/no)?")
+                    approved = self.ask(prompt) == "yes"
+            if not approved:
                 return self.refuse(path, "Dependency approval missing.")
             state["decisions"].append(f"Approved {path}: {reason}")
-        if state["write_policy"] == "file" and (unattended or not confirm(path, old, content)):
+        if state["write_policy"] == "file" and (unattended or not (self.approve or confirm)(path, old, content)):
             return self.refuse(path, "File approval missing.")
-        state["pending_edit"] = {"path": path, "content": content}
         try:
-            record.begin(f"Save {path}")
-            record.launch()
-            try:
-                self.host.apply(path, old, content)
-            except (OSError, ValueError) as error:
-                del state["pending_edit"]
-                record.confirm(f"Rejected {path}: {error}")
-                return self.refuse(path, str(error))
+            with store.dispatch(record, f"Save {path}", "pending_edit", {"path": path, "content": content}):
+                try:
+                    self.host.apply(path, old, content)
+                except (OSError, ValueError) as error:
+                    del state["pending_edit"]
+                    record.confirm(f"Rejected {path}: {error}")
+                    return self.refuse(path, str(error))
             note_edit(record, path, content)
             del state["pending_edit"]
             record.confirm(f"Saved {path}")

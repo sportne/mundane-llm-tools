@@ -14,6 +14,7 @@ import subprocess
 from pathlib import Path
 
 from ..access import PROTECTED_NAMES, relative_path
+from ..interaction import check_cancelled
 from . import page
 
 
@@ -222,6 +223,7 @@ class WorkingTree:
                    "--no-optional-locks", "-c", "core.fsmonitor=false",
                    "-c", "core.quotePath=false", "-c", "color.ui=false", *args]
         try:
+            check_cancelled()
             result = subprocess.run(command, cwd=self.workspace, env=env, timeout=30,
                                     capture_output=True, input=stdin, shell=False)
         except subprocess.TimeoutExpired:

@@ -7,6 +7,7 @@ from ..client import Client
 from ..config import credential_values, load_model
 from ..diagnostics import Diagnostics, redact
 from ..terminal import show_answer
+from .questions import Prompt
 
 
 def register(commands):
@@ -42,7 +43,12 @@ def project_path(value, label):
 
 
 def ask(prompt):
-    print(prompt, file=sys.stderr, end="", flush=True)
+    text = prompt.text
+    if prompt.kind in ("command", "destination", "failures", "correction", "continue"):
+        text += " Type yes:"
+    elif prompt.kind == "reconcile":
+        text += " Type yes after confirming it is safe to continue without replay:"
+    print(text, file=sys.stderr, end=" ", flush=True)
     value = input().strip()
     if value == "/pause":
         raise EOFError
@@ -55,7 +61,7 @@ def select(rows):
     for number, (updated, name, done, total) in enumerate(rows, 1):
         when = datetime.fromtimestamp(updated).strftime("%Y-%m-%d %H:%M")
         show_answer(f"{number}. {name}  {done}/{total} complete  {when}")
-    answer = ask("Migration number or Enter for new: ")
+    answer = ask(Prompt("select", "Migration number or Enter for new:"))
     if not answer:
         return None
     if answer.isdecimal() and 1 <= int(answer) <= len(rows):
@@ -78,9 +84,7 @@ def read_log(record, host, path):
     return redact(text, credential_values(host.credentials))
 
 
-def run(args, settings, model, options):
-    from .host import connect
-
+def settings_for_run(options):
     unknown = options.keys() - {"commands", "execution_approval", "correction_retries", "review_model", "credentials"}
     if unknown:
         raise ValueError(f"Unknown port settings: {sorted(unknown)}")
@@ -88,15 +92,22 @@ def run(args, settings, model, options):
     policy = options.get("execution_approval", "migration")
     if type(retries) is not int or retries < 0 or policy not in ("always", "migration", "never"):
         raise ValueError("Use nonnegative port.correction_retries and execution_approval always, migration or never.")
+    if not isinstance(options.get("review_model", {}), dict):
+        raise ValueError("Use a [port.review_model] table.")
+    review = load_model(options["review_model"], "review_model") if "review_model" in options else None
+    return review, policy, retries
+
+
+def run(args, settings, model, options):
+    from .host import connect
+
     if model is None and (args.dry_run or args.repair or args.instruct or args.reapprove):
         raise ValueError("Configure a model to plan, revise or repair a migration.")
     if args.repair == "" or (args.instruct is not None and not args.instruct.strip()):
         raise ValueError("Specify nonempty instructions or a diagnostic path.")
     if (args.repair or args.instruct or args.reapprove) and not args.resume:
         raise ValueError("Specify --resume NAME for repairs, approvals or new instructions.")
-    if not isinstance(options.get("review_model", {}), dict):
-        raise ValueError("Use a [port.review_model] table.")
-    review = load_model(options["review_model"], "review_model") if "review_model" in options else None
+    review, policy, retries = settings_for_run(options)
     credentials = options["credentials"]
     try:
         with connect(settings, options.get("commands", {}), model=model, credentials=credentials) as host:

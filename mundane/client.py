@@ -25,7 +25,7 @@ from urllib.request import Request
 from .diagnostics import Diagnostics
 from .delegated import STOP, instructions, translate
 from .network import SetupError, Transfer, make_opener
-from .terminal import waiting
+from .interaction import pause, waiting
 from .tokens import TokenBudget, cache_stats, estimate
 from .tools import ARGUMENTS, Tool, message_text, unpack_call
 
@@ -267,7 +267,7 @@ def send(opener, template, connect_timeout, retries, diagnostics, label, role, *
             raise RuntimeError(reason + ". Retry-After exceeds one hour. Try again later.")
         diagnostics.record("retry", label, role=role, reason=reason, delay=delay)
         with waiting(f"{reason}. Retrying in {delay:.2f}s ({attempt + 1}/{retries})", keep=True):
-            time.sleep(delay)
+            pause(delay)
 
 
 @dataclass

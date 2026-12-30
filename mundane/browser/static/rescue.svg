@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 176" fill="none">
+  <title>Rescue at dusk</title>
+  <desc>A Navy helicopter hovers over the sea, hoisting a rescue swimmer above the spray.</desc>
+  <defs>
+    <linearGradient id="sun" x2="0" y2="1">
+      <stop stop-color="#ffcd78"/><stop offset=".65" stop-color="#ff8340"/><stop offset="1" stop-color="#de5432"/>
+    </linearGradient>
+    <pattern id="shade" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(34)">
+      <path d="M1 0v4" stroke="#1c3445" stroke-width="1.5"/>
+    </pattern>
+  </defs>
+  <circle cx="266" cy="80" r="76" fill="url(#sun)"/>
+  <path stroke="#ffdc92" stroke-width="2" d="M192 95h148m-146 9h144m-140 10h135m-129 10h123"/>
+  <path fill="#f1a55e" d="M12 92h54l15-8h30l20 8h41l-10 3H20zm112-51h32l10-6h17l9 6h21l-6 3h-83zm188 47h25l18-10h25l13 10h32l-8 3h-99Z"/>
+  <path stroke="#ee9551" stroke-linecap="round" stroke-width="2" d="M29 103h52m8 0h12m51-27h33m168-24h39m-18 5h27M14 127h413"/>
+  <!-- Escort on the horizon -->
+  <path fill="#814e3c" d="m327 119 26-2 3-11h10l4 7h7v-5h5l2 7 18 3-5 8h-58Z"/>
+  <path stroke="#814e3c" stroke-width="2" d="M361 110V94m-6 6h12m-15 4h17"/>
+  <path fill="#de7944" d="M8 132h424l-69 17-111 11-185-14Z"/>
+  <path fill="#ffca7c" d="m37 133 147-3 176 3-80 25Z"/>
+
+  <!-- Tail, stabilizer and tail rotor -->
+  <path fill="#233d50" d="M196 56 88 47 68 21H57l8 34 130 23Z"/>
+  <path fill="#70929e" d="m68 50 11-1 113 12-4 9Z"/>
+  <path fill="#f7833c" d="m98 49 12 1-5 10-12-2zm16 2 5 1-5 10-5-1z"/>
+  <path fill="#162f40" d="m70 48-27 7 4 3 39-2 19-8-4-2Z"/>
+  <circle cx="65" cy="33" r="24" stroke="#e9a967" stroke-width="1.4" stroke-dasharray="21 16.7"/>
+  <path stroke="#34566a" stroke-width="4" d="m48 19 34 28m-31 3 28-34"/>
+  <path stroke="#91adba" stroke-width="2" d="m48 19 34 28m-31 3 28-34"/>
+  <circle cx="65" cy="33" r="4" fill="#f49a48"/>
+  <path stroke="#183141" stroke-width="3" d="m144 65-4 14 11-13m107 13 12 12m-6-13 6 13"/>
+  <circle cx="140" cy="80" r="4" fill="#203748"/>
+  <!-- Engine housing and rotor disc -->
+  <path fill="#1c3343" d="m163 54 7-14 12-4h20l7-8h23l7 9h16l6 9 14 4Z"/>
+  <path fill="#63808c" d="M174 45h26l9-6h30l11 6-43 6-35-1Z"/>
+  <path stroke="#1d3444" stroke-width="5" d="M222 33V17m-9 2h18"/>
+  <path fill="#344d5a" d="m80 15 132 1-47-8 11-1 47 9 137-3 14 3-143 3 58 8h-18l-52-7-124-1Z"/>
+  <path stroke="#86a8b5" stroke-width="1.6" d="m81 15 124 1m42-1 114-2M165 8l33 6"/>
+  <path stroke="#f59548" stroke-width="3" d="M80 17h13m267-2h14"/>
+  <path stroke="#192f40" stroke-width="4" d="M179 41h16m15 2h20"/>
+
+  <!-- Cabin and cockpit glazing -->
+  <path fill="#1c3547" d="m148 56 29-6 55-6 39 1q11 1 24 17l12 6q7 8-4 12l-39 6-76-2Z"/>
+  <path fill="#7293a1" d="m158 58 36-7 48-3 29 1 21 16 15 7-49 5-68-1Z"/>
+  <path fill="url(#shade)" d="m154 57 44-4 7 23-17-1Z"/>
+  <path fill="#ffb060" d="m277 49 16 14 14 7-4 4-30 2Z"/>
+  <path fill="#162e3f" d="M200 54h15v10h-15zm20-2h28v27h-28zm33-1h12l4 14h-16zm16 0h8l14 13h-17Z"/>
+  <path fill="#f9c580" d="M225 55h8v15h-8zm30-2h8l-8 5zm17 0h4l8 8-9-4Z"/>
+  <path stroke="#f7e2bc" stroke-width="1.7" stroke-linejoin="round" d="M182 69v-7l5 7v-7m3 7 2-7h2l2 7m-5-3h4m3-4 3 7 3-7m2 0 3 4 3-4m-3 4v3"/>
+  <path fill="#192f40" d="M240 79h32l-7 7h-31zm45-2h14v7h-11z"/>
+  <circle cx="270" cy="92" r="6" fill="#172d3d"/>
+  <circle cx="270" cy="92" r="2.4" fill="#94aeb0"/>
+  <path stroke="#ffbe6e" stroke-width="2" d="m162 56 31-5m51-5h26"/>
+
+  <!-- Hoist and swimmer -->
+  <path stroke="#152b3d" stroke-width="2" d="M243 75v30l-8 8"/>
+  <path stroke="#162f40" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" d="m242 101-4 11-5 7-5-11m7 8 1 8 9 4m-12-10-9 3-1 8"/>
+  <circle cx="234" cy="107" r="4" fill="#173041"/>
+  <path stroke="#fff1bd" stroke-width="2" d="m231 113 6 5m-6-1 5-5"/>
+
+  <!-- Rotor wash -->
+  <path fill="#fff0c4" d="m39 141 39-12-13-10 26 9-6-10 25 11 18-2 31 8 31-2 14 4 52-3 15-6-5 5 33-17-9 12 31-9-10 9 45 5-89 16-148-5Z"/>
+  <path fill="#739ea9" d="m8 137 45-4 36 4-11-8 29 7-6-8 30 8 54 4 50-2 44-3 28-8-8 8 28-5 23 7 36-4 49 2-92 15-146 11-93-10Z"/>
+  <path fill="#25495e" d="m29 142 81-4 43 5-20 3 75 4 37-2-18-3 69-5 25 2 14-7 29 5 43-2-74 13-139 10-103-9Z"/>
+  <path fill="#ffbf67" d="m141 142 77-1 61-4-18 6-33 1-20 3zm36 11 62-3 40 2 34-5-17 8-47-1-28 4Z"/>
+  <path stroke="#ee8c48" stroke-width="2.6" stroke-linecap="round" d="M150 161h32m17 4h39m-14 6h20m5-9h53m8-6h22"/>
+  <path stroke="#9bc2c6" stroke-width="2.5" stroke-linecap="round" d="m56 141 29 2m16 5 40 2m165-4 29-3m12 4 22-3"/>
+  <path stroke="#ffbd71" stroke-width="2.4" stroke-linecap="round" d="m62 115 9 4m35-7 10 8m31-6 12 9m138-12-6 6m29-10-10 6"/>
+</svg>

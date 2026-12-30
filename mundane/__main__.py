@@ -12,7 +12,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from . import commands
-from .agent import run_turn, system_message
+from .agent import system_message
 from .client import Client, doctor
 from .config import load
 from .workspace import WorkspaceError, prepare
@@ -20,11 +20,9 @@ from .diagnostics import Diagnostics, open_trace
 from .sessions import Session
 from .models import show_models
 from .port import cli as port
-from .prompts import CHAT, HISTORY, REVIEW
+from .review import review
 from .terminal import banner, fixed_layout, progress, read_question, show_answer, track_context
-from .tools import tool_map
-from .tools.history import SearchHistory
-from .tools.remote import service_tools
+from .chat import chat_turn, prepare_chat
 
 
 def parse_args(argv):
@@ -73,47 +71,6 @@ def parse_args(argv):
     return parser.parse_args(argv)
 
 
-def review(model, workspace, diagnostics):
-    access = workspace.access
-    roots = access.relative_roots(access.readable)
-    scope = ""
-    if roots != ["."]:
-        scope = "Review restricted to " + ", ".join(roots) + ".\n"
-    if not workspace.changed:
-        return scope + "No changes in the permitted scope."
-
-    task = f"{scope}Base: {workspace.base}\nHead: {workspace.head}\nChanged files:\n{workspace.changed}"
-    if workspace.guidance:
-        task += "\nRepository guidance from base AGENTS.md:\n" + workspace.guidance
-    tools = workspace.tools
-    messages = [system_message(model, REVIEW, tools), {"role": "user", "content": task}]
-    client = Client(model, diagnostics)
-    return scope + run_turn(client, messages, tools, workspace.context, base_prompt=REVIEW, review=True)
-
-
-def prepare_chat(workspace, diagnostics, services, history):
-    """Pair the enabled tools with instructions describing this workspace."""
-    access = workspace.access
-    tools = list(workspace.tools.values())
-    if services:
-        tools.extend(service_tools(services, diagnostics).values())
-    instructions = CHAT + f"\nReadable roots: {access.relative_roots(access.readable)}"
-    if history:
-        tools.append(SearchHistory(history))
-        instructions += "\n" + HISTORY
-    writable = access.relative_roots(access.writable) if any(t.writes for t in tools) else []
-    instructions += f"\nWritable roots: {writable}"
-    if writable:
-        instructions += f"\nWrite approval: {access.write_approval}"
-        if access.write_approval == "never":
-            progress("Chat can write to permitted directories without prompting.")
-    elif access.write_approval == "always" and access.relative_roots(access.writable):
-        progress("Write tools unavailable. Approval requires interactive input and stderr.")
-    if workspace.guidance:
-        instructions += "\nProject guidance from AGENTS.md:\n" + workspace.guidance
-    return tool_map(tools), instructions
-
-
 def chat(model, workspace, diagnostics, services, session, resume):
     """Own the session history and commit each turn after displaying its answer.
 
@@ -144,11 +101,8 @@ def chat(model, workspace, diagnostics, services, session, resume):
                 continue
             if question.startswith("//"):
                 question = question[1:]
-            turn = messages.copy()
-            turn.append({"role": "user", "content": question})
-            if history:
-                history.begin(question, session.turns + 1)
-            answer = run_turn(client, turn, tools, workspace.context, base_prompt=instructions, history=history)
+            turn, answer = chat_turn(client, messages, tools, workspace.context, instructions,
+                                     question, history=history, number=session.turns + 1)
             show_answer(answer)
             messages = turn
             try:
@@ -206,7 +160,7 @@ def main(argv=None):
                 finally:
                     session.reset()
             elif args.command == "review":
-                show_answer(review(model, workspace, diagnostics))
+                show_answer(review(workspace, lambda: Client(model, diagnostics)))
                 progress("Review complete.")
                 banner(rows=1)
             else:

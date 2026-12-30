@@ -6,8 +6,10 @@ import json
 from ..access import within
 from ..config import credential_values
 from ..diagnostics import redact
-from ..terminal import progress
+from ..interaction import NotDispatched, progress
 from ..workspace import WorkspaceError
+from .questions import Prompt
+from . import store
 
 
 def signature(record, name, command):
@@ -47,8 +49,8 @@ def denial(record, name, command, ask):
     prompt = (f"Command {name} on {access.ssh_host or 'local'} in {str(record.target)!r}: "
               f"{command['argv']!r} (timeout {command['timeout_seconds']}s, writes={command['writes']}).\n"
               "Project code can access files outside the destination and directory grants. "
-              f"Approve {period}? Type yes: ")
-    if ask(prompt).strip().lower() != "yes":
+              f"Approve {period}?")
+    if ask(Prompt("command", prompt)).strip().lower() != "yes":
         return "Developer declined execution."
     if policy == "migration":
         approvals[name] = digest
@@ -110,8 +112,8 @@ def reconcile(record, ask):
         record.confirm("Interrupted before launch.")
         return True
     prompt = (f"Outcome of {pending['name']} unknown. Check the destination and any running "
-              "processes. Type yes after confirming it is safe to continue without replay: ")
-    if not ask or ask(prompt).strip().lower() != "yes":
+              "processes.")
+    if not ask or ask(Prompt("reconcile", prompt)).strip().lower() != "yes":
         return False
     pending.update(status="unknown", reason="Outcome unknown. Developer acknowledged.")
     finish(record, pending)
@@ -137,18 +139,16 @@ def perform(record, host, name, ask, *, before):
         result["reason"] = denial(record, name, command, ask)
     if not result["reason"]:
         progress(f"Running {name}...")
-        state["command_pending"] = result
-        record.begin(f"Run {name}")
-        record.launch()
-        try:
-            response = host.command(name)
-        except KeyboardInterrupt:
-            if not record.workspace.access.ssh_host:
-                result.update(status="cancelled", reason="Interrupted locally.")
-                finish(record, result)
-            raise
-        except (ValueError, RuntimeError, OSError) as error:
-            raise WorkspaceError(f"Check the outcome of {name} before continuing. {error}") from error
+        with store.dispatch(record, f"Run {name}", "command_pending", result):
+            try:
+                response = host.command(name)
+            except KeyboardInterrupt as error:
+                if not record.workspace.access.ssh_host and not isinstance(error, NotDispatched):
+                    result.update(status="cancelled", reason="Interrupted locally.")
+                    finish(record, result)
+                raise
+            except (ValueError, RuntimeError, OSError) as error:
+                raise WorkspaceError(f"Check the outcome of {name} before continuing. {error}") from error
         result.update(response)
         result["output"] = redact(result["output"], credential_values(host.credentials))
     finish(record, result)
@@ -169,7 +169,7 @@ def baseline(record, host, ask):
     if failures and state.get("mode") != "unattended":
         for result in failures:
             progress(f"Baseline {result['name']} {result['status']}: {result['output']!r}")
-        if ask("Continue with these baseline failures? Type yes: ").strip().lower() != "yes":
+        if ask(Prompt("failures", "Continue with these baseline failures?")).strip().lower() != "yes":
             return False
     state["baseline_decision"] = True
     record.save()

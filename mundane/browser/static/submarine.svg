@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 176" fill="none">
+  <title>Homeward bound</title>
+  <desc>A surfaced US Navy submarine passes a lighthouse at sunrise, flying the American flag from its sail.</desc>
+  <defs>
+    <linearGradient id="sun" x2="0" y2="1">
+      <stop stop-color="#ffd687"/><stop offset=".57" stop-color="#ff914a"/><stop offset="1" stop-color="#db5b32"/>
+    </linearGradient>
+    <linearGradient id="steel" x2="0" y2="1">
+      <stop stop-color="#829ca2"/><stop offset=".26" stop-color="#3d5d70"/><stop offset=".72" stop-color="#172f42"/>
+    </linearGradient>
+    <pattern id="shade" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(34)">
+      <path d="M1 0v4" stroke="#132839" stroke-width="1.5"/>
+    </pattern>
+    <path id="gull" stroke="#a65836" stroke-width="2.5" stroke-linecap="round" d="M0 0q8 0 12 6 2-7 10-8"/>
+  </defs>
+  <circle cx="130" cy="81" r="70" fill="url(#sun)"/>
+  <path stroke="#ffdc93" stroke-width="2" d="M61 70h138M60 78h140M60 87h140M62 97h135"/>
+  <path fill="#ffc07a" d="M14 84h41l17-8h30l9 8h18l-9 3H18zm130-33h41l13-6h27l17 6h27l-8 3H148zm105 22h32l15-6h23l8 6h25l-6 3h-90Z"/>
+  <path stroke="#db8148" stroke-linecap="round" stroke-width="2" d="M28 68h27m8-4h22m156-1h26m83-17h24m10-4h13M9 104h418"/>
+  <use href="#gull" transform="translate(72 38) rotate(-6) scale(.75)"/>
+  <use href="#gull" transform="translate(109 53) rotate(7)"/>
+  <use href="#gull" transform="translate(133 34) rotate(-4) scale(.56)"/>
+
+  <!-- Harbor light, keeper's cottage and breakwater -->
+  <path fill="#bd6840" d="m304 104 28-9 14 1 4-4 31-3 11 7 12 1 19 7Z"/>
+  <path fill="#344f60" d="m329 104 18-8 32-3 15 6 20 5zm25-10 5-28h10l5 28zm1-28v-3h3v-9l6-6 6 6v9h3v3z"/>
+  <path fill="#ffcd7d" d="m357 93 4-26h4l-1 26zm3-37h8v6h-8zM337 94v-9h15v9Z"/>
+  <path fill="#b95433" d="m357 83 1-7h13l1 7zm-24 3 8-7h9l5 7z"/>
+  <path stroke="#f8ab57" stroke-width="2" d="m351 59-33 3m59-3 22 2"/>
+  <path fill="#e8874e" d="M12 109h417l-33 15-310 8Z"/>
+  <path fill="#ffd38e" d="M14 111h116l-32 18-41-5zm281 1h111l-52 8Z"/>
+
+  <!-- Sail and raised masts -->
+  <path stroke="#183144" stroke-width="3" d="M181 66V25h6m5 40V13h5m8 50V32m8 34V24m-39 45V43"/>
+  <path stroke="#254354" stroke-width="6" d="M192 18v9m13 6v10m-24-15v8m-7 10v9"/>
+  <path stroke="#89a7b4" stroke-width="1.7" d="M193 41V13h4m9 36V32m8 19V24"/>
+  <path fill="#f4a159" d="M189 15h6v4h-6zm13 18h6v3h-6z"/>
+  <path fill="#fff1c5" d="M215 26c12-6 22 5 38 0l-6 8 5 8c-17 4-24-7-37-1Z"/>
+  <path stroke="#db5539" stroke-width="2.6" d="M215 26c12-6 22 5 38 0m-38 5c13-6 23 5 34 0m-34 5c12-6 20 5 33 0m-33 5c13-6 22 5 37 1"/>
+  <path fill="#223c52" d="M214 25q7-3 17 0v9q-10-3-17 0Z"/>
+  <path stroke="#ffefd1" stroke-width="1.5" stroke-dasharray="1.8 2" d="M216 27h13m-12 3h12"/>
+  <path fill="#193447" d="M130 97q28-3 29-17l2-21q1-4 10-4h48l13 37 17 6Z"/>
+  <path fill="#496c7d" d="m144 94 17-9 2-24q1-4 11-4h31l5 34Z"/>
+  <path fill="url(#shade)" d="M180 59h24l7 31-34 2Z"/>
+  <path fill="#ffa960" d="m149 92 10-8 3-24 6-3h18l-17 5-4 22z"/>
+  <path fill="#182f41" d="m143 72 61 1 17 6-60-1zm167 33 21-28h13l-2 35Z"/>
+  <path fill="#5e8291" d="m313 104 19-25h6l-8 25Z"/>
+  <path stroke="#1a3143" stroke-width="3" stroke-dasharray="5 3" d="M172 64h22"/>
+
+  <!-- Curved pressure hull and wet casing -->
+  <path fill="url(#steel)" d="M41 124q5-30 68-32c93-4 168-2 219 8l61 14-25 20-254 11Z"/>
+  <path fill="#132b3d" d="M45 119c86-22 246-17 337-5l-17 19-259 14-66-18Z"/>
+  <path fill="url(#shade)" d="M170 100q91-6 173 6l-135 6Z"/>
+  <path fill="#ffbc6e" d="M44 118q10-25 75-25l55-1-80 5 39-1-63 11 9-5Z"/>
+  <path stroke="#a0c1c6" stroke-width="2" stroke-linecap="round" d="m99 104 54-4m66-4 28 1m7 1 13 1m84 11 14 2"/>
+  <path stroke="#132b3d" stroke-width="2" stroke-dasharray="4 4" d="M191 102h40m58 4h22"/>
+
+  <!-- Bow wave curling around the hull -->
+  <path fill="#ffedc1" d="m17 129 25-9-14-8 23 3-6-9 23 10-4-12 19 10 8-2 18 13 26-2 39 13 43-14 28 5 22-9 17 3 17-8 13 7 29-5 11 4 28-6 29 7-52 16-238 10Z"/>
+  <path fill="#75a4ac" d="m5 124 38 4 16-11 18 2-9-7 32 15 25-2 36 10 27-7 35 4 20-8 21 5 22-8 17 4 13-7 35 5 49-5 35 6-86 12-94 14-126 1-80-12Z"/>
+  <path fill="#25475c" d="m21 136 37-8 16-6 28 10 22-3 49 11 24-5 47 3 38-10 39 6 40-8 43 2-60 11-21 7-102 13-89-5Z"/>
+  <path fill="#152e41" d="m80 142 41-8 27 7-17-1 30 10 58-6 35 4 67-10-21 11-96 12-76-7Z"/>
+  <path fill="#ffb96a" d="m45 137 32-6 24 6 23-3 10 6-29-1-14 5zm42 10 45-3 27 8-20 3zm11 9 32 2-15 5Z"/>
+  <path stroke="#ea8746" stroke-width="2.5" stroke-linecap="round" d="M77 155h13m42 5h30m-56 7h42m10 4h21m-3-8h17"/>
+  <path stroke="#80a9b1" stroke-width="2.5" stroke-linecap="round" d="m174 145 17-3m29 11 36-2m29 3 43-7m19-8 41-6m-149 29h33"/>
+</svg>

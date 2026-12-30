@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 
 from ..access import Access, relative_path, within
+from ..interaction import NotDispatched, check_cancelled
 from ..tools import text_file
 from ..tools.edits import apply_change
 from ..workspace import WorkspaceError
@@ -93,7 +94,9 @@ class LocalHost:
             missing.append(parent.relative_to(access.workspace).as_posix())
             parent = parent.parent
         for name in reversed(missing):
-            access.check_write(name).mkdir()
+            directory = access.check_write(name)
+            check_cancelled(NotDispatched)
+            directory.mkdir()
         checked = access.check_write(path)
         # Client approval already covered these exact contents. apply_change
         # verifies the write target and original a second time before opening.

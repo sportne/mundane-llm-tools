@@ -7,6 +7,71 @@ implementation. See the [quick start](../README.md#quick-start) for setup,
 
 ## Commands
 
+### Optional desktop browser interface
+
+Run `python -m mundane.browser` from source for chat and commit review.
+Load the same workspace grants and write policy as terminal chat.
+Show the effective mode, roots, workspace tools, configured service tools
+and history search when recording is enabled. Keep credentials and service
+requests in Python. Expose only a fixed check per enabled service and a
+timestamped last result. Never probe automatically or accept a service
+URL from the page. Keep slash command execution in the CLI and keep the
+CLI usable without the browser package.
+
+Use the same session store, scope checks, locks, retention and compaction
+as interactive terminal chat. Start fresh and list compatible scoped
+sessions. Let the user choose the first save name locally. Require explicit
+confirmation before deleting an inactive session or discarding unsaved
+context. A stale selection cannot authorize changes to a different session.
+Switch the transcript and context together. Page the displayed transcript
+and export all its pages as Markdown, text or JSON. Include user exchanges,
+final answers, saved summaries, errors and file outcomes. Exclude internal
+prompts and raw tool records. Never replay model calls on load.
+Use the same public entries for paging and export. Limit state polls to
+24 completed entries. Keep up to 60 activity events for the latest chat
+turn separately from file outcomes. Clear that activity on a session switch.
+Listing advertised models leaves the active chat and model unchanged.
+
+Bind to IPv4 loopback on a dynamically assigned port. Serve only named
+first-party assets. Authenticate API calls per launch, validate the host
+and reject foreign origins. Render untrusted responses as text. Preserve
+the active turn across page reloads without replaying submissions. Allow
+only one turn at a time. Check for cancellation before dispatching queued
+work. Stopping a chat turn discards its working copy, preserves
+previous exchanges and prevents any further calls for that turn.
+Show live activity and estimated context, then publish the complete answer.
+Shutting down releases the session lock and discards any unsaved changes.
+
+Keep file operations on the main execution thread. Under `always`, show
+the path and a unified or side-by-side diff before enabling a decision. Only one authenticated
+decision for the current turn and random proposal ID may release the
+waiting tool. Never accept file contents or paths from the decision.
+Keep the approved text in the tool, recheck the target and reject stale
+files. Rejecting skips that change. Stopping cancels the turn. Expire a
+pending decision after 90 seconds without an authenticated state poll.
+Keep approvals out of saved sessions. Report actual tool write outcomes
+independently of the model response, including on cancellation or failure.
+
+Compare two commits in the configured repository using the existing
+workspace preparation and read-only review tools. Pin both IDs before
+review. Keep chat context, history, write tools and uncommitted files out
+of the review. Present the report, scoped file list and cited lines.
+Copy and download the report locally. Keep the latest comparison in
+server memory across page reloads.
+
+With `--ssh`, use the configured worker and keep HTTP, model requests,
+approvals and storage local. Report disconnections and uncertain saves.
+Require verification through the same worker before further edits.
+
+Reserve migration operations for `--port`. Use the CLI workflow and its
+locked checkpoints, recheck current grants, and bind each interactive
+response to a unique pending prompt. Use the workflow's question type
+and eligible IDs to choose controls. Treat model questions as plain text.
+Allow pausing creation until directory checks finish and before writing
+the first checkpoint. Never accept a command definition
+over HTTP. Show components, dependencies, check results, recovery state,
+approvals and reports. Permit setup and inspection without a model.
+
 ### Software migration
 
 [Port](PORT.md) coordinates planning, conversion, review and repair.
@@ -32,8 +97,8 @@ checks separately from later checks and [model reviews](PORT.md#review-and-corre
 Keep a conversation in memory with optional [saved sessions](#chat-commands-and-sessions).
 Apply the [write policy](configuration.md#workspace-and-directory-permissions)
 in native and delegated modes. Omit unavailable tools and recheck permission
-at execution. Default approval requires interactive input and stderr.
-Only a case-insensitive `yes` after trimming whitespace approves the preview.
+at execution. Terminal approval requires interactive input and stderr.
+Only a case-insensitive `yes` after trimming whitespace approves a terminal preview.
 Respect refusals. Trace output grants no edit tools.
 
 Report each confirmed local or SSH save on stderr immediately, even if
@@ -196,7 +261,7 @@ session. Never silently switch if it is busy or damaged.
 On the first `/save`, request a short name with tools disabled and a
 512-token limit. Fall back to `session` on failure. Repeated saves update
 the same session. Load and delete require unambiguous names. Deletion
-requires terminal confirmation and an inactive session. Rename preserves
+requires interactive confirmation and an inactive session. Rename preserves
 identity and retention. Clearing context detaches the session while
 preserving stored data, instructions, tools and rate limits.
 
@@ -706,6 +771,6 @@ each model, resulting files, exit status and recovery after interruption.
 Keep the [port acceptance cases](PORT.md#integration-and-acceptance)
 independent of live models and external builds.
 
-Out of scope are a database, a web interface, user accounts, arbitrary
+Out of scope are a database, a hosted web service, user accounts, arbitrary
 shell execution, repository indexing, plugin discovery and a separate
 workflow engine.

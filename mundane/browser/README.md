@@ -1,0 +1,308 @@
+# Desktop chat, commit review and migrations
+
+From the checkout, run a desktop walkthrough without a model or credentials.
+
+```sh
+python -m mundane.browser.demo
+```
+
+Select **Trace a stock issue** and press Enter. The demo reads a real
+`stock.py` in a disposable inventory project. Replies are scripted for
+project, stock and test questions. No prompts go to a provider. Ctrl+C
+in the launching terminal stops the demo and removes its temporary files,
+including any sessions you save. Try opening **stock-boundary**, rename
+it with the pencil, ask a follow-up and save. Select **New chat** and
+reopen the renamed session. Run `python -m mundane.browser.demo --history`
+to try automatic recording in another disposable project. Without Git
+on PATH the demo still supports chat and edits. The commit review tab
+requires Git and is hidden in that case.
+
+New chats rotate through four locally drawn Navy scenes in random order.
+Each one appears once per cycle. The illustration stays in place while
+you use the current chat.
+
+## Review the chat features
+
+- Open **formatting** for nested lists, task boxes, a table, a quote,
+  a link and fenced code. Links open only when clicked. HTML and images
+  stay as text. Very large or markup-heavy replies use plain text.
+- Open **long-conversation** for 120 turns. **Older**, **Newer** and
+  **Latest** move through pages of up to 24 entries. **Activity** shows
+  up to 60 events from the current or most recent chat turn. A page reload
+  keeps that activity. Opening another session or starting a new chat
+  clears it. File outcomes stay with their turns in the live transcript,
+  even after the corresponding activity scrolls off the list.
+- Choose **Export** for Markdown, plain text or JSON. The download covers
+  all pages of the current transcript, including any saved summaries,
+  errors and file outcomes still visible. It excludes hidden prompts
+  and raw tool records. A reopened session can have less detail after
+  compaction. Exported answers may contain private data and untrusted
+  Markdown. Keep downloads private. Use **Save** to resume a session.
+- Open **Tools** beside the model name and filter by tool or service.
+  Select **Check** beside **Jira · simulated**. Ask “Read Jira STOCK-42”
+  in chat and reopen **Tools** to see the last request result.
+  The demo uses an offline Jira fixture for both actions.
+- Switch between **Unified** and **Side by side** in a file approval
+  or a commit patch. The tab remembers the choice. Very large patches
+  use a plain unified view to keep the dialog responsive.
+
+## Review two commits
+
+1. Choose **Commit review**. The demo creates a private repository with
+   `baseline` and `HEAD`. Select **Compare commits** to pin the two IDs
+   without making a model request. Select **stock.py** to see its patch.
+2. Select **Run review**. Follow tool activity or select **Stop**. The
+   scripted reviewer reads the committed patch, source and test. Click
+   **head:stock.py:2** to see the numbered source and highlighted line.
+3. **Copy report** and **Download .md** include both full commit IDs.
+   Return to **Chat** to continue the same conversation. Editing the
+   working tree there leaves the committed comparison unchanged.
+
+For your project use the Git repository root as the workspace. Supply
+a local branch, tag or SHA in each field. Use plain refs such as `main`
+and `HEAD`. Revision expressions such as `HEAD~1` are unsupported.
+The Git version on the workspace host must support `--attr-source`.
+The comparison is restricted to readable roots. The file summary, patch
+and source previews use the Git tools’ bounded pages. The model can
+request further pages. A citation is a model claim. Opening it reads the
+pinned source so you can check the claim yourself.
+
+Each review uses the same isolated, read-only workflow as terminal review.
+No chat history goes into the review. All tabs share the latest comparison.
+A successful new comparison replaces the previous report. Download reports
+you want to keep before comparing again or stopping the server.
+
+## SSH workspaces
+
+```sh
+python -m mundane.browser --ssh --config your-config.toml
+```
+
+Configure [SSH](../../docs/configuration.md) as for the CLI. The SSH host
+comes from the trusted configuration. The header shows the host and worker
+connection status. The server and the model client stay local. Workspace
+tools run remotely. The session store and approval decisions stay local.
+A remote review uses a separate worker pinned to the selected commits.
+An idle worker may reconnect during the next tool request. After losing
+a write reply Mundane reports the affected path and blocks writes until
+a successful `read_file` on that path. Check the resulting contents.
+Never assume a disconnected write failed.
+
+## Migration dashboard
+
+```sh
+python -m mundane.browser.demo --port
+python -m mundane.browser --port --config your-config.toml
+python -m mundane.browser --port --ssh --config your-config.toml
+```
+
+The separate dashboard uses the [port workflow](../../docs/PORT.md).
+The normal chat and review server rejects migration requests. Anyone
+with the dashboard link can interact with migrations, including approving
+configured commands. **Commands run project code with the account's
+permissions and can access files outside the directory grants.** Use a
+trusted project and configuration. Check `execution_approval` before
+resuming, especially when it is set to `never`.
+
+- The scripted demo opens **Inventory** with a sample goal. Select
+  **Build and review plan**, then **Extend coverage**. Each choice
+  explains its effect and takes effect immediately. Hover over a smaller
+  control for more detail.
+- Use the arrows to reorder components, or **Exclude** and **Include**
+  to change scope. **Change tests** updates the test strategy. The demo
+  uses a scripted inventory plan. **Skip test creation** omits the test
+  component. For a dry run, start with **Plan only** and choose
+  **Finish planning** after editing.
+- Choose **Approve plan**, **Guided**, then **Review every file**.
+  Inspect the diff and choose **Approve and save** or **Reject**.
+  After component review, choose **Continue** or **Pause here**.
+  The demo writes disposable files and runs no configured checks.
+  On real projects, inspect the command and approval scope before
+  selecting **Approve command**.
+- The activity list shows the latest 60 events. Expanded checks stay open
+  during progress updates. Switching migrations keeps unsent instructions
+  or diagnostics separate for each migration until the tab reloads.
+- Use **Pause** to interrupt work. Pausing a queued creation or the initial
+  directory checks leaves no new migration. Once Mundane starts creating
+  the checkpoint, it finishes that step. For an existing migration, reopen
+  it and choose **Resume**. The saved checkpoint determines which approvals
+  still apply. **Change approvals** updates those choices and retries
+  deferred components. Resolve uncertain operations before continuing.
+- Paste diagnostics to **Repair from diagnostics**, or use **Assess
+  instructions** for plan changes. Expand **Migration report and findings**
+  to inspect the current report. Download a Markdown copy to keep it.
+- Expand **Start a migration** and provide a name and two existing, separate directories
+  within the workspace. The dashboard shares records with terminal port.
+  With no configured model only setup and inspection are available.
+  Keep migration storage private. It can contain source and diagnostic data.
+
+## Try a file edit
+
+1. Select **Fix the comparison** and send the suggested prompt. Compare
+   the removed and added lines in `stock.py`. Choose **Reject**.
+2. Send “Please fix that comparison.” Choose **Approve and save** on
+   the new preview. The green file notice confirms the tool saved it.
+3. Ask “Show stock.py” to check the result. “Revert the fix” proposes
+   the reverse edit. “Create inventory.md” proposes a new file.
+
+The demo writes only in its disposable project. For your own project,
+configure [writable directories and approval](../../docs/configuration.md#workspace-and-directory-permissions).
+The header reports **Read only** with no effective write grant or when
+writes are disabled. **Ask before writing** is the default with a grant.
+**Automatic writes** means `write_approval = "never"` and permits the
+model to change files without asking.
+
+The preview compares raw text. It labels uniform Windows line endings
+as CRLF and makes control characters, literal backslashes and missing
+final newlines visible. A preview containing a known configured credential
+is refused. Esc minimizes the preview. **Review pending change** reopens it.
+Refresh preserves a pending proposal. The first decision applies to that
+proposal alone. If a file changed while you reviewed it, a fresh proposal
+is needed. A newly created file never overwrites an existing file.
+
+**Reject** lets the model continue. **Stop turn** cancels further work.
+With no connected tab polling for 90 seconds, a pending approval expires
+and the turn stops. Writes already started finish before a stop takes
+effect. Saved files stay on disk even if the model fails or you discard
+the conversation. The chat's **Save** button only saves conversation state.
+
+## Chat with a model
+
+Use the same trusted TOML and model as terminal chat. To run against an
+installed local model, replace `MODEL_ID` with its name.
+
+```sh
+python -m mundane.browser --config config.example.toml --model MODEL_ID
+```
+
+For a configured project, run from its trusted launch directory with the
+checkout on the [import path](../../examples/README.md#run-from-another-directory).
+
+```sh
+python -m mundane.browser
+python -m mundane.browser --workspace C:/Projects/example --no-open
+```
+
+- `--config FILE` selects one TOML file. Without it the home settings
+  and launch directory overrides apply. `--workspace` changes the tool
+  root. It cannot grant access. Expand **Readable roots** to check scope.
+- The browser connects to Python on IPv4 loopback. **The configured model
+  receives prompts and tool results**, including project content. Use a
+  local endpoint with no external services for offline work. Terminal
+  slash commands are unavailable. Session storage is separate from
+  workspace write permissions.
+- The server prints a private, per-launch link and opens the default
+  browser unless you supply `--no-open`. Keep the full link private.
+  Anyone with the link on this machine can use the chat, approve edits
+  within granted directories and manage compatible stored conversations.
+  The tab retains the launch token in session storage for reloads. Keep
+  the server local and use a trusted checkout and browser.
+- Use Enter to send, Shift+Enter for a newline, and the square button to
+  stop. Activity updates while the model works. Answers appear in full.
+  Cancel stops network and retry waits. A local file or Git operation
+  already running may finish before cancellation takes effect.
+- Tabs opened from the same link share one active chat. Refreshing
+  restores the visible conversation, including failed or stopped turns.
+  Only successful turns enter model context. A pending draft is local to
+  the page. If a different tab switches chats, **Restore draft** recovers
+  your unsent message in an empty composer. Drafts stay in this tab's
+  memory and disappear on reload or close. Closing a tab leaves the server
+  running. Press Ctrl+C in the terminal to release the active lock.
+  Unsaved changes are lost on exit.
+
+## Checking service connections
+
+Chat uses the same optional [services](../../docs/tools.md) as the CLI.
+The local Python process handles service authentication and requests,
+including when using an SSH workspace. The model can use the enabled
+read-only tools and receives their results. Service tools are unavailable
+in commit review and migrations.
+
+**Tools** shows what the model can call. A configured service without a
+token appears as disabled. Set the configured environment variable and
+restart to enable it. **Not checked** means no request has run yet.
+**Check** sends a fixed read-only request through the configured client.
+Neither launching the app nor opening the menu probes a service.
+The timestamp reflects the latest check or tool request. A successful
+request cannot confirm access to every project or issue. Bitbucket's
+project listing can be public, so its check reports only **API reachable**.
+
+## Managing sessions
+
+The left sidebar lists compatible local sessions, newest first. Filter
+by name. Use the refresh button to pick up changes from a separate CLI.
+The chat server always starts with a fresh chat.
+
+- **Save** lets you name a conversation locally, without a naming request
+  to the model. Use up to 64 lowercase letters, digits and hyphens, starting
+  with a letter or digit. With history off, save again after each change
+  you want to keep. The pencil renames the active saved session.
+- **New chat** releases the active session. Selecting another session
+  first checks its scope and lock. A failed switch leaves the current
+  chat intact. Hover over an inactive row or tab to its trash button to
+  delete that session and its history after confirmation.
+- **Automatic history** follows [the TOML configuration](../../docs/configuration.md#interactive-history).
+  Recording defaults to off. When enabled, completed turns and manual
+  compactions save automatically. **Keep** exempts a session from expiry.
+  Both interfaces store plaintext context beside the config. It may include
+  source and tool results. Use a private location.
+- **Compact context** asks the model to summarize the working context.
+  The screen keeps the full conversation while it is open. Reopening
+  restores the saved summary and recent turns unless automatic recording
+  has a complete original transcript. The model receives the saved context
+  in either case. Expand **Available tools** to read each tool's purpose.
+  Click the model name to inspect the endpoint's catalog without changing models.
+
+To move between interfaces, use the same config, workspace and sufficient
+read access. Save and select **New chat** before using `/load NAME` in
+terminal chat. In the opposite direction, save and run `/clearctx` or
+exit the CLI, then refresh the sidebar. Only one writer can hold a session.
+Import trusted legacy standalone snapshots through the CLI first.
+
+## Implementation and testing
+
+Python owns the conversation, tools and credentials. The browser has no
+direct workspace access. [The loopback server](server.py) validates each
+request and enqueues one action at a time. [Operations](operations.py)
+matches Stop to the active turn and decisions to individual prompts. The
+main thread checks for cancellation before starting work and publishes
+the outcome under the same lock used for state snapshots.
+
+[Chat](chat.py) returns at most 24 completed entries per `/api/state`
+poll. The tab sends the revision (`after`) and number of entries it has
+seen (`seen`). Unchanged revisions need no response body. A conversation
+switch resets the count. Paging and export use `/api/transcript` to read
+the same [public turns](conversations.py). Both requests include the
+conversation ID and count so a concurrent switch cannot mix sessions.
+Each turn includes its question, retained instructions, answer, error and
+file outcomes. Progress lives separately from those entries.
+
+[The dashboard](migrations.py) sends a checkpoint only when the tab needs
+it. The [migration workflow](../port/workflow.py) supplies the question
+type and any eligible component IDs. Model clarification questions always
+use a text field, even if they quote an approval prompt.
+
+Static files are served by name. The browser uses native modules, CSS,
+inline icons and local SVG art. A small Markdown renderer builds DOM
+nodes directly and allows only explicit HTTP and HTTPS links.
+No installation, external assets, vendored files or build step are needed.
+
+Run the browser suite separately from the [core suite](../../docs/development.md).
+
+```sh
+python -B -m unittest discover -s mundane/browser/tests -v
+```
+
+Run the desktop regression checks with `python -B -m mundane.browser.tests.frontend`.
+Open the printed loopback URL in a desktop browser. The page runs against
+scripted state with no model, credentials or workspace. It lists checks
+for draft recovery, paging during a pending approval, diff views, file
+outcomes, exports, retained instructions, formatting, welcome art and
+migration progress. Stop the fixture with Ctrl+C.
+
+For a manual check, try each suggestion, switch themes and collapse the
+workspace panel. Refresh during a turn, then stop a follow-up. Confirm
+the previous answer remains and the context estimate returns to its
+prior value. Check a resized desktop window and copy a response. Use the
+[scripted provider](../../examples/fake-provider/README.md) with its
+printed config and workspace arguments to test real HTTP model calls.

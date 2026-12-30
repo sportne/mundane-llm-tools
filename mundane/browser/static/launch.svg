@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 176" fill="none">
+  <title>Launch at sea</title>
+  <desc>A destroyer cuts through the swell at sunset. A missile rises from the foredeck on a column of flame and smoke.</desc>
+  <defs>
+    <linearGradient id="dusk" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#ffbb69"/>
+      <stop offset=".6" stop-color="#fa7639"/>
+      <stop offset="1" stop-color="#c84d30"/>
+    </linearGradient>
+    <pattern id="hatch" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(36)">
+      <path stroke="#192e3a" stroke-width="1.6" d="M1 0v4"/>
+    </pattern>
+    <path id="gull" d="M0 1q7-1 11 4Q13 0 20-1" stroke-linecap="round" stroke-width="2.2"/>
+    <g id="radar" fill="#20323d">
+      <path d="M-2 0h4v7h-4zM-5 0v-3a5 5 0 0 1 10 0v3Z"/>
+      <path fill="#fbc792" d="M-4-2q0-5 5-5l-3 2v3z"/>
+    </g>
+  </defs>
+
+  <!-- Sunset and horizon -->
+  <circle cx="189" cy="85" r="74" fill="url(#dusk)"/>
+  <path stroke="#ffdf9b" stroke-width="2" d="M115 74h149M115 82h149M115 91h149M116 101h146M120 112h138"/>
+  <path fill="#f5b374" d="M30 91h58l10-6h36l9 6h20l9 3H30zm44-24h43l11-5h17l9 5h23l-6 2H74zm226 9h26l15-8h23l13 8h29l-8 3h-98Z"/>
+  <path stroke="#ea9057" stroke-width="2" stroke-linecap="round" d="M19 99h80m-36-5h17m3-15h31m192-32h50m10 36h21m-69 4h28m35 21h37"/>
+  <g stroke="#d47441">
+    <use href="#gull" transform="translate(55 54) rotate(9) scale(1.06)"/>
+    <use href="#gull" transform="translate(84 42) rotate(-10) scale(.8)"/>
+    <use href="#gull" transform="translate(104 49) scale(.5)"/>
+  </g>
+  <path fill="#de7544" d="M9 117h421l-47 16-142 13-158-10z"/>
+  <path fill="#ffc579" d="M24 121h69l42 15-75-7zm315 3 78-3-34 10-60 6z"/>
+
+  <!-- Rising missile, exhaust and rolling smoke -->
+  <path fill="#e7773b" d="M257 111q-17-15 0-22-5-12 8-16-3-10 7-14l9-27 7 1 3 26q8 3 6 12 11 3 9 14 15-1 16 13 11-1 15 9z"/>
+  <path fill="#ffce85" d="M249 110q-3-13 14-15-9-15 7-19-4-7 4-14l8-29h5l2 28q10 10 2 16 14 2 12 12 13-4 17 12l10 6z"/>
+  <path fill="#fff1ca" d="M272 108q-15-8-4-17-2-8 7-9-4-8 3-11l6-30 3 27q5 6 1 11 10 1 8 12 10-4 16 4-10-1-10 8l11 5Z"/>
+  <path fill="#ed5825" d="m280 33 7-1 1 18-5-5-5 20-1-15-7 4Z"/>
+  <path fill="#fffbda" d="m282 33 4 1-5 22z"/>
+  <g transform="translate(289 3) rotate(9) scale(.9 1)">
+    <path fill="#1c2e3b" stroke="#ffe1a4" stroke-width="1.3" d="M0 0q4 6 4 11v13l3 6-7-1-7 1 3-6V11Q-4 6 0 0Z"/>
+    <path fill="#fff4d6" d="M0 3q-3 5-3 9v11h3z"/>
+    <path fill="#ff7737" d="M-3.5 12h7v4h-7z"/>
+  </g>
+  <path stroke="#ff9c45" stroke-width="1.8" stroke-linecap="round" d="m268 49-5 8m34-4 4 6m1 6 6 6m-59 6-6 5"/>
+
+  <!-- Masts, rigging and stacks -->
+  <g stroke="#1b303c">
+    <path stroke-width="1.3" d="m124 87 79-42 50 47m-101-9 51-44m-77 48V64m-65 53V97"/>
+    <path stroke-width="2.5" d="M202 29v49m-16-25h33m-40 11h47m-37-11v-9m26 9v-9m-32 20v-7m38 7v-8m-108 26h27"/>
+    <path stroke-width="4" d="M196 36h13m-16 47 9-37 10 38"/>
+  </g>
+  <path fill="#20323d" d="M179 62h47l-7 6h-34zm6-11h34l-7 5h-20zm-62 37 3-20 5 20z"/>
+  <path fill="#ec7744" d="m60 98-17 3 6 3-9 4 20-3z"/>
+  <use href="#radar" x="111" y="90"/>
+  <use href="#radar" x="182" y="79"/>
+  <use href="#radar" x="233" y="75"/>
+  <path fill="#1b303c" d="m134 100 5-23h19l4 23zm25-5 5-25h15l3 25Z"/>
+  <path fill="#657985" d="m139 97 2-14h10l-3 14zm24-4 3-17h6l-1 17Z"/>
+  <path fill="#ee9e60" d="M152 83h5l2 13h-9zm22-7h5l2 15h-8Z"/>
+
+  <!-- Faceted bridge and foredeck -->
+  <path fill="#203541" d="M86 116v-6h11l4-16h34l7 5h14l4-10h24l3-12h31l5 5 4-6h15l4 5 12 2-3 7 6 16 18 4-2 8Z"/>
+  <path fill="#687e89" d="M99 111l4-15h24l-1 15zm36-10h18v10h-22zm24 9 4-17h19l-4 17zm24 0 6-29h26l-3 9-10 2-3 17Z"/>
+  <path fill="url(#hatch)" d="M99 111l4-15h24l-1 15zm61-1 4-16h16l-5 16zm23 0 6-29h26l-3 9-10 2-3 17Z"/>
+  <path fill="#f9ad68" d="M215 84h40l-3 6h-35zm-3 9h39l6 13-50 3z"/>
+  <path fill="#9d6851" d="m212 93 16-1-1 16-20 1z"/>
+  <path fill="#283e4c" d="M213 85h14v5h-12zm17 0h7v5h-7zm10 0h6v5h-6zm9 0h6l-3 5h-3zm-16 12h13l3 6-18 1z"/>
+  <path fill="#1e3340" d="M305 106v-6h5l5-8h14l7 8v4z"/>
+  <path stroke="#243642" stroke-width="3" d="m326 96 29-6"/>
+  <path stroke="#1b303c" stroke-width="1.4" d="M63 114v-5h31m258-6v-5l30-3v6m-19-4v6m10-7v6"/>
+
+  <!-- Hull -->
+  <path fill="#182e3b" d="m51 112 164-3 177-12-28 40-42 6-255-5z"/>
+  <path fill="#526b79" d="m55 114 160-3 162-11-79 23-226 3Z"/>
+  <path fill="#324956" d="m58 116 194 1-26 7-155 4z"/>
+  <path fill="#a8674e" d="m305 115 82-16-22 32-14 3 11-19z"/>
+  <path fill="#f3a364" d="m308 106 82-9-13 13-26 2 16-6z"/>
+  <path fill="url(#hatch)" d="m220 136 142-22-20 23Z"/>
+  <path stroke="#142a36" stroke-width="3" stroke-dasharray="5 5" d="M92 118h48m18-1h23"/>
+  <path stroke="#ffce8e" stroke-width="2" d="m204 110 95-6m-241 9 64-1"/>
+
+  <!-- Bow spray, wake and broken reflections -->
+  <path fill="#fbe1ac" d="m23 138 35-9-16-8 34 6-8-6 29 9 59 3-18 6 112-3 30-5 26 2 19-7 11 1-9-7 19 4-7-9 21 11 11-6-3 6 24-11-7 9 23-3-30 19-135 8Z"/>
+  <path fill="#527788" d="M4 135q23 1 37-7l-4 5 32-3 23 8 42-2 37 5 37-5 24 4 26-5 30 6 33-9 15 2 12-7 17 5 35-7-12 7 48-5-27 13-74 7-66 10-139-5-99-12Z"/>
+  <path fill="#203b4b" d="m25 142 49-7-8 5 58 5 36-3 25 5 40-5 39 4 35-6-10 6 32-9 23 2 22-4-8 6 49-7-28 10-67 5-38 8-104-4-67 1Z"/>
+  <path fill="#ffbe73" d="m119 142 49-5 20 4 32-4 30 3-66 4-22-3zm18 9 46-4 15 2 26-4 27 2-59 6zm26 8 36-5 24 2-29 5z"/>
+  <path stroke-linecap="round" stroke-width="2.4" stroke="#f69350" d="M91 155h25m14 6h37m-15 5h44m-15 5h19m9-8h29m-3-9h25m20 1h33m14-5h23"/>
+  <path stroke-linecap="round" stroke-width="2.5" stroke="#99b8bf" d="m53 147 30 2m23-8 20 1m134 6 25-3m59 1 36-4m-85 19h-42M83 132l21 1"/>
+</svg>

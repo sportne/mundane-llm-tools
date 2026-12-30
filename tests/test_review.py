@@ -88,6 +88,19 @@ class ReviewTests(GitFixture):
         self.assertIn("unavailable", history[7]["content"])
         self.assertEqual((self.root / "src/file.txt").read_text(), "uncommitted\n")
 
+    def test_empty_review_without_credentials(self):
+        config = self.root / "config.toml"
+        config.write_text('[model]\nname="test"\nbase_url="https://model.invalid"\n'
+                          'api_key_env="TEST_UNUSED_MODEL_KEY"\n[access]\nreadable_dirs=["src"]\n')
+        out = io.StringIO()
+        with (patch.dict(os.environ, TEST_UNUSED_MODEL_KEY=""), redirect_stdout(out),
+              redirect_stderr(io.StringIO()), patch("mundane.__main__.Client") as client):
+            code = main(["review", self.base, self.base, "--workspace", str(self.root), "--config", str(config)])
+        client.assert_not_called()
+        self.assertEqual(code, 0)
+        self.assertIn("restricted to src", out.getvalue())
+        self.assertIn("No changes", out.getvalue())
+
     def test_empty_and_restricted(self):
         self.assertEqual(self.review([], root="src", head=self.base), 0)
         self.assertFalse(self.requests)

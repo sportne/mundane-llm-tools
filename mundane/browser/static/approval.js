@@ -1,0 +1,93 @@
+import { renderPatch } from "./diff.js";
+import { element } from "./format.js";
+
+const $ = selector => document.querySelector(selector);
+const modal = $("#approval");
+const review = $("#reviewEdit");
+const buttons = [$("#approveEdit"), $("#rejectEdit"), $("#stopEdit")];
+let pending, available = false, sending = false;
+
+export function permissions(data) {
+  const automatic = data.policy === "never";
+  const mode = { always: "Ask before writing", never: "Automatic writes", disabled: "Read only" };
+  $("#policy").textContent = mode[data.policy];
+  $(".badge").classList.toggle("automatic", automatic);
+  $(".badge use").setAttribute("href", data.writable.length ? "#pencil" : "#lock");
+  $("#writeCount").textContent = data.writable.length;
+  $("#writable").textContent = data.writable.join("\n") || "No write access";
+  if (automatic) {
+    $(".badge").title = "The configured model can write in permitted directories without asking.";
+    $(".hint").textContent = "Automatic writes enabled. Files can change without a preview.";
+    $(".hint").classList.add("automatic");
+  }
+}
+
+function show() {
+  if (!pending || modal.open) return;
+  modal.showModal();
+  $("#diff").focus();
+}
+
+review.onclick = show;
+$("#hideEdit").onclick = () => modal.close();
+
+export function approvalControls(online, busy) {
+  available = online && !busy;
+  for (const button of buttons) button.disabled = !pending || !available || sending;
+  $("#approvalInfo").textContent = !online ? "Connection lost. Waiting for the current proposal…" :
+    sending ? "Waiting for confirmation…" : pending?.dependency ? "Dependency request · " + pending.dependency :
+      "Approval applies only to this change. Reject skips it and lets work continue.";
+}
+
+export function showProposal(change, submit) {
+  if (change?.id === pending?.id) return;
+  modal.close();
+  pending = change;
+  review.hidden = !pending;
+  if (!pending) {
+    $("#diff").replaceChildren();
+    modal.querySelector(".diffModes").replaceChildren();
+    return;
+  }
+  $("#approveEdit").lastChild.textContent = change.dependency ? "Approve dependency" : "Approve and save";
+  $("#approvalTitle").textContent = change.dependency ? "Review dependency change" : change.create ? "Review new file" : "Review file change";
+  $("#editPath").textContent = change.path;
+  $("#editType").textContent = (change.create ? "New file" : "Modified") + (change.crlf ? " · CRLF" : "");
+  $("#added").textContent = "+" + change.added;
+  $("#removed").textContent = "−" + change.removed;
+  renderPatch($("#diff"), change.diff, ["Original", "Proposed"]);
+  for (const button of buttons) {
+    button.onclick = async event => {
+      if (!available || sending || change.id !== pending?.id || event.detail > 1) return;
+      sending = true;
+      try {
+        if (button.id === "stopEdit") await submit("cancel", {id: change.turn});
+        else await submit("approval", {turn: change.turn, id: change.id, approved: button.id === "approveEdit"});
+      } finally {
+        sending = false;
+        approvalControls(available, false);
+      }
+    };
+  }
+  show();
+  $("#diff").scrollTop = 0;
+  $("#diff").scrollLeft = 0;
+}
+
+export function writeLabel(status) {
+  return { saved: "Saved", rejected: "Rejected", failed: "Write failed",
+    expired: "Expired", unchanged: "Unchanged" }[status] || status;
+}
+
+export function writeReceipts(answer, writes) {
+  for (const {write, change, text} of writes) {
+    const box = element("div", undefined, "receipt " + write);
+    box.append(element("strong", writeLabel(write)));
+    if (change) box.append(element("code", change.path));
+    if (change && write === "saved") {
+      box.append(element("span", "+" + change.added + "  −" + change.removed));
+    }
+    if (!change || write === "failed") box.append(element("div", text));
+    answer.append(box);
+  }
+}

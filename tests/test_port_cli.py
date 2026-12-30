@@ -1,5 +1,6 @@
 """Exercise local migration setup and resume across interpreter restarts."""
 
+import io
 import subprocess
 import sys
 import unittest
@@ -7,6 +8,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from mundane.__main__ import main
+from mundane.port.cli import ask
+from mundane.port.questions import Prompt
 from scratch import scratch_workspace
 
 
@@ -34,6 +37,14 @@ class PortCliTests(unittest.TestCase):
         if not success:
             self.assertEqual(result.stdout, "")
         return result
+
+    def test_instructions_depend_on_the_question_kind(self):
+        with patch("sys.stderr", io.StringIO()) as output, patch("builtins.input", return_value="yes"):
+            ask(Prompt("text", "Command build?"))
+            ask(Prompt("command", "Run tests?"))
+            ask(Prompt("reconcile", "Outcome unknown."))
+        self.assertEqual(output.getvalue(), "Command build? Run tests? Type yes: Outcome unknown. "
+                         "Type yes after confirming it is safe to continue without replay: ")
 
     def test_independent_paths_and_named_restarts(self):
         first = self.port("--name", "Java port", "--source", "legacy", answers="java\n")

@@ -83,7 +83,7 @@ model modes. Use `"disabled"` to turn off writes entirely.
 
 | `write_approval` | Chat behavior |
 | --- | --- |
-| `"always"` (default) | Preview every change and ask for `yes`. Write tools are unavailable if stdin or stderr is redirected. |
+| `"always"` (default) | Preview every change. Use **Approve and save** in browser chat or type `yes` in the terminal. Terminal chat omits writes if stdin or stderr is redirected. |
 | `"never"` | Apply permitted edits immediately, including in piped sessions. |
 | `"disabled"` | Remove both write tools, even with writable directories configured. |
 
@@ -222,8 +222,9 @@ enabled = true
 retention_days = 30
 ```
 
-Mundane announces recording at startup. Only interactive chat with
-terminal input automatically saves completed turns and manual compactions.
+Mundane announces recording at startup. Interactive terminal chat and
+[browser chat](../mundane/browser/README.md) automatically save completed
+turns and manual compactions when recording is enabled.
 You can continue the conversation with `/load` or `chat --resume`.
 With piped input or recording disabled, use `/save` each time you want to
 update the saved context. Review and doctor never record sessions.

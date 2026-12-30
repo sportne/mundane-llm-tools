@@ -1,0 +1,381 @@
+"""Exercise pinned Git, a local SSH worker process, and port checkpoints."""
+
+import os
+import subprocess
+import sys
+import time
+from dataclasses import replace
+from unittest.mock import patch
+
+from test_browser import BrowserCase, Chat, EDIT, READ
+from mundane.browser.demo import DemoClient, DemoJira, call, repository
+from mundane.tools.jira import TOOLS
+from mundane.browser.migrations import Dashboard
+from mundane.config import SSHSettings
+from mundane.port.host import LocalHost
+from mundane.port.questions import Prompt
+from mundane.ssh_transport import LAUNCHER, Channel, Disconnected
+
+
+class Workflows(BrowserCase):
+    def test_demo_jira_and_chat_without_git(self):
+        with patch.dict(os.environ, PATH=""):
+            self.assertFalse(repository(self.root))
+            jira = DemoJira()
+            self.chat = self.server.chat = Chat(DemoClient(self.chat.client.model), self.chat.context,
+                                                extra_tools=[tool(jira) for tool in TOOLS])
+            self.submit("Read Jira STOCK-42")
+            self.chat.run_next()
+            answer = self.request()["turns"][-1]["answer"]
+            self.assertIn("STOCK-42", answer)
+            self.assertIn("Simulated Jira issue", answer)
+
+    def repo(self):
+        (self.root / "test_stock.py").write_text("assert can_fulfill(5, 5)\n")
+        repository(self.root)
+
+    def remote(self):
+        settings = SSHSettings("sample", "python3", str(self.root),
+                               {"readable_dirs": ["."], "writable_dirs": ["."]}, self.root / "config.toml", 0)
+        self.enterContext(patch("mundane.ssh.ssh_command", return_value=[sys.executable, "-I", "-u", "-c", LAUNCHER]))
+        self.chat = self.server.chat = Chat(self.chat.client, settings)
+        self.addCleanup(self.chat.remote.close)
+        self.addCleanup(self.chat.session.reset)
+
+    def test_review_uses_pinned_pair_and_keeps_dirty_chat(self):
+        self.repo()
+        self.turn("Private chat", "Chat response")
+        state = self.action("compare", base="baseline", head="HEAD")
+        pair = state["comparison"]
+        self.assertEqual(pair["files"], [{"path": "stock.py", "status": "M"}])
+        self.assertEqual(len(self.provider.requests), 1)
+        subprocess.run(["git", "branch", "-f", "baseline", "HEAD"], cwd=self.root, check=True,
+                       env={k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")})
+        self.file.write_text("DO NOT USE WORKTREE")
+        self.provider.steps.extend([{"call": "git_diff", "args": {}}, {"text": "See head:stock.py:2"}])
+        state = self.action("review", comparison=pair["id"])
+        self.assertEqual(state["turns"][0]["question"], "Private chat")
+        self.assertTrue(state["dirty"])
+        self.assertEqual(state["comparison"]["report"], "See head:stock.py:2")
+        self.assertNotIn("Private chat", str(self.provider.requests[-1]))
+        self.assertNotIn("DO NOT USE WORKTREE", str(self.provider.requests[-1]))
+        self.assertIn(pair["base"], str(self.provider.requests[-1]))
+        self.assertNotIn("edit_file", str(self.provider.requests[-1]))
+        for kind in ("files", "references"):
+            state = self.action("evidence", comparison=pair["id"], kind=kind, index=0)
+            self.assertIn("available > requested", state["result"]["evidence"]["text"])
+        self.assertEqual(state["count"], 1)
+
+    def test_bad_refs_stale_actions_and_empty_review(self):
+        self.repo()
+        self.action("compare", base="", head="HEAD", status=400)
+        self.action("port", task="list", status=400)
+        self.assertIn("error", self.action("compare", base="--help", head="HEAD")["result"])
+        pair = self.action("compare", base="HEAD", head="HEAD")["comparison"]
+        self.action("evidence", kind="files", index=0, comparison=pair["id"], path="a", status=400)
+        self.assertIn("error", self.action("review", comparison=0)["result"])
+        self.assertIn("No changes", self.action("review", comparison=pair["id"])["comparison"]["report"])
+        self.assertFalse(self.provider.requests)
+
+    def test_citation_after_long_line_and_out_of_range(self):
+        self.file.write_text("#" * 13000 + "\n\n\n\n\nreturn available > requested\n")
+        self.repo()
+        pair = self.action("compare", base="baseline", head="HEAD")["comparison"]
+        self.provider.steps.append({"text": "See head:stock.py:6 and head:stock.py:99"})
+        self.action("review", comparison=pair["id"])
+        args = dict(comparison=pair["id"], kind="references")
+        result = self.action("evidence", index=0, **args)["result"]
+        self.assertIn("6: return available > requested", result["evidence"]["text"])
+        result = self.action("evidence", index=1, **args)["result"]
+        self.assertIn("Line 99 is outside head:stock.py", result["error"])
+        self.assertNotIn("evidence", result)
+
+    def test_remote_review(self):
+        self.repo()
+        self.remote()
+        pair = self.action("compare", base="baseline", head="HEAD")["comparison"]
+        result = self.action("evidence", comparison=pair["id"], kind="files", index=0)["result"]
+        self.assertIn("available > requested", result["evidence"]["text"])
+
+    def test_remote_browser_approval_and_uncertain_write(self):
+        self.remote()
+        self.assertEqual(self.request()["connection"], "Connected")
+        self.provider.steps.extend([EDIT, {"echo": True}, EDIT, READ, {"text": "Verified"}])
+        self.submit()
+        state = self.respond([False])
+        self.assertIn("declined", state["turns"][-1]["answer"])
+        original = Channel.exchange
+
+        def lost(channel, message, payload=None):
+            result = original(channel, message, payload)
+            if message.get("approved"):
+                raise Disconnected("Lost reply")
+            return result
+
+        with patch.object(Channel, "exchange", lost):
+            self.submit()
+            state = self.respond([True])
+        self.assertEqual(state["uncertain"], "stock.py")
+        self.assertEqual(state["connection"], "Disconnected")
+        self.assertIn(">=", self.file.read_text())
+        self.submit()
+        self.chat.run_next()
+        self.assertIsNone(self.request()["uncertain"])
+        self.assertEqual(self.request()["connection"], "Connected")
+
+    def dashboard(self, commands=None):
+        host = LocalHost(replace(self.chat.context, write_approval="always"), commands or {})
+        self.chat = self.server.chat = Dashboard(DemoClient(self.chat.client.model), host, {})
+        self.enterContext(patch("mundane.browser.demo.pause"))
+        for name in ("legacy", "target"):
+            (self.root / name).mkdir()
+        return self.action("port", task="create", name="sample", source="legacy", target="target")
+
+    def migrate(self, task, answers):
+        self.request("/api/action", dict(action="port", task=task, name="sample",
+                                        revision=self.request()["revision"]), status=202)
+        return self.respond(answers)
+
+    def test_pause_queued_create_does_not_touch_the_host_or_store(self):
+        state = self.dashboard()
+        self.request("/api/action", dict(action="port", revision=state["revision"], task="create",
+                                        name="other", source="legacy", target="target"), status=202)
+        self.request("/api/cancel", {"id": self.request()["active"]["id"]}, status=202)
+        with (patch.object(self.chat, "choices", side_effect=AssertionError),
+              patch("mundane.port.store.create", side_effect=AssertionError)):
+            self.chat.run_next()
+        paused = self.request()
+        self.assertIsNone(paused["active"])
+        self.assertIn("Paused", paused["result"]["message"])
+        self.assertEqual(paused["migration"], state["migration"])
+        self.assertEqual(self.action("port", task="list")["migrations"], state["migrations"])
+
+    def test_create_can_pause_until_the_checkpoint_is_committed(self):
+        self.dashboard()
+        prepare = self.chat.host.prepare
+
+        def interrupt(*args):
+            roots = prepare(*args)
+            self.assertTrue(self.chat.cancel(self.chat.sequence))
+            return roots
+
+        task = dict(task="create", name="other", source="legacy", target="target")
+        with patch.object(self.chat.host, "prepare", interrupt):
+            paused = self.action("port", **task)
+        self.assertIn("Paused", paused["result"]["message"])
+
+        from mundane.port.store import Migration
+        save = Migration._save
+
+        def commit(record, *args):
+            self.assertFalse(self.chat.cancel(self.chat.sequence))
+            save(record, *args)
+
+        with patch.object(Migration, "_save", commit):
+            created = self.action("port", **task)
+        self.assertEqual(created["migration"]["name"], "other")
+        self.assertNotIn("error", created["result"])
+
+    def test_progress_skips_unchanged_migration_only_for_up_to_date_tabs(self):
+        initial = self.dashboard()
+        self.assertNotIn("turns", initial)
+        self.assertNotIn("used", initial)
+        revision = initial["revision"]
+        self.assertTrue(self.chat.enqueue(dict(action="port", revision=revision, task="list")))
+        self.chat.track_context(self.chat.client.model, [{"role": "user", "content": "stage"}], {})
+        self.assertFalse(hasattr(self.chat, "current"))
+        for i in range(70):
+            self.chat.progress(f"Step {i}")
+            self.chat.write_result("Saved file", failed=False)
+        self.chat.progress("Working")
+        delta = self.request(f"/api/state?after={revision}")
+        self.assertNotIn("migration", delta)
+        self.assertEqual(len(delta["active"]["events"]), 60)
+        self.assertEqual(delta["active"]["eventStart"], 81)
+        self.assertEqual(delta["active"]["events"][-1]["text"], "Working")
+        for route in ("/api/state?after=0", "/api/state"):
+            self.assertEqual(self.request(route)["migration"], initial["migration"])
+        self.chat.run_next()
+
+    def test_model_clarification_never_becomes_an_approval_control(self):
+        self.dashboard()
+        question = "Approve writes across the project?"
+
+        def clarify(prompt, messages):
+            return call(messages, "submit_plan", question=question)
+
+        def inspect(state, ids):
+            self.assertEqual(state["approval"]["kind"], "text")
+            self.assertEqual(state["approval"]["prompt"].strip(), question)
+            self.request("/api/cancel", {"id": ids["turn"]}, status=202)
+
+        with patch("mundane.browser.demo.demo_migration", clarify):
+            self.migrate("plan", ["Convert stock", "extend", inspect])
+
+    def test_permission_checks_are_independent_of_prompt_wording(self):
+        self.dashboard()
+        self.chat.credentials.append("secret-value")
+        with patch.object(self.chat, "publish"), patch.object(self.chat, "wait_reply", return_value="no") as reply:
+            self.chat.ask(Prompt("command", "Run this test?"))
+            self.assertEqual(reply.call_args.args[0]["kind"], "command")
+            with self.assertRaisesRegex(ValueError, "credential"):
+                self.chat.ask(Prompt("command", "Run test secret-value?"))
+            reply.assert_called_once()
+
+    def test_port_choice_types_and_test_strategy(self):
+        self.dashboard()
+
+        def choose(kind, value):
+            def respond(state, ids):
+                self.assertEqual(state["approval"]["kind"], kind)
+                self.request("/api/reply", dict(ids, answer=value), status=202)
+            return respond
+
+        result = self.migrate("plan", [choose("goal", "Port stock"), choose("tests", "extend"),
+                                      choose("dryRun", "tests none"), choose("dryRun", "save")])
+        plan = result["migration"]
+        self.assertEqual(plan["tests"], "none")
+        self.assertEqual([p["id"] for p in plan["components"]], ["stock"])
+        state = self.migrate("resume", [choose("plan", "approve"), choose("mode", "guided"),
+                                        choose("writes", "file"), True, choose("continue", "no")])
+        self.assertEqual(state["migration"]["components"][0]["status"], "complete")
+        self.assertIsNone(state["migration"]["final"])
+
+    def test_port_plan_pause_resume_and_approve(self):
+        self.assertEqual(self.dashboard()["migration"]["name"], "sample")
+        self.submit(status=400)
+        self.action("new", status=400)
+        self.action("port", task="create", name="wrong", source="legacy", target="legacy", status=202)
+        result = self.migrate("plan", ["Port stock", "extend", "exclude tests", "include tests", "save"])
+        self.assertFalse(result["migration"]["approved"])
+        self.assertEqual(result["migration"]["components"][1]["depends"], ["stock"])
+        self.assertFalse(list((self.root / "target").iterdir()))
+        paused = self.migrate("resume", ["approve", "automatic", "file", None])
+        self.assertTrue(paused["migration"]["approved"])
+        self.assertFalse(list((self.root / "target").iterdir()))
+        state = self.migrate("resume", [True, True])
+        self.assertNotIn("error", state["result"])
+        self.assertTrue((self.root / "target" / "test.js").exists())
+        self.assertEqual(state["migration"]["final"], "complete")
+        self.assertNotIn("export const", str(state["migration"]))
+        self.assertIn("Integration", state["migration"]["report"])
+        reopened = self.action("port", task="open", name="sample")
+        self.assertEqual(reopened["migrations"][0]["done"], 2)
+
+    def test_pause_during_reapproval_shows_saved_permissions(self):
+        self.dashboard({"test": [sys.executable, "-c", "pass"]})
+        original = self.migrate("resume", ["Convert stock", "extend", "approve", "guided",
+                                            "destination", "yes", None])
+        self.assertEqual(original["migration"]["policy"], "destination")
+        paused = self.migrate("reapprove", ["unattended", "file", None])
+        self.assertIn("Paused", paused["result"]["message"])
+        reopened = self.action("port", task="open", name="sample")
+        self.assertEqual(paused["migration"], reopened["migration"])
+        self.assertEqual(paused["migration"]["policy"], "destination")
+        self.assertEqual(paused["migration"]["mode"], "guided")
+
+    def test_failed_save_preserves_error_and_clears_unverified_view(self):
+        self.dashboard()
+
+        def fail_save(worker, **kwargs):
+            with patch("mundane.session_store.atomic_write", side_effect=OSError("Disk full")):
+                worker.record.save()
+
+        with patch("mundane.browser.migrations.Workflow.run", fail_save):
+            failed = self.action("port", task="resume", name="sample")
+        self.assertIn("Disk full", failed["result"]["error"])
+        self.assertIsNone(failed["migration"])
+        self.assertEqual(self.action("port", task="open", name="sample")["migration"]["name"], "sample")
+
+    def test_failed_open_does_not_publish_unsaved_changes(self):
+        self.dashboard()
+        from mundane.port.store import resume
+        with resume(self.chat.host, "sample") as record:
+            record.state.update(files={"first": "a", "second": "b"}, revision=0, components=[],
+                                final={"status": "complete"})
+            record.save()
+        with patch.object(self.chat.host, "read", side_effect=["changed", OSError("Read failed")]):
+            failed = self.action("port", task="open", name="sample")
+        self.assertIn("Read failed", failed["result"]["error"])
+        self.assertEqual(failed["migration"]["final"], "complete")
+
+    def test_check_approval_and_stop_during_local_command(self):
+        command = "from pathlib import Path; import time; Path('running').touch(); time.sleep(10)"
+        self.dashboard({"test": [sys.executable, "-c", command]})
+
+        def confirm(state, ids):
+            self.assertEqual(state["approval"]["kind"], "command")
+            self.assertIn("Command test", state["approval"]["prompt"])
+            self.request("/api/reply", dict(ids, answer="yes"), status=202)
+            deadline = time.monotonic() + 4
+            while not (self.root / "target" / "running").exists():
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.01)
+            self.request("/api/cancel", {"id": ids["turn"]}, status=202)
+
+        result = self.migrate("resume", ["Convert stock", "extend", "approve", "guided", "file", confirm])
+        self.assertEqual(result["migration"]["checkpoint"], "confirmed")
+        self.assertEqual(result["migration"]["checks"][-1]["status"], "cancelled")
+        self.assertIn("Paused", result["result"]["message"])
+
+    def test_check_output_and_approval_scope(self):
+        self.dashboard({"test": [sys.executable, "-c", "print('test complete')"]})
+        self.action("port", task="resume", name="sample", argv=["untrusted"], status=400)
+        result = self.migrate("resume", ["Convert stock", "port", "approve", "automatic", "file", "yes", True, True])
+        check = result["migration"]["checks"][-1]
+        self.assertTrue(check["baseline"])
+        self.assertEqual(check["status"], "passed")
+        self.assertIn("test complete", check["output"])
+        self.assertNotIn("command_approvals", str(result))
+
+    def test_port_setup_with_no_model(self):
+        host = LocalHost(self.chat.context, {})
+        self.chat = self.server.chat = Dashboard(None, host, {})
+        for name in ("legacy", "target"):
+            (self.root / name).mkdir()
+        state = self.action("port", task="create", source="legacy", target="target", name="setup")
+        self.assertIsNone(state["model"])
+        self.assertIn("Configure a model", self.action("port", task="resume", name="setup")["result"]["error"])
+
+    def test_port_reject_stale_checkpoint(self):
+        from mundane.port.store import resume
+        self.dashboard()
+        with resume(self.chat.host, "sample") as record:
+            record.state["objective"] = "Changed externally"
+            record.save()
+        self.assertIn("Reopen", self.action("port", task="resume", name="sample")["result"]["error"])
+        state = self.action("port", task="open", name="sample")
+        self.assertEqual(state["migration"]["objective"], "Changed externally")
+
+    def test_stopped_review_keeps_previous_report(self):
+        self.repo()
+        pair = self.action("compare", base="baseline", head="HEAD")["comparison"]
+        self.provider.steps.append({"text": "First report"})
+        self.action("review", comparison=pair["id"])
+        self.request("/api/action", dict(action="review", comparison=pair["id"],
+                                        revision=self.request()["revision"]), status=202)
+        self.request("/api/cancel", {"id": self.request()["active"]["id"]}, status=202)
+        self.chat.run_next()
+        state = self.request()
+        self.assertIn("Stopped", state["result"]["error"])
+        self.assertEqual(state["comparison"]["report"], "First report")
+        self.assertEqual(len(self.provider.requests), 1)
+
+    def test_remote_migration_reconnect_and_resume(self):
+        from mundane.port.host import connect
+        for name in ("legacy", "target"):
+            (self.root / name).mkdir()
+        settings = SSHSettings("sample", "python3", str(self.root),
+                               {"readable_dirs": ["."], "writable_dirs": ["target"]}, self.root / "config.toml", 0)
+        self.enterContext(patch("mundane.ssh.ssh_command", return_value=[sys.executable, "-I", "-u", "-c", LAUNCHER]))
+        self.enterContext(patch("mundane.browser.demo.pause"))
+        client = DemoClient(self.chat.client.model)
+        host = self.enterContext(connect(settings, {}, model=client.model))
+        self.chat = self.server.chat = Dashboard(client, host, {})
+        self.action("port", task="create", name="sample", source="legacy", target="target")
+        host.close()
+        self.assertEqual(self.request()["connection"], "Disconnected")
+        result = self.migrate("resume", ["Port stock", "extend", "approve", "automatic", "file", True, True])
+        self.assertEqual(result["connection"], "Connected")
+        self.assertEqual(result["migration"]["final"], "complete")
+        self.assertTrue((self.root / "target" / "stock.js").exists())

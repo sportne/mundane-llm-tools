@@ -6,10 +6,10 @@ messages in bounded chunks. If the server rejects a local estimate, compact
 and retry once with the same request settings.
 """
 
-import sys
 from collections import deque
 
 from .client import ContextTooLarge
+from .interaction import progress
 from .delegated import STOP
 from .prompts import FINAL_ANSWER, REVIEW_SUMMARY, SUMMARY
 from .tokens import BYTES_PER_TOKEN, encoded, estimate, stop_tokens
@@ -277,7 +277,7 @@ def compact(client, messages, tools, budget, *, manual=False, review=False):
         compacted[1:1] = recent_requests(older, request_budget)
         summary_space = budget - estimate(compacted, tools)
 
-    print("Summarizing earlier exchanges...", file=sys.stderr, flush=True)
+    progress("Summarizing earlier exchanges...")
     summary["content"] += summarize(client, older, task, summary_space, review)
     after = estimate(compacted, tools)
     if manual and after >= before:

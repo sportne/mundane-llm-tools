@@ -13,14 +13,15 @@ import sys
 from dataclasses import dataclass
 
 from . import Tool, text_file
+from ..interaction import check_cancelled
 from ..terminal import progress, read_approval
 
 
 def writes_enabled(access):
-    """Check whether the approval policy allows writes in this terminal.
+    """Check whether the approval policy allows writes in this interface.
 
-    "never" means never ask for approval. "always" needs interactive
-    input and stderr for the prompt and diff. "disabled" blocks writes.
+    "never" means never ask for approval. "always" needs a callback or
+    interactive input and stderr for the prompt and diff. "disabled" blocks writes.
     A True result still requires a writable directory and a checked target.
     """
     if access.write_approval == "never":
@@ -35,7 +36,8 @@ def write_target(access, name):
     return access.check_write(name)
 
 
-def preview(name, original, proposed):
+def change_lines(name, original, proposed):
+    """Share LF-only comparison and unambiguous display across interfaces."""
     def only_crlf(text):
         rest = text.replace("\r\n", "")
         return "\n" not in rest and "\r" not in rest
@@ -45,18 +47,28 @@ def preview(name, original, proposed):
     # Split on LF only. Compare raw lines so an escape spelling cannot hide a change.
     diff = difflib.unified_diff(list(io.StringIO(original or "")), list(io.StringIO(proposed)),
                                 fromfile=before, tofile="b/" + name)
-    ending = " (CRLF)" if crlf else ""
-    print(f"Proposed change to {name!r}{ending}:", file=sys.stderr)
-    if original is None and not proposed:
-        print("Create empty file.", file=sys.stderr)
+    return crlf, display_lines(diff, crlf)
+
+
+def display_lines(diff, crlf):
     for line in diff:
         text = line.removesuffix("\n")
         if crlf:
             text = text.removesuffix("\r")
         clean = "".join(c if c.isprintable() and c != "\\" else repr(c)[1:-1] for c in text)
-        print(clean, file=sys.stderr)
+        yield clean
         if not line.endswith("\n"):
-            print("\\ No newline at end of file", file=sys.stderr)
+            yield "\\ No newline at end of file"
+
+
+def preview(name, original, proposed):
+    crlf, lines = change_lines(name, original, proposed)
+    ending = " (CRLF)" if crlf else ""
+    print(f"Proposed change to {name!r}{ending}:", file=sys.stderr)
+    if original is None and not proposed:
+        print("Create empty file.", file=sys.stderr)
+    for line in lines:
+        print(line, file=sys.stderr)
 
 
 def confirm(name, original, proposed):
@@ -121,6 +133,7 @@ def apply_change(access, name, path, original, proposed):
         raise PermissionError("Target changed. Request a new preview.")
     if original is not None and read_original(access, name, path) != original:
         raise ValueError("Stale proposal. Re-read the file and request a new preview.")
+    check_cancelled()
     return write_change(path, name, proposed, create=original is None)
 
 

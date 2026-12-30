@@ -13,6 +13,8 @@ import time
 from contextlib import suppress
 from pathlib import Path
 
+from ..interaction import NotDispatched, check_cancelled
+
 
 def commands(table):
     """Normalize [port.commands] to the same plain data on both hosts."""
@@ -97,12 +99,17 @@ def execute(command, target, *, monitor_stdin=False, credentials=()):
     output = bytearray()
     truncated = False
     code = None
+    check_cancelled(NotDispatched)
     argv = command["argv"].copy()
     env = os.environ.copy()
     for key in credentials:
         env.pop(key.upper() if os.name == "nt" else key, None)
     try:
         argv[0] = executable(argv[0], target)
+        check_cancelled(NotDispatched)
+        if monitor_stdin and readable(sys.stdin.buffer):
+            return dict(status="cancelled", returncode=None, truncated=False, output="",
+                        seconds=round(time.monotonic() - started, 3))
         child = subprocess.Popen(argv, cwd=target, shell=False, env=env, bufsize=0,
                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                  stderr=subprocess.STDOUT, start_new_session=os.name != "nt",
@@ -115,6 +122,7 @@ def execute(command, target, *, monitor_stdin=False, credentials=()):
         with child.stdout as pipe:
             try:
                 while True:
+                    check_cancelled()
                     if monitor_stdin and readable(sys.stdin.buffer):
                         # No second request is legal before the current reply.
                         status = "cancelled"

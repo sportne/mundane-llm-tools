@@ -14,8 +14,11 @@ small set of registered tools. The application enforces its scope.
    requires the repository root, resolves both revisions to object IDs
    and restricts paths to readable roots. The first changed-file list
    comes from Git. An empty list ends the task without a model request.
-3. `review` builds the user message with those IDs, changed paths and
-   accessible base guidance. [REVIEW](../../mundane/prompts.py) defines
+3. The CLI and browser call [review](../../mundane/review.py) with the
+   prepared workspace and a function that supplies the model client. An
+   empty comparison returns before requesting the client. Otherwise the
+   user message includes both IDs, changed paths and accessible base
+   guidance. [REVIEW](../../mundane/prompts.py) defines
    the task. `system_message` adds the delegated protocol when needed.
 4. [review_tools](../../mundane/tools/review.py) is the complete registration
    list. Each instance receives the repository as its execution context.

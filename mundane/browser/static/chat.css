@@ -1,0 +1,63 @@
+#tools, #exportChat { display: flex; align-items: center; gap: 6px; font-size: 13px; padding: 5px 8px }
+#exportChat { border: 1px solid var(--line); background: var(--surface) }
+#exportChat:enabled:hover { border-color: var(--ink) }
+#exportChat:disabled, #paging button:disabled { opacity: .5 }
+#toolBadge { font-size: 12px; padding: 0 6px; background: var(--soft); border-radius: 6px }
+#tools.issue #toolBadge { color: var(--ink); background: var(--tint) }
+.chatDialog { color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 16px; width: min(660px, 94vw); max-height: 86vh; padding: 22px 24px }
+.chatDialog::backdrop { background: #1117 }
+.chatDialog .bar { margin: 0 0 14px }
+.chatDialog h2 { font-size: 21px }
+.chatDialog p { font-size: 13px; color: var(--muted); margin: 14px 0 0 }
+#toolMenu[open] { display: flex; flex-direction: column }
+#toolSearch { font: inherit; color: inherit; padding: 9px 13px; border-radius: 8px; border: 1px solid var(--line); background: var(--paper) }
+#toolGroups { overflow: auto; padding-right: 8px; margin-top: 12px }
+#toolGroups section { padding: 6px 0 14px }
+#toolGroups section + section { border-top: 1px solid var(--line); padding-top: 15px }
+#toolGroups h3 { font-size: 15px; margin: 0; display: flex; align-items: center; gap: 10px }
+#toolGroups h3 span { font-size: 12px; padding: 3px 8px; border-radius: 6px; background: var(--soft); color: var(--muted) }
+#toolGroups h3 .ok { color: var(--plus); background: var(--add-bg) }
+#toolGroups h3 .issue { color: var(--minus); background: var(--remove-bg) }
+#toolGroups button { margin-left: auto; border: 1px solid var(--line); padding: 5px 12px; font-size: 13px }
+#toolGroups button:disabled { opacity: .5 }
+#toolGroups section > div { display: grid; grid-template-columns: minmax(150px, 37%) 1fr; gap: 15px; margin-top: 12px; overflow-wrap: anywhere; font-size: 13px; color: var(--muted) }
+#toolGroups code { color: var(--text); font-size: 12px }
+#toolGroups small, #exportMenu small { display: block; margin-top: 5px; color: var(--muted); font-size: 13px }
+#exportMenu { width: min(460px, 92vw) }
+#exportMenu [data-format] { width: 100%; justify-items: start; border: 1px solid var(--line); margin-top: 10px; text-align: left; padding: 11px 14px }
+#exportStatus:empty { display: none }
+#paging { display: flex; gap: 8px; align-items: center; justify-content: center; position: sticky; top: 0; z-index: 1; background: var(--paper); color: var(--muted); font-size: 13px; padding: 6px; border-bottom: 1px solid var(--line); width: 100% }
+#paging ~ #transcript .byline { scroll-margin-top: 48px }
+#transcript article { content-visibility: auto; contain-intrinsic-size: auto 230px }
+#transcript article:last-child { content-visibility: visible }
+#approval.split, #evidence.split { width: min(1440px, 96vw) }
+.diffModes { display: flex; gap: 2px; margin-left: auto; border-radius: 8px; padding: 3px; background: var(--side); border: 1px solid var(--line) }
+.diffModes button, #evidence .diffModes button { font-size: 12px; padding: 4px 10px; white-space: nowrap }
+.diffModes [aria-pressed=true] { background: var(--surface); color: var(--ink); box-shadow: var(--shadow) }
+#evidence .patch { max-height: 65vh }
+.diffPair { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr) }
+.diffPair > :last-child { border-left: 1px solid var(--line) }
+.patch .diffPair .line { grid-template-columns: 3.6em 1.5em minmax(0,1fr) }
+.patch .blank { background: var(--side) }
+.diffTitles { position: sticky; top: 0; z-index: 1; background: var(--surface); border-bottom: 1px solid var(--line); font: 13px/1.5 "Segoe UI", sans-serif }
+.diffTitles strong { padding: 6px 16px }
+.patch .endnote { display: block; padding: 0 0 0 4px; font-size: 12px }
+.patch .hunk { white-space: pre-wrap; overflow-wrap: anywhere }
+.answer a { color: var(--ink); text-underline-offset: 3px; overflow-wrap: anywhere }
+.answer blockquote > :first-child { margin-top: 0 }
+.answer ul ul, .answer ol ol, .answer li > ul, .answer li > ol { margin: .25em 0 }
+.answer li > p { margin: 0 }
+.answer hr { border: 0; border-top: 1px solid var(--line); margin: 18px 0 }
+.answer .task { list-style: none; margin-left: -20px }
+.answer .task input { margin-right: 8px }
+.answer .alignCenter { text-align: center }
+.answer .alignRight { text-align: right }
+.answer .alignLeft { text-align: left }
+.answer .language { font-size: 12px; color: var(--muted); margin-top: 10px }
+.answer .language + pre { margin-top: 4px }
+.answer pre, .answer .table { max-height: 60vh }
+#draftRecovery { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 13px; color: var(--muted) }
+#draftRecovery span { flex: 1 }
+#draftRecovery button { border: 1px solid var(--line); font-size: inherit; padding: 5px 8px }
+#restoreDraft:enabled { color: var(--ink) }
+#restoreDraft:disabled { opacity: .5 }

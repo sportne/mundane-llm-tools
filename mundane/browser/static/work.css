@@ -1,0 +1,92 @@
+[hidden] { display: none !important }
+#switch { display: flex; align-items: center; gap: 2px; background: var(--side); border-radius: 11px; padding: 3px; margin: 0 12px 0 auto; border: 1px solid var(--line) }
+#switch button, .work button, #evidence button { font-size: 14px; display: flex; align-items: center; justify-content: center; gap: 7px; font-weight: 500; padding: 7px 12px }
+#switch button { font-size: 13px; white-space: nowrap }
+#switch svg { width: 16px; height: 16px }
+#switch button[aria-pressed=true] { color: var(--ink); background: var(--surface); box-shadow: var(--shadow) }
+#remote { color: var(--ok); font-size: 13px; overflow-wrap: anywhere }
+#notice, #uncertain { padding: 8px 24px; background: var(--tint); text-align: center }
+#remote.error, #uncertain { color: var(--ink) }
+.work:not([hidden]) { flex: 1; display: grid; grid-template-columns: clamp(285px, 26vw, 390px) minmax(0, 1fr); min-height: 0; overflow-wrap: anywhere }
+.rail { background: var(--side); border-right: 1px solid var(--line); padding: 30px 24px; overflow-y: auto }
+.work label { display: block; font-size: 13px; font-weight: 600; margin: 12px 0 }
+.work input, .work textarea { display: block; border-radius: 8px; width: 100%; margin-top: 6px; font: 14px/1.5 ui-monospace, Consolas, monospace; color: var(--text); background: var(--surface); border: 1px solid var(--line); padding: 9px 11px }
+.work input:focus, .work textarea:focus { border-color: var(--accent) }
+.work button { border: 1px solid var(--line); background: var(--surface); color: var(--text) }
+.work button:enabled:hover { color: var(--ink); border-color: var(--accent) }
+.work button:disabled { opacity: .55 }
+.work button.primary { background: #c94a1c; color: white; border-color: #bc441b }
+.work button.primary:enabled:hover { background: #b74013; color: white }
+.rail > button, #createPort { width: 100%; margin-top: 18px }
+.rail p, .work small, .intro p, #portStatus, #migration > code { color: var(--muted); font-size: 13px }
+.rail p { white-space: pre-line }
+.rail h2:not(:first-child), #files h2 { padding-top: 22px; margin: 24px 0 11px; border-top: 1px solid var(--line) }
+.work button.evidenceLink { color: var(--ink); text-align: left; background: var(--tint); padding: 5px 9px; border-color: transparent; max-width: 100% }
+#files button, #migrationList button, .componentList button { width: 100%; justify-content: start; background: none; color: inherit; border-color: transparent; text-align: left; padding: 9px 6px }
+#files button:hover, #migrationList button:hover, .componentList button:hover { background: var(--soft) }
+#files b { font: bold 12px monospace; border-radius: 5px; padding: 3px 6px; color: var(--ink); background: var(--tint) }
+#files .statusA { color: var(--ok); background: var(--soft) }
+.desk { padding: 30px max(4%, (100% - 880px)/2) 55px; overflow: auto }
+.bar, .row, .pair { display: flex; align-items: center; flex-wrap: wrap; gap: 9px }
+.bar { margin-bottom: 24px }
+.bar h1, .bar h2 { margin: 0 auto 0 0; font-size: 27px; letter-spacing: -.035em }
+.row { margin: 15px 0 }
+.pair { padding-bottom: 21px; color: var(--muted); border-bottom: 1px solid var(--line) }
+.pair code { padding: 4px 9px; border-radius: 6px; background: var(--soft); color: var(--text) }
+.intro { padding: 8vh 0; max-width: 490px; margin: auto; text-align: center }
+.intro h3 { margin-bottom: 10px; letter-spacing: -.025em; font-size: 22px }
+.intro p { font-size: 15px; line-height: 1.65 }
+#reviewStatus:not(:empty) { margin-bottom: 22px }
+#report .answer { margin-bottom: 22px }
+#report .answer + h2 { margin: 8px 0 }
+#report .row:last-child { border-top: 1px solid var(--line); padding-top: 20px }
+#evidence { padding: 0; width: min(900px, 92vw); max-height: 84vh; background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 14px }
+#evidence .bar { padding: 13px 22px; margin: 0; border-bottom: 1px solid var(--line) }
+#evidence h2 { font-size: 17px; overflow-wrap: anywhere }
+#evidence pre { background: var(--paper); margin: 0; padding: 14px 0; max-height: 65vh; overflow: auto; font-size: 14px; outline-offset: -2px }
+#evidence pre div { padding: 1px 22px; width: max-content; min-width: 100% }
+.addition { background: #52b28524; color: var(--ok) }
+.deletion { background: #df524522; color: #c24840 }
+.dark .deletion { color: #ffa498 }
+.focusLine { background: var(--tint); color: var(--ink) }
+.range { color: var(--muted); background: var(--soft) }
+#reloadPorts, #migrationList small, .componentList small { margin-left: auto }
+#port button[aria-pressed=true] { background: var(--tint); color: var(--ink) }
+#port pre, #port code, #portQuestion { white-space: pre-wrap }
+#port pre { background: var(--side); padding: 12px; border-radius: 8px }
+#port h2 { margin: 16px 0 10px }
+#questionBox { min-width: 0; border: 1px solid var(--line); background: var(--surface); border-radius: 12px; padding: 20px; margin: 0 0 24px; box-shadow: var(--shadow) }
+#port #portQuestion { margin: 0 0 14px; font-size: 18px; outline: none }
+#replyChoices p { white-space: pre-wrap; font-size: 14px; margin: 10px 0 }
+#replyChoices .row:last-child { margin: 16px 0 0 }
+#replyChoices .primary { margin-left: auto }
+#replyChoices label { display: flex; gap: 8px; align-items: center }
+#replyChoices input { width: auto; margin: 0; accent-color: var(--accent) }
+.portOptions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); gap: 10px }
+#port .portOptions button { align-items: start; justify-content: start; flex-direction: column; padding: 15px; text-align: left; font-weight: 600; background: var(--side) }
+#port .portOptions button:is(:enabled:hover, :focus-visible) { background: var(--tint); color: var(--ink) }
+.portOptions small, .planRow small { display: block; white-space: normal; font-weight: 400 }
+.planList { display: grid; gap: 6px }
+.planRow { display: flex; align-items: center; gap: 5px; background: var(--side); border-radius: 8px; padding: 10px 12px; font-size: 14px }
+.planRow > div { flex: 1; min-width: 0 }
+#port .planRow button { padding: 5px 9px }
+#port .planRow button:disabled { opacity: .35 }
+#newMigration { border-top: 1px solid var(--line); margin-top: 22px; padding-top: 14px }
+#newMigration summary { font-size: 14px; font-weight: 600 }
+#portActions { border-top: 1px solid var(--line); margin-top: 22px }
+#resume { margin-left: auto }
+#portStatus { color: var(--muted); font-size: 14px }
+.componentGrid { display: grid; grid-template-columns: minmax(155px, 35%) minmax(0,1fr); gap: 16px; margin: 20px 0; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); padding: 16px }
+.componentGrid p { margin: 9px 0 0; font-size: 13px; color: var(--muted) }
+@media (max-width: 890px) {
+  header { padding: 0 12px; gap: 4px }
+  header strong, header .slash, #switch svg, header > svg { display: none }
+  #switch { margin-right: 2px }
+  .work:not([hidden]) { grid-template-columns: 220px minmax(0, 1fr) }
+  .rail { padding: 24px 13px }
+  .componentGrid { grid-template-columns: 1fr }
+  .bar h1 { font-size: 21px }
+}
+.answer button.evidenceLink { display: inline-flex; vertical-align: baseline; padding: 0 4px }
+.answer .evidenceLink code { background: none; padding: 0 }
+#evidence::backdrop { background: #1117 }

@@ -3,6 +3,15 @@
 See the [specification](SPEC.md) for behavior and the [plan](PLAN.md) for open work.
 Run `python -m unittest discover -s tests -v`
 for the offline suite. Network tests use temporary loopback servers.
+
+For browser changes, also run the [desktop checks](../mundane/browser/README.md#implementation-and-testing).
+Run both Python suites without site packages from the checkout.
+
+```sh
+python -B -S -m unittest discover -s tests -q
+python -B -S -m unittest discover -s mundane/browser/tests -q
+```
+
 Run `python -m unittest discover -s tests -p test_examples.py -v` for
 the [example configurations](../examples/README.md). The CLI and cancellation
 tests also exercise the [scripted sessions](../examples/fake-provider/README.md).
@@ -50,15 +59,23 @@ on the workspace host. Follow the command you want to change.
 | Command | Path through the code |
 | --- | --- |
 | `doctor` | [Model discovery](../mundane/models.py) lists the primary endpoint's model IDs. [Client probes](../mundane/client.py) check tool calls without opening a workspace. |
-| `chat` | [Commands](../mundane/commands.py) handle slash input. [Sessions](../mundane/sessions.py) manage conversation state and [snapshots](../mundane/snapshots.py) encode it for storage. |
-| `review` | [Workspace setup](../mundane/workspace.py) pins two commits. [Review tools](../mundane/tools/review.py) expose only committed evidence to a single turn. |
+| `chat` | [Chat](../mundane/chat.py) prepares tools and runs a turn. [Commands](../mundane/commands.py) handle slash input. [Sessions](../mundane/sessions.py) manage conversation state and [snapshots](../mundane/snapshots.py) encode it for storage. |
+| `review` | [Workspace setup](../mundane/workspace.py) pins two commits. [Review](../mundane/review.py) builds the read-only turn. [Review tools](../mundane/tools/review.py) expose only committed evidence to a single turn. |
 | `port` | [Port CLI](../mundane/port/cli.py) opens a named migration. [Workflow](../mundane/port/workflow.py) runs fresh turns for planning, conversion and review. [Submissions](../mundane/port/submissions.py) validate each stage's result. |
+
+The optional [desktop interface](../mundane/browser/README.md) calls the
+same chat, review and migration code. Keep browser-specific code, tests
+and assets under `mundane/browser/`. [Interaction](../mundane/interaction.py)
+routes feedback and cancellation without a dependency on the browser.
+When adding a migration question, give the [prompt](../mundane/port/questions.py)
+a kind at the workflow call site. The terminal formats its instructions
+and the [dashboard](../mundane/browser/static/port-prompts.js) picks the controls.
 
 ## Following a turn
 
 Start with `test_follow_up_and_usage` in [test_cli.py](../tests/test_cli.py).
-[Chat](../mundane/__main__.py) copies history for each turn and keeps the
-copy after displaying the answer. Cancelling discards that copy. Completed
+[Chat](../mundane/chat.py) copies history for each turn. The caller adopts
+the copy on success. Cancelling discards that copy. Completed
 edits stay on disk. The context meter follows the active history, including
 tool descriptions and compaction. It excludes temporary final instructions.
 

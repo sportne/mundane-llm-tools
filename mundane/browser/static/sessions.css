@@ -1,0 +1,74 @@
+#toggleSessions svg { transform: scaleX(-1) }
+/* The desktop app can host the browser in a narrow split pane. */
+#toggleSessions { margin-left: -9px; margin-right: 6px }
+#toggleSessions[aria-expanded=true] { color: var(--text); background: var(--soft) }
+#sessions { width: clamp(244px, 19vw, 305px); background: var(--side); color: var(--muted); border-right: 1px solid var(--line); padding: 20px 14px 0; display: flex; flex-direction: column; flex-shrink: 0 }
+#layout [hidden], #dialog [hidden] { display: none }
+#sessions h2 { margin: 19px 0 6px; padding-left: 9px; font-size: 13px; color: var(--muted); font-weight: 600 }
+#refreshList { margin-left: auto }
+#refreshList svg { width: 15px }
+#newChat, #save, #models, .filter, .entry, .openChat, #chatbar, .actions { display: flex; align-items: center; gap: 8px }
+#newChat, #confirm { font-size: 14px; font-weight: 600; color: white; background: #c94a1c; border: 1px solid #bc441b; padding: 9px 15px; border-radius: 10px; justify-content: center }
+#newChat:enabled:hover, #confirm:enabled:hover { background: #b74013 }
+.filter, #sessionName { color: var(--muted); border: 1px solid var(--line); padding: 8px 10px; border-radius: 9px; background: var(--surface); margin-top: 12px }
+.filter:focus-within { border-color: var(--accent) }
+.filter svg { width: 16px }
+#filter { width: 100%; min-width: 0; color: var(--text); font: inherit; font-size: 13px; background: transparent; border: none; padding: 0; outline: none }
+#filter::placeholder { color: var(--muted) }
+#sessionList { overflow-y: auto; margin-bottom: 14px; font-size: 13px; flex: 1 }
+#sessionList p { padding: 0 10px; text-wrap: pretty }
+.entry { margin-bottom: 4px; gap: 0; border-radius: 10px; padding-right: 4px }
+.entry:hover, .entry:focus-within { background: var(--soft) }
+.entry.current { background: var(--tint); color: var(--ink) }
+.openChat { text-align: left; min-width: 0; flex: 1; padding: 10px; gap: 10px }
+.openChat:hover, .openChat:disabled { background: none; color: inherit }
+.openChat svg, .remove svg { width: 16px; height: 16px }
+.openChat svg { align-self: flex-start; margin-top: 3px }
+.openChat span { min-width: 0 }
+.openChat strong, .openChat small { display: block; text-overflow: ellipsis; white-space: nowrap; overflow: hidden }
+.openChat strong { color: var(--text); font-weight: 500; font-size: 14px }
+.current strong { color: var(--ink) }
+.openChat small { margin-top: 3px; font-size: 11.5px; color: var(--muted) }
+.remove { opacity: 0 }
+.entry:hover .remove, .entry:focus-within .remove { opacity: 1 }
+.remove:hover { color: #d84b37; background: var(--surface) }
+#storage { border-top: 1px solid var(--line); font-size: 12px; padding: 17px 9px 20px; line-height: 1.55 }
+#storage strong { display: block; color: var(--text); font-weight: 600; font-size: 13px; margin-bottom: 3px }
+#chatbar { padding: 10px 5%; min-height: 54px; border-bottom: 1px solid var(--line); width: 100%; font-size: 14px }
+#chatName { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+#chatbar svg { width: 15px; height: 15px }
+#savedState { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap }
+#save, #compact, #dismiss { background: var(--surface); border: 1px solid var(--line); font-size: 13px; padding: 5px 11px; white-space: nowrap }
+#save:enabled:hover, #compact:enabled:hover, #dismiss:hover { border-color: var(--accent) }
+#layout button:disabled:not(.openChat, .remove, #newChat, #send) { color: var(--muted); opacity: .62 }
+#layout #newChat:disabled { color: white }
+#models { margin-left: -6px; padding: 4px 6px; min-width: 0 }
+#models svg:last-child { width: 14px }
+#toolsList { white-space: normal; font: inherit; font-size: 12px; padding-left: 0 }
+#toolsList code { display: block; color: var(--text); margin-top: 10px }
+#compact { margin-top: 14px; color: var(--text); font-size: 12px }
+#feedback { color: var(--muted); font-size: 13px; padding: 8px 12px; text-align: center; overflow-wrap: anywhere; max-width: 100% }
+#feedback.error { color: var(--ink); background: var(--tint) }
+#dialog { color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 17px; padding: 24px; width: 440px; max-width: 90vw; max-height: 84vh; box-shadow: 0 15px 70px #16120c33 }
+#dialog::backdrop { background: #15141460 }
+#dialog h2 { margin: 0; font-size: 20px; font-weight: 600 }
+#dialog p { font-size: 14px; color: var(--muted); margin: 10px 0; overflow-wrap: anywhere }
+#sessionName { color: var(--text); width: 100%; font: inherit }
+#sessionName:invalid { border-color: var(--ink) }
+.actions { margin-top: 22px; justify-content: flex-end }
+#dismiss, #confirm { padding: 7px 15px; font-size: 14px; border-radius: 8px }
+#confirm.danger { background: #bc3529; border-color: #ad3226 }
+#dialog.catalog { width: 710px }
+#modelList table { border-collapse: collapse; font-size: 13px; text-align: left; width: 100% }
+#modelList { overflow: auto; max-height: 48vh }
+#modelList td, #modelList th { padding: 9px 8px; overflow-wrap: anywhere; border-bottom: 1px solid var(--line) }
+#modelList th { background: var(--side) }
+#modelList .selected { color: var(--ink); background: var(--tint) }
+.summary { font-weight: 600; font-size: 14px; color: var(--muted); margin-bottom: 10px }
+@media (max-width: 1109px) {
+  #inspector { position: absolute; inset: 0 0 0 auto; z-index: 2; box-shadow: -10px 0 26px #16120c1a }
+}
+@media (max-width: 799px) {
+  #sessions { position: absolute; inset: 0 auto 0 0; z-index: 2; box-shadow: 10px 0 26px #16120c1a }
+  .suggestions button { padding: 13px 11px; font-size: 13px }
+}

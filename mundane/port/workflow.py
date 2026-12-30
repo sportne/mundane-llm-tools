@@ -5,9 +5,10 @@ import json
 from ..agent import run_turn, system_message
 from ..client import Client, ContextTooLarge
 from ..prompts import PORT_CHANGE, PORT_REVIEW
-from ..terminal import progress, show_answer
+from ..interaction import progress, show_answer
 from . import checks, planning
 from .changes import RunCheck, SaveTarget, observe, recover
+from .questions import Prompt
 from .submissions import SubmitConversion, SubmitPlan, SubmitReview, review_text
 
 
@@ -27,7 +28,8 @@ class Workflow:
     results are tracked separately for each destination revision.
     """
 
-    def __init__(self, record, host, client, review_model, ask, retries):
+    def __init__(self, record, host, client, review_model, ask, retries, *, approve_edit=None):
+        self.approve_edit = approve_edit
         self.record = record
         self.state = record.state
         self.host = host
@@ -87,12 +89,13 @@ class Workflow:
         access = self.record.workspace.access
         if access.write_approval == "disabled" or not access.writable:
             raise ValueError("Conversion needs destination write access. Plan saved.")
-        mode = choose(self.ask, "Mode [guided] (guided, automatic, unattended): ",
+        mode = choose(self.ask, Prompt("mode", "Mode [guided] (guided, automatic, unattended):"),
                       ("guided", "automatic", "unattended"))
-        policy = choose(self.ask, "Write approval [file] (file, destination): ", ("file", "destination"))
+        policy = choose(self.ask, Prompt("writes", "Write approval [file] (file, destination):"),
+                        ("file", "destination"))
         if policy == "destination":
             roots = access.relative_roots(access.writable)
-            if self.ask(f"Approve writes across {roots!r} for this migration? Type yes: ") != "yes":
+            if self.ask(Prompt("destination", f"Approve writes across {roots!r} for this migration?")) != "yes":
                 return False
             state["write_roots"] = roots
         state.update(mode=mode, write_policy=policy)
@@ -109,7 +112,8 @@ class Workflow:
         state["current"] = item["id"]
         progress(f"{stage.title()} — {item['id']}")
         observe(self.record, self.host, item["targets"])
-        tool = SaveTarget(self.record, self.host, self.ask, self.editable_targets(item["targets"]), item)
+        tool = SaveTarget(self.record, self.host, self.ask, self.editable_targets(item["targets"]), item,
+                          approve=self.approve_edit)
         task = request + "\n" + json.dumps(dict(item, targets=tool.targets), ensure_ascii=False)
         result = self.turn(PORT_CHANGE, task, stage=stage, save=tool)
         reply = result["status"].upper() + " " + result["summary"]
@@ -168,7 +172,7 @@ class Workflow:
             if state["mode"] == "guided":
                 item["pending_correction"] = state["revision"]
                 self.record.save()
-                answer = self.ask("Apply a correction? Type yes: ")
+                answer = self.ask(Prompt("correction", "Apply a correction?"))
                 del item["pending_correction"]
                 if answer != "yes":
                     item["reason"] = "Correction declined. " + reply
@@ -208,7 +212,8 @@ class Workflow:
                     if not c["excluded"] and (c["status"] != "pending" or c.get("closed"))]
         if eligible:
             allowed = [c["id"] for c in eligible]
-            ids = self.ask(f"Approve reopening IDs from {allowed!r} (blank keeps them closed): ").split()
+            prompt = Prompt("reopen", f"Approve reopening IDs from {allowed!r} (blank keeps them closed):", allowed)
+            ids = self.ask(prompt).split()
             if not set(ids).issubset(allowed):
                 raise ValueError("Unknown component.")
             for item in eligible:
@@ -280,7 +285,7 @@ class Workflow:
                 ok, summary = self.change(item, "Convert this component, retaining any completed edits.")
                 if not ok:
                     if state["mode"] != "unattended":
-                        answer = self.ask("Give instructions to retry, 'defer', or Enter to pause: ")
+                        answer = self.ask(Prompt("retry", "Give instructions to retry, 'defer', or Enter to pause:"))
                         if not answer:
                             item["reason"] = summary
                             self.record.save()
@@ -294,8 +299,9 @@ class Workflow:
                 item.update(status="review", summary=summary)
                 self.record.save()
             self.review(item)
-            if state["mode"] == "guided" and self.ask("Continue to next component or final review? Type yes: ") != "yes":
-                return
+            if state["mode"] == "guided":
+                if self.ask(Prompt("continue", "Continue to next component or final review?")) != "yes":
+                    return
         final = state.setdefault("final", dict(id="@final", status="review", targets=self.active_targets()))
         if final["status"] == "review":
             self.review(final)

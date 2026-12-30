@@ -5,6 +5,13 @@ See the [specification](SPEC.md) for current behavior and the
 
 ## Open questions and verification gaps
 
+- Pause for review of the selected phase 9 work on Markdown, diff views,
+  conversation exports, long transcripts and chat tool discovery with
+  service status. Keep browser code, assets, tests and instructions
+  under `mundane/browser/`. No core imports of that package, worker UI
+  assets, third-party code, build step or external resources. Exercise
+  the CLI without the package.
+
 - Keep branching, cross-session search and implicit resume on startup
   out of scope. Use `/clearctx` for a fresh session.
 - Windows of 250k, 500k and 1M tokens were exercised on loopback. Verify

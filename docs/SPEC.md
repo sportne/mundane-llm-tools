@@ -681,7 +681,12 @@ references when shortening results. Respect Git ignore rules during
 chat discovery and search in Git. Explicit reads still require permission.
 Review uses tracked content from the selected commits.
 Count LF boundaries for file reads and searches, as Git does. Treat CRLF
-as one line ending. When a Git patch contains carriage returns, show
+as one line ending. For chat `search_text`, accept optional integer
+`context` from 0 to 5 lines on each side. Preserve match-only output
+at zero or when omitted. Mark hits and merge overlapping windows per
+page. Count matches for `start`, excluding context lines. Keep the
+migration and review schemas unchanged.
+When a Git patch contains carriage returns, show
 them as `\r` and double backslashes to distinguish literal escapes.
 Explain this formatting on each page without counting the note as a patch line.
 Preserve Confluence CDATA code blocks as literal text.

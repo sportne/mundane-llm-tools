@@ -8,8 +8,8 @@ See the [specification](SPEC.md) for current behavior and the
 - [Concurrent browser chats](concurrent-chats.md) covers queued conversations
   and local parallel reads. Shared SSH concurrency and overlapping writes
   remain out of scope.
-- [Tool ideas](tool-ideas.md) prioritizes search context and compares
-  five potential additions with the tools we have today.
+- [Tool ideas](tool-ideas.md) records the search context experiment and
+  compares five potential additions with the tools we have today.
 
 - Keep browser code, assets, tests and instructions
   under `mundane/browser/`. No core imports of that package, worker UI

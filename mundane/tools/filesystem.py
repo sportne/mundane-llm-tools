@@ -14,7 +14,8 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 
 from ..access import PROTECTED_NAMES, protected, within
-from . import Tool, page, page_lines, source_lines, text_file, tool_map
+from ..interaction import check_cancelled
+from . import PAGE_LIMIT, Tool, page, page_lines, source_lines, text_file, tool_map
 from .edits import EditFile, WriteFile, writes_enabled
 from .git import WorkingTree, page_patch
 
@@ -123,6 +124,15 @@ class Search:
     start: int = 1
 
 
+@dataclass
+class ChatSearch(Search):
+    context: int = 0
+
+    def __post_init__(self):
+        if not 0 <= self.context <= 5:
+            raise ValueError("context must be between 0 and 5.")
+
+
 class TreeTool(Tool):
     def __init__(self, git):
         self.git = git
@@ -194,21 +204,93 @@ class SearchText(TreeTool):
     description = "Find literal text in non-ignored UTF-8 files up to 4 MB. Start at match 1."
     input_model = Search
 
-    def execute(self, access, args):
+    def matches(self, access, args):
         if not args.query:
             raise ValueError("Specify a nonempty search query.")
+        for name in discover(access, args.path, self.git):
+            check_cancelled()
+            try:
+                lines = source_lines(text_file(access.check_read(name)))
+            except (OSError, ValueError):
+                continue
+            for index, line in enumerate(lines):
+                if args.query in line:
+                    yield name, lines, index
 
-        def matches():
-            for name in discover(access, args.path, self.git):
-                try:
-                    content = text_file(access.check_read(name))
-                except (OSError, ValueError):
+    def execute(self, access, args):
+        hits = (f"{name}:{i + 1}: {lines[i]}" for name, lines, i in self.matches(access, args))
+        return "working tree\n" + page_lines(hits, args.start)
+
+
+class ChatSearchText(SearchText):
+    description = ("Find literal text in non-ignored UTF-8 files up to 4 MB. Start at match 1. "
+                   "Use context (0-5, default 0) for lines before and after each match.")
+    input_model = ChatSearch
+
+    def execute(self, access, args):
+        if not args.context:
+            return super().execute(access, args)
+        if args.start < 1:
+            raise ValueError("start must be a positive match number.")
+        header = "working tree (> marks a match)"
+        parts = [header]
+        remaining = PAGE_LIMIT - len(header)
+        previous, end = None, 0
+        for number, (name, lines, i) in enumerate(self.matches(access, args), 1):
+            if number < args.start:
+                continue
+            # Add each hit once. Context stops at another hit, even if that
+            # hit belongs to a different page. Reuse lines already printed.
+            rows = match_window(lines, i, args, end if name == previous else 0)
+            path = f"\n{name}" if name != previous else ""
+            # Reserve a continuation for the next hit. Never split a window
+            # across pages or return a cursor pointing back to the same hit.
+            space = remaining - len(path) - len(more_matches(number + 1))
+            # Check lengths before copying potentially multi-megabyte lines.
+            prefixes = [f"\n{'>' if j == i else ' '} {j + 1}: " for j in rows]
+            size = sum(len(p) + len(lines[j]) for p, j in zip(prefixes, rows))
+            if size <= space:
+                window = "".join(p + lines[j] for p, j in zip(prefixes, rows))
+            else:
+                if previous is not None:
+                    parts.append(more_matches(number))
+                    break
+                if space < 64:  # Even a numbered excerpt needs room for its label.
+                    parts.append("\n[Match omitted because its path exceeds the page budget]")
+                    remaining = 0
+                    previous = name
                     continue
-                for number, line in enumerate(source_lines(content), 1):
-                    if args.query in line:
-                        yield f"{name}:{number}: {line}"
+                window = short_match(lines[i], i, args.query, space)
+            parts.extend((path, window))
+            remaining -= len(path) + len(window)
+            previous, end = name, rows.stop
+        return "".join(parts) if previous is not None else "working tree\n(no lines)"
 
-        return "working tree\n" + page_lines(matches(), args.start)
+
+def match_window(lines, index, args, end):
+    left = index
+    right = index + 1
+    while left > max(end, index - args.context) and args.query not in lines[left - 1]:
+        left -= 1
+    while right < min(len(lines), index + args.context + 1) and args.query not in lines[right]:
+        right += 1
+    return range(left, right)
+
+
+def more_matches(start):
+    return f"\n[More available: repeat with start={start}]"
+
+
+def short_match(line, index, query, space):
+    """A single oversized window must still return its hit and make progress."""
+    prefix = f"\n> {index + 1}: "
+    if len(prefix) + len(line) + len("\n[context omitted]") <= space:
+        return prefix + line + "\n[context omitted]"
+    note = "\n[long line truncated, context omitted]"
+    width = space - len(prefix) - len(note)
+    # Keep the literal visible even when it is near the end of a long line.
+    start = min(line.index(query), max(0, len(line) - width))
+    return prefix + line[start:start + width] + note
 
 
 class Status(TreeTool):
@@ -237,7 +319,7 @@ class WorkingDiff(TreeTool):
 
 def chat_definitions(git=None):
     """Describe all workspace tools without probing the client filesystem."""
-    return [ListDirectory(git), FindFiles(git), FileInfo(), ReadFile(), SearchText(git),
+    return [ListDirectory(git), FindFiles(git), FileInfo(), ReadFile(), ChatSearchText(git),
             Status(git), WorkingDiff(git), EditFile(), WriteFile()]
 
 

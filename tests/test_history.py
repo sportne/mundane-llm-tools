@@ -186,6 +186,19 @@ class HistoryTests(unittest.TestCase):
                 self.assertEqual(run.call_args.args[0].name, "read_file")
         self.assertFalse(list(self.logs.rglob("*.jsonl")))
 
+    def test_search_context_survives_resume_without_rereading_files(self):
+        stock = self.root / "stock.py"
+        stock.write_text("def order():\n    return dispatch()\n")
+        args = {"query": "dispatch(", "context": 1}
+        self.chat("Find callers\n", [{"call": "search_text", "args": args}, {"text": "Found."}])
+        stock.unlink()
+        requests = self.chat("/tools off search_text\nContinue\n", [{"text": "OK"}], resume=True)
+        request = requests[0]
+        self.assertNotIn("search_text", [tool["function"]["name"] for tool in request["tools"]])
+        result = next(m for m in request["messages"] if m["role"] == "tool")
+        self.assertIn("  1: def order():\n> 2:     return dispatch()", result["content"])
+        self.assertEqual(json.loads(self.records()[1]["calls"][0]["arguments"]), args)
+
     def test_header_examples_survive_session_and_history_redaction(self):
         query = "Authorization: Bearer example-key"
         diagnostics = Diagnostics()

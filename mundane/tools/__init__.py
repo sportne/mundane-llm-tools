@@ -89,11 +89,14 @@ def source_lines(text):
     return text.replace("\r\n", "\n").removesuffix("\n").split("\n")
 
 
-def page(text, start, *, numbered=False, limit=12000):
+PAGE_LIMIT = 12_000
+
+
+def page(text, start, *, numbered=False, limit=PAGE_LIMIT):
     return page_lines(source_lines(text), start, numbered=numbered, limit=limit)
 
 
-def page_lines(source, start, *, numbered=False, limit=12000):
+def page_lines(source, start, *, numbered=False, limit=PAGE_LIMIT):
     if start < 1:
         raise ValueError("start must be a positive line number.")
     lines = []

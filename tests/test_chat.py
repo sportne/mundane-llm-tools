@@ -65,6 +65,10 @@ class ChatTests(GitFixture):
         self.assertIn("Use the working copy", messages[0]["content"])
         self.assertIn("src/file.txt:1: uncommitted", messages[3]["content"])
         self.assertNotIn("ignored.txt", str(messages))
+        search = chat_tools(self.access)["search_text"]
+        result = search.execute(self.access, search.validate({"query": "uncommitted", "context": 1}))
+        self.assertNotIn("ignored.txt", result)
+        self.assertIn("src/file.txt\n> 1: uncommitted", result)
         self.assertEqual(messages[-2]["content"], "Found the match")
 
     def test_tools(self):

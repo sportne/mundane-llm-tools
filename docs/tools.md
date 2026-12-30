@@ -66,6 +66,24 @@ Numbered file reads and searches count lines at LF boundaries, including
 CRLF. In Git patches that contain carriage returns, Mundane displays each
 one as `\r` and doubles literal backslashes to keep the two cases distinct.
 
+In browser and CLI chat, ask for nearby lines when a match alone would
+leave out the caller or a surrounding condition. For example, “Find
+calls to `select_model(` and include two lines on each side.” The model
+can use `search_text` with
+`{"query":"select_model(","path":"mundane","context":2}`.
+
+- `context` accepts integers from 0 to 5. Zero (the default) returns
+  matching lines only. Each file must be readable UTF-8 text up to 4 MB.
+- With context, each path heads a group of numbered lines. `>` marks
+  matches. Overlapping excerpts share lines within a page.
+- `start` is the one-based match number. Repeat the same search with
+  the suggested `start` to continue. If a single excerpt exceeds the page
+  budget, the tool drops surrounding lines before shortening the match
+  and labels omissions.
+
+This option also works over SSH. Migration searches, commit review
+and history searches keep their own arguments.
+
 `search_history` searches the current session for literal text, ignoring
 case. For example, `{"query":"migration_ticket","role":"tool","start":1}`
 returns excerpts of matching tool output with turn and message numbers.

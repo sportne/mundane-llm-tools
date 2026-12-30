@@ -54,7 +54,7 @@ def unique_name(prefix, names):
 
 
 class Session:
-    def __init__(self, access, credentials, *, automatic):
+    def __init__(self, access, credentials, *, automatic, cleanup=True):
         self.access = access
         self.base = access.session_dir
         self.root = self.base / "sessions"
@@ -62,7 +62,7 @@ class Session:
         self.history = History(credentials) if automatic else None
         self.lock = None
         self.reset()
-        if automatic:
+        if automatic and cleanup:
             self.prepare()
             store.cleanup(self.root, access.history_days)
 

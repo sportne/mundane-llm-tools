@@ -17,6 +17,11 @@ Try **Migration** in the demo. Add `--with-port` to the browser command
 for a trusted project or use `--port` for the standalone dashboard.
 Configured migration commands can run project code.
 
+In the local browser, **New chat** opens an independent conversation.
+Ask another question while a reply is pending. Jobs run in order by
+default. Add `--parallel-chats` to allow two read-only chats to run
+together. See [concurrency and permissions](docs/concurrent-chats.md).
+
 **Without a model**, run this from the checkout.
 
 ```sh

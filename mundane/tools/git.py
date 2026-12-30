@@ -71,7 +71,7 @@ class WorkingTree:
         self.roots = access.relative_roots(access.readable)
         if not self.roots:
             raise PermissionError("No readable directories in workspace.")
-        self.git = find_git(access.writable)
+        self.git = find_git(access.writable + access.git_exclusions)
 
     def paths(self, path):
         if not path or path == ".":

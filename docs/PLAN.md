@@ -5,8 +5,9 @@ See the [specification](SPEC.md) for current behavior and the
 
 ## Open questions and verification gaps
 
-- [Concurrent browser chats](concurrent-chats.md) covers the current
-  two-launch workaround, queued conversations and parallel reads.
+- [Concurrent browser chats](concurrent-chats.md) covers queued conversations
+  and local parallel reads. Shared SSH concurrency and overlapping writes
+  remain out of scope.
 - [Tool ideas](tool-ideas.md) prioritizes search context and compares
   five potential additions with the tools we have today.
 

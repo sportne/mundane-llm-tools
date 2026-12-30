@@ -77,6 +77,9 @@
     <button id="dismissJob" hidden>Dismiss</button>
   </div>
   <div id="notice" role="alert" hidden></div>
+  <div id="otherChat" hidden>
+    <span role="status"></span><button>Go to chat</button>
+  </div>
   <div id="uncertain" role="alert" hidden></div>
   <!-- The chat layout has three columns. sessions.js fills the left list,
        conversation.js manages the central transcript, and app.js updates the workspace
@@ -84,8 +87,13 @@
   <div id="layout">
     <nav id="sessions" aria-label="Chat sessions">
       <button id="newChat"><svg><use href="#plus"/></svg>New chat</button>
+      <section id="openChats" hidden>
+        <h2>Open chats <span id="capacity"></span></h2>
+        <p id="chatMode"></p>
+        <div id="liveList"></div>
+      </section>
       <label class="filter"><svg><use href="#search"/></svg><input id="filter" type="search" placeholder="Find a session" aria-label="Filter session names" autocomplete="off"></label>
-      <h2>Sessions<button id="refreshList" title="Refresh sessions" aria-label="Refresh sessions"><svg><use href="#refresh"/></svg></button></h2>
+      <h2>Saved sessions<button id="refreshList" title="Refresh sessions" aria-label="Refresh sessions"><svg><use href="#refresh"/></svg></button></h2>
       <div id="sessionList"></div>
       <div id="storage"></div>
     </nav>
@@ -287,7 +295,7 @@
   <dialog class="chatDialog" id="toolMenu" aria-labelledby="toolTitle">
     <div class="bar"><h2 id="toolTitle">Chat tools</h2><button id="closeTools" aria-label="Close tools"><svg><use href="#close"/></svg></button></div>
     <input type="search" id="toolSearch" placeholder="Filter tools or services…" aria-label="Filter tools or services" autofocus>
-    <p>Changes apply to every chat and tab in this workspace until restart.</p>
+    <p>Changes apply to this open chat across tabs until you close it or restart.</p>
     <div id="toolActions" class="controls">
       <span id="toolSummary" role="status"></span>
       <button id="enableTools">Enable all</button>

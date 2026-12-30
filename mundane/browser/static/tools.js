@@ -91,16 +91,16 @@ function visibleTools() {
 
 function change(targets, enabled, control) {
   const writers = targets.filter(name => state.writeTools?.includes(name) && !state.tools.includes(name));
-  const revision = state.revision;
+  const {chatId, revision} = state;
   const apply = () => {
-    if (revision !== state.revision || locked || state.active) return;
+    if (chatId !== state.chatId || revision !== state.revision || locked || state.active) return;
     restoreFocus = control;
     action("tool", {names: targets, enabled});
   };
   if (!enabled || state.configuredPolicy !== "never" || !writers.length) return apply();
   lockButtons();
   $("#writerInfo").textContent = writers.join(", ") +
-    " can change files in permitted directories without asking. This applies to all chats and tabs in this workspace.";
+    " can change files in permitted directories without asking. This applies to this chat across tabs.";
   $("#cancelWriters").onclick = () => writerDialog.close();
   $("#allowWriters").onclick = () => {
     writerDialog.close();

@@ -12,7 +12,7 @@ project, stock and test questions. No prompts go to a provider. Ctrl+C
 in the launching terminal stops the demo and removes its temporary files,
 including any sessions you save. Try opening **stock-boundary**, rename
 it with the pencil, ask a follow-up and save. Select **New chat** and
-reopen the renamed session. Run `python -m mundane.browser.demo --history`
+switch back using **Open chats**. Run `python -m mundane.browser.demo --history`
 to try automatic recording in another disposable project. Without Git
 on PATH the demo still supports chat and edits. The commit review tab
 requires Git and is hidden in that case.
@@ -35,8 +35,8 @@ you use the current chat.
   the last exchange of the preceding page. **Newer** starts at the next
   exchange. **Latest** returns to the end even within a page. **Activity** shows
   up to 60 events from the current or most recent chat turn. A page reload
-  keeps that activity. Opening another session or starting a new chat
-  clears it. File outcomes stay with their turns in the live transcript,
+  keeps that activity. Clearing a chat or loading another session into it
+  resets the activity. File outcomes stay with their turns in the live transcript,
   even after the corresponding activity scrolls off the list.
 - Choose **Export** for Markdown, plain text or JSON. The download covers
   all pages of the current transcript, including any saved summaries,
@@ -52,7 +52,7 @@ you use the current chat.
   Turn individual tools on or off between messages. With a filter, the
   bulk buttons affect only the matches. Clear the filter to change all
   tools. Confirm before enabling tools that can write without approval.
-  Changes apply across tabs until you change them or restart. Review
+  Changes apply to this chat across tabs until you change them or restart. Review
   and migration use their own scoped tools.
   Select **Check** beside **Jira · simulated**. Ask “Read Jira STOCK-42”
   in chat and reopen **Tools** to see the last request result.
@@ -182,8 +182,8 @@ The dashboard uses the [port workflow](../../docs/PORT.md).
 Switch screens during a job to read chat, inspect a comparison or
 prepare a draft. A banner shows progress and pending decisions.
 Choose **Return** or **Review request** to go back, or stop or pause
-the job from the banner. Only one job can run at a time.
-The model you select in chat
+the job from the banner. Migration jobs run exclusively.
+The model you select in the primary chat
 also applies to migration work. Migration tools and approvals are
 independent of your chat tool selections. Pause a migration before
 starting another operation.
@@ -306,7 +306,9 @@ python -m mundane.browser --workspace C:/Projects/example --no-open
   stop. Activity updates while the model works. Answers appear in full.
   Cancel stops network and retry waits. A local file or Git operation
   already running may finish before cancellation takes effect.
-- Tabs opened from the same link share one active chat. Refreshing
+- Tabs opened from the same link share a list of open chats. Each tab
+  can select a different one. Tabs viewing the same chat see the same
+  messages and approvals. Refreshing
   restores the visible conversation, including failed or stopped turns.
   Only successful turns enter model context. A pending draft is local to
   the page. Saving a conversation excludes the unsent draft. Starter
@@ -337,6 +339,29 @@ The timestamp reflects the latest check or tool request. A successful
 request cannot confirm access to every project or issue. Bitbucket's
 project listing can be public, so its check reports only **API reachable**.
 
+## Working in several chats
+
+In a local workspace, select **New chat** while your first question is
+running. Ask another question. The **Open chats** list shows which chat
+is running, waiting for approval or queued. Select any row to return to
+that conversation. Each tab keeps its own draft, attachments and reading
+position for each chat. These drafts disappear on reload.
+
+- Open up to eight chats. Each starts from the launch settings. Changes
+  to models or tools stay with that chat. **Commit review** and **Migration**
+  use the primary chat and remain shared across tabs.
+- By default jobs run in order. **Cancel queued job** removes a waiting
+  request without sending it. **Edit and retry** lets you revise it.
+  A pending file or migration decision can hold up the queue. Switch to
+  the owning chat to answer it.
+- Launch with `python -m mundane.browser --parallel-chats` to run two
+  read-only turns at once. Additional chats are read-only in this mode.
+  A primary chat with write tools enabled runs alone. Turn off its write
+  tools to let it overlap another read. A configured token limit keeps
+  requests serialized. An inference server may also queue requests.
+- SSH workspaces keep one open chat. See the
+  [design and verification notes](../../docs/concurrent-chats.md).
+
 ## Managing sessions
 
 The left sidebar lists compatible local sessions, newest first. Filter
@@ -354,8 +379,11 @@ The chat server always starts with a fresh chat.
   it. If you reopen a chat with an unanswered question, check for file
   changes before using **Edit and retry**. The question stays out of the
   model context and search. Your next message replaces it.
-- **New chat** releases the active session. Selecting another session
-  first checks its scope and lock. A failed switch leaves the current
+- **Clear** in the primary chat or **Close** in an additional chat
+  releases its session lock. In SSH mode, use **New chat**.
+  Selecting an already open save takes you to that chat. Otherwise,
+  loading a saved session checks its scope and lock before replacing
+  the current conversation. A failed switch leaves the current
   chat intact. Hover over an inactive row or tab to its trash button to
   delete that session and its history after confirmation.
 - **Automatic history** follows [the TOML configuration](../../docs/configuration.md#interactive-history).
@@ -370,7 +398,7 @@ The chat server always starts with a fresh chat.
   in either case. Expand **Available tools** to read each tool's purpose.
 - Click the model name and choose **Primary** or **Translator**. Enter an
   ID directly or select **List models** and pick an ID from that endpoint.
-  **Use model** applies it to the running workspace across tabs.
+  **Use model** applies it to the current chat across tabs.
   **Use default** restores the startup choice for that role. These changes
   do not edit configuration files or change endpoint credentials.
 - Toggle **Use translator** to switch between native tool calling and a
@@ -379,7 +407,7 @@ The chat server always starts with a fresh chat.
   Responses models use native tool calling only.
 
 To move between interfaces, use the same config, workspace and sufficient
-read access. Save and select **New chat** before using `/load NAME` in
+read access. Save and clear or close the chat before using `/load NAME` in
 terminal chat. In the opposite direction, save and run `/clearctx` or
 exit the CLI, then refresh the sidebar. Only one writer can hold a session.
 Import trusted legacy standalone snapshots through the CLI first.
@@ -388,9 +416,10 @@ Import trusted legacy standalone snapshots through the CLI first.
 
 Python owns the conversation, tools and credentials. The browser has no
 direct workspace access. [The loopback server](server.py) validates each
-request and enqueues one action at a time. [Operations](operations.py)
+request. [The registry](registry.py) scopes requests by the
+`X-Mundane-Chat` header and queues one action per chat. [Operations](operations.py)
 matches Stop to the active turn and decisions to individual prompts. The
-main thread checks for cancellation before starting work and publishes
+executor checks for cancellation before starting work and publishes
 the outcome under the same lock used for state snapshots.
 
 [Chat](chat.py) returns at most 24 completed entries per `/api/state`

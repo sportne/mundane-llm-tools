@@ -1,0 +1,102 @@
+// This list uses summary data only. Inspecting another chat's status must
+// never count as reading that chat's pending file or command approval.
+import { element } from "./format.js";
+
+const $ = selector => document.querySelector(selector);
+const seen = new Map();
+let directory, signature;
+
+export function primaryChat() {
+  return directory?.primary;
+}
+
+export function isOpen(id) {
+  return directory?.chats.some(row => row.id === id);
+}
+
+export function queueLabel(job) {
+  return "Queued · position " + job.position;
+}
+
+export function ownerOf(session) {
+  return directory?.chats.find(row => row.selected === session)?.id;
+}
+
+export function openChats(data) {
+  directory = data;
+  for (const id of seen.keys()) {
+    if (!data.chats.some(row => row.id === id)) seen.delete(id);
+  }
+}
+
+function label(row) {
+  if (row.status === "queued") return queueLabel(row);
+  if (row.status === "waiting") return "Needs your attention";
+  if (row.status === "stopping") return "Stopping…";
+  if (row.status === "running") return "Working…";
+  if (seen.has(row.id) && seen.get(row.id) < row.count) return "New reply";
+  return row.dirty ? "Unsaved" : row.count + (row.count === 1 ? " turn" : " turns");
+}
+
+export function liveControls(state, busy, change, close) {
+  if (!directory || directory.limit < 2) return;
+  const {chats, primary, limit, mode, parallelLimit} = directory;
+  const selected = state.chatId;
+  seen.set(selected, state.count);
+  $("#openChats").hidden = false;
+  $("#capacity").textContent = chats.length + " / " + limit;
+  $("#chatMode").textContent = mode !== "parallel" ? "Jobs run in order" : parallelLimit === 1 ?
+    "Jobs run in order under the token limit" : "Up to two read-only chats at once";
+  const full = chats.length >= limit;
+  $("#newChat").disabled = busy || full;
+  $("#newChat").title = full ? "Close an idle chat to make room." : mode === "parallel" ?
+    "Start a read-only chat with the configured defaults" : "Start another chat with the configured defaults";
+  $("#newChat").onclick = () => change(null);
+  const current = chats.find(row => row.id === selected);
+  if (current && !state.selected) $("#chatName").textContent = current.name;
+
+  const other = chats.find(row => row.id !== selected && row.status === "waiting");
+  $("#otherChat").hidden = !other;
+  if (other) {
+    const text = other.name + " needs your attention";
+    if ($("#otherChat span").textContent !== text) $("#otherChat span").textContent = text;
+    $("#otherChat button").onclick = () => change(other.id, other.action === "port" ? "port" : "chat");
+    $("#otherChat button").disabled = busy;
+  }
+  // Keep keyboard focus and scroll position as activity events arrive.
+  const list = $("#liveList");
+  const key = JSON.stringify([selected, chats.map(row => [row.id, row.name, row.status, row.readonly, label(row)])]);
+  if (key !== signature) {
+    signature = key;
+    const focus = list.contains(document.activeElement) ? document.activeElement.dataset.chat : null;
+    list.replaceChildren();
+    for (const row of chats) {
+      const active = row.id === selected;
+      const entry = element("div", undefined, active ? "entry current" : "entry");
+      const button = element("button", undefined, "openChat");
+      button.dataset.chat = row.id;
+      button.setAttribute("aria-current", String(active));
+      const title = element("span");
+      const detail = label(row);
+      const role = row.id === primary ? "Primary · " : mode === "parallel" && row.readonly ? "Read only · " : "";
+      button.title = row.name + " · " + role + detail;
+      title.append(element("strong", row.name), element("small",
+        role + detail, row.status !== "idle" || detail === "New reply" ? "liveStatus" : ""));
+      button.append(title);
+      button.onclick = () => change(row.id);
+      entry.append(button);
+      if (active && row.status === "idle") {
+        const end = element("button", row.id === primary ? "Clear" : "Close", "endChat");
+        end.title = end.textContent + " " + row.name;
+        end.setAttribute("aria-label", end.title);
+        end.onclick = () => close(row.id === primary);
+        entry.append(end);
+      }
+      list.append(entry);
+    }
+    if (focus) [...list.querySelectorAll("[data-chat]")].find(button => button.dataset.chat === focus)?.focus({preventScroll: true});
+  }
+  for (const button of list.querySelectorAll("button")) {
+    button.disabled = busy || button.dataset.chat === selected || (!button.dataset.chat && Boolean(state.active));
+  }
+}

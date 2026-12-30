@@ -151,7 +151,7 @@ return available > requested
 | 5 | 5 | False |
 | 6 | 5 | True |
 
-Using `available >= requested` would allow an exact match. Ask **Fix the comparison** to review the edit."""
+Using `available >= requested` would allow an exact match."""
         else:
             answer = """This sample project checks whether a store can fulfill an order.
 
@@ -311,10 +311,14 @@ assert can_fulfill(5, 5)
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--no-open", action="store_true")
+    parser.add_argument("--parallel-chats", action="store_true",
+                        help="Allow two local read-only chats at once. Additional chats cannot edit files.")
     parser.add_argument("--port", action="store_true", help="Open only the disposable migration dashboard")
     parser.add_argument("--history", action="store_true", help="Demonstrate automatic recording")
     parser.add_argument("--verbose", action="store_true", help="Print queue, action, model and tool timings to stderr")
     args = parser.parse_args()
+    if args.parallel_chats and args.port:
+        parser.error("--parallel-chats requires chat without standalone --port")
     # Only this walkthrough needs the checkout's disposable workspace helper.
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests"))
     from scratch import scratch_workspace
@@ -357,7 +361,7 @@ def main():
         chat.info.update(demo=True, migration=sample)
         chat.diagnostics.verbose = args.verbose
         try:
-            serve(chat, launch=not args.no_open)
+            serve(chat, launch=not args.no_open, parallel=args.parallel_chats)
         except KeyboardInterrupt:
             pass
 

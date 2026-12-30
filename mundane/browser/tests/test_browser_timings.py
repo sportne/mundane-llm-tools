@@ -35,7 +35,8 @@ class BrowserTimingTests(BrowserCase):
                 self.assertNotIn(private, log.getvalue())
 
     def test_demo_verbose_runs_the_same_timed_queue(self):
-        def exercise(chat, *, launch):
+        def exercise(chat, *, launch, parallel):
+            self.assertFalse(parallel)
             self.assertFalse(launch)
             self.chat = self.server.chat = chat
             self.submit("Explain stock")

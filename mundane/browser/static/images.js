@@ -8,7 +8,7 @@ const formats = ["image/png", "image/jpeg", "image/webp"];
 let files = [], changed, getState, pickedIn, recipient, visionAccepted = false;
 
 export function destination(state) {
-  return state.primaryRevision ?? state.model;
+  return JSON.stringify([state.chatId, state.primaryRevision ?? state.model]);
 }
 
 export function imageRecipient() {

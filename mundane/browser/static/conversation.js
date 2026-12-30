@@ -49,12 +49,21 @@ function show(startAt, turns) {
 async function fetchTurns(data, offset) {
   const query = new URLSearchParams({conversation: data.conversation, count: data.count});
   if (offset !== undefined) query.set("start", offset);
-  const result = await request("transcript?" + query);
+  const result = await request("transcript?" + query, undefined, data.chatId);
   if (!result.ok) throw Error();
   return result.json();
 }
 
-async function navigate(offset, atEnd) {
+export function currentPage() {
+  return start;
+}
+
+export function restorePage(offset, top) {
+  if (offset === start) scroll.scrollTop = top;
+  else navigate(offset, false, top);
+}
+
+async function navigate(offset, atEnd, top) {
   // Remember which navigation this is. A newer navigation or conversation update can arrive
   // before the server responds and make these turns obsolete.
   const id = ++generation;
@@ -69,8 +78,8 @@ async function navigate(offset, atEnd) {
     // A live request is pinned after every page, outside its numbered entries.
     const pending = $("#pending");
     if (end < state.count && atEnd && pending) pending.previousElementSibling.scrollIntoView({block: "end"});
-    else scroll.scrollTop = atEnd ? scroll.scrollHeight : 0;
-    notice();
+    else scroll.scrollTop = atEnd ? scroll.scrollHeight : top ?? 0;
+    if (top === undefined) notice();
   } catch {
     if (id === generation) notice("Could not load this page. Check the latest chat and try again.");
   } finally {
@@ -91,7 +100,7 @@ latest.onclick = () => {
 // app.js passes in the latest state and the functions for requests, rendering and notices.
 // Usually only the new turns need to be appended to the current page.
 export function updateConversation(data, get, renderTurn, notify) {
-  const reset = !state || data.reset;
+  const reset = !state || data.reset || state.chatId !== data.chatId;
   state = data;
   request = get;
   render = renderTurn;
@@ -166,7 +175,7 @@ $("#exportChat").onclick = () => {
       status.textContent = "Preparing download…";
       try {
         const turns = await fetchTurns(data);
-        if (!menu.open || data.conversation !== state.conversation || data.count !== state.count) return;
+        if (!menu.open || data.chatId !== state.chatId || data.conversation !== state.conversation || data.count !== state.count) return;
         const format = button.dataset.format;
         const type = {md: "text/markdown", txt: "text/plain", json: "application/json"}[format];
         downloadText(serialize(turns, format), name + "." + format, type);

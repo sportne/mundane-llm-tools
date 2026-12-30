@@ -505,6 +505,99 @@ async function sessions() {
   $("#restoreDraft").click();
   check(input.value === "Chat draft" && document.activeElement === input,
     "The hidden reset keeps the draft available for editing");
+  await liveChats(state, input);
+}
+
+async function liveChats(main, input) {
+  const original = window.fetch;
+  Object.assign(main, {chatId: "first", primaryChat: true, selected: null, result: null, revision: main.revision + 1,
+    demo: true, tools: ["read_file", "edit_file", "write_file"]});
+  const other = {...main, chatId: "second", primaryChat: false, withPort: false, model: "Other model",
+    revision: 0, turns: [{question: "Other question", answer: "Another answer", writes: []}]};
+  const chats = [main];
+  let stopped, mode = "queue", parallelLimit = 1;
+  window.fetch = async (url, options) => {
+    const id = options.headers["X-Mundane-Chat"];
+    if (id && !chats.some(item => item.chatId === id)) return new Response(null, {status: 404});
+    const active = chats.find(item => item.chatId === id) || main;
+    if (url === "/api/chats") {
+      if (options.method === "POST") {
+        const {action} = JSON.parse(options.body);
+        if (action === "open") chats.push(other);
+        else if (action === "close" && id === other.chatId) chats.pop();
+        return Response.json({id: other.chatId});
+      }
+      return Response.json({primary: main.chatId, limit: 3, withPort: true, mode, parallelLimit,
+        chats: chats.map(item => ({id: item.chatId, name: item.chatId, count: item.turns.length,
+          readonly: item === other, status: item.active?.queued ? "queued" : item.active ? "running" : "idle",
+          position: item.active?.position}))});
+    }
+    if (url === "/api/cancel") {
+      stopped = id;
+      active.active = null;
+      active.revision++;
+      return new Response(null, {status: 202});
+    }
+    if (url.startsWith("/api/state")) {
+      return Response.json({...active, start: 0, count: active.turns.length, reset: false});
+    }
+    return original(url, options);
+  };
+  $("#refreshList").click();
+  await until(() => $("#liveList [data-chat=first]") && !$("#newChat").disabled);
+  const pending = {action: "chat", id: 42, question: "Still working", writes: [], events: [], cancellable: true};
+  main.active = pending;
+  main.revision++;
+  await until(() => $("#pending"));
+  $("#newChat").click();
+  await until(() => $("#chatName").textContent === "second" && !$("#newChat").disabled);
+  check(!input.value && !$("#pending") && $("#model").textContent.includes("Other model") &&
+    $("#transcript").textContent.includes("Another answer"), "New chat opens independently while the first chat runs");
+  other.active = {...pending, id: 43, question: "Waiting my turn", queued: true, position: 1};
+  other.revision++;
+  await until(() => $("#pending") && !$("#backgroundJob").hidden);
+  check($("#pending").textContent.includes("Queued") && $("#jobStatus").textContent.includes("position 1") &&
+    $("#send").title.includes("Cancel queued"), "A waiting chat shows its place and cancellation action");
+  $("#stopJob").click();
+  await until(() => stopped === "second" && !$("#pending") && !$("#newChat").disabled);
+  check(main.active === pending, "Cancelling the queue entry leaves the running chat alone");
+  stopped = null;
+  input.value = "Other draft";
+  input.dispatchEvent(new Event("input"));
+  $("#liveList [data-chat=first]").click();
+  await until(() => $("#pending") && !$("#send").disabled);
+  check(input.value === "Chat draft" && !$("#transcript").textContent.includes("Another answer"),
+    "Switching back restores only the first chat's draft and pending question");
+  $("#send").click();
+  await until(() => stopped && !$("#pending") && !$("#newChat").disabled);
+  check(stopped === "first", "Stop carries the selected live chat ID");
+  $("#liveList [data-chat=second]").click();
+  await until(() => input.value === "Other draft" && !$("#liveList .endChat")?.disabled);
+  $("#liveList .endChat").click();
+  check($("#dialog").open && chats.length === 2, "Closing a chat protects its unsent draft");
+  $("#confirm").click();
+  await until(() => chats.length === 1 && input.value === "Chat draft" && !$("#newChat").disabled);
+  check(!$("#liveList [data-chat=second]"), "Closing one chat leaves the other open");
+  const primaryLabel = $("#model").textContent;
+  mode = "parallel";
+  parallelLimit = 2;
+  other.tools = ["read_file", "list_directory"];
+  $("#newChat").click();
+  await until(() => $("#chatName").textContent === "second" && !$("#models").disabled);
+  check($("#chatMode").textContent.includes("two read-only") && $("#liveList [data-chat=second]").textContent.includes("Read only"),
+    "Parallel mode explains the secondary chat's read-only access");
+  check($(".suggestions").textContent.includes("Explain the test") && $(".suggestions").textContent.includes("List files") &&
+    !$("#intro").textContent.includes("edits"), "Read-only demo chats suggest available tools");
+  $("#models").click();
+  $("#modelName").value = "not-for-primary";
+  chats.pop(); // Another tab closed this chat while its settings were open.
+  parallelLimit = 1;
+  await until(() => !$("#dialog").open && input.value === "Chat draft");
+  check($("#model").textContent === primaryLabel && $("#chatName").textContent === "first",
+    "A peer close dismisses stale controls and restores the primary settings");
+  check($("#chatMode").textContent.includes("token limit"), "The list explains serialized token budgeting");
+  check($(".suggestions").textContent.includes("Fix the comparison") && $(".suggestions").textContent.includes("Create a file"),
+    "Returning to the writable demo restores editing suggestions");
 }
 
 // Feed successive snapshots directly to the review screen. Capture what its buttons would

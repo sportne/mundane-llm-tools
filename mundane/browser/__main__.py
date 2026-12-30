@@ -23,9 +23,13 @@ def main(argv=None):
     parser.add_argument("--config", type=Path, help="Use only this TOML file")
     parser.add_argument("--model", dest="name", help="Override the configured model name")
     parser.add_argument("--no-open", action="store_true", help="Print the URL without opening a tab")
+    parser.add_argument("--parallel-chats", action="store_true",
+                        help="Allow two local read-only chats at once. Additional chats cannot edit files.")
     parser.add_argument("--verbose", action="store_true", help="Print queue, action, model and tool timings to stderr")
     parser.set_defaults(setup=False, base_url=None)
     args = parser.parse_args(argv)
+    if args.parallel_chats and (args.ssh or args.port):
+        parser.error("--parallel-chats requires local chat without --ssh or standalone --port")
     try:
         # Use the same settings as the terminal command. Here --port selects a code
         # migration. The operating system chooses the network port separately in server.py.
@@ -51,7 +55,7 @@ def main(argv=None):
             else:
                 chat = Chat(Client(model), access, options, migrations=migrations)
             chat.diagnostics.verbose = args.verbose
-            serve(chat, launch=not args.no_open)
+            serve(chat, launch=not args.no_open, parallel=args.parallel_chats)
     except KeyboardInterrupt:
         return 130
     except (OSError, RuntimeError, ValueError, WorkspaceError) as error:

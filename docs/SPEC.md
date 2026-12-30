@@ -41,20 +41,32 @@ Use server wall-clock milliseconds for activity entries, file outcomes,
 pending decisions and job start and finish times. Keep the original times
 across polls and reloads. Use a monotonic clock for elapsed time and expiry.
 Listing advertised models leaves the active chat and model unchanged.
-Share selected model IDs between chat, browser review and enabled
-migrations. Preserve a separately configured migration review model.
+Keep model IDs, translator state and tool selection per open chat. Use
+the primary chat's selections for browser review and enabled migrations.
+Preserve a separately configured migration review model.
 
 Bind to IPv4 loopback on a dynamically assigned port. Serve only named
 first-party assets. Authenticate API calls per launch, validate the host
 and reject foreign origins. Render untrusted responses as text. Preserve
-the active turn across page reloads without replaying submissions. Allow
-only one turn at a time. Check for cancellation before dispatching queued
+the active turn across page reloads without replaying submissions. Support
+up to eight live chats per local launch, each with a distinct ID, session,
+history, client, diagnostics and stop event. Select a chat independently in
+each tab. Scope requests to the intended chat and revision. Polling the list
+of chats must never extend an approval's lifetime. Allow one outstanding
+job per chat. Execute jobs in submission order by default. Cancelling a
+queued turn must never dispatch it or write to its saved conversation.
+Check for cancellation before dispatching queued
 work. Stopping a chat turn discards its working copy, preserves
 previous exchanges and prevents any further calls for that turn.
 Show live activity and estimated context, then publish the complete answer.
-Shutting down releases the session lock and discards any unsaved changes.
+Shutting down stops workers before releasing all session locks. Warn
+interactive users before discarding idle unsaved messages on Ctrl+C.
 
-Keep chat file operations on the main execution thread. Under `always`, show
+With `--parallel-chats`, allow up to two local read-only chat turns to
+overlap. Keep additional chats read-only. Keep write-capable turns and
+all other jobs exclusive on the main thread. Never pass a queued
+exclusive job. Serialize turns with a configured token budget.
+Under `always`, show
 the path and a unified or side-by-side diff before enabling a decision. Only one authenticated
 decision for the current turn and random proposal ID may release the
 waiting tool. Never accept file contents or paths from the decision.
@@ -102,7 +114,7 @@ Enable the Migration tab in the disposable demo. For real projects,
 require an explicit `--with-port` at startup to add the tab or `--port`
 to run only the migration dashboard. Apply both chat and migration
 configuration checks in combined mode. Require matching workspace grants
-and keep independent SSH workers. Serialize jobs across tabs and reject
+and keep independent SSH workers. Serialize migrations with other jobs and reject
 stale or mismatched replies. Preserve the selected checkpoint, pause
 state and migration activity across chat and review jobs.
 

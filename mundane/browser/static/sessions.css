@@ -8,6 +8,20 @@
 #layout [hidden], #dialog [hidden] { display: none }
 #sessions h2 { margin: 19px 0 6px; padding-left: 9px; font-size: 13px; color: var(--muted); font-weight: 600 }
 #refreshList { margin-left: auto }
+#sessions { overflow-y: auto }
+#sessions > * { flex-shrink: 0 }
+#sessions #sessionList { min-height: 110px }
+#capacity { margin-left: auto; padding-right: 10px; font-size: 12px; font-weight: 400 }
+#chatMode { margin: 0 9px 8px; font-size: 12px; text-wrap: pretty }
+#liveList { max-height: max(120px, 29dvh); overflow-y: auto }
+#liveList .openChat { padding: 7px 10px }
+#liveList .openChat span { width: 100% }
+#liveList .openChat small { font-size: 12px }
+#liveList .liveStatus { color: var(--ink); font-weight: 600 }
+#liveList .endChat { margin-left: auto; font-size: 12px; padding: 5px }
+#otherChat { display: flex; justify-content: center; align-items: center; gap: 12px; padding: 4px 12px; background: var(--tint); font-size: 13px }
+#otherChat button { flex-shrink: 0; background: var(--surface); color: var(--ink); padding: 4px 10px }
+#otherChat span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
 #refreshList svg { width: 15px }
 #newChat, #save, #models, .filter, .entry, .openChat, #chatbar, .actions { display: flex; align-items: center; gap: 8px }
 #newChat, #confirm { font-size: 14px; font-weight: 600; color: white; background: #c94a1c; border: 1px solid #bc441b; padding: 9px 15px; border-radius: 10px; justify-content: center }

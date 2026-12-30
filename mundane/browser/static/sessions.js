@@ -1,10 +1,11 @@
 import { element } from "./format.js";
+import { ownerOf } from "./live.js";
 
 const $ = selector => document.querySelector(selector);
 const dialog = $("#dialog");
 const input = $("#sessionName");
 const confirm = $("#confirm");
-let state, current, sendAction, disabled = true, feedbackTimer, finishName;
+let state, current, sendAction, switchChat, disabled = true, feedbackTimer, finishName;
 const labels = { save: "Saving…", rename: "Renaming…", delete: "Deleting…", refresh: "Refreshing…",
   new: "Starting chat…", load: "Loading session…", compact: "Summarizing context…", models: "Discovering models…",
   model: "Switching model…", delegation: "Changing tool calling mode…" };
@@ -30,7 +31,7 @@ function nameError(message = "") {
 // accept here, which runs later if the user confirms the choice.
 function ask(title, description, action, accept, value, danger = false, localDraft = false) {
   let revision = state.revision;
-  const conversation = state.conversation;
+  const {chatId, conversation} = state;
   finishName = null;
   input.readOnly = confirm.disabled = false;
   dialog.classList.toggle("catalog", !action);
@@ -49,7 +50,8 @@ function ask(title, description, action, accept, value, danger = false, localDra
     // The confirmation belongs to what the user saw when this dialog opened. A different
     // tab may have changed the session in the meantime.
     // Local draft edits survive progress updates, but never a chat switch.
-    if (localDraft ? conversation !== state.conversation : revision !== state.revision) {
+    if (!dialog.open || chatId !== state.chatId ||
+        (localDraft ? conversation !== state.conversation : revision !== state.revision)) {
       dialog.close();
       feedback("The conversation changed. Check the current session and try again.", true);
       return;
@@ -178,9 +180,21 @@ export function confirmDraft(replace) {
   ask("Replace your draft?", "Your unsent text and attachments will be lost.", "Replace draft", replace, undefined, true, true);
 }
 
+export function closeChat(primary, draft, close) {
+  const loss = state.dirty && draft ? "Unsaved messages and drafts" : state.dirty ? "Unsaved messages" : "Drafts";
+  const verb = primary ? "Clear" : "Close";
+  const go = () => primary ? sendAction("new", {discard: state.dirty}) : close();
+  if (draft || state.dirty) {
+    ask(verb + " this chat?", loss + " will be lost. Saved sessions and files stay on disk.",
+      "Discard and " + verb.toLowerCase(), go, undefined, true);
+  } else go();
+}
+
 // Two kinds of work can be lost when switching chats. Python tracks unsaved messages in
 // dirty. Only this tab knows about text still in the message box.
 function leave(item) {
+  const owner = item && ownerOf(item.id);
+  if (owner) return switchChat(owner);
   const go = () => sendAction(item ? "load" : "new", { id: item?.id, discard: state.dirty });
   const draft = $("textarea").value.trim() || !$("#attachments").hidden;
   if (state.dirty || draft) {
@@ -246,8 +260,9 @@ function feedback(message, error = false) {
 
 // app.js calls this once to attach handlers. action sends the chosen operation to Python,
 // where the session files are managed.
-export function setupSessions(data, action) {
+export function setupSessions(data, action, change) {
   sendAction = action;
+  switchChat = change;
   const storage = $("#storage");
   storage.append(element("strong", data.days ? "Automatic history" : "Saved chats"));
   storage.append(data.demo ? "Demo sessions disappear when the server stops." :
@@ -257,7 +272,7 @@ export function setupSessions(data, action) {
   $("#newChat").onclick = () => leave();
   $("#refreshList").onclick = () => action("refresh");
   $("#models").onclick = () => {
-    ask("Choose models", "Changes apply to this running workspace across tabs. Your config stays unchanged.", "");
+    ask("Choose models", "Changes apply to this chat across tabs. Review and migration use the primary chat. Your config stays unchanged.", "");
     $("#modelPicker").hidden = false;
     chooseRole("primary");
   };
@@ -328,13 +343,13 @@ export function updateSessions(data) {
     }
   }
   current = data.sessions.find(item => item.id === data.selected);
-  if (data.reset) $("#filter").value = "";
+  if (data.reset || data.chatId !== previous?.chatId) $("#filter").value = "";
   $("#chatName").textContent = current?.name || (data.completed ? "Untitled chat" : "New chat");
   $("#rename").hidden = !current;
   $("#savedState").textContent = data.dirty ? "Unsaved chat" : !current ? "" :
     current.kept ? "Chat saved" : data.days ? "Auto-saved" : "Keep to autosave";
   $("#save span").textContent = current && !current.kept ? "Keep" : "Save";
-  if (["review", "compare", "evidence", "check", "port"].includes((data.active || data.result)?.action)) {
+  if (data.chatId !== previous?.chatId || ["review", "compare", "evidence", "check", "port"].includes((data.active || data.result)?.action)) {
     feedback("");
   } else if (data.active) {
     feedback(labels[data.active.action]);
@@ -342,7 +357,7 @@ export function updateSessions(data) {
     const { error, message } = data.result;
     feedback(error || message, Boolean(error));
   }
-  if (!previous || !data.active) list();
+  if (!previous || previous.chatId !== data.chatId || !data.active) list();
 }
 
 export function sessionControls(busy) {

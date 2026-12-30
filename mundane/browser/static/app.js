@@ -3,11 +3,12 @@
 // follow submit, poll and update.
 import { updateTools } from "./tools.js";
 import { setupImages, imageControls, images, setImages, encodeImages, readyToSend, destination, imageRecipient } from "./images.js";
-import { updateConversation } from "./conversation.js";
+import { updateConversation, currentPage, restorePage } from "./conversation.js";
 import { clearReviewRequest, reviewPage, reviewControls, reviewing } from "./review.js";
 import { portPage, portControls, hasMigrationDraft } from "./port.js";
 import { activityItem, element, format } from "./format.js";
-import { setupSessions, updateSessions, sessionControls, confirmDraft } from "./sessions.js";
+import { setupSessions, updateSessions, sessionControls, confirmDraft, closeChat } from "./sessions.js";
+import { openChats, primaryChat, liveControls, queueLabel, isOpen } from "./live.js";
 import { permissions, approvalControls, showProposal, writeReceipts } from "./approval.js";
 
 // The browser turns HTML into a tree of objects called the DOM. Our $ shortcut finds the
@@ -83,12 +84,14 @@ const suggestions = [
 
 // Unsent text belongs to this tab. Only the tab that agreed to discard
 // a specific draft may clear it when a session switch succeeds.
-const recovered = [];
+let recovered = [];
+const parked = new Map();
 let discardOnSwitch, lastUpload;
 
 // Chat history lives on the server. These drafts exist only in this tab.
 window.addEventListener("beforeunload", event => {
-  if (prompt.value.trim() || images().length || recovered.length || hasMigrationDraft()) {
+  if (prompt.value.trim() || images().length || recovered.length || hasMigrationDraft() ||
+      [...parked.values()].some(item => item.text.trim() || item.files.length || item.recovered.length)) {
     event.preventDefault();
     event.returnValue = true;
   }
@@ -141,7 +144,7 @@ function offerDraft(text, reminder, upload) {
 // The active job owns the workspace while waiting for approvals or cancellation.
 const pages = {chat: "#layout", review: "#review", port: "#port"};
 const jobPage = data => data.active?.action === "port" ? "port" : reviewing(data) ? "review" : "chat";
-let followChat = true, background;
+let followChat = true, background, previousChat;
 
 // Other screens can show existing data and accept local drafts. Keep the
 // current decision and cancellation within reach without starting a second job.
@@ -153,7 +156,7 @@ function backgroundJob(data) {
   // resurrect old errors on reload, or offer to stop a finished job.
   const failure = !active && background && data.result?.id === background.id &&
     (data.result.error || (data.result.action === "chat" && data.activity?.error));
-  if (!background || (!active && !failure) || !$(pages[background.owner]).hidden) {
+  if (!background || (!active && !failure) || (!active?.queued && !$(pages[background.owner]).hidden)) {
     bar.hidden = true;
     background = null;
     return;
@@ -161,12 +164,13 @@ function backgroundJob(data) {
   bar.hidden = false;
   const {owner} = background;
   const name = $("#" + owner + "Tab").textContent.trim();
-  const detail = failure ? failure : active.stopping ? "Stopping…" : approval?.path ? "Waiting for approval" :
+  const detail = failure ? failure : active.queued ? queueLabel(active) : active.stopping ? "Stopping…" : approval?.path ? "Waiting for approval" :
     approval ? "Waiting for your answer" : active.events.at(-1)?.text || "Working…";
   const status = $("#jobStatus");
   const text = name + " · " + detail;
   if (status.textContent !== text) status.textContent = status.title = text;
   $("#returnJob").textContent = approval ? "Review request" : "Return";
+  $("#returnJob").hidden = !$(pages[owner]).hidden;
   $("#returnJob").onclick = () => {
     showPage(owner, data);
     $("#" + owner + "Tab").focus();
@@ -180,7 +184,7 @@ function backgroundJob(data) {
     bar.hidden = true;
     $("#switch [aria-pressed=true]").focus();
   };
-  stop.textContent = owner === "port" ? "Pause" : "Stop";
+  stop.textContent = active?.queued ? "Cancel queued job" : owner === "port" ? "Pause" : "Stop";
   stop.hidden = !active?.cancellable;
   stop.disabled = !active || !online || submitting || Boolean(active.stopping);
   stop.onclick = active ? async () => {
@@ -190,6 +194,7 @@ function backgroundJob(data) {
 }
 
 function showPage(page, data) {
+  if (page === "chat") previousChat = null;
   const revealingChat = page === "chat" && $("#layout").hidden;
   if (page !== "chat" && !$("#layout").hidden) {
     followChat = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80;
@@ -226,26 +231,43 @@ function configure(data) {
   $("#reviewTab").hidden = data.demoGit === false;
   $("#portTab").hidden = !data.withPort;
   $("#switch").hidden = $("#reviewTab").hidden && $("#portTab").hidden;
-  for (const name of Object.keys(pages)) $("#" + name + "Tab").onclick = () => showPage(name, state);
+  for (const name of Object.keys(pages)) $("#" + name + "Tab").onclick = () => {
+    if (name !== "chat" && state.primaryChat === false) {
+      previousChat = state.chatId;
+      return changeChat(primaryChat(), name);
+    }
+    if (name === "chat" && $("#layout").hidden && isOpen(previousChat)) return changeChat(previousChat);
+    showPage(name, state);
+  };
   const page = data.active ? jobPage(data) : sessionStorage.getItem("page");
   showPage(Object.hasOwn(pages, page) && !$("#" + page + "Tab").hidden ? page : "chat", data);
-  setupSessions(data, action);
+  setupSessions(data, action, changeChat);
   $("#rootCount").textContent = data.roots.length;
   $("#roots").textContent = data.roots.join("\n") || "No file access";
-  if (data.demo) {
-    $("#intro").textContent = "Review real edits in a disposable inventory project. Replies are scripted.";
-    if (data.demoGit === false) $("#intro").textContent += " Install Git to try commit review.";
-    suggestions[0] = "Why does an order for the last five units fail?";
-    suggestions[1] = "Fix the comparison in stock.py so an exact match succeeds.";
-    suggestions[2] = "Create inventory.md with a short note about the stock check.";
-    $(".suggestions button:nth-child(1) span").textContent = "Trace a stock issue";
-    $(".suggestions button:nth-child(2) span").textContent = "Fix the comparison";
-    $(".suggestions button:nth-child(2) use").setAttribute("href", "#pencil");
-    $(".suggestions button:nth-child(3) span").textContent = "Create a file";
-    $(".suggestions button:nth-child(3) use").setAttribute("href", "#file");
-  }
   document.querySelectorAll(".suggestions button").forEach((button, i) => {
     button.onclick = () => offerDraft(suggestions[i]);
+  });
+}
+
+// A read-only chat can still walk through the bug and its test.
+function demoSuggestions({tools, demoGit}) {
+  const cards = [
+    ["read_file", "Trace a stock issue", "#map", "Why does an order for the last five units fail?"],
+    ["edit_file", "Fix the comparison", "#pencil", "Fix the comparison in stock.py so an exact match succeeds."],
+    ["write_file", "Create a file", "#file", "Create inventory.md with a short note about the stock check."],
+    ["read_file", "Explain the test", "#code", "What does the test cover?"],
+    ["list_directory", "List files", "#file", "List the files in this project."]
+  ].filter(([name]) => tools.includes(name));
+  const intro = tools.includes("edit_file") || tools.includes("write_file") ?
+    "Review real edits in a disposable inventory project." : "Explore a sample inventory project.";
+  $("#intro").textContent = intro + " Replies are scripted." + (demoGit === false ? " Install Git to try commit review." : "");
+  document.querySelectorAll(".suggestions button").forEach((button, i) => {
+    button.hidden = !cards[i];
+    if (button.hidden) return;
+    const [, label, icon, question] = cards[i];
+    button.querySelector("span").textContent = label;
+    button.querySelector("use").setAttribute("href", icon);
+    suggestions[i] = question;
   });
 }
 
@@ -267,8 +289,11 @@ function controls() {
   }
   prompt.disabled = !state || ["new", "load"].includes(active?.action);
   sessionControls(locked || Boolean(active));
+  if (state) liveControls(state, locked, changeChat, primary =>
+    closeChat(primary, prompt.value.trim() || images().length || recovered.length, () => changeChat(primaryChat(), "chat", true)));
   const canStop = active?.cancellable && jobPage(state) === "chat";
-  send.title = canStop ? (active.action === "chat" ? "Stop response" : "Stop operation") : "Send message";
+  send.title = active?.queued && canStop ? "Cancel queued job" :
+    canStop ? (active.action === "chat" ? "Stop response" : "Stop operation") : "Send message";
   send.setAttribute("aria-label", send.title);
   $("#send use").setAttribute("href", canStop ? "#stop" : "#up");
   composerControls();
@@ -353,7 +378,7 @@ function renderTurn(turn, active, index) {
   writeReceipts(answer, turn.writes);
   if (active) {
     article.id = "pending";
-    const status = turn.stopping ? "Stopping…" : turn.review ? "Waiting for your approval" :
+    const status = turn.queued ? queueLabel(turn) : turn.stopping ? "Stopping…" : turn.review ? "Waiting for your approval" :
       turn.events.at(-1)?.text || "Starting…";
     answer.append(element("div", status, "status"));
   } else if (turn.error) {
@@ -463,8 +488,9 @@ function update(data) {
     portPage({...data, active: migrating ? data.active : null, approval: migrating ? data.approval : null,
       result: data.portResult}, action, submit);
   }
-  if (!state || state.policy !== data.policy || state.active?.action !== data.active?.action) permissions(data);
+  if (!state || state.chatId !== data.chatId || state.policy !== data.policy || state.active?.action !== data.active?.action) permissions(data);
   if (!state || JSON.stringify(state.tools) !== JSON.stringify(data.tools)) {
+    if (data.demo) demoSuggestions(data);
     $("#toolCount").textContent = data.tools.length;
     $("#toolsList").replaceChildren();
     for (const name of data.tools) {
@@ -472,7 +498,7 @@ function update(data) {
     }
     if (!data.tools.length) $("#toolsList").textContent = "All chat tools are off.";
   }
-  reviewPage(data, action, submit, request);
+  if (data.primaryChat !== false) reviewPage(data, action, submit, request);
   if (data.reset) {
     closeFloatingPanels();
     if ((prompt.value.trim() || images().length) &&
@@ -485,7 +511,7 @@ function update(data) {
   $("#pending")?.remove();
   const welcome = !data.count && !chat;
   $("#welcome").hidden = !welcome;
-  if (welcome && (!state || data.reset)) welcomeScene();
+  if (welcome && (!state || data.reset || state.chatId !== data.chatId)) welcomeScene();
   updateConversation(data, request, renderTurn, notice);
   if (chat) transcript.append(renderTurn({...chat, review: Boolean(data.approval)}, true));
   if (!migrating && !reviewing(data)) {
@@ -516,13 +542,79 @@ function notice(message = "") {
 
 // fetch sends an HTTP request to server.py. A GET reads data. A POST carries a command
 // encoded as JSON text. The returned promise represents a response that may arrive later.
-function request(path, body) {
+function request(path, body, id = state?.chatId) {
+  const headers = { Authorization: "Bearer " + token, "Content-Type": "application/json" };
+  if (id) headers["X-Mundane-Chat"] = id;
   return fetch("/api/" + path, {
     method: body ? "POST" : "GET",
-    headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+    headers,
     body: body ? JSON.stringify(body) : undefined,
     signal: AbortSignal.timeout(path === "evidence" || path.startsWith("transcript?") ? 60000 : 10000)
   });
+}
+
+// A draft (including local File objects) belongs to one live chat in this
+// tab. A load or clear in another tab must not redirect it to a new session.
+function selectChat(data, page, closing) {
+  const old = state.chatId;
+  // Another tab can close this chat while a model picker or confirmation is
+  // open. No control in that dialog should target the replacement chat.
+  for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
+  if (!closing) parked.set(old, {...currentDraft(), conversation: state.conversation,
+    recovered, lastUpload, top: scroll.scrollTop, start: currentPage(), count: state.count});
+  const saved = parked.get(data.chatId);
+  parked.delete(data.chatId);
+  recovered = saved?.recovered || [];
+  const same = saved && saved.conversation === data.conversation;
+  if (saved && !same && (saved.text.trim() || saved.files.length)) {
+    recovered.push({text: saved.text, files: saved.files, recipient: saved.recipient});
+  }
+  lastUpload = same ? saved.lastUpload : undefined;
+  discardOnSwitch = background = undefined;
+  clearReviewRequest();
+  closeFloatingPanels();
+  sessionStorage.setItem("chat", data.chatId);
+  showPage(page, data);
+  update({...data, reset: false});
+  prompt.value = same ? saved.text : "";
+  setImages(same ? saved.files : [], same ? saved.recipient : undefined);
+  if (same && saved.count === data.count) restorePage(saved.start, saved.top);
+  else scroll.scrollTop = scroll.scrollHeight;
+}
+
+async function changeChat(id, page = "chat", closing = false) {
+  if (submitting || !online) return;
+  clearTimeout(timer);
+  generation++;
+  submitting = true;
+  controls();
+  notice();
+  try {
+    if (!id || closing) {
+      const response = await request("chats", closing ?
+        {action: "close", revision: state.revision, discard: state.dirty} : {action: "open"});
+      if (!response.ok) throw Error();
+      if (!closing) id = (await response.json()).id;
+    }
+    const result = await request("state", undefined, id);
+    if (!result.ok) throw Error();
+    selectChat(await result.json(), page, closing);
+  } catch {
+    notice("Could not switch chats. Check the open chats and try again.");
+  }
+  await poll();
+  submitting = false;
+  controls();
+  if (!document.querySelector("dialog[open]")) {
+    if (page === "chat") prompt.focus({preventScroll: true});
+    else $("#" + page + "Tab").focus();
+  }
+}
+
+async function directory() {
+  const result = await request("chats", undefined, null);
+  if (!result.ok) throw Error();
+  return result.json();
 }
 
 // Polling means asking for changes repeatedly. await pauses this function while the browser
@@ -533,8 +625,14 @@ async function poll() {
   const current = ++generation;
   try {
     const query = state ? "?after=" + state.revision + "&seen=" + (state.count ?? 0) : "";
-    const result = await request("state" + query);
+    const id = state ? state.chatId : sessionStorage.getItem("chat");
+    let result = await request("state" + query, undefined, id);
     if (current !== generation) return;
+    const closed = id && result.status === 404;
+    if (closed) {
+      result = await request("state", undefined, null);
+      if (current !== generation) return;
+    }
     if (result.status === 403) {
       online = false;
       notice("Access expired. Open the full link printed by Mundane.");
@@ -544,10 +642,33 @@ async function poll() {
     if (!result.ok) throw Error();
     // A 204 reply has no body. Otherwise decode the JSON into a JavaScript object and apply
     // it only if it advances our view of the server.
-    if (result.status !== 204) {
-      const data = await result.json();
-      if (current !== generation) return;
-      if (!state || data.revision > state.revision) update(data);
+    const data = result.status !== 204 ? await result.json() : null;
+    const owner = data || state;
+    const list = owner?.chatId && !owner.port ? await directory() : null;
+    if (current !== generation) return;
+    if (list) {
+      openChats(list);
+      if (!state) sessionStorage.setItem("chat", data.chatId);
+    }
+    if (closed && state) {
+      selectChat(data, "chat", false);
+      notice("This chat closed in another tab. Returned to the primary chat.");
+    } else if (data && (!state || data.revision > state.revision)) {
+      update(data);
+    }
+    if (list) {
+      $("#portTab").hidden = !list.withPort;
+      $("#switch").hidden = $("#reviewTab").hidden && !list.withPort;
+      for (const [key, saved] of parked) {
+        if (list.chats.some(row => row.id === key)) continue;
+        // A peer closed the owner. Require explicit recovery and reconfirm
+        // image recipients before those files can be sent to a different chat.
+        parked.delete(key);
+        recovered.push(...saved.recovered);
+        if (saved.text.trim() || saved.files.length) {
+          recovered.push({text: saved.text, files: saved.files, recipient: saved.recipient});
+        }
+      }
     }
     if (!online) notice();
     online = true;

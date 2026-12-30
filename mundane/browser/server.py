@@ -12,6 +12,7 @@ from urllib.parse import parse_qs
 
 from .. import images
 from . import chat, migrations, reviews
+from .registry import Registry
 
 STATIC = Path(__file__).with_name("static")
 # The browser asks for each page, script, style sheet and image by URL. Map only known URLs
@@ -30,6 +31,7 @@ ASSETS = {
     "/diff.js": ("diff.js", "text/javascript"),
     "/chat.css": ("chat.css", "text/css"),
     "/app.js": ("app.js", "text/javascript"),
+    "/live.js": ("live.js", "text/javascript"),
     "/images.js": ("images.js", "text/javascript"),
     "/sessions.js": ("sessions.js", "text/javascript"),
     "/sessions.css": ("sessions.css", "text/css"),
@@ -44,7 +46,26 @@ MAX_BODY = 256 * 1024
 
 
 class Server(ThreadingHTTPServer):
-    def __init__(self, chat):
+    @property
+    def chat(self):
+        return self.registry.root
+
+    @chat.setter
+    def chat(self, owner):
+        if hasattr(self, "registry"):
+            self.registry.close()
+        self.registry = Registry(owner, parallel=self.parallel)
+
+    def shutdown(self):
+        self.registry.stop()
+        super().shutdown()
+
+    def server_close(self):
+        self.registry.close()
+        super().server_close()
+
+    def __init__(self, chat, *, parallel=False):
+        self.parallel = parallel
         self.chat = chat
         # Editing this checkout must not replace the running approval UI.
         self.assets = {path: ((STATIC / name).read_bytes(), mime)
@@ -94,8 +115,18 @@ class Handler(BaseHTTPRequestHandler):
             return False
         if self.command == "GET" and self.path in ASSETS:
             return True
-        auth = self.headers.get("Authorization", "")
-        return secrets.compare_digest(auth.encode(), ("Bearer " + self.server.token).encode())
+        auth = self.headers.get_all("Authorization", [])
+        return len(auth) == 1 and secrets.compare_digest(auth[0].encode(), ("Bearer " + self.server.token).encode())
+
+    def owner(self):
+        keys = self.headers.get_all("X-Mundane-Chat", [])
+        if len(keys) > 1:
+            self.reply(400)
+            return None
+        owner = self.server.registry.lookup(keys[0] if keys else None)
+        if not owner:
+            self.reply(404)
+        return owner
 
     # The standard library calls do_GET for reads. A question mark separates the route from
     # parameters such as the first transcript turn to return.
@@ -104,8 +135,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403)
         if self.path in ASSETS:
             return self.reply(200, *self.server.assets[self.path])
+        owner = self.owner()
+        if not owner:
+            return
+        if self.path == "/api/chats":
+            return self.reply(200, self.server.registry.directory())
         path, _, query = self.path.partition("?")
-        if path == "/api/transcript" and not self.server.chat.port:
+        if path == "/api/transcript" and not owner.port:
             try:
                 params = parse_qs(query, max_num_fields=3, strict_parsing=True)
                 if params.keys() - {"conversation", "count", "start"} or any(len(v) != 1 for v in params.values()):
@@ -113,7 +149,7 @@ class Handler(BaseHTTPRequestHandler):
                 start = int(params["start"][0]) if "start" in params else None
                 if start is not None and start < 0:
                     raise ValueError
-                turns = self.server.chat.transcript_page(int(params["conversation"][0]), int(params["count"][0]), start)
+                turns = owner.transcript_page(int(params["conversation"][0]), int(params["count"][0]), start)
             except (ValueError, KeyError):
                 return self.reply(400)
             return self.reply(409) if turns is None else self.reply(200, turns)
@@ -131,7 +167,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError
         except ValueError:
             return self.reply(400)
-        state = self.server.chat.snapshot(after, seen)
+        state = owner.snapshot(after, seen)
         return self.reply(204) if state is None else self.reply(200, state)
 
     def do_POST(self):
@@ -150,8 +186,11 @@ class Handler(BaseHTTPRequestHandler):
         payload = self.rfile.read(min(limit + 1, max(0, size)))
         if not allowed:
             return self.reply(403)
+        owner = self.owner()
+        if not owner:
+            return
         if self.path not in ("/api/chat", "/api/cancel", "/api/action", "/api/approval", "/api/reply",
-                             "/api/evidence"):
+                             "/api/evidence", "/api/chats"):
             return self.reply(404)
         if self.headers.get_content_type() != "application/json":
             return self.reply(415)
@@ -165,21 +204,23 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(payload.decode("utf-8"))
             if not isinstance(data, dict):
                 raise ValueError
+            if self.path == "/api/chats":
+                return self.reply(*self.server.registry.change(owner, data))
             if self.path == "/api/evidence":
-                if self.server.chat.port:
+                if owner.port or owner is not self.server.chat:
                     raise ValueError
-                return self.reply(*reviews.read_evidence(self.server.chat, data))
+                return self.reply(*reviews.read_evidence(owner, data))
             # New work goes on the queue. Replies, approvals and stops must reach the
             # running job directly because it may already be waiting for this tab.
             if self.path == "/api/reply":
-                if (not self.server.chat.host or data.keys() != {"turn", "id", "answer"}
+                if (not owner.host or data.keys() != {"turn", "id", "answer"}
                         or type(data["turn"]) is not int or not isinstance(data["id"], str)
                         or not isinstance(data["answer"], str) or "\0" in data["answer"]):
                     raise ValueError
                 data["answer"].encode("utf-8")
-                accepted = self.server.chat.decide(data["turn"], data["id"], data["answer"])
+                accepted = owner.decide(data["turn"], data["id"], data["answer"])
             elif self.path == "/api/chat":
-                if self.server.chat.port:
+                if owner.port:
                     raise ValueError
                 question = data.get("question")
                 if (data.keys() - {"images"} != {"question", "revision"}
@@ -191,35 +232,34 @@ class Handler(BaseHTTPRequestHandler):
                 images.validate(attachments)
                 if size - sum(map(len, attachments)) > MAX_BODY:
                     return self.reply(413)
-                accepted = self.server.chat.enqueue(dict(data, action="chat",
-                                                         question=question + images.marker(attachments)))
+                accepted = owner.enqueue(dict(data, action="chat", question=question + images.marker(attachments)))
             elif self.path == "/api/approval":
                 if (data.keys() != {"turn", "id", "approved"} or type(data["turn"]) is not int
                         or not isinstance(data["id"], str) or type(data["approved"]) is not bool):
                     raise ValueError
-                accepted = self.server.chat.decide(data["turn"], data["id"], data["approved"])
+                accepted = owner.decide(data["turn"], data["id"], data["approved"])
             elif self.path == "/api/action":
                 action = data.get("action")
                 if not isinstance(action, str) or type(data.get("revision")) is not int:
                     raise ValueError
                 if action == "port":
-                    valid = self.server.chat.host is not None and migrations.valid_request(data)
-                elif self.server.chat.port:
+                    valid = owner.host is not None and migrations.valid_request(data)
+                elif owner.port:
                     valid = False
                 elif action in reviews.REVIEW_ACTIONS:
-                    valid = reviews.valid_request(data)
+                    valid = owner is self.server.chat and reviews.valid_request(data)
                 else:
-                    valid = chat.valid_request(data, self.server.chat.services, self.server.chat.tools.available)
+                    valid = chat.valid_request(data, owner.services, owner.tools.available)
                 if not valid:
                     raise ValueError
                 for value in data.values():
                     if isinstance(value, str):
                         value.encode("utf-8")
-                accepted = self.server.chat.enqueue(data)
+                accepted = owner.enqueue(data)
             else:
                 if type(data.get("id")) is not int:
                     raise ValueError
-                accepted = self.server.chat.cancel(data["id"])
+                accepted = owner.cancel(data["id"])
         except images.ImageTooLarge:
             return self.reply(413)
         except (ValueError, RecursionError):
@@ -232,7 +272,7 @@ class Handler(BaseHTTPRequestHandler):
 def run_jobs(chat):
     """Give an idle terminal user one chance to save the current chat in the browser."""
     warned = None
-    while True:
+    while not chat.registry or not chat.registry.stopping:
         try:
             chat.run_next()
         except KeyboardInterrupt:
@@ -242,14 +282,18 @@ def run_jobs(chat):
             with chat.lock:
                 # A poll can change SSH connection status between interrupts.
                 # Only a new job should reset the warning.
-                if chat.active or not chat.info["dirty"] or warned == chat.sequence:
+                chats = chat.registry.chats.values() if chat.registry else [chat]
+                sequence = chat.registry.sequence if chat.registry else chat.sequence
+                if any(owner.active for owner in chats) or not any(owner.info["dirty"] for owner in chats):
                     raise
-                warned = chat.sequence
+                if warned == sequence:
+                    raise
+                warned = sequence
             hint = "Export it before leaving the demo." if chat.info.get("demo") else "Use Save in the browser."
             print(f"Unsaved chat. {hint} Press Ctrl+C again to exit without saving.", file=terminal, flush=True)
 
 
-def serve(chat, *, launch=True):
+def serve(chat, *, launch=True, parallel=False):
     with ExitStack() as stack:
         # The launcher owns the migration host. Release the chat worker even if loading
         # the browser assets or binding the listener fails.
@@ -257,9 +301,8 @@ def serve(chat, *, launch=True):
             stack.callback(chat.remote.close)
         if chat.session:
             stack.callback(chat.session.reset)
-        server = stack.enter_context(Server(chat))
-        # Keep HTTP requests responsive on background threads while the main thread runs one
-        # job at a time, even during a long model call or approval prompt.
+        server = stack.enter_context(Server(chat, parallel=parallel))
+        # The main thread dispatches jobs while HTTP handlers deliver decisions and stops.
         listener = threading.Thread(target=server.serve_forever, args=(0.1,), daemon=True)
         listener.start()
         try:
@@ -273,6 +316,10 @@ def serve(chat, *, launch=True):
                 mode = (mode + "\nMigration dashboard. Command approval policy: " + chat.policy
                         + ". Commands can access files outside workspace grants.").strip()
             print(f"Open {server.url}\n{mode}.")
+            if parallel:
+                print("Additional chats are read-only. Writes, review and migration run exclusively.")
+                if server.registry.parallel_limit == 1:
+                    print("The shared token limit keeps all jobs in a single queue.")
             if chat.info.get("demo"):
                 print("The demo workspace and its saved data are deleted on exit.")
             elif not chat.port:

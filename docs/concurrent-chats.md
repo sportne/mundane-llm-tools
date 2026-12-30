@@ -1,147 +1,120 @@
 # Running more than one browser chat
 
-**Recommendation.** Start with a list of open conversations and a queue.
-Give each conversation its own draft, model choices, tools, transcript and
-Stop button. Let someone submit a question in B while A works and see
-whether B is queued or running. Then allow two read-only jobs to overlap
-when the provider can serve them. These are proposals. The current browser
-still has one active conversation per launch.
+Start a local browser, select **New chat**, and submit another question
+while the first answer is pending. The **Open chats** list shows up to
+eight conversations. Each tab selects its own chat. A second tab can
+watch the same answer, or work in a different conversation.
 
-## Options today
-
-Opening the same link twice shares one conversation. Each tab has its own
-draft and file view, but a change of conversation affects both tabs.
-[The HTTP server](../mundane/browser/server.py) has one chat controller,
-and [the controller](../mundane/browser/operations.py) reserves the active
-job under a lock. A competing submission gets HTTP 409. Review file
-previews can overlap a running review because they use a separate,
-bounded, read-only path pinned to commits.
-
-To work independently today, launch the browser twice in separate
-terminals, for example with `python -m mundane.browser --no-open` in each.
-Use the two different private links and different saved conversations.
-Prefer read-only access on a shared tree. For edits, use separate working
-trees and check that the configured directory grants point at the intended
-one. Separate launches have separate rate limits. They can collectively
-exceed a provider quota, and the provider may still queue requests.
-
-### What we tested
-
-In one Windows Python process we started two loopback servers, each
-with its own chat controller, client and scripted HTTP provider. Both
-used the same disposable read-only workspace and session store with
-history enabled. We held replies at the provider with threading events.
-
-- B finished a second turn while A was blocked. With both providers
-  blocked, cancelling A left B running. B finished when released.
-- The next model requests and searchable histories stayed separate.
-  Trying either launch token on the other server returned HTTP 403.
-- B could see A's save but could not load it while A held the lock.
-  Starting a new chat in A released the lock and B could then load it.
-
-This tests controller isolation. It leaves single-server routing,
-simultaneous writes, remote recovery and real provider throughput open.
-
-## Design and cost
-
-| Step | What it enables | Main work |
+| Launch | How jobs run | File edits |
 | --- | --- | --- |
-| 1. Separate open chats | Switch while an answer is pending. Read results later. | Medium. Route requests by chat and keep drafts, paging, approvals and progress distinct. |
-| 2. Queue submissions | Ask in B immediately while A runs. B starts when A finishes or stops. | Medium. Reuse the main execution thread. Add fairness, queued cancellation, visible wait state and shutdown cleanup. |
-| 3. Overlap reads | B can finish before A. | Higher. Add bounded workers, independent clients and safe shared quota accounting. Start with local, read-only work. |
-| 4. Allow edits during other jobs | One chat can save edits while others run. | Highest. Defer until there is a clear need and a policy for stale reads, exclusive writes and remote recovery. |
+| `python -m mundane.browser` | One job at a time in submission order | Each chat starts with the configured grants. |
+| `python -m mundane.browser --parallel-chats` | Up to two read-only chat turns at once | Only the primary chat can have write tools. A turn with any writer enabled runs alone. |
+| `python -m mundane.browser --ssh` | One chat per launch | The existing remote write and recovery rules apply. |
 
-For planning, allow roughly one to two engineer-weeks for a two-chat
-prototype through step 3, including the browser and shutdown tests.
-Assume one user, local reads, exclusive main-thread writes and serialized
-requests when a token limit applies. Re-estimate after the routing tests.
+Add the usual `--config`, `--workspace` or `--with-port` options as
+needed. Try the local modes offline with `python -m mundane.browser.demo`.
+The standalone migration dashboard and SSH mode do not accept
+`--parallel-chats`.
 
-### Keep each conversation independent
+## A two-chat walkthrough
 
-- Assign an opaque live chat ID at creation, even before the first save.
-  Keep it separate from the saved session ID and the existing conversation
-  revision. Scope every state poll, page fetch, export, action, approval
-  and cancellation to that ID. Reject unknown IDs and stale revisions.
-  Keep the launch token check. Chat IDs do not grant access.
-- Keep the selected chat local to each tab. Bind draft text, attachments,
-  page position and pending requests to their originating chat. Ignore
-  old replies after navigation. A small workspace poll can return names,
-  unread flags and job states without downloading every transcript.
-- Give each chat its own [session](../mundane/sessions.py), context,
-  history search, tools, client, translator, diagnostics, cancellation
-  event and approval IDs. Keep one job per chat. If a saved session is
-  already open, focus its owner. Preserve the existing on-disk lock for
-  other processes. Release it on close, including shutdown.
-- Seed each controller's redaction list before listing sessions or
-  accepting jobs. Include all launch credentials, even migration and
-  reviewer keys unused by a read-only chat. Keep this independent of
-  granting migration or service access.
-- Cap open conversations. Confirm before closing an unsaved chat.
-  Refresh the other pickers after a save, rename or deletion. On exit,
-  stop admissions, cancel and wake waiting jobs, join workers, then
-  release sessions and close remote connections.
-- Show pending approvals on the owning chat only. A badge can take the
-  user back to that chat. Polling the workspace list must not keep an
-  abandoned approval alive. Reject late replies, even if two controllers
-  have the same numeric job ID. Never grant a queued job new permissions
-  because someone switched screens or changed settings.
+1. Ask a question in the primary chat, then choose **New chat**. Its
+   model, translator and tools start from the launch settings. Draft a
+   follow-up in each chat. Switching keeps both drafts, including local
+   images. Reloading the tab loses drafts and restores the selected
+   live chat while the server is still running.
+2. Send the second question. A waiting job shows its position. Use
+   **Cancel queued job** to remove it before any inference, file access
+   or session write for that turn. **Edit and retry** restores the
+   question for review. Stop a running job in its own chat.
+3. If a job needs a decision, go back to its owner. Reading the list
+   alone does not keep that approval alive. A file preview never
+   transfers approval to another job.
+4. Save the conversations separately. Choosing a saved session that
+   is already open takes you to the owning chat. **Close** an idle
+   secondary or **Clear** the primary to release its session lock.
+   Closing a browser tab leaves its chats running. Stop the server
+   to release all sessions. Save any messages you want to keep first.
 
-### Bound execution
+## When can two jobs overlap?
 
-Begin with one scheduler and one pending turn per chat. Reject excess
-submissions with a visible reason. Queue in arrival order and allow Stop
-before dispatch. A queued edit can be stale by the time it starts. Recheck
-the file and show the current proposal before saving. Keep review and
-migration workspace operations exclusive in the first version. Have
-both pin the primary chat's model selections at submission while
-preserving their own tool grants and any `[port.review_model]` override.
+In parallel mode a local chat can overlap another only if both have
+no enabled write tools. Disable the primary chat's writers in **Tools**
+to let it run alongside a secondary. The check uses the actual enabled
+tools before dispatch. Asking the model to avoid edits cannot change
+the scheduling decision. Secondary chats have no writable directories
+or writer tools in this mode. Read-only describes workspace files.
+Normal autosave and configured read-only service requests still apply.
 
-For parallel reads, cap running chats at two initially. Construct the
-second controller with write grants removed before registering tools.
-Update the [browser specification](SPEC.md) to allow a turn per chat.
-Queue local file tools on the main thread, with the owning chat's
-feedback and stop event. Never hold the registry lock while waiting.
-Recheck cancellation before dispatch. Give a write-capable turn
-exclusive access for its entire run, even while awaiting approval.
-Give each chat fresh service tools because their callbacks refer to the
-owning chat. Use
-[interaction.using](../mundane/interaction.py) inside each worker to route
-progress and cancellation. Keep independent service and SSH clients or
-serialize access to each channel. Treat a disconnected remote write as
-uncertain across the workspace. A chat must not bypass that warning by
-opening a different worker. Keep writes and migration commands exclusive.
-[Local saves](../mundane/tools/edits.py) temporarily install a SIGINT
-handler. [Python requires the main thread for that operation](https://docs.python.org/3/library/signal.html#signals-and-threads).
+Commit review and migration use the primary chat's selected models and
+their own tool permissions. Review jobs, migrations, session operations,
+settings changes and write-capable turns run exclusively on the main
+thread. A queued exclusive job waits for both readers and prevents
+later readers from passing it. The existing bounded read path for
+pinned review evidence remains available.
 
-There is also a concrete accounting problem. The current
-[token budget](../mundane/tokens.py) assumes one outstanding request.
-In a local interleaving test, two reservations of 117 and 317 tokens
-settled with actual usage of 110 and 340. The ledger ended at 117 and
-340 because both settlements updated the last entry. A lock around
-individual methods would still give this result. Use per-attempt
-reservation IDs, reserve output capacity too, and settle or release by
-ID across primary and translator requests. Keep waits cancellable and
-outside the lock. Give all clients one launch-wide budget for the
-configured limit. Until per-attempt accounting exists, serialize the
-entire request from reservation through settlement against this shared
-budget. Separate ledgers would each allow spending the full limit.
+A configured token limit keeps the whole launch serialized, including
+translator calls. All clients share one [token budget](../mundane/tokens.py).
+Its settlement applies to the latest reservation. The original experiment
+with overlapping reservations of 117 and 317 tokens and actual use of
+110 and 340 left charges of 117 and 340. Locking just the individual
+methods cannot fix this. Supporting overlapping limited requests would
+require per-attempt reservations or a lock across the request lifetime.
 
-## Criteria for a prototype
+## Isolation and lifecycle
 
-1. Hold A at the provider, submit B, switch back and forth and reload.
-   B runs next in queue mode and can finish first in parallel mode.
-   Confirm separate drafts, paged exports, model settings and histories.
-2. Queue two jobs with matching local job numbers. Stop B, then send a
-   stale approval for A. Neither action may affect the other chat.
-3. Attempt to load the same save twice. Close and reopen it. Check
-   pending prompts, completed autosaves, locks and cleanup on Ctrl+C.
-4. Exercise out-of-order success, retry, token throttling and disconnects
-   with the primary and translator sharing a budget. Check that a failed
-   job releases its worker without losing charges for sent requests.
-5. Compare time to first completed answer, total elapsed time and peak
-   memory for one and two concurrent requests on the intended provider.
-   Keep queue mode available when parallel inference hurts latency.
-6. Use dummy migration and reviewer keys in a saved name and a message.
-   Check that both chats mask them in the first picker, later polls,
-   transcripts, exports, logs and saved history, including a read-only
-   chat with no migration host.
+- [Server](../mundane/browser/server.py) checks the launch token, Host
+  and Origin. The `X-Mundane-Chat` header selects a live controller.
+  Omitting it selects the primary. Unknown IDs fail. Live IDs are
+  distinct from saved session IDs and carry no authorization.
+- [Registry](../mundane/browser/registry.py) maintains one pending or
+  running job per controller. A launch-wide sequence distinguishes jobs
+  even when two chats have identical revisions. Load and delete reserve
+  their target and recheck the saved metadata at execution.
+- [Chat](../mundane/browser/chat.py) owns messages, history, session,
+  tool selection, diagnostics and clients. All launch secrets participate
+  in redaction, even in a chat without migration access. Page requests,
+  exports, replies and stops stay scoped to the selected live chat.
+- [The browser](../mundane/browser/static/app.js) keeps drafts in tab
+  memory. Each tab separately tracks the last visible page and scroll
+  offset. A peer clearing or closing a chat sets its unfinished draft
+  aside for explicit recovery. A different image recipient requires
+  confirmation. Polling another chat cannot authorize a stale dialog.
+- Shutdown stops job admission, wakes waiting jobs and lets workers
+  finish before releasing sessions. Use separate worktrees if multiple
+  independent launches may edit the same files. Separate launches have
+  separate token budgets and cannot coordinate writers.
+
+## Rechecking the behavior
+
+Run the [HTTP tests](../mundane/browser/tests/test_concurrent_chats.py)
+from the repository root with
+`python -B -S -m unittest discover -s mundane/browser/tests -p test_concurrent_chats.py`.
+The [browser fixture](../mundane/browser/README.md#implementation-and-testing)
+also exercises switching, cancellation and draft recovery.
+
+
+### Local provider check
+
+A Windows run against a private Ollama server used `gemma4:26b` via
+`/v1/chat/completions`. Two disposable read-only chats received
+different assigned colors. Each had to repeat its color on four
+follow-up turns. All ten answers in each mode stayed with the right
+conversation.
+
+| Mode | Median time to first answer | Median time to both answers | Pairs with overlapping client requests |
+| --- | ---: | ---: | ---: |
+| Queue | 0.86 s | 1.78 s | 0 of 5 |
+| Parallel | 0.61 s | 1.22 s | 5 of 5 |
+
+These timings run from the start of each pair through the return of
+the model calls, excluding browser rendering. The model was already
+loaded. Queue mode ran first, so caching and provider load may influence
+the difference. The test establishes overlapping requests from Mundane.
+The server decides when to schedule inference. Measure your own prompts
+and hardware before choosing a default.
+
+A separate cancellation run stopped one request while its peer answered
+and then successfully reused the stopped chat. The Chrome walkthrough
+also submitted two different prompts and verified both answers on their
+own screens.

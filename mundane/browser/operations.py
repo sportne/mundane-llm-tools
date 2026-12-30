@@ -1,4 +1,4 @@
-"""Serialize browser actions and bind each reply to one pending prompt."""
+"""Reserve one job per chat and bind each reply to its pending prompt."""
 
 import queue
 import threading
@@ -15,14 +15,16 @@ from .approvals import proposal
 
 EVENT_LIMIT = 60
 ERRORS = (RuntimeError, ValueError, OSError, WorkspaceError)
+CANCELLABLE = {"chat", "compact", "models", "check", "compare", "review", "evidence", "port"}
 
 
-# Chat and the migration dashboard share this handoff between HTTP handlers and the main
-# thread. Each tab reads the same state and can submit work against the version it saw.
+# HTTP handlers hand work to the main thread or a local read-only worker.
+# Tabs sharing a chat can submit against the version of that chat they saw.
 class Operations:
     disconnect_timeout = 90
     remote = None
     session = None
+    registry = None
     port = False
 
     def __init__(self, client):
@@ -74,25 +76,32 @@ class Operations:
                 return False
             if action in ("new", "load") and self.info["dirty"] and data.get("discard") is not True:
                 return False
+            if self.registry and not self.registry.admit(self, data):
+                return False
             self.stop.clear()
             self.last_change = None
-            self.sequence += 1
+            self.sequence = self.registry.sequence if self.registry else self.sequence + 1
             self.result = None
             self.active = dict(id=self.sequence, action=action, events=[], startedAt=now_ms(),
-                               cancellable=action in ("chat", "compact", "models", "check", "compare", "review", "evidence", "port"))
+                               queued=False, position=None, cancellable=action in CANCELLABLE)
             self.revision += 1
             if action == "chat":
                 self.active.update(question=redact(data["question"], self.credentials, session=True),
                                    sentAt=self.active["startedAt"], writes=[])
             elif action == "check":
                 self.active["service"] = data["service"]
-            self.jobs.put((time.monotonic(), data))
+            if self.registry:
+                self.registry.schedule(self, data)
+            else:
+                self.jobs.put((time.monotonic(), data))
             return True
 
     def cancel(self, turn_id):
         with self.lock:
             if not self.active or self.active["id"] != turn_id or not self.active["cancellable"]:
                 return False
+            if self.active["queued"]:
+                return self.registry.cancel_queued(self)
             self.stop.set()
             self.pending = None
             self.lock.notify_all()
@@ -213,14 +222,21 @@ class Operations:
             activity = dict(events=self.active["events"], error=activity_error, **times)
             self.info[activity_key] = redact(activity, self.credentials, session=True)
         self.result = redact(dict(result, **times), self.credentials, session=result["action"] != "port")
+        if self.registry:
+            self.registry.release(self)
         self.active = None
         self.revision += 1
 
     def run_next(self, timeout=0.2):
+        if self.registry:
+            return self.registry.run_next(timeout)
         try:
             queued, data = self.jobs.get(timeout=timeout)
         except queue.Empty:
             return
+        self.run_job(queued, data)
+
+    def run_job(self, queued, data):
         # Only validated action, task and service names belong in timing output.
         label = data["action"]
         if label == "port":
@@ -229,4 +245,4 @@ class Operations:
             label += "." + data["service"]
         self.diagnostics.report("queue", label, time.monotonic() - queued)
         with self.diagnostics.timed("action", label), interaction.using(self, self.stop):
-            self.execute(data)
+            return self.execute(data)

@@ -88,6 +88,8 @@ class Access:
 
     ssh_host: str = ""
     approve: Callable[[str, str | None, str], bool] | None = None  # Worker relays a proposal to the CLI.
+    # A read-only chat must still distrust Git executables writable by its siblings.
+    git_exclusions: tuple[Path, ...] = ()
 
     @property
     def session_dir(self):

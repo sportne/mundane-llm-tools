@@ -10,9 +10,11 @@ import os
 import re
 import stat
 import time
+from contextlib import nullcontext
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path, PurePosixPath, PureWindowsPath
+from threading import Lock
 
 from .access import within
 from .images import MAX_IMAGES
@@ -25,6 +27,9 @@ SESSION_ID = re.compile("[0-9a-f]{32}")
 LABEL = re.compile("[a-z0-9][a-z0-9-]{0,63}")
 LOG_NAME = re.compile(r"chat-[0-9a-f]{32}\.jsonl")
 CONTEXTS = ("context.json", "context-2.json")
+# On Windows, an open metadata reader can block os.replace in another
+# chat. Synchronize only the file access, never the scan or a whole save.
+_metadata_lock = Lock()
 
 
 def remove_expired_logs(directory, days):
@@ -118,9 +123,11 @@ def valid_scope(info):
 def metadata(directory):
     check_directory(directory)
     path = directory / "metadata.json"
-    check_file(path)
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        with _metadata_lock:
+            check_file(path)
+            text = path.read_text(encoding="utf-8")
+        data = json.loads(text)
         if isinstance(data, dict):
             data.setdefault("ssh_host", "")  # Sessions created before SSH are local.
             data.setdefault("pending", "")  # Older sessions only stored completed turns.
@@ -211,7 +218,8 @@ def atomic_write(path, data):
     try:
         with file:
             file.write(data)
-        os.replace(temp, path)
+        with _metadata_lock if path.name == "metadata.json" else nullcontext():
+            os.replace(temp, path)
     except BaseException:
         temp.unlink(missing_ok=True)
         raise

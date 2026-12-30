@@ -1,6 +1,7 @@
-"""Main-thread turn execution with revisioned snapshots for HTTP readers."""
+"""Execute browser turns on the main thread or a read-only worker and publish snapshots."""
 
 import time
+from copy import copy, deepcopy
 from dataclasses import replace
 from threading import BoundedSemaphore
 
@@ -8,7 +9,7 @@ from .. import interaction
 from ..agent import system_message
 from ..chat import chat_turn, prepare_chat, set_delegation, valid_tool_names
 from ..context import compact, history_budget
-from ..diagnostics import redact
+from ..diagnostics import Diagnostics, redact
 from ..message_times import timestamp
 from ..models import advertised, endpoint, model_state, remember_catalog, select_model, valid_name
 from ..sessions import Session
@@ -67,13 +68,17 @@ def valid_request(data, services, available):
 
 class Chat(MigrationActions, Operations):
 
-    def __init__(self, client, access, services=None, *, extra_tools=(), migrations=None):
+    def __init__(self, client, access, services=None, *, extra_tools=(), migrations=None, secondary=False):
         super().__init__(client)
         if services is None:
             services = {}
         if not isinstance(services, dict):
             raise ValueError("Invalid [services] configuration.")
         self.settings = access
+        self.service_settings = deepcopy(services)
+        # register() binds a connection to the owning chat. Keep pristine demo tools.
+        extra_tools = tuple(extra_tools)
+        self.extra_tools = tuple(copy(tool) for tool in extra_tools)
         try:
             # File operations run in Python, locally or in the SSH worker. In both cases the
             # approval callback lets the page show a proposal and send back a decision.
@@ -85,7 +90,7 @@ class Chat(MigrationActions, Operations):
                 self.remote = Worker(access, client.model, None, None, approve=self.approve)
                 workspace = self.remote.start()
                 access = workspace.access
-            self._configure(workspace, access, services, extra_tools)
+            self._configure(workspace, access, services, extra_tools, secondary)
             if migrations is not None:
                 self.configure_migrations(*migrations)
         except BaseException:
@@ -100,12 +105,33 @@ class Chat(MigrationActions, Operations):
         self.info["sessions"] = [dict(row, name=redact(self.items[row["id"]].name, self.credentials))
                                  for row in self.info["sessions"]]
 
-    def _configure(self, workspace, access, services, extra_tools):
+    def open_chat(self):
+        """Start from the launch settings, never the current chat's model or tool selection."""
+        diagnostics = Diagnostics(self.diagnostics.verbose)
+        diagnostics.secrets.extend(self.credentials)
+        client = type(self.client)(self.client.startup_model, diagnostics, budget=self.client.budget)
+        access = self.settings
+        readonly = self.registry.parallel
+        if readonly:
+            access = replace(access, writable=(), write_approval="disabled",
+                             git_exclusions=access.writable + access.git_exclusions)
+        extras = [tool for tool in self.extra_tools if not (readonly and tool.writes)]
+        other = Chat(client, access, self.service_settings, extra_tools=deepcopy(extras), secondary=True)
+        expected = {name for name, tool in self.tools.available.items() if not (readonly and tool.writes)}
+        if other.tools.available.keys() != expected or (readonly and other.info["writeTools"]):
+            raise ValueError("The available tools changed. Restart the browser server.")
+        for key in ("demo", "demoGit", "simulated"):
+            if key in self.info:
+                other.info[key] = self.info[key]
+        return other
+
+    def _configure(self, workspace, access, services, extra_tools, secondary):
         client = self.client
         self.context = access
         for tool in extra_tools:
             workspace.tools[tool.name] = tool
-        self.session = Session(self.context, client.diagnostics.secrets, automatic=bool(access.history_days))
+        self.session = Session(self.context, client.diagnostics.secrets, automatic=bool(access.history_days),
+                               cleanup=not secondary)
         self.tools, instructions = prepare_chat(workspace, client.diagnostics, services, self.session.history)
         self.services, states = register(self, services)
         writers = [name for name, tool in self.tools.items() if tool.writes]
@@ -120,7 +146,8 @@ class Chat(MigrationActions, Operations):
         self.dirty = False
         self.comparison = None
         self.evidence_slots = BoundedSemaphore(2)
-        self.items, rows = catalog(self.session)
+        # Registration gives a new secondary the latest shared catalog.
+        self.items, rows = ({}, []) if secondary else catalog(self.session)
         # These values become named properties in the JSON state. For example, app.js reads
         # data.roots to populate the workspace panel.
         self.info = dict(port=False, withPort=False, services=states, host=access.ssh_host,
@@ -186,6 +213,8 @@ class Chat(MigrationActions, Operations):
             item = self.items.get(data["id"])
             if not item:
                 raise ValueError("Session unavailable. Refresh the list.")
+            if item != data.get("expected", item):
+                raise ValueError("Session changed on disk. Refresh the list and try again.")
             if session.info and item.id == session.info.id:
                 raise ValueError("Choose a different session first.")
         if action in ("new", "load"):
@@ -269,6 +298,32 @@ class Chat(MigrationActions, Operations):
         elif action == "refresh":
             result["message"] = "Sessions refreshed."
 
+    def append_turn(self, data, answer, error):
+        turn = public_turn(data["question"], answer, error=error, writes=self.active["writes"],
+                           sent_at=self.active["sentAt"],
+                           received_at=timestamp(self.messages[-1]) if answer is not None else None)
+        if error and data.get("images"):
+            turn["imageCount"] = len(data["images"])
+        self.turns.append(redact(turn, self.credentials, session=True))
+
+    def cancel_waiting(self, data):
+        result = dict(action=data["action"], id=self.sequence)
+        error = "Cancelled before starting."
+        if data["action"] == "chat":
+            self.append_turn(data, None, error)
+            if not self.info.get("first"):
+                self.info["first"] = self.turns[-1]["question"][:160]
+            self.finish(result, activity_key="activity", activity_error=error)
+        elif data["action"] == "port":
+            # Cancelling a queued task has not touched the prior checkpoint.
+            previous = self.info.get("portResult") or {}
+            if "pausedTask" in previous:
+                result["pausedTask"] = previous["pausedTask"]
+            self.finish(dict(result, error=error, events=[], eventStart=0))
+            self.info["portResult"] = self.result
+        else:
+            self.finish(dict(result, error=error))
+
     # This is where a queued request becomes a call to the shared Python backend. Finish
     # slow work before taking the lock to publish the result to all tabs.
     def execute(self, data):
@@ -290,19 +345,21 @@ class Chat(MigrationActions, Operations):
             error = "Stopped. Previous context retained."
         except ERRORS as exc:
             error = str(exc) or "Request failed."
-        rows = self.info["sessions"]
-        if not self.stop.is_set() and action not in ("check", "models", "model", "delegation", "tool"):
+        refreshed = None
+        if action not in ("check", "models", "model", "delegation", "tool"):
             try:
-                self.items, rows = catalog(self.session)
+                if self.registry:
+                    scan = self.registry.begin_scan()
+                refreshed = catalog(self.session)
             except ERRORS as exc:
                 result["error"] = f"Unable to refresh sessions. {exc}"
         context_actions = ("chat", "compact", "new", "load", "model", "delegation", "tool")
         used = estimate(self.messages, self.schemas) if action in context_actions else self.used
-        with self.lock:
-            if self.stop.is_set():
-                error = "Stopped. Previous context retained."
-            if error and action != "chat":
-                result["error"] = error
+
+        def publish():
+            failure = "Stopped. Previous context retained." if self.stop.is_set() else error
+            if failure and action != "chat":
+                result["error"] = failure
             if self.remote:
                 self.info["uncertain"] = redact(self.remote.uncertain, self.credentials)
             if action in ("models", "model", "delegation"):
@@ -317,20 +374,26 @@ class Chat(MigrationActions, Operations):
                 self.turns = replacement
                 self.info["activity"] = None
             elif action == "chat":
-                turn = public_turn(data["question"], answer, error=error, writes=self.active["writes"],
-                                   sent_at=self.active["sentAt"],
-                                   received_at=timestamp(self.messages[-1]) if answer is not None else None)
-                if error and data.get("images"):
-                    turn["imageCount"] = len(data["images"])
-                turn = redact(turn, self.credentials, session=True)
-                self.turns.append(turn)
+                self.append_turn(data, answer, failure)
             self.info["first"] = next((q[:160] for t in self.turns
                                        for q in t.get("retained") or [t["question"]] if q), "")
-            self.info.update(sessions=rows, selected=self.session.info.id if self.session.info else None,
+            if refreshed is not None:
+                if self.registry:
+                    self.registry.refresh(scan, *refreshed)
+                else:
+                    self.items, self.info["sessions"] = refreshed
+            self.info.update(selected=self.session.info.id if self.session.info else None,
                              dirty=self.dirty, completed=self.session.turns)
             if action == "chat":
-                self.finish(result, activity_key="activity", activity_error=turn["error"])
+                self.finish(result, activity_key="activity", activity_error=failure)
             else:
                 self.finish(result)
             if replacement is not None:
                 self.switched = self.revision
+
+        with self.lock:
+            # A reader remains busy through the last diagnostic write. Publish
+            # its answer and release its slot in the same critical section.
+            if self.registry and self in self.registry.readers:
+                return publish
+            publish()

@@ -100,7 +100,8 @@ class IntegratedMigrationTests(BrowserCase):
         self.assertEqual(refreshed["turns"], state["turns"])
 
     def test_default_demo_pause_chat_and_resume_without_crossing_approvals(self):
-        def exercise(chat, *, launch):
+        def exercise(chat, *, launch, parallel):
+            self.assertFalse(parallel)
             self.chat = self.server.chat = chat
             try:
                 self.exercise_demo()

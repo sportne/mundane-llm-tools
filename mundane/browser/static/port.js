@@ -3,9 +3,13 @@ import { element } from "./format.js";
 import { reportActions } from "./review.js";
 
 const $ = selector => document.querySelector(selector);
+// migration holds the latest checkpoint summary from Python. The selected component and
+// unsent instruction drafts belong to this page.
 let migration, selected;
 const drafts = new Map();
 
+// The server marks which checks still apply. An earlier successful build can become
+// outdated after an edit, so only current results count toward the displayed status.
 function verification(commands) {
   const row = element("div", undefined, "verification");
   for (const name of ["build", "test"]) {
@@ -46,6 +50,8 @@ function components(parent, commands) {
   const grid = element("div", undefined, "componentGrid");
   grid.append(list, detail);
   parent.append(grid);
+  // Changing the selection only updates the details beside the list. Dependency buttons use
+  // this same function to jump to a related component.
   function select(part) {
     selected = part.id;
     [...list.children].forEach((button, i) => button.setAttribute("aria-pressed", String(parts[i] === part)));
@@ -79,6 +85,8 @@ function updateText(node, value) {
   if (node.textContent !== value) node.textContent = value;
 }
 
+// The browser remembers whether a details element is open. Reuse it by key so a reader
+// inspecting output can keep it expanded through later updates.
 function checks(items) {
   const list = $("#migrationChecks");
   const old = new Map([...list.children].map(box => [box.dataset.key, box]));
@@ -140,6 +148,8 @@ function draw(planning, changed, commands) {
 }
 
 let logId, logSize = 0, planning;
+// Python keeps a limited list of recent events. eventStart counts entries already dropped.
+// Use that offset to add just the new events, newest first.
 function activity(last) {
   const log = $("#portLog");
   if (logId !== last?.id) {
@@ -159,7 +169,11 @@ function activity(last) {
   log.firstChild.textContent = start ? "Recent activity" : "Activity";
 }
 
+// app.js calls this instead of drawing chat in migration mode. All migration tasks use the
+// same action route, with a task name to tell migrations.py what to do.
 export function portPage(data, dispatch, submit) {
+  // The three dots copy the fields from options into a new object alongside task. For
+  // example, opening a migration also supplies its name.
   const send = (task, options = {}) => dispatch("port", {task, ...options});
   $("#layout").hidden = $("#toggle").hidden = $("#toggleSessions").hidden = true;
   $("#port").hidden = false;
@@ -170,6 +184,8 @@ export function portPage(data, dispatch, submit) {
   $("#createPort").onclick = () => send("create", {name: $("#portName").value.trim(),
     source: $("#fromDir").value.trim(), target: $("#toDir").value.trim()});
   $("#reloadPorts").onclick = () => send("list");
+  // An omitted field means the checkpoint has not changed since our last request. An
+  // explicit null clears the selection. Keep those cases distinct.
   const next = "migration" in data ? data.migration : migration;
   const changed = migration?.name !== next?.name;
   if (changed) {
@@ -214,6 +230,8 @@ export function portPage(data, dispatch, submit) {
   if (draftTask) status.append(element("p", paused === "instruct" ?
     "Review your instructions and choose Assess instructions to retry." :
     "Review your diagnostics and choose Repair from diagnostics to retry."));
+  // Workflow questions appear here in the dashboard. File proposals use the shared preview
+  // that app.js already sent to approval.js.
   ask(data.approval?.prompt ? data.approval : null, migration, submit);
   $("#pausePort").hidden = !data.active;
   $("#pausePort").onclick = () => submit("cancel", {id: data.active.id});
@@ -255,6 +273,8 @@ export function portPage(data, dispatch, submit) {
   activity(last);
 }
 
+// Disable the question box as a group using its fieldset. Answering a pending prompt must
+// remain possible while the job is waiting for that answer.
 export function portControls(data, busy) {
   for (const button of document.querySelectorAll("#port .rail button, #portActions button, #plan, #resume")) {
     button.disabled = busy || Boolean(data.active);

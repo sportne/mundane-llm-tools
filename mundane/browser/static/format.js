@@ -1,11 +1,15 @@
 // Render untrusted model text with DOM nodes. No HTML or automatic media loads.
 export function element(tag, text, className) {
+  // Create a page element in memory. textContent treats even a string like "<button>" as
+  // visible text. The caller decides where to insert the element with append().
   const node = document.createElement(tag);
   if (text !== undefined) node.textContent = text;
   if (className) node.className = className;
   return node;
 }
 
+// A Blob holds the file contents in browser memory. Give it a temporary address, activate a
+// download link and release the address once the browser has had time to start saving.
 export function downloadText(text, filename, type) {
   const link = element("a");
   link.href = URL.createObjectURL(new Blob([text], {type: type + ";charset=utf-8"}));
@@ -14,6 +18,9 @@ export function downloadText(text, filename, type) {
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
+// Only turn ordinary web addresses without embedded credentials into clickable links.
+// Opening a link in a new tab keeps the conversation here. Other input stays readable as
+// text.
 function link(label, href, raw) {
   try {
     const url = new URL(href);
@@ -29,8 +36,12 @@ function link(label, href, raw) {
   }
 }
 
+// Read one paragraph or heading at a time. The pattern finds escapes, code, links and
+// emphasis markers. Append the plain text between matches as we go.
 function inline(node, text) {
   const tokens = /\\([\\*_~|!\[\]\x60])|\x60([^\x60\n]+)\x60|(!?)\[([^\[\]\n]+)\]\(([^\s()]+)\)|<(https?:\/\/[^\s<>]+)>|\*\*|__|~~|\*|_/g;
+  // For nested emphasis, remember each opening marker and its parent element. A matching
+  // closing marker finishes the inner element first.
   const stack = [];
   let parent = node, start = 0;
   for (const match of text.matchAll(tokens)) {
@@ -56,6 +67,8 @@ function inline(node, text) {
     }
   }
   if (start < text.length) parent.append(text.slice(start));
+  // An opening marker without a partner belongs in the text. Unwrap the unfinished element
+  // and put its marker back.
   while (stack.length) {
     const frame = stack.pop();
     frame.parent.append(frame.token);
@@ -65,6 +78,8 @@ function inline(node, text) {
   return node;
 }
 
+// Split table rows at vertical bars, keeping escaped bars and bars inside inline code in
+// their original cell.
 function cells(line) {
   const values = [""];
   for (const [part] of line.trim().matchAll(/\\.|[\x60][^\x60]*[\x60]|\||[^\\\x60|]+|./g)) {
@@ -135,12 +150,16 @@ function list(node, lines, index, depth) {
   return index;
 }
 
+// Read whole lines to identify blocks such as lists, quotations and fenced code. Lists and
+// quotations can contain other blocks, so limit how deeply we call this function.
 function blocks(node, lines, depth) {
   if (depth > 10) {
     node.append(element("pre", lines.join("\n")));
     return;
   }
   let paragraph = [];
+  // Collect ordinary lines until a blank line or a new block ends the paragraph. Then apply
+  // inline formatting to the collected text.
   function flush() {
     if (paragraph.length) node.append(inline(element("p"), paragraph.join("\n")));
     paragraph = [];
@@ -196,6 +215,8 @@ function blocks(node, lines, depth) {
   flush();
 }
 
+// Start here for a model answer. For unusually long or markup-heavy answers, preserve the
+// text and line breaks in one preformatted element to bound the work of drawing it.
 export function format(node, text) {
   if (text.length > 500000 || text.split("\n", 10001).length > 10000 ||
       (text.match(/[*_\x60~|]/g)?.length || 0) > 30000) {

@@ -1,4 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 32">
+  <!-- The viewBox defines a drawing grid that scales with the icon. Each path traces
+       one piece of the mark. M moves the pen, and the following coordinate pairs draw
+       straight lines. -->
   <path fill="#ee642d" d="M0 27 11 5h5l5 10-4 8-4-8-6 12Z"/>
   <path fill="#d64a1d" d="M14 27 25 5h4l7 22h-7l-3-11-5 11Z"/>
 </svg>

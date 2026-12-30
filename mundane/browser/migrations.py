@@ -82,6 +82,8 @@ def details(record):
                 final=state.get("final", {}).get("status"), report=report.render(record))
 
 
+# In migration mode the server uses this controller in place of Chat. port.js reads a
+# summary of the selected migration and submits tasks by name.
 class Dashboard(Operations):
     port = True
     record = None
@@ -124,6 +126,8 @@ class Dashboard(Operations):
             self.publish(self.record)
         super().progress(text, tool)
 
+    # The workflow supplies the kind of question and any allowed choices. port-prompts.js
+    # picks the corresponding controls and sends the answer to /api/reply.
     def ask(self, prompt):
         self.publish(self.record)
         text = redact(prompt.text, self.credentials)
@@ -165,6 +169,8 @@ class Dashboard(Operations):
             context = store.create(self.host, name, data["source"], data["target"], before_create=self.commit)
         else:
             context = store.resume(self.host, name)
+        # The tab can stay open while another process edits the checkpoint. Once the store
+        # has locked it, check that the user saw the version we are about to run.
         with context as record:
             if task not in ("create", "open"):
                 last = self.info.get("migration")
@@ -180,6 +186,8 @@ class Dashboard(Operations):
                 if task in ("open", "create"):
                     return
                 record.state["execution_approval"] = self.policy
+                # The same workflow runs in the terminal. Here self.ask displays questions
+                # in the dashboard and self.approve opens the shared file preview.
                 worker = Workflow(record, self.host, self.client, self.reviewer, self.ask,
                                   self.retries, approve_edit=self.approve)
                 text = redact(data.get("text"), self.credentials)

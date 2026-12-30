@@ -1,6 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 176" fill="none">
   <title>Launch at sea</title>
   <desc>A destroyer cuts through the swell at sunset. A missile rises from the foredeck on a column of flame and smoke.</desc>
+  <!-- Definitions store colors, patterns and shapes for later use in this drawing. For
+       example, the sun uses url(#dusk) to select the gradient below. -->
   <defs>
     <linearGradient id="dusk" x1="0" y1="0" x2="0" y2="1">
       <stop stop-color="#ffbb69"/>
@@ -36,6 +38,8 @@
   <path fill="#fff1ca" d="M272 108q-15-8-4-17-2-8 7-9-4-8 3-11l6-30 3 27q5 6 1 11 10 1 8 12 10-4 16 4-10-1-10 8l11 5Z"/>
   <path fill="#ed5825" d="m280 33 7-1 1 18-5-5-5 20-1-15-7 4Z"/>
   <path fill="#fffbda" d="m282 33 4 1-5 22z"/>
+  <!-- The group moves all three parts of the missile together. Scaling its local width
+       by 0.9 keeps its length unchanged before the group is tilted and positioned. -->
   <g transform="translate(289 3) rotate(9) scale(.9 1)">
     <path fill="#1c2e3b" stroke="#ffe1a4" stroke-width="1.3" d="M0 0q4 6 4 11v13l3 6-7-1-7 1 3-6V11Q-4 6 0 0Z"/>
     <path fill="#fff4d6" d="M0 3q-3 5-3 9v11h3z"/>

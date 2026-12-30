@@ -9,6 +9,8 @@ const latest = $("#latest");
 const menu = $("#exportMenu");
 let state, request, render, notice, start = 0, end = 0, generation = 0, loading = false;
 
+// start is the first displayed turn number counting from zero. end is just past the last.
+// Even on the newest page the reader can scroll up and need a way back down.
 function latestControl() {
   if (!state) return;
   const single = state.count <= state.pageSize;
@@ -18,6 +20,8 @@ function latestControl() {
 }
 
 scroll.addEventListener("scroll", latestControl);
+// A ResizeObserver asks the browser to call us when the visible area or its contents change
+// size, even if the user never touched the scroll bar.
 const resize = new ResizeObserver(latestControl);
 resize.observe(scroll);
 resize.observe(transcript);
@@ -40,6 +44,8 @@ function show(startAt, turns) {
   if (pending) transcript.append(pending);
 }
 
+// URLSearchParams encodes the values after the question mark. Supplying a start position
+// requests one page. Leaving it out requests the full transcript for export.
 async function fetchTurns(data, offset) {
   const query = new URLSearchParams({conversation: data.conversation, count: data.count});
   if (offset !== undefined) query.set("start", offset);
@@ -49,6 +55,8 @@ async function fetchTurns(data, offset) {
 }
 
 async function navigate(offset, atEnd) {
+  // Remember which navigation this is. A newer navigation or conversation update can arrive
+  // before the server responds and make these turns obsolete.
   const id = ++generation;
   loading = true;
   pageControls();
@@ -80,6 +88,8 @@ latest.onclick = () => {
   else scroll.scrollTop = scroll.scrollHeight;
 };
 
+// app.js passes in the latest state and the functions for requests, rendering and notices.
+// Usually only the new turns need to be appended to the current page.
 export function updateConversation(data, get, renderTurn, notify) {
   const reset = !state || data.reset;
   state = data;
@@ -110,6 +120,8 @@ export function updateConversation(data, get, renderTurn, notify) {
   $("#exportChat").disabled = !data.count || Boolean(data.active);
 }
 
+// Build a download from the public turns supplied by Python. The visible page may contain
+// only a small part of the conversation.
 export function serialize(turns, format) {
   if (format === "json") return JSON.stringify({turns}, null, 2) + "\n";
   const md = format === "md";
@@ -144,6 +156,8 @@ $("#exportChat").onclick = () => {
     "The file may contain private project content.";
   const status = $("#exportStatus");
   status.textContent = "";
+  // Each export button declares a data-format attribute in index.html. JavaScript reads it
+  // as button.dataset.format to select the file contents and extension.
   const buttons = menu.querySelectorAll("[data-format]");
   for (const button of buttons) {
     button.disabled = false;

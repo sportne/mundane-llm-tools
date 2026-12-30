@@ -5,6 +5,8 @@ const heading = document.querySelector("#portQuestion");
 const content = document.querySelector("#replyChoices");
 let current;
 
+// Each choice has three parts in order. The first is the answer Python expects, the second
+// is the button label and the third explains what will happen.
 const tests = [
   ["extend", "Extend coverage", "Port existing tests and add tests for missing cases."],
   ["port", "Port existing tests", "Translate the current tests without adding new cases."],
@@ -20,6 +22,8 @@ const writes = [
   ["destination", "Approve by directory", "Choose whether to allow writes across the destination in the next step."]
 ];
 
+// run is a function supplied by the caller. Wait until activation to call it and ignore
+// extra clicks in a double-click so they cannot advance a second prompt.
 function button(label, hint, run, style) {
   const control = element("button", label, style);
   control.type = "button";
@@ -48,6 +52,8 @@ function options(title, choices, answer) {
   content.append(group);
 }
 
+// Free-form questions get a text box tied to the heading for screen readers. Enable
+// submission only after the user types something besides whitespace.
 function textAnswer(title, placeholder, label, answer) {
   heading.textContent = title;
   const input = element("textarea");
@@ -69,6 +75,8 @@ function plan(migration, item, answer) {
   const strategy = tests.find(([key]) => key === migration.tests);
   content.append(element("p", (strategy?.[1] || "Tests") + " · Changes to this plan are saved as you go."));
   const list = element("div", undefined, "planList");
+  // Translate an arrow click into the order command understood by the workflow. Rearrange a
+  // copy of the IDs and let Python publish the updated plan.
   function move(index, direction) {
     const ids = parts.map(part => part.id);
     const [id] = ids.splice(index, 1);
@@ -101,6 +109,8 @@ function plan(migration, item, answer) {
   for (const gap of migration.gaps) {
     if (!errors.includes(gap)) content.append(element("p", gap, "error"));
   }
+  // Test selection and revision requests temporarily replace the plan controls. Back
+  // rebuilds the same question without sending an answer.
   const back = () => {
     content.replaceChildren();
     plan(migration, item, answer);
@@ -142,12 +152,17 @@ const decisions = {
   reconcile: ["Verify an interrupted command", "", "Verified safe to continue", "Pause here"]
 };
 
+// Build controls from the prompt kind supplied by migrations.py. Later polls can repeat the
+// question, so keep the existing controls and any partially typed answer until its ID
+// changes.
 export function ask(item, migration, submit) {
   if (current?.id === item?.id) return;
   current = item;
   box.hidden = !item;
   content.replaceChildren();
   if (!item) return;
+  // All choices return a text answer for one specific prompt. Check that it is still active
+  // before passing it to the common request code in app.js.
   function answer(value) {
     if (current?.id === item.id && !box.disabled) {
       submit("reply", {turn: item.turn, id: item.id, answer: value});
@@ -176,6 +191,8 @@ export function ask(item, migration, submit) {
     case "reopen": {
       heading.textContent = "Which components should be reopened?";
       content.append(element("p", "Unselected components will stay closed."));
+      // The workflow determines which components can reopen. Create a checkbox only for
+      // those IDs and send the checked values together.
       for (const id of item.eligible) {
         const label = element("label");
         const check = element("input");

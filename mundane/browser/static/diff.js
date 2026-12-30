@@ -6,6 +6,9 @@ export function parsePatch(text) {
   const rows = [];
   let old, next, previous;
   for (const line of text.split("\n")) {
+    // A line beginning with @@ starts a block of changes. Read its old and new starting
+    // line numbers. Deletions advance only the old number, additions only the new one and
+    // unchanged lines both.
     const hunk = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
     if (hunk) {
       old = Number(hunk[1]);
@@ -28,6 +31,8 @@ export function parsePatch(text) {
 function line(row, side) {
   if (!row) return element("div", undefined, "blank");
   const node = element("div", undefined, "line" + (row.sign === "+" ? " plus" : row.sign === "-" ? " minus" : ""));
+  // dataset stores a value on the element as an HTML attribute. review.js can find a cited
+  // line by data-base or data-head even after switching views.
   if (side !== "right" && row.left) node.dataset.base = row.left;
   if (side !== "left" && row.right) node.dataset.head = row.right;
   if (side !== "right") node.append(element("span", row.left));
@@ -47,6 +52,8 @@ function pair(left, right) {
 export function renderPatch(view, text, labels, afterDraw) {
   const panel = view.parentElement;
   const controls = panel.querySelector(".diffModes");
+  // For very large patches, let the browser display one block of plain text to avoid
+  // creating thousands of rows and line number elements.
   const large = text.length > 750000 || text.split("\n", 10001).length > 10000;
   controls.replaceChildren();
   controls.hidden = !text || large;
@@ -63,6 +70,8 @@ export function renderPatch(view, text, labels, afterDraw) {
     for (const button of controls.children) {
       button.setAttribute("aria-pressed", String(split === (button === controls.lastChild)));
     }
+    // A fragment is a temporary container. Assemble the rows off the page, then replace the
+    // displayed patch in one operation.
     const fragment = document.createDocumentFragment();
     if (split) {
       const titles = element("div", undefined, "diffPair diffTitles");
@@ -76,6 +85,8 @@ export function renderPatch(view, text, labels, afterDraw) {
       else if (!split) fragment.append(line(row));
       else if (row.sign === " ") fragment.append(pair(row, row));
       else {
+        // In split view, pair consecutive deletions with the additions that follow. Pass
+        // null for any missing partner to keep the next unchanged line aligned.
         let from = i - 1, middle = from;
         while (rows[middle]?.sign === "-") middle++;
         i = middle;
@@ -86,6 +97,8 @@ export function renderPatch(view, text, labels, afterDraw) {
       }
     }
     view.replaceChildren(fragment);
+    // If the caller supplied a function, let it attach comments to the newly created rows.
+    // Approval previews need no extra step.
     afterDraw?.();
   }
   for (const label of ["Unified", "Side by side"]) {

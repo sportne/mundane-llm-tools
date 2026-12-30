@@ -42,6 +42,8 @@ class TranscriptTests(BrowserCase):
         self.assertEqual(second["retained"], ["Keep this", "And this"])
         self.assertEqual(latest["question"], "Next")
 
+    # The screen and the download read the same public turns. Use more than two pages so the
+    # test can catch a missing first or last entry.
     def test_page_and_export(self):
         self.chat.turns = [public_turn(str(i), "answer") for i in range(57)]
         state = self.request()
@@ -97,6 +99,8 @@ class TranscriptTests(BrowserCase):
         self.request(path, status=409)
 
 
+# The Tools menu can ask Python to check a service by name. These tests keep the destination
+# on the server and check the status that comes back to the page.
 class ServiceTestsInBrowser(BrowserCase):
     def configure(self, tokens=TOKENS):
         with patch.dict(os.environ, tokens):

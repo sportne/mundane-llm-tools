@@ -36,6 +36,8 @@ def valid_request(data):
             and type(data["index"]) is int and data["index"] >= 0)
 
 
+# Keep the names the user typed for the form. The base and head IDs identify the exact
+# snapshots behind the displayed changes, even if a branch moves.
 def comparison(workspace, refs, mode, sequence):
     files = []
     for line in workspace.changed.splitlines():
@@ -84,6 +86,8 @@ def patch(workspace, path):
     return tool.execute(workspace.context, tool.validate(dict(path=path)))
 
 
+# A click in review.js sends a list name and position in the current comparison. Look up the
+# path here and read it through the same scoped Git tools as the reviewer.
 def evidence(workspace, current, data):
     entries = current[data["kind"]]
     if data["index"] >= len(entries):
@@ -110,6 +114,8 @@ def evidence(workspace, current, data):
     return result
 
 
+# Compare builds a file list and an optional first patch. Only Review asks the model for a
+# report. Evidence loads code on demand as the user follows a link.
 def run_review(chat, data):
     action = data["action"]
     result = dict(action=action, id=chat.sequence)
@@ -159,6 +165,8 @@ def run_review(chat, data):
             for label in ("Base", "Head"):
                 if revision_error(label) in str(exc):
                     result["field"] = label.lower()
+    # Keep the last successful comparison available if the new request failed. The page can
+    # display the error beside the original results.
     with chat.lock:
         if "error" not in result:
             chat.info["comparison"] = redact(current, chat.credentials, session=True)

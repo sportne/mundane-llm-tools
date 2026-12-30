@@ -1,4 +1,8 @@
+/* Each rule starts with a selector for the elements it affects. A tag name matches that
+   kind of element, #name matches an ID, .name matches a class and * matches everything. */
 * { box-sizing: border-box }
+/* The root is the html element. Names starting with two dashes store reusable values.
+   For example, var(--paper) below reads the page background color. */
 :root {
   color-scheme: light;
   --paper: #fdfcf9;
@@ -15,6 +19,8 @@
   --shadow: 0 3px 12px #3f301009, 0 1px 3px #3f301008;
   font: 15px/1.5 "Segoe UI", -apple-system, BlinkMacSystemFont, Arial, sans-serif;
 }
+/* app.js toggles the dark class on the root. The same rules throughout the page then
+   pick up this second set of colors. */
 :root.dark {
   color-scheme: dark;
   --paper: #1d1d1b;
@@ -29,12 +35,16 @@
   --tint: #412e25;
   --ok: #74bf9e;
 }
+/* 100dvh fills the visible window. Flex layout arranges the main sections vertically,
+   leaving room for the header above the active screen. */
 body { min-width: 500px; margin: 0; height: 100dvh; display: flex; flex-direction: column; background: var(--paper); color: var(--text) }
 button, textarea { color: inherit; font: inherit; background: none; border: 0 }
 button, summary { cursor: pointer }
 button { display: inline-grid; place-items: center; border-radius: 8px; padding: 7px }
 button:hover, summary:hover { color: var(--ink); background: var(--soft) }
 button:disabled { cursor: default }
+/* The browser chooses when to show this focus ring, for example when moving between
+   controls with Tab. */
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px }
 svg { width: 19px; height: 19px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round }
 .symbols, [hidden], #transcript:empty { display: none }
@@ -47,6 +57,8 @@ header strong { font-size: 21px; color: var(--text); letter-spacing: -.8px }
 .badge { flex: none; margin-left: auto; font-size: 12px; font-weight: 500; background: var(--side); border: 1px solid var(--line); border-radius: 20px; padding: 4px 11px; gap: 6px; margin-right: 7px }
 .badge svg { width: 14px; height: 14px }
 #toggle[aria-expanded=true] { color: var(--text); background: var(--soft) }
+/* Inside the chat row, main takes the space left by the sidebars. The zero minimum sizes
+   let the transcript shrink and scroll while the message form stays visible. */
 #layout { flex: 1; display: flex; min-height: 0; position: relative }
 main { min-width: 0; flex: 1; display: flex; flex-direction: column; align-items: center; --width: 780px }
 #scroll { width: 100%; overflow-y: auto; flex: 1; display: flex; flex-direction: column; align-items: center }
@@ -63,6 +75,7 @@ h1 { font-size: clamp(31px, 3vw, 42px); margin: 0; line-height: 1.15; font-weigh
 .suggestions button:hover { border-color: var(--accent); transform: translateY(-2px) }
 footer { padding: 14px 0 18px }
 form { border: 1px solid var(--line); border-radius: 19px; padding: 17px 14px 13px 20px; background: var(--surface); box-shadow: var(--shadow), 0 0 0 4px var(--side) }
+/* Highlight the whole message box while any of its controls has keyboard focus. */
 form:focus-within { border-color: color-mix(in srgb, var(--accent) 60%, var(--line)) }
 textarea { display: block; font-size: 16px; overflow-y: auto; resize: none; width: 100%; padding: 0; outline: none !important; max-height: min(26dvh, 210px) }
 textarea::placeholder { color: var(--muted) }
@@ -94,6 +107,8 @@ progress::-webkit-progress-value { background: var(--accent); border-radius: 8px
 progress::-moz-progress-bar { background: var(--accent) }
 #events { margin: 0; padding: 0; list-style: none }
 #events li { padding: 0 0 17px 24px; position: relative }
+/* These generated shapes draw the activity timeline. Every entry gets a dot and each one
+   except the last gets a line to the next entry. */
 #events li:not(:last-child)::before { content: ''; position: absolute; left: 8px; top: 12px; bottom: -7px; border-left: 1px solid var(--line) }
 #events li::after { content: ''; position: absolute; left: 5px; top: 7px; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); box-shadow: 0 0 0 4px var(--side) }
 #events li:first-child::after { background: var(--ok) }
@@ -107,6 +122,8 @@ progress::-moz-progress-bar { background: var(--accent) }
 .answer h3, .answer h4 { margin: 1.2em 0 .5em; line-height: 1.35 }
 .answer p, .answer ul, .answer ol { margin: .65em 0 }
 .answer p { white-space: pre-wrap }
+/* format.js builds these elements from the answer. Wide code and tables can scroll
+   inside their own boxes without widening the chat. */
 .answer pre, .answer blockquote, .table { margin: 12px 0; overflow: auto }
 .answer blockquote { padding-left: 14px; border-left: 3px solid var(--accent); color: var(--muted) }
 .answer code { background: var(--soft); border-radius: 4px; padding: 2px 4px; font-size: .89em }
@@ -120,6 +137,8 @@ progress::-moz-progress-bar { background: var(--accent) }
 .status { color: var(--muted); font-size: 14px; display: flex; align-items: center; gap: 9px }
 .status::before { content: ''; border: 2px solid var(--line); border-top-color: var(--accent); width: 11px; height: 11px; border-radius: 50%; animation: spin 1s linear infinite }
 @keyframes spin { to { transform: rotate(360deg) } }
+/* A media query applies its rules only when the window or user preferences match. Here a
+   short window gets smaller gaps. The next query reduces motion. */
 @media (max-height: 720px) {
   #welcome { padding: 12px 0 }
   .art { max-height: 92px; margin-bottom: 12px }

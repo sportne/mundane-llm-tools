@@ -3,6 +3,8 @@ import { element } from "./format.js";
 const $ = selector => document.querySelector(selector);
 const menu = $("#toolMenu");
 const names = {jira: "Jira", bitbucket: "Bitbucket", gitlab: "GitLab", confluence: "Confluence", sonarqube: "SonarQube"};
+// services.py returns short status codes. "reachable" means the service responded, while
+// "verified" means the check also confirmed the account.
 const labels = {
   missing: "Missing token", unchecked: "Not checked", verified: "Connected",
   reachable: "API reachable", denied: "Access denied", unexpected: "Unexpected response",
@@ -11,6 +13,8 @@ const labels = {
 const good = ["verified", "reachable", "success"];
 let state, action, submit, previous, checking;
 
+// Search the tool descriptions already in the latest state. Group remote tools by service
+// and keep them out of the separate workspace list.
 function draw() {
   const groups = $("#toolGroups");
   const query = $("#toolSearch").value.trim().toLowerCase();
@@ -34,6 +38,8 @@ function draw() {
       if (service.status !== "missing") {
         const button = element("button", checking === key ? "Stop" : "Check");
         button.title = checking === key ? "Cancel the check" : "Test the configured service from Python";
+        // The button remembers which service it belongs to. Python runs the check with the
+        // configured credentials. The page sends just the service name with the action.
         button.dataset.check = key;
         button.onclick = () => {
           if (checking === key) submit("cancel", {id: state.active.id});
@@ -88,6 +94,9 @@ export function updateTools(data, busy, dispatch, send) {
   locked = busy;
   checking = data.active?.action === "check" ? data.active.service : null;
   $("#tools").disabled = false;
+  // Compare the values inside the latest service data. Each JSON response creates new
+  // objects even if the contents are identical. Avoid rebuilding an open menu on every
+  // poll.
   const key = JSON.stringify([checking, data.services]);
   if (key !== previous) {
     previous = key;

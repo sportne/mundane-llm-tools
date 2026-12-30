@@ -8,6 +8,8 @@ let state, current, sendAction, disabled = true, feedbackTimer, finishName;
 const labels = { save: "Saving…", rename: "Renaming…", delete: "Deleting…", refresh: "Refreshing…",
   new: "Starting chat…", load: "Loading session…", compact: "Summarizing context…", models: "Discovering models…" };
 
+// SVG is a drawing language inside the HTML page. createElementNS identifies these as SVG
+// elements. The namespace string names the language and triggers no download.
 function icon(name) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   const use = document.createElementNS(svg.namespaceURI, "use");
@@ -23,6 +25,8 @@ function nameError(message = "") {
   if (message) input.focus();
 }
 
+// Reuse the dialog in index.html for several tasks. The caller supplies a function named
+// accept here, which runs later if the user confirms the choice.
 function ask(title, description, action, accept, value, danger = false) {
   let revision = state.revision;
   finishName = null;
@@ -39,6 +43,8 @@ function ask(title, description, action, accept, value, danger = false) {
   input.value = value ?? "";
   nameError();
   confirm.onclick = () => {
+    // The confirmation belongs to what the user saw when this dialog opened. A different
+    // tab may have changed the session in the meantime.
     if (revision !== state.revision) {
       dialog.close();
       feedback("The conversation changed. Check the current session and try again.", true);
@@ -57,6 +63,8 @@ function ask(title, description, action, accept, value, danger = false) {
       input.readOnly = confirm.disabled = true;
       confirm.textContent = labels[operation];
       $("#dismiss").textContent = "Close";
+      // Remember this attempt until sessionControls sees that work has finished. A naming
+      // error leaves the input open for correction.
       finishName = () => {
         const result = state.result;
         if (state.conversation !== conversation || !result?.error || result.message ||
@@ -103,6 +111,8 @@ export function confirmDraft(replace) {
   ask("Replace your draft?", "Your unsent text will be lost.", "Replace draft", replace, undefined, true);
 }
 
+// Two kinds of work can be lost when switching chats. Python tracks unsaved messages in
+// dirty. Only this tab knows about text still in the message box.
 function leave(item) {
   const go = () => sendAction(item ? "load" : "new", { id: item?.id, discard: state.dirty });
   const draft = $("textarea").value.trim();
@@ -117,6 +127,8 @@ function searchKey(name) {
   return name.toLowerCase().trim().replace(/[\s-]+/g, "-");
 }
 
+// Filter the saved session descriptions in this tab. Each row gets its own buttons that
+// remember the ID of the matching session on the server.
 function list() {
   const target = $("#sessionList");
   const query = searchKey($("#filter").value);
@@ -165,6 +177,8 @@ function feedback(message, error = false) {
   if (!error && !state.active) feedbackTimer = setTimeout(() => { bar.hidden = true; }, 4800);
 }
 
+// app.js calls this once to attach handlers. action sends the chosen operation to Python,
+// where the session files are managed.
 export function setupSessions(data, action) {
   sendAction = action;
   const storage = $("#storage");
@@ -197,6 +211,8 @@ export function setupSessions(data, action) {
   };
 }
 
+// Use each new snapshot to refresh the name and save status. Compare result IDs before
+// announcing an outcome so later polls do not repeat it.
 export function updateSessions(data) {
   const previous = state;
   state = data;

@@ -13,6 +13,8 @@ function check(value, label) {
   results.push("PASS  " + label);
 }
 
+// Some buttons start work that finishes on a later poll. Yield to the browser between
+// checks so it can handle queued events and update the page.
 async function until(predicate) {
   const end = performance.now() + 5000;
   while (!predicate()) {
@@ -33,6 +35,8 @@ async function sessions() {
     state.activity = null;
   }
   let decision;
+  // Intercept the same requests app.js sends to Python. Update this in-memory workspace and
+  // return browser Response objects, including deliberate delays and conflicts.
   window.fetch = async (url, options) => {
     if (finished) return new Promise(() => {}); // Leave the last scheduled poll idle.
     if (url === "/api/action") {
@@ -83,6 +87,8 @@ async function sessions() {
     const start = Math.max(count - state.pageSize, reset ? 0 : Number(searchParams.get("seen")));
     return Response.json({...state, reset, count, start, turns: state.turns.slice(start)});
   };
+  // Importing app.js runs its startup code immediately, so the replacement for fetch must
+  // already be ready for the first poll.
   await import("/app.js");
   const input = $("form textarea");
   await until(() => !input.disabled);
@@ -217,6 +223,8 @@ async function sessions() {
   await until(() => $("#paging").hidden && atEnd());
 }
 
+// Feed successive snapshots directly to the review screen. Capture what its buttons would
+// submit and inspect the resulting page after each state change.
 function reviews() {
   $("#reviewTab").click();
   const mode = $("#compareMode");
@@ -351,6 +359,8 @@ function exportsAndFormatting() {
     "A short list indent cannot remove the first character");
 }
 
+// Hold on to the original page elements. Checking isConnected tells us whether a refresh
+// kept the same expanded controls or replaced them with new ones.
 function migration() {
   const active = {id: 1, events: [{text: "Starting"}]};
   const data = {workspace: ".", commands: [], migrations: [], active, model: "Fixture"};

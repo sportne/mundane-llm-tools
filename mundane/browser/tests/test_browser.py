@@ -28,6 +28,8 @@ from fake_provider import EDIT, READ, STOCK, running_provider
 from scratch import scratch_workspace
 
 
+# Exercise the server over real HTTP with a temporary workspace and a scripted model. These
+# tests take the place of a tab. frontend.js checks the actual page separately.
 class BrowserCase(unittest.TestCase):
     def setUp(self):
         self.root = self.enterContext(scratch_workspace())
@@ -44,6 +46,8 @@ class BrowserCase(unittest.TestCase):
         self.addCleanup(worker.join)
         self.addCleanup(self.server.shutdown)
 
+    # Send the same headers as app.js by default. A test can override a header to check how
+    # the server handles an invalid or missing value.
     def request(self, path="/api/state", body=None, *, status=200, **headers):
         conn = http.client.HTTPConnection(*self.server.server_address, timeout=3)
         try:
@@ -65,6 +69,8 @@ class BrowserCase(unittest.TestCase):
         revision = self.request()["revision"]
         self.request("/api/chat", dict(question=question, revision=revision), status=status)
 
+    # A 202 only places work in the queue. Run one job ourselves, then read state as the
+    # next browser poll would.
     def action(self, action, status=202, **options):
         revision = self.request()["revision"]
         self.request("/api/action", dict(action=action, revision=revision, **options), status=status)
@@ -84,6 +90,8 @@ class BrowserCase(unittest.TestCase):
             return self.request()
         self.chat.disconnect_timeout = 5
 
+        # This helper polls on a second thread while the first runs the workflow. Match each
+        # answer to the IDs on the current prompt, just like a click in the page.
         def browser():
             deadline = time.monotonic() + 8
             try:
@@ -382,6 +390,8 @@ class BrowserTests(BrowserCase):
         self.assertFalse(serve.call_args.kwargs["launch"])
 
 
+# Check both sides of the approval flow. The HTTP response tells us what the tab saw, and
+# reading the temporary files tells us what the tool actually did.
 class ApprovalTests(BrowserCase):
     def setUp(self):
         super().setUp()

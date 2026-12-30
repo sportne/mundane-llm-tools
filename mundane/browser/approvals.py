@@ -24,5 +24,7 @@ def proposal(turn, name, original, proposed, credentials):
     # Never substitute masked text for the actual change under review.
     if any(redact(value, credentials, session=True) != value for value in (name, text)):
         raise ValueError("Cannot preview this change without exposing a configured credential.")
+    # approval.js shows this preview and returns only the turn, the one-time proposal ID and
+    # a yes/no decision. The tool still owns the proposed file contents.
     return dict(id=secrets.token_urlsafe(24), turn=turn, path=name, create=original is None,
                 crlf=crlf, added=added, removed=removed, diff=text)

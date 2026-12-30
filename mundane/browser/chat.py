@@ -23,6 +23,8 @@ from .conversations import catalog, public_turn, transcript
 PAGE_SIZE = 24
 
 
+# Anyone can change a form in their own tab. Check the fields again here before a request
+# from sessions.js or tools.js can reach the workspace.
 def valid_request(data, services):
     action = data["action"]
     fields = {"action", "revision"}
@@ -55,6 +57,8 @@ class Chat(Operations):
             raise ValueError("Invalid [services] configuration.")
         self.settings = access
         try:
+            # File operations run in Python, locally or in the SSH worker. In both cases the
+            # approval callback lets the page show a proposal and send back a decision.
             if isinstance(access, Access):
                 access = replace(access, approve=self.approve)
                 workspace = prepare(access)
@@ -82,10 +86,14 @@ class Chat(Operations):
         self.schemas = primary_schemas(client.model, self.tools)
         self.used = estimate(self.messages, self.schemas)
         self.current = self.messages
+        # messages holds model context, including internal instructions. turns holds the
+        # smaller, displayable conversation used by conversation.js.
         self.turns = []
         self.switched = 0
         self.dirty = False
         self.items, rows = catalog(self.session)
+        # These values become named properties in the JSON state. For example, app.js reads
+        # data.roots to populate the workspace panel.
         self.info = dict(services=states, host=access.ssh_host, model=client.model.name, window=client.model.context_window,
                          workspace=str(access.workspace), name=access.workspace.name or str(access.workspace),
                          roots=access.relative_roots(access.readable), tools=list(self.tools),
@@ -106,6 +114,8 @@ class Chat(Operations):
                          turns=self.turns[start:], reset=reset, conversation=self.switched)
             return state
 
+    # conversation.js sends the conversation ID and turn count it saw. If either changed,
+    # ask the tab to refresh instead of mixing pages from different snapshots.
     def transcript_page(self, conversation, count, start):
         # Public turns are immutable once published. Export is the same data across all pages.
         with self.lock:
@@ -199,6 +209,8 @@ class Chat(Operations):
         elif action == "refresh":
             result["message"] = "Sessions refreshed."
 
+    # This is where a queued request becomes a call to the shared Python backend. Finish
+    # slow work before taking the lock to publish the result to all tabs.
     def execute(self, data):
         action = data["action"]
         if action in REVIEW_ACTIONS:

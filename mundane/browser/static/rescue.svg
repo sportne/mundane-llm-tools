@@ -1,6 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 176" fill="none">
   <title>Rescue at dusk</title>
   <desc>A Navy helicopter hovers over the sea, hoisting a rescue swimmer above the spray.</desc>
+  <!-- The drawing is painted in file order. First define the gradient and shading, then
+       draw the distant scenery so the helicopter and spray can cover parts of it. -->
   <defs>
     <linearGradient id="sun" x2="0" y2="1">
       <stop stop-color="#ffcd78"/><stop offset=".65" stop-color="#ff8340"/><stop offset="1" stop-color="#de5432"/>
@@ -24,6 +26,8 @@
   <path fill="#70929e" d="m68 50 11-1 113 12-4 9Z"/>
   <path fill="#f7833c" d="m98 49 12 1-5 10-12-2zm16 2 5 1-5 10-5-1z"/>
   <path fill="#162f40" d="m70 48-27 7 4 3 39-2 19-8-4-2Z"/>
+  <!-- Both circles for the tail rotor share a center (cx, cy). The radius r
+       distinguishes the sweep of the blades from the small hub. -->
   <circle cx="65" cy="33" r="24" stroke="#e9a967" stroke-width="1.4" stroke-dasharray="21 16.7"/>
   <path stroke="#34566a" stroke-width="4" d="m48 19 34 28m-31 3 28-34"/>
   <path stroke="#91adba" stroke-width="2" d="m48 19 34 28m-31 3 28-34"/>

@@ -14,6 +14,9 @@ class Fixture(BaseHTTPRequestHandler):
             filename, mime = ASSETS[self.path]
             body = (STATIC / filename).read_bytes()
             if self.path == "/":
+                # Load the real page with a test script as its entry point. That script
+                # supplies sample API replies before it starts app.js, so no model or
+                # workspace is needed.
                 body = body.replace(b'src="/app.js"', b'src="/frontend.js"')
         else:
             return self.send_error(404)

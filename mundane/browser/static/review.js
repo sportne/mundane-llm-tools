@@ -2,12 +2,17 @@ import { renderPatch } from "./diff.js";
 import { downloadText, element, format } from "./format.js";
 
 const $ = selector => document.querySelector(selector);
+// Compare asks Python for the committed changes, Review requests model feedback, and
+// Evidence loads a patch or cited source. These actions share a comparison ID once the
+// commits are pinned.
 const actions = ["compare", "review", "evidence"];
 const mode = $("#compareMode");
 const comparisonName = value => value === "merge-base" ? "Common ancestor" : "Branch tips";
 let current, action, rendered, lastResult, open;
 const refs = () => [$("#base").value.trim(), $("#head").value.trim()];
 
+// Keep both screens in the document. Hiding the chat preserves the draft and loaded
+// conversation. sessionStorage remembers the selected screen across reloads in this tab.
 function switchTo(review) {
   open = review;
   $("#layout").hidden = review;
@@ -71,6 +76,8 @@ function cite(index, title) {
 
 const label = ref => ref.side + ":" + ref.path + ":" + ref.line;
 
+// After formatting the report, turn matching inline code such as head:stock.py:2 into a
+// button. Leave examples inside preformatted code blocks alone.
 function narrative(node, text) {
   format(node, text);
   for (const code of node.querySelectorAll(":not(pre) > code")) {
@@ -79,6 +86,8 @@ function narrative(node, text) {
   }
 }
 
+// Use the comparison stored with the report when exporting. The reader may already have
+// entered new branch names or selected a different mode.
 export function reviewText({mode, base, head, report}) {
   return "# Commit review\n\nComparison: " + comparisonName(mode) +
     "\nBase: " + base + "\nHead: " + head + "\n\n" + report + "\n";
@@ -129,6 +138,8 @@ function overview(demo, reviewing) {
 
 function files() {
   const list = $("#files");
+  // This assignment takes the named properties from current into local variables. Each file
+  // button uses its position in files when asking Python for a patch.
   const {files, partial, findings, references} = current;
   const count = files.length + (partial ? "+" : "");
   $("#changesTab").textContent = "Changes (" + count + ")";
@@ -149,10 +160,14 @@ function files() {
   if (partial) list.append(element("small", "Showing the first page of changes."));
 }
 
+// diff.js puts the original and updated line numbers on the displayed rows. A line number
+// alone is ambiguous, so match the filename and the side of the change too.
 function lineFor(ref) {
   if (selected === ref.path) return patch.querySelector('[data-' + ref.side + '="' + ref.line + '"]');
 }
 
+// Each finding points to one primary entry in the references list. Insert a collapsible
+// note only when that exact line is on screen. Overview still holds the full report.
 function comments() {
   for (const note of patch.querySelectorAll(".finding")) note.remove();
   current.findings.forEach(({primary, title, severity, body}, i) => {
@@ -174,6 +189,7 @@ function comments() {
       reveal(report.querySelector('[data-finding="' + i + '"]') || report.querySelector(selector));
     };
     note.append(heading, message, back);
+    // In split view place the comment below both columns so it spans the row.
     (line.closest(".diffPair") || line).after(note);
   });
 }
@@ -222,6 +238,8 @@ function jump(index) {
   return true;
 }
 
+// Jump immediately if this patch already shows the citation. Otherwise request evidence by
+// index and remember where the reader came from for the Back button.
 function goTo(index, button, finding = current.findings.findIndex(f => f.primary === index)) {
   findingIndex = finding;
   countFindings();
@@ -279,6 +297,9 @@ function comparisonError(error = "", field) {
   if (!field) $("#compare").before(message);
 }
 
+// The form holds the next request. current holds the last successful comparison. If they
+// disagree, keep the old results readable and require a fresh comparison before running a
+// review.
 function matchPair() {
   const pair = refs();
   const stale = current && (current.mode !== mode.value || current.refs.some((v, i) => v !== pair[i]) ||
@@ -317,6 +338,8 @@ function newComparison(demo) {
   show(report);
 }
 
+// app.js calls this for each new state. Register handlers once. The server shares
+// comparison results across tabs, while each tab tracks which file and view it has open.
 export function reviewPage(data, dispatch, submit) {
   if (data.demoGit === false) return;
   action = dispatch;
@@ -348,6 +371,8 @@ export function reviewPage(data, dispatch, submit) {
   const result = actions.includes(data.result?.action) ? data.result : null;
   const changed = !rendered || rendered.id !== data.comparison?.id;
   current = data.comparison;
+  // Redrawing the entire patch would lose the scroll position and open comments. During the
+  // first review we can update just the Overview message.
   const updated = changed || rendered.report !== current?.report;
   const reviewing = data.active?.action === "review" && !current?.report;
   if (updated || rendered.reviewing !== reviewing) {

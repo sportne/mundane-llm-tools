@@ -1,3 +1,5 @@
+/* JavaScript switches screens with the hidden attribute. Keep it effective even on
+   elements that have their own display rules, such as grids and button rows. */
 [hidden] { display: none !important }
 #switch { display: flex; align-items: center; gap: 2px; background: var(--side); border-radius: 11px; padding: 3px; margin: 0 12px 0 auto; border: 1px solid var(--line) }
 #switch button, .work button { font-size: 14px; display: flex; align-items: center; justify-content: center; gap: 7px; font-weight: 500; padding: 7px 12px }
@@ -7,6 +9,8 @@
 #remote { color: var(--ok); font-size: 13px; overflow-wrap: anywhere }
 #notice, #uncertain { padding: 8px 24px; background: var(--tint); text-align: center }
 #remote.error, #uncertain { color: var(--ink) }
+/* The review and migration screens share a two-column grid. The left rail has a bounded
+   width. The right column gets the rest and can shrink to fit the window. */
 .work:not([hidden]) { flex: 1; display: grid; grid-template-columns: clamp(285px, 26vw, 390px) minmax(0, 1fr); min-height: 0; overflow-wrap: anywhere }
 .rail { background: var(--side); border-right: 1px solid var(--line); padding: 30px 24px; overflow-y: auto }
 .work label { display: block; font-size: 13px; font-weight: 600; margin: 12px 0 }
@@ -32,6 +36,8 @@
 .bar { margin-bottom: 24px }
 .bar h1, .bar h2 { margin: 0 auto 0 0; font-size: 27px; letter-spacing: -.035em }
 .row { margin: 15px 0 }
+/* Nest vertical layouts so the toolbar can stay above the scrollable patch, source or
+   report. A long line of code should never push the controls off screen. */
 #reviewDesk, #changes, #source { display: flex; flex-direction: column; min-height: 0; min-width: 0 }
 #reviewDesk { padding: 0 clamp(16px, 2.6vw, 44px); overflow: auto }
 #review .reviewBar { margin: 22px 0 12px; gap: 12px }
@@ -46,6 +52,8 @@
 #reviewNav { border-bottom: 1px solid var(--line); margin-bottom: 18px }
 #reviewNav button { border: 0; border-radius: 0; color: var(--muted); background: none; padding: 10px 12px; border-bottom: 2px solid transparent }
 #reviewNav button:hover, #reviewNav #reviewReady { color: var(--ink) }
+/* Use the same state for styling and accessibility. review.js marks the active view as
+   pressed and the selected file as current. */
 #reviewNav button[aria-pressed=true] { border-color: var(--accent); color: var(--text); font-weight: 600 }
 #reviewStatus, #reviewReady { margin-left: auto; font-size: 13px; color: var(--muted) }
 #reviewStatus:empty { display: none }
@@ -72,6 +80,8 @@
 #changes .patch { border: 0 }
 .patchInfo summary { font-size: 12px; color: var(--muted); padding: 6px 18px; border-bottom: 1px solid var(--line) }
 #changes .line.focusLine { box-shadow: inset 3px 0 var(--accent); outline: none }
+/* review.js inserts a collapsible finding after the code row it belongs to. The summary
+   stays visible when the explanation is folded away. */
 .finding { margin: 10px 18px 15px; padding: 12px 16px; background: var(--paper); border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 9px; font: 15px/1.5 "Segoe UI", sans-serif; box-shadow: var(--shadow) }
 .finding summary { cursor: pointer; font-weight: 600 }
 .finding summary small { float: right; font-weight: 400; padding-left: 8px }
@@ -95,6 +105,8 @@
 #port pre, #port code, #portQuestion { white-space: pre-wrap }
 #port pre { background: var(--side); padding: 12px; border-radius: 8px }
 #port h2 { margin: 16px 0 10px }
+/* port-prompts.js fills this area with controls for the pending migration question. The
+   grid below fits as many choices per row as the available width allows. */
 #questionBox { min-width: 0; border: 1px solid var(--line); background: var(--surface); border-radius: 12px; padding: 20px; margin: 0 0 24px; box-shadow: var(--shadow) }
 #port #portQuestion { margin: 0 0 14px; font-size: 18px; outline: none }
 #replyChoices p { white-space: pre-wrap; font-size: 14px; margin: 10px 0 }
@@ -119,6 +131,8 @@
 .verification small { display: block }
 .componentGrid { display: grid; grid-template-columns: minmax(155px, 35%) minmax(0,1fr); gap: 16px; margin: 20px 0; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); padding: 16px }
 .componentGrid p { margin: 9px 0 0; font-size: 13px; color: var(--muted) }
+/* Tighten spacing in short desktop windows so more of the changed file list fits below
+   the comparison controls. */
 @media (max-height: 720px) {
   #review .rail { padding-block: 14px }
   #review .rail > h2 { margin-bottom: 8px }

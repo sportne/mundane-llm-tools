@@ -16,6 +16,8 @@ EVENT_LIMIT = 60
 ERRORS = (RuntimeError, ValueError, OSError, WorkspaceError)
 
 
+# Chat and the migration dashboard share this handoff between HTTP handlers and the main
+# thread. Each tab reads the same state and can submit work against the version it saw.
 class Operations:
     disconnect_timeout = 90
     remote = None
@@ -29,6 +31,8 @@ class Operations:
         self.pending = self.decision = self.last_change = None
         self.jobs = queue.Queue()
         self.stop = threading.Event()
+        # A job keeps one sequence number from start to finish. Each visible change within
+        # that job advances the revision used by the page to ask for updates.
         self.revision = self.sequence = 0
         self.active = self.result = None
 
@@ -49,6 +53,8 @@ class Operations:
                 return None
             active = None
             if self.active:
+                # The server converts this snapshot to JSON after releasing the lock. Copy
+                # the growing lists now so later events cannot change the reply mid-send.
                 active = dict(self.active, events=self.active["events"].copy(), stopping=self.stop.is_set())
                 if "writes" in active:
                     active["writes"] = active["writes"].copy()
@@ -58,6 +64,8 @@ class Operations:
     def enqueue(self, data):
         action = data["action"]
         with self.lock:
+            # Check and reserve the slot under one lock. Two tabs can both show an enabled
+            # button, but only one can start work at that revision.
             if self.active or data["revision"] != self.revision:
                 return False
             if action in ("new", "load") and self.info["dirty"] and data.get("discard") is not True:
@@ -111,6 +119,8 @@ class Operations:
             try:
                 while self.pending and self.connected():
                     # Let Windows deliver Ctrl+C while a proposal is visible.
+                    # Waiting temporarily releases the lock so a request can record a reply
+                    # or cancellation. The loop checks again after every wake-up.
                     self.lock.wait(0.2)
                 interaction.check_cancelled()
                 if "path" in preview:
@@ -119,6 +129,8 @@ class Operations:
             finally:
                 self.pending = self.decision = None
 
+    # One job can ask several questions. Match both the job and the individual prompt so a
+    # delayed click cannot answer the next one.
     def decide(self, turn, proposal_id, approved):
         with self.lock:
             if (not self.pending or not self.connected() or self.pending["turn"] != turn
@@ -199,5 +211,7 @@ class Operations:
             data = self.jobs.get(timeout=timeout)
         except queue.Empty:
             return
+        # Route the existing tools' progress and approval callbacks to this controller for
+        # the duration of the job.
         with interaction.using(self, self.stop):
             self.execute(data)

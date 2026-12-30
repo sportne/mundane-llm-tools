@@ -1,9 +1,13 @@
+/* These colors are shared by file approvals and committed changes. The signs on each
+   line also distinguish additions from deletions. */
 :root { --plus: #176542; --minus: #a53535; --add-bg: #e3f5e9; --remove-bg: #fce8e6 }
 :root.dark { --plus: #94deac; --minus: #ffaaa2; --add-bg: #19392c; --remove-bg: #462727 }
 .badge.automatic, .hint.automatic { color: var(--ink); font-weight: 600 }
 .badge.automatic { background: var(--tint) }
 #reviewEdit { display: flex; align-items: center; gap: 9px; margin: 9px auto 0; background: var(--tint); color: var(--ink); font-size: 14px; font-weight: 600; padding: 8px 14px }
 #approval { border: 1px solid var(--line); border-radius: 17px; padding: 0; width: min(850px, 94vw); max-width: none; max-height: 92dvh; background: var(--surface); color: var(--text); box-shadow: 0 18px 85px #13100948 }
+/* Only lay out the dialog when the browser has set its open attribute. The backdrop is
+   the layer between the dialog and the page behind it. */
 #approval[open] { display: flex; flex-direction: column }
 #approval::backdrop { background: #15141481 }
 .reviewHeading, .reviewFile, .reviewActions, #approveEdit { display: flex; align-items: center; gap: 10px }
@@ -16,9 +20,13 @@
 #added, #removed { font: 600 13px ui-monospace, Consolas, monospace }
 #added { margin-left: auto; color: var(--plus) }
 #removed { color: var(--minus) }
+/* The patch scrolls within the preview. A fixed-width font keeps code aligned and
+   disabling ligatures keeps adjacent punctuation visibly separate. */
 .patch { overflow: auto; font: 13px/1.9 ui-monospace, "Cascadia Mono", Consolas, monospace; border-bottom: 1px solid var(--line); min-height: 64px; outline-offset: -2px; font-variant-ligatures: none }
 .patch:focus { outline: none }
 .patch:focus-visible { box-shadow: inset 0 0 0 1px var(--muted) }
+/* diff.js supplies four columns for a unified diff. Old number, new number and sign have
+   fixed widths in font units (em). Code takes the remaining space (1fr). */
 .patch .line { display: grid; grid-template-columns: 4.3em 4.3em 2em 1fr; min-height: 1.9em }
 .patch .line span { text-align: right; padding-right: .7em; border-right: 1px solid color-mix(in srgb, var(--muted) 17%, transparent); user-select: none; color: var(--muted); font-size: 12px }
 .patch code, .patch pre { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; padding-right: 10px; unicode-bidi: isolate }
@@ -37,6 +45,8 @@
 #approveEdit:hover { background: #b74013 }
 #approveEdit svg { width: 17px; height: 17px }
 .reviewActions button:disabled { opacity: .55 }
+/* After a decision the chat shows the outcome recorded by Python. These classes
+   distinguish a saved file from a failed or expired edit. */
 .receipt { display: flex; align-items: baseline; flex-wrap: wrap; gap: 5px 12px; border-radius: 10px; padding: 10px 14px; border: 1px solid var(--line); font-size: 13px; margin: 0 0 15px; background: var(--side) }
 .receipt.saved { background: var(--add-bg); color: var(--plus); border-color: transparent }
 .receipt.failed, .receipt.expired { background: var(--remove-bg); color: var(--minus); border-color: transparent }

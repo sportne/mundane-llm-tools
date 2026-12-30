@@ -1,6 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 176" fill="none">
   <title>Homeward bound</title>
   <desc>A surfaced US Navy submarine passes a lighthouse at sunrise, flying the American flag from its sail.</desc>
+  <!-- Each gradient blends the colors at its stops. The sun and hull refer to separate
+       gradients by ID, and a repeating pattern adds texture to selected surfaces. -->
   <defs>
     <linearGradient id="sun" x2="0" y2="1">
       <stop stop-color="#ffd687"/><stop offset=".57" stop-color="#ff914a"/><stop offset="1" stop-color="#db5b32"/>
@@ -48,6 +50,8 @@
   <path stroke="#1a3143" stroke-width="3" stroke-dasharray="5 3" d="M172 64h22"/>
 
   <!-- Curved pressure hull and wet casing -->
+  <!-- In a path, M moves to a point. Lowercase q and c draw curves using offsets from
+       the current point. The waves painted later cover the bottom of the hull. -->
   <path fill="url(#steel)" d="M41 124q5-30 68-32c93-4 168-2 219 8l61 14-25 20-254 11Z"/>
   <path fill="#132b3d" d="M45 119c86-22 246-17 337-5l-17 19-259 14-66-18Z"/>
   <path fill="url(#shade)" d="M170 100q91-6 173 6l-135 6Z"/>

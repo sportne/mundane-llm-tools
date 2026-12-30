@@ -53,6 +53,8 @@ def recorded(log):
     return pairs
 
 
+# Keep session objects on the server. Send the sidebar a display name and an ID it can
+# return on a later request. JavaScript dates use milliseconds.
 def catalog(session):
     items = session.available()
     rows = [dict(id=item.id, name=redact(item.name, session.credentials), kept=item.kept,

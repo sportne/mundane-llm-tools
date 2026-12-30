@@ -2,6 +2,8 @@
 /* The desktop app can host the browser in a narrow split pane. */
 #toggleSessions { margin-left: -9px; margin-right: 6px }
 #toggleSessions[aria-expanded=true] { color: var(--text); background: var(--soft) }
+/* clamp sets a minimum, preferred width and maximum. Here the sidebar aims for 19
+   percent of the window width, within the two pixel limits. */
 #sessions { width: clamp(244px, 19vw, 305px); background: var(--side); color: var(--muted); border-right: 1px solid var(--line); padding: 20px 14px 0; display: flex; flex-direction: column; flex-shrink: 0 }
 #layout [hidden], #dialog [hidden] { display: none }
 #sessions h2 { margin: 19px 0 6px; padding-left: 9px; font-size: 13px; color: var(--muted); font-weight: 600 }
@@ -15,6 +17,8 @@
 .filter svg { width: 16px }
 #filter { width: 100%; min-width: 0; color: var(--text); font: inherit; font-size: 13px; background: transparent; border: none; padding: 0; outline: none }
 #filter::placeholder { color: var(--muted) }
+/* Only the list stretches and scrolls. The search field and storage information stay in
+   place as sessions accumulate. */
 #sessionList { overflow-y: auto; margin-bottom: 14px; font-size: 13px; flex: 1 }
 #sessionList p { padding: 0 10px; text-wrap: pretty }
 .entry { margin-bottom: 4px; gap: 0; border-radius: 10px; padding-right: 4px }
@@ -29,6 +33,8 @@
 .openChat strong { color: var(--text); font-weight: 500; font-size: 14px }
 .current strong { color: var(--ink) }
 .openChat small { margin-top: 3px; font-size: 11.5px; color: var(--muted) }
+/* Reveal the delete control when the pointer is over the row or keyboard focus is
+   anywhere inside it. Opacity keeps its space reserved in either state. */
 .remove { opacity: 0 }
 .entry:hover .remove, .entry:focus-within .remove { opacity: 1 }
 .remove:hover { color: #d84b37; background: var(--surface) }
@@ -49,6 +55,8 @@
 #compact { margin-top: 14px; color: var(--text); font-size: 12px }
 #feedback { color: var(--muted); font-size: 13px; padding: 8px 12px; text-align: center; overflow-wrap: anywhere; max-width: 100% }
 #feedback.error { color: var(--ink); background: var(--tint) }
+/* sessions.js reuses this dialog for naming, confirmation and model discovery. The
+   catalog class below gives the model table extra space. */
 #dialog { color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 17px; padding: 24px; width: 440px; max-width: 90vw; max-height: 84vh; box-shadow: 0 15px 70px #16120c33 }
 #dialog::backdrop { background: #15141460 }
 #dialog h2 { margin: 0; font-size: 20px; font-weight: 600 }
@@ -66,6 +74,8 @@
 #modelList th { background: var(--side) }
 #modelList .selected { color: var(--ink); background: var(--tint) }
 .summary { font-weight: 600; font-size: 14px; color: var(--muted); margin-bottom: 10px }
+/* These widths match the panel controls in app.js. On a narrower desktop a sidebar can
+   float over the chat instead of squeezing the transcript. */
 @media (max-width: 1109px) {
   #inspector { position: absolute; inset: 0 0 0 auto; z-index: 2; box-shadow: -10px 0 26px #16120c1a }
 }

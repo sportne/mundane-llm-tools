@@ -59,6 +59,8 @@ class Connection:
         self.request(lambda: (check(self.client), None))
 
 
+# Several tools can share a service. Publish one status for that group so tools.js can show
+# the last check or real request beside the service name.
 def register(chat, settings):
     clients = {}
     services = {name: dict(status="missing", tools=[]) for name in settings}

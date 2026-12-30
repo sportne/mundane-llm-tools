@@ -1,3 +1,5 @@
+/* This sheet adds the menus, paging and draft controls to the base chat styles in
+   app.css. Selectors separated by a comma share the same rules. */
 #tools, #exportChat { display: flex; align-items: center; gap: 6px; font-size: 13px; padding: 5px 8px }
 #exportChat { border: 1px solid var(--line); background: var(--surface) }
 #exportChat:enabled:hover { border-color: var(--ink) }
@@ -11,6 +13,8 @@
 .chatDialog p { font-size: 13px; color: var(--muted); margin: 14px 0 0 }
 #toolMenu[open] { display: flex; flex-direction: column }
 #toolSearch { font: inherit; color: inherit; padding: 9px 13px; border-radius: 8px; border: 1px solid var(--line); background: var(--paper) }
+/* The tool list scrolls inside its dialog, keeping the search field above it. tools.js
+   adds a section for each group and marks service status with a class. */
 #toolGroups { overflow: auto; padding-right: 8px; margin-top: 12px }
 #toolGroups section { padding: 6px 0 14px }
 #toolGroups section + section { border-top: 1px solid var(--line); padding-top: 15px }
@@ -26,6 +30,8 @@
 #exportMenu { width: min(460px, 92vw) }
 #exportMenu [data-format] { width: 100%; justify-items: start; border: 1px solid var(--line); margin-top: 10px; text-align: left; padding: 11px 14px }
 #exportStatus:empty { display: none }
+/* Sticky positioning keeps the navigation at the top of the scrolling conversation. The
+   scroll margin below leaves room for it when jumping to a reply. */
 #paging { display: flex; gap: 8px; align-items: center; justify-content: center; position: sticky; top: 0; z-index: 1; background: var(--paper); color: var(--muted); font-size: 13px; padding: 6px; border-bottom: 1px solid var(--line); width: 100% }
 #paging.single { height: 0; padding: 0; border: 0; align-items: flex-start }
 #paging.single > :not(#latest) { display: none }
@@ -33,6 +39,8 @@
 #paging ~ #transcript .byline { scroll-margin-top: 48px }
 #transcript article { content-visibility: auto; contain-intrinsic-size: auto 230px }
 #transcript article:last-child { content-visibility: visible }
+/* Both approval and review use diff.js. Split mode places two line cells in equal
+   columns, with blank cells where one side has no corresponding line. */
 #approval.split { width: min(1440px, 96vw) }
 .diffModes { display: flex; gap: 2px; margin-left: auto; border-radius: 8px; padding: 3px; background: var(--side); border: 1px solid var(--line) }
 .diffModes button, #changes .diffModes button { font-size: 12px; padding: 4px 10px; white-space: nowrap; background: none; border: none }
@@ -46,6 +54,8 @@
 .diffTitles strong { padding: 6px 16px }
 .patch .endnote { display: block; padding: 0 0 0 4px; font-size: 12px }
 .patch .hunk { white-space: pre-wrap; overflow-wrap: anywhere }
+/* format.js creates these elements only for the formatting it recognizes. Restrict the
+   styles to answers so other controls keep their own appearance. */
 .answer a { color: var(--ink); text-underline-offset: 3px; overflow-wrap: anywhere }
 .answer blockquote > :first-child { margin-top: 0 }
 .answer ul ul, .answer ol ol, .answer li > ul, .answer li > ol { margin: .25em 0 }
@@ -59,6 +69,8 @@
 .answer .language { font-size: 12px; color: var(--muted); margin-top: 10px }
 .answer .language + pre { margin-top: 4px }
 .answer pre, .answer .table { max-height: 60vh }
+/* This strip belongs to the current tab. app.js shows recovery controls when a chat
+   switch sets aside an unsent message. */
 #draftScope { color: var(--ink); margin-right: 14px; font-weight: 500 }
 #draftRecovery { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 13px; color: var(--muted) }
 #draftRecovery span { flex: 1 }

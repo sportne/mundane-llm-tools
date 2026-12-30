@@ -17,6 +17,8 @@ from .chat import Chat
 from .server import serve
 
 
+# Stand in for the service that normally answers network requests. This lets the Tools menu
+# exercise its connection check without a Jira account.
 class DemoJira:
     """Provide two real Jira tool definitions with an offline transport."""
     name = "jira"
@@ -32,6 +34,8 @@ class DemoJira:
         return issue
 
 
+# Choose a scripted reply from the conversation so the normal chat loop, tool calls and
+# browser approvals still run. The demo needs no model server.
 class DemoClient(Client):
     def list_models(self):
         return [{"id": self.model.name, "context_window": self.model.context_window, "capabilities": ["tools"]}]
@@ -134,6 +138,8 @@ def call(messages, name, **args):
     return dict(role="assistant", content=None, tool_calls=[request]), {}
 
 
+# Each tool result comes back as another message. Use that history to step through the diff,
+# the implementation and the test before returning a report.
 def demo_review(messages):
     with waiting("Reviewing the committed stock check"):
         pause(0.65)
@@ -280,6 +286,8 @@ def main():
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests"))
     from scratch import scratch_workspace
 
+    # The browser uses the regular server. Changes made during the walkthrough live in this
+    # temporary workspace, which is removed on exit.
     with scratch_workspace() as root:
         project = root / ("legacy" if args.port else "inventory")
         project.mkdir()

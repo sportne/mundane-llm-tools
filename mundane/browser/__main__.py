@@ -22,8 +22,12 @@ def main(argv=None):
     parser.set_defaults(setup=False, base_url=None)
     args = parser.parse_args(argv)
     try:
+        # Use the same settings as the terminal command. Here --port selects a code
+        # migration. The operating system chooses the network port separately in server.py.
         args.command = "port" if args.port else "chat"
         model, access, options = load(args)
+        # Both screens use the same HTTP server. The object passed to serve decides which
+        # actions the page can request.
         if args.port:
             from ..port.host import connect
             from .migrations import Dashboard

@@ -11,6 +11,8 @@ from urllib.parse import parse_qs
 from . import chat, migrations, reviews
 
 STATIC = Path(__file__).with_name("static")
+# The browser asks for each page, script, style sheet and image by URL. Map only known URLs
+# to packaged files. The second value tells the browser how to interpret the bytes.
 ASSETS = {
     "/": ("index.html", "text/html"),
     "/app.css": ("app.css", "text/css"),
@@ -44,6 +46,8 @@ class Server(ThreadingHTTPServer):
         self.assets = {path: ((STATIC / name).read_bytes(), mime)
                        for path, (name, mime) in ASSETS.items()}
         self.token = secrets.token_urlsafe(32)
+        # 127.0.0.1 accepts connections on this machine only. Port zero asks the OS to
+        # choose an available port for this run.
         super().__init__(("127.0.0.1", 0), Handler)
         self.host = f"127.0.0.1:{self.server_port}"
         self.origin = "http://" + self.host
@@ -57,6 +61,8 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    # Static assets already contain bytes. For API replies, JSON encodes Python lists and
+    # dictionaries as text that JavaScript can read with response.json().
     def reply(self, status, body=b"", mime="application/json"):
         if not isinstance(body, bytes):
             body = json.dumps(body).encode()
@@ -66,11 +72,16 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Content-Type-Options", "nosniff")
+        # Ask the browser to load resources from this server, block embedding in other pages
+        # and prevent ordinary form navigation. app.js submits forms through the API.
         self.send_header("Content-Security-Policy", "default-src 'self'; object-src 'none'; "
                          "base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
         self.end_headers()
         self.wfile.write(body)
 
+    # Host identifies the destination. Origin identifies the page making the request and can
+    # be absent on reads. The page needs to load before app.js can attach the secret token
+    # to API calls.
     def allowed(self):
         if self.headers.get_all("Host") != [self.server.host]:
             return False
@@ -82,6 +93,8 @@ class Handler(BaseHTTPRequestHandler):
         auth = self.headers.get("Authorization", "")
         return secrets.compare_digest(auth.encode(), ("Bearer " + self.server.token).encode())
 
+    # The standard library calls do_GET for reads. A question mark separates the route from
+    # parameters such as the first transcript turn to return.
     def do_GET(self):
         if not self.allowed():
             return self.reply(403)
@@ -106,6 +119,8 @@ class Handler(BaseHTTPRequestHandler):
             params = parse_qs(query, max_num_fields=2, strict_parsing=True)
             if params.keys() - {"after", "seen"} or any(len(v) != 1 for v in params.values()):
                 raise ValueError
+            # app.js sends the last revision it received and how many turns it has seen. A
+            # 204 response means nothing changed, so the page can skip redrawing.
             after = int(params.get("after", [-1])[0])
             seen = int(params.get("seen", [0])[0])
             if seen < 0:
@@ -139,6 +154,8 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(payload.decode("utf-8"))
             if not isinstance(data, dict):
                 raise ValueError
+            # New work goes on the queue. Replies, approvals and stops must reach the
+            # running job directly because it may already be waiting for this tab.
             if self.path == "/api/reply":
                 if (not self.server.chat.port or data.keys() != {"turn", "id", "answer"}
                         or type(data["turn"]) is not int or not isinstance(data["id"], str)
@@ -182,11 +199,15 @@ class Handler(BaseHTTPRequestHandler):
                 accepted = self.server.chat.cancel(data["id"])
         except (ValueError, RecursionError):
             return self.reply(400)
+        # 202 means accepted. The page polls for the outcome. A 409 means the request no
+        # longer fits the current state, for example after another tab took action.
         return self.reply(202 if accepted else 409)
 
 
 def serve(chat, *, launch=True):
     with Server(chat) as server:
+        # Keep HTTP requests responsive on background threads while the main thread runs one
+        # job at a time, even during a long model call or approval prompt.
         listener = threading.Thread(target=server.serve_forever, args=(0.1,), daemon=True)
         listener.start()
         try:

@@ -1,6 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 176" fill="none">
   <title>Off the bow</title>
   <desc>A twin-tail jet climbs away from the flight deck of a US Navy carrier in the evening sun.</desc>
+  <!-- The parked aircraft is a group of paths drawn once here. Each use element below
+       places a copy on the deck. translate sets its position and scale adjusts its
+       size. -->
   <defs>
     <linearGradient id="sun" x2="0" y2="1">
       <stop stop-color="#ffcb78"/><stop offset=".6" stop-color="#ff8542"/><stop offset="1" stop-color="#d85432"/>

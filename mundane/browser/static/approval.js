@@ -7,6 +7,8 @@ const review = $("#reviewEdit");
 const buttons = [$("#approveEdit"), $("#rejectEdit"), $("#stopEdit")];
 let pending, available = false, sending = false;
 
+// The policy names describe when Python asks for approval. For example, "never" means that
+// a permitted write can proceed automatically.
 export function permissions(data) {
   const automatic = data.policy === "never";
   const mode = { always: "Ask before writing", never: "Automatic writes", disabled: "Read only" };
@@ -28,6 +30,8 @@ function show() {
   $("#diff").focus();
 }
 
+// Closing the dialog only hides the preview. The same pending proposal can be reopened
+// until the server receives a decision or ends the turn.
 review.onclick = show;
 $("#hideEdit").onclick = () => modal.close();
 
@@ -39,6 +43,8 @@ export function approvalControls(online, busy) {
       "Approval applies only to this change. Reject skips it and lets work continue.";
 }
 
+// Repeated state updates can contain the same proposal. Only rebuild the preview for a new
+// ID so the reader keeps their place while inspecting a file.
 export function showProposal(change, submit) {
   if (change?.id === pending?.id) return;
   modal.close();
@@ -57,6 +63,8 @@ export function showProposal(change, submit) {
   $("#removed").textContent = "−" + change.removed;
   renderPatch($("#diff"), change.diff, ["Original", "Proposed"]);
   for (const button of buttons) {
+    // The handler remembers the proposal that created it. Guard against a second click or a
+    // replaced proposal. Only the IDs and the decision go back to Python.
     button.onclick = async event => {
       if (!available || sending || change.id !== pending?.id || event.detail > 1) return;
       sending = true;
@@ -79,6 +87,8 @@ export function writeLabel(status) {
     expired: "Expired", unchanged: "Unchanged" }[status] || status;
 }
 
+// An approval grants permission. The tool can still fail, so show the outcome Python
+// recorded for each attempted change.
 export function writeReceipts(answer, writes) {
   for (const {write, change, text} of writes) {
     const box = element("div", undefined, "receipt " + write);

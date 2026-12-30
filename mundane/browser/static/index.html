@@ -5,14 +5,21 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Mundane</title>
   <link rel="icon" href="/mark.svg">
+  <!-- This file supplies the structure of the page. The browser applies the linked CSS
+       files in order. Paths beginning with / are served by the same local Python
+       server. -->
   <link rel="stylesheet" href="/app.css">
   <link rel="stylesheet" href="/sessions.css">
   <link rel="stylesheet" href="/approval.css">
   <link rel="stylesheet" href="/work.css">
   <link rel="stylesheet" href="/chat.css">
+  <!-- The browser waits for the HTML to be parsed before running this module. Start in
+       app.js to follow the imports, button handlers and first request for state. -->
   <script type="module" src="/app.js"></script>
 </head>
 <body>
+  <!-- A symbol defines an icon once. Each use element points to an ID in this document,
+       such as #panel, so buttons can share the drawing. -->
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
     <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></symbol>
     <symbol id="wrench" viewBox="0 0 24 24"><path d="M21 6.5A6 6 0 0 1 13.3 14L6 21.3a2.4 2.4 0 0 1-3.4-3.4L10 10.6A6 6 0 0 1 17.5 3L14 6.5 17.5 10Z"/></symbol>
@@ -42,7 +49,12 @@
     <symbol id="pulse" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></symbol>
     <symbol id="meter" viewBox="0 0 24 24"><path d="M4 18a10 10 0 1 1 16 0Zm8-5 5-5"/></symbol>
   </svg>
+  <!-- An id names one element. A class groups elements for styling. JavaScript uses IDs
+       to find controls and toggles hidden to show different screens without leaving the
+       page. -->
   <header>
+    <!-- aria-label gives the icon a spoken name. aria-controls names the panel it
+         toggles. app.js also tells assistive technology when the panel is expanded. -->
     <button id="toggleSessions" aria-controls="sessions" aria-label="Toggle sessions" title="Toggle sessions"><svg><use href="#panel"/></svg></button>
     <img src="/mark.svg" alt="" width="32"><strong>Mundane</strong>
     <span class="slash">/</span>
@@ -58,6 +70,9 @@
   </header>
   <div id="notice" role="alert" hidden></div>
   <div id="uncertain" role="alert" hidden></div>
+  <!-- The chat layout has three columns. sessions.js fills the left list,
+       conversation.js manages the central transcript, and app.js updates the workspace
+       details on the right. -->
   <div id="layout">
     <nav id="sessions" aria-label="Chat sessions">
       <button id="newChat"><svg><use href="#plus"/></svg>New chat</button>
@@ -78,6 +93,9 @@
       <button id="reviewEdit" hidden><svg><use href="#pencil"/></svg>Review pending change</button>
       <div id="scroll">
         <section id="welcome">
+          <!-- The data-scenes attribute is a list for welcomeScene() to choose from. It
+               sets the image source when a new chat opens. Empty alt marks the art as
+               decorative. -->
           <img class="art" data-scenes="/launch.svg /carrier.svg /submarine.svg /rescue.svg" alt="">
           <h1>Explore your workspace</h1>
           <p id="intro">Ask about the code, trace a workflow, or find a place to start.</p>
@@ -87,6 +105,8 @@
             <button><svg><use href="#code"/></svg><svg><use href="#arrow"/></svg><span>Explain the tests</span></button>
           </div>
         </section>
+        <!-- The server sends recent turns first. These controls let the reader load
+             earlier pages into the same transcript area. -->
         <div id="paging" hidden>
           <button id="older">← Older</button><span id="range"></span>
           <button id="newer">Newer →</button><button id="latest">Latest</button>
@@ -99,6 +119,9 @@
           <button type="button" id="restoreDraft">Restore draft</button>
           <button type="button" id="discardDraft">Discard</button>
         </div>
+        <!-- Send submits this form. The other buttons use type="button" so opening a
+             menu cannot send a draft. app.js handles submission without reloading the
+             page. -->
         <form>
           <textarea rows="1" aria-label="Message Mundane" placeholder="Ask about your workspace…" maxlength="40000" disabled></textarea>
           <div class="controls">
@@ -130,6 +153,8 @@
       </section>
     </aside>
   </div>
+  <!-- review.js keeps the comparison controls on the left and switches the right side
+       between a report, a patch and supporting source code. -->
   <section class="work" id="review" aria-label="Commit review" hidden>
     <div class="rail">
       <h2><svg><use href="#branch"/></svg>Compare revisions</h2>
@@ -161,6 +186,8 @@
         <span id="reviewStatus" role="status"></span>
         <button id="reviewReady" hidden>Review ready · Open overview →</button>
       </div>
+      <!-- These containers start empty. JavaScript fills them with the response from
+           Python. tabindex="0" lets a keyboard user focus and scroll the patch. -->
       <div id="report"></div>
       <section id="changes" hidden>
         <div class="codeBar">
@@ -180,6 +207,8 @@
       </section>
     </div>
   </section>
+  <!-- The migration dashboard is selected at startup. In this code, port means moving a
+       project to a new target language. -->
   <section class="work" id="port" aria-label="Migration dashboard" hidden>
     <div class="rail">
       <h2><svg><use href="#map"/></svg>Migrations<button id="reloadPorts" aria-label="Refresh migrations"><svg><use href="#refresh"/></svg></button></h2>
@@ -201,6 +230,8 @@
         <button id="resume" class="primary" hidden>Resume</button>
       </div>
       <div id="portStatus" role="status"></div>
+      <!-- Each workflow question gets its own controls in replyChoices. port-prompts.js
+           builds them from the question type returned by Python. -->
       <fieldset id="questionBox" aria-labelledby="portQuestion" hidden>
         <h2 id="portQuestion" tabindex="-1"></h2>
         <div id="replyChoices"></div>
@@ -221,6 +252,8 @@
       <div id="portLog"></div>
     </div>
   </section>
+  <!-- A dialog stays closed until JavaScript opens it. showModal() keeps keyboard focus
+       inside and blocks interaction with the page behind it. -->
   <dialog class="chatDialog" id="toolMenu" aria-labelledby="toolTitle">
     <div class="bar"><h2 id="toolTitle">Chat tools</h2><button id="closeTools" aria-label="Close tools"><svg><use href="#close"/></svg></button></div>
     <input type="search" id="toolSearch" placeholder="Filter tools or services…" aria-label="Filter tools or services" autofocus>
@@ -246,6 +279,8 @@
       <button id="confirm">Save</button>
     </div>
   </dialog>
+  <!-- Chat and migration share this file preview. Minimizing it leaves the decision
+       pending. approval.js connects the buttons to the specific proposal from Python. -->
   <dialog id="approval" aria-labelledby="approvalTitle" aria-describedby="approvalInfo">
     <div class="reviewHeading">
       <h2 id="approvalTitle">Review file change</h2>

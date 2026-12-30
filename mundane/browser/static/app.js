@@ -1,3 +1,6 @@
+// This is the entry point loaded by index.html. Each import brings in functions from a
+// neighboring file. To trace a message, start at the form handler at the bottom, then
+// follow submit, poll and update.
 import { updateTools } from "./tools.js";
 import { updateConversation } from "./conversation.js";
 import { clearReviewRequest, reviewPage, reviewControls } from "./review.js";
@@ -6,18 +9,25 @@ import { element, format } from "./format.js";
 import { setupSessions, updateSessions, sessionControls, confirmDraft } from "./sessions.js";
 import { permissions, approvalControls, showProposal, writeReceipts } from "./approval.js";
 
+// The browser turns HTML into a tree of objects called the DOM. Our $ shortcut finds the
+// first element matching a CSS selector. For example, $("#send") finds the button with
+// id="send".
 const $ = selector => document.querySelector(selector);
 const prompt = $("textarea");
 const send = $("#send");
 const transcript = $("#transcript");
 const scroll = $("#scroll");
 
+// The launcher puts the access token after # in the URL. Save it for reloads in this tab
+// and remove it from the address bar. request() adds it to API calls below.
 const token = location.hash.slice(1) || sessionStorage.getItem("access");
 if (location.hash) {
   sessionStorage.setItem("access", token);
   history.replaceState(null, "", "/");
 }
 
+// A button names its panel with aria-controls in index.html. Change both visibility and the
+// state reported to screen readers when it opens or closes.
 function panel(button, open) {
   const target = document.getElementById(button.getAttribute("aria-controls"));
   target.hidden = !open;
@@ -28,6 +38,8 @@ const left = $("#toggleSessions");
 const right = $("#toggle");
 panel(left, window.innerWidth >= 800);
 panel(right, window.innerWidth >= 1110);
+// Assigning a function to onclick tells the browser what to run later when someone
+// activates this button. The window widths match the floating panels in sessions.css.
 left.onclick = () => {
   if (window.innerWidth < 800) panel(right, false);
   panel(left, $("#sessions").hidden);
@@ -44,6 +56,8 @@ $("main").addEventListener("pointerdown", closeFloatingPanels);
 document.addEventListener("keydown", event => {
   if (event.key === "Escape" && !$("#dialog").open) closeFloatingPanels();
 });
+// Change one class on the top-level html element. The color variables in app.css then
+// update the page, and the icon offers the opposite theme.
 function theme(dark) {
   document.documentElement.classList.toggle("dark", dark);
   $("#theme use").setAttribute("href", dark ? "#sun" : "#moon");
@@ -91,6 +105,8 @@ function offerDraft(text) {
   else draft(text);
 }
 
+// The first server reply describes this workspace. Fill in the stable parts of the page
+// once and connect the controls to their handlers.
 function configure(data) {
   document.title = data.name + " · Mundane";
   $("#workspace").textContent = data.name;
@@ -122,7 +138,11 @@ function configure(data) {
   });
 }
 
+// Refresh button availability together. submitting covers the short wait for Python to
+// acknowledge a request. active describes a job that may run much longer.
 function controls() {
+  // Below, ?. stops at a missing value. Before the first reply, state?.active gives
+  // undefined so controls can draw without a job.
   approvalControls(online, submitting);
   const active = state?.active;
   const locked = !online || submitting;
@@ -145,6 +165,8 @@ function composerControls() {
   send.disabled = !online || submitting || (active ? active.stopping || !active.cancellable : !prompt.value.trim());
 }
 
+// Let the message box shrink first, then measure the height its text needs. Typing only
+// updates the composer so the rest of the page stays in place.
 function resize() {
   prompt.style.height = "auto";
   prompt.style.height = prompt.scrollHeight + "px";
@@ -152,6 +174,8 @@ function resize() {
   composerControls();
 }
 prompt.oninput = resize;
+// Keep Shift+Enter for a newline and let an input method finish composing characters.
+// Ordinary Enter takes the same form submission path as clicking Send.
 prompt.onkeydown = e => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
@@ -159,6 +183,8 @@ prompt.onkeydown = e => {
   }
 };
 
+// Build one article in memory. conversation.js inserts completed turns in the transcript.
+// update() also uses this function for the temporary progress row.
 function renderTurn(turn, active) {
   const article = element("article");
   if (turn.retained?.length) {
@@ -202,6 +228,8 @@ function renderTurn(turn, active) {
   return article;
 }
 
+// The revision tells Python which version of the workspace the user was looking at. A
+// change from another tab can make this action stale.
 function action(action, options) {
   return submit("action", {action, ...options, revision: state.revision});
 }
@@ -237,6 +265,9 @@ function updateActivity({active, activity, approval, result, count}) {
   if (!active || active.action === "chat") log.append(element("li", "Question received"));
 }
 
+// Apply one snapshot from Python. Measure the distance from the bottom before changing the
+// page so new activity can follow the conversation without moving someone reading older
+// replies.
 function update(data) {
   const pinned = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80;
   const chat = data.active?.action === "chat" ? data.active : null;
@@ -293,6 +324,8 @@ function notice(message = "") {
   $("#notice").hidden = !message;
 }
 
+// fetch sends an HTTP request to server.py. A GET reads data. A POST carries a command
+// encoded as JSON text. The returned promise represents a response that may arrive later.
 function request(path, body) {
   return fetch("/api/" + path, {
     method: body ? "POST" : "GET",
@@ -302,6 +335,8 @@ function request(path, body) {
   });
 }
 
+// Polling means asking for changes repeatedly. await pauses this function while the browser
+// stays free to draw the page and handle clicks. Ignore replies from superseded polls.
 async function poll() {
   clearTimeout(timer);
   // A submission may start a fresh poll while an older request is in flight.
@@ -317,6 +352,8 @@ async function poll() {
       return;
     }
     if (!result.ok) throw Error();
+    // A 204 reply has no body. Otherwise decode the JSON into a JavaScript object and apply
+    // it only if it advances our view of the server.
     if (result.status !== 204) {
       const data = await result.json();
       if (current !== generation) return;
@@ -333,6 +370,8 @@ async function poll() {
   timer = setTimeout(poll, !online ? 2200 : state.active ? 300 : 1400);
 }
 
+// Wait for acknowledgement, then read the latest state. If contact is lost, Python may
+// still have accepted the command, so retry only the read.
 async function submit(path, body) {
   if (submitting || !online) return;
   const leaving = path === "action" && ["new", "load"].includes(body.action);
@@ -361,10 +400,14 @@ async function submit(path, body) {
   controls();
 }
 
+// The default form action would navigate away. Keep the page open and send the question or
+// stop request through the shared API instead.
 $("form").onsubmit = e => {
   e.preventDefault();
   if (send.disabled) return;
   if (state.active) submit("cancel", { id: state.active.id });
   else submit("chat", { question: prompt.value, revision: state.revision });
 };
+// Start the first read now that the page handlers are in place. Each poll schedules the
+// next one, more frequently while work is active.
 poll();

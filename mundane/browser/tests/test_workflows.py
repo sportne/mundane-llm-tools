@@ -39,6 +39,8 @@ class Workflows(BrowserCase):
         env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
         return subprocess.check_output(["git", *args], cwd=self.root, env=env, text=True).strip()
 
+    # Launch the SSH worker locally so requests cross the real process boundary without
+    # needing an SSH host.
     def remote(self):
         settings = SSHSettings("sample", "python3", str(self.root),
                                {"readable_dirs": ["."], "writable_dirs": ["."]}, self.root / "config.toml", 0)
@@ -261,6 +263,8 @@ Fix the hint."""
         self.assertIsNone(self.request()["uncertain"])
         self.assertEqual(self.request()["connection"], "Connected")
 
+    # Switch the test server from chat to migration mode. A scripted model runs the normal
+    # workflow in the temporary source and target folders.
     def dashboard(self, commands=None):
         host = LocalHost(replace(self.chat.context, write_approval="always"), commands or {})
         self.chat = self.server.chat = Dashboard(DemoClient(self.chat.client.model), host, {})
@@ -269,6 +273,8 @@ Fix the hint."""
             (self.root / name).mkdir()
         return self.action("port", task="create", name="sample", source="legacy", target="target")
 
+    # Submit one task like port.js, then act as the user responding to the questions and
+    # file approvals it generates.
     def migrate(self, task, answers, **options):
         self.request("/api/action", dict(action="port", task=task, name="sample",
                                         revision=self.request()["revision"], **options), status=202)

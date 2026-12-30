@@ -10,8 +10,9 @@
 .work:not([hidden]) { flex: 1; display: grid; grid-template-columns: clamp(285px, 26vw, 390px) minmax(0, 1fr); min-height: 0; overflow-wrap: anywhere }
 .rail { background: var(--side); border-right: 1px solid var(--line); padding: 30px 24px; overflow-y: auto }
 .work label { display: block; font-size: 13px; font-weight: 600; margin: 12px 0 }
-.work input, .work textarea { display: block; border-radius: 8px; width: 100%; margin-top: 6px; font: 14px/1.5 ui-monospace, Consolas, monospace; color: var(--text); background: var(--surface); border: 1px solid var(--line); padding: 9px 11px }
-.work input:focus, .work textarea:focus { border-color: var(--accent) }
+.work input, .work textarea, .work select { display: block; border-radius: 8px; width: 100%; margin-top: 6px; font: 14px/1.5 ui-monospace, Consolas, monospace; color: var(--text); background: var(--surface); border: 1px solid var(--line); padding: 9px 11px }
+.work select { font-family: inherit }
+.work input:focus, .work textarea:focus, .work select:focus { border-color: var(--accent) }
 .work button { border: 1px solid var(--line); background: var(--surface); color: var(--text) }
 .work button:enabled:hover { color: var(--ink); border-color: var(--accent) }
 .work button:disabled { opacity: .55 }
@@ -39,6 +40,7 @@
 .pair { color: var(--muted); min-width: 0; font-size: 13px }
 .pair code { padding: 4px 9px; border-radius: 6px; background: var(--soft); color: var(--text); max-width: 17vw; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
 #compareError, .work input[aria-invalid=true] { color: var(--ink); border-color: var(--accent) }
+#compareHelp { margin: -6px 0 0 }
 #previousReview { background: var(--tint); color: var(--ink); border-radius: 8px; padding: 8px 12px; font-size: 14px }
 #reviewNav, .codeBar, #findingNav { display: flex; align-items: center; gap: 8px; flex-wrap: wrap }
 #reviewNav { border-bottom: 1px solid var(--line); margin-bottom: 18px }
@@ -117,6 +119,15 @@
 .verification small { display: block }
 .componentGrid { display: grid; grid-template-columns: minmax(155px, 35%) minmax(0,1fr); gap: 16px; margin: 20px 0; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); padding: 16px }
 .componentGrid p { margin: 9px 0 0; font-size: 13px; color: var(--muted) }
+@media (max-height: 720px) {
+  #review .rail { padding-block: 14px }
+  #review .rail > h2 { margin-bottom: 8px }
+  #review label, #scope { margin-block: 8px }
+  #review input, #review select { margin-top: 3px; padding-block: 6px }
+  #compare { margin-top: 10px }
+  #files h2 { margin: 10px 0 6px; padding-top: 10px }
+  #files button { padding-block: 6px }
+}
 @media (max-width: 890px) {
   header { padding: 0 12px; gap: 4px }
   header strong, header .slash, #switch svg, header > svg { display: none }

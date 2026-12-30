@@ -46,7 +46,7 @@ def approve_proposal(name, proposal, approve=None):
 
 
 class Worker:
-    def __init__(self, settings, model, base, head, *, approve=None):
+    def __init__(self, settings, model, base, head, *, approve=None, merge_base=False):
         self.approve = approve
         self.settings = settings
         self.model = model
@@ -54,7 +54,7 @@ class Worker:
         self.command = ssh_command(settings, model.connect_timeout_seconds)
         self.request = {"workspace": settings.workspace, "access": settings.access,
                         "interactive": approve is not None or (sys.stdin.isatty() and sys.stderr.isatty()),
-                        "base": base, "head": head}
+                        "base": base, "head": head, "merge_base": merge_base}
         self.channel = None
         self.identity = None
         self.uncertain = None
@@ -84,7 +84,7 @@ class Worker:
                 raise WorkspaceError("Remote workspace changed. Restart before continuing.")
             workspace = self.workspace(ready)
             if self.request["base"] is not None:
-                self.request.update(base=ready["base"], head=ready["head"])
+                self.request.update(base=ready["base"], head=ready["head"], merge_base=False)
             self.identity = identity
             return workspace
         except (KeyError, TypeError, ValueError) as error:
@@ -159,8 +159,8 @@ class Worker:
 
 
 @contextmanager
-def connect(settings, model, base=None, head=None):
-    worker = Worker(settings, model, base, head)
+def connect(settings, model, base=None, head=None, *, merge_base=False):
+    worker = Worker(settings, model, base, head, merge_base=merge_base)
     try:
         workspace = worker.start()
         progress(f"SSH workspace on {settings.host} at {str(workspace.access.workspace)!r}")

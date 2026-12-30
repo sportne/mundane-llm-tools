@@ -3,6 +3,8 @@ import { downloadText, element, format } from "./format.js";
 
 const $ = selector => document.querySelector(selector);
 const actions = ["compare", "review", "evidence"];
+const mode = $("#compareMode");
+const comparisonName = value => value === "merge-base" ? "Common ancestor" : "Branch tips";
 let current, action, rendered, lastResult, open;
 const refs = () => [$("#base").value.trim(), $("#head").value.trim()];
 
@@ -77,21 +79,28 @@ function narrative(node, text) {
   }
 }
 
-function overview(demo) {
+export function reviewText({mode, base, head, report}) {
+  return "# Commit review\n\nComparison: " + comparisonName(mode) +
+    "\nBase: " + base + "\nHead: " + head + "\n\n" + report + "\n";
+}
+
+function overview(demo, reviewing) {
   report.replaceChildren();
   const intro = element("div", undefined, "intro");
   if (!current?.report) {
     if (!current) {
       intro.append(element("h3", "Choose two commits"),
         element("p", "Compare local branches, tags or commit IDs. Only committed files are reviewed. Your chat stays separate."));
-      if (demo) intro.append(element("p", "Try baseline → HEAD. This disposable repository has a stock regression. The model replies are scripted."));
+      if (demo) intro.append(element("p", "Try release → HEAD to review a stock regression. Choose Branch tips to see the release notes too. Model replies are scripted."));
     } else if (!current.files.length) intro.append(element("h3", "No changes in the permitted scope."));
+    else if (reviewing) intro.append(element("h3", "Review in progress"),
+      element("p", "You can inspect the changes while you wait. The report will appear here."));
     else intro.append(element("h3", "Ready for review"),
       element("p", "Inspect the changes or run a review to see the overall assessment, findings and coverage here."));
     report.append(intro);
     return;
   }
-  const {base, head, references, report: answer} = current;
+  const {head, references, report: answer} = current;
   const body = element("div", undefined, "answer");
   narrative(body, answer);
   // Match in report order. Titles can repeat and contain Markdown.
@@ -115,8 +124,7 @@ function overview(demo) {
     if (!body.querySelector('[data-reference="' + i + '"]')) links.append(cite(i, label(ref)));
   });
   if (links.childElementCount) report.append(element("h2", "Cited lines"), links);
-  const text = "# Commit review\n\nBase: " + base + "\nHead: " + head + "\n\n" + answer + "\n";
-  reportActions(report, text, "review-" + head.slice(0, 10) + ".md");
+  reportActions(report, reviewText(current), "review-" + head.slice(0, 10) + ".md");
 }
 
 function files() {
@@ -173,7 +181,8 @@ function comments() {
 function displayPatch(path, text) {
   selected = path;
   $("#patchName").textContent = path;
-  renderPatch(patch, text, ["Base", "Head"], () => {
+  const base = current.mode === "merge-base" ? "Base (common ancestor)" : "Base";
+  renderPatch(patch, text, [base, "Head"], () => {
     // Keep Git headers available without pushing the first change below the fold.
     const first = patch.querySelector(".hunk");
     if (first && patch.querySelector(".line") && !first.textContent.startsWith("@@")) {
@@ -272,7 +281,11 @@ function comparisonError(error = "", field) {
 
 function matchPair() {
   const pair = refs();
-  const stale = current && (current.refs.some((v, i) => v !== pair[i]) || !$("#compareError").hidden);
+  const stale = current && (current.mode !== mode.value || current.refs.some((v, i) => v !== pair[i]) ||
+    !$("#compareError").hidden);
+  $("#compareHelp").textContent = mode.value === "merge-base" ?
+    "Show changes on Head since it diverged from Base." :
+    "Compare both commits directly, including changes unique to Base.";
   $("#previousReview").hidden = !stale;
   $("#compare").disabled = locked || !pair.every(Boolean);
   $("#runReview").disabled = locked || !current?.files.length || stale;
@@ -282,16 +295,18 @@ function matchPair() {
 function newComparison(demo) {
   selected = undefined;
   comparisonError();
-  $("#base").value = current?.refs[0] || (demo ? "baseline" : "");
+  $("#base").value = current?.refs[0] || (demo ? "release" : "");
   $("#head").value = current?.refs[1] || "HEAD";
+  mode.value = current?.mode || "merge-base";
   $("#overviewTab").hidden = $("#changesTab").hidden = !current?.files.length;
   if (!current) return;
   const pair = $("#review .pair");
-  pair.replaceChildren();
+  pair.replaceChildren(comparisonName(current.mode));
   [current.base, current.head].forEach((sha, i) => {
     if (i) pair.append("→");
-    const chip = element("code", current.refs[i] + " · " + sha.slice(0, 10));
-    chip.title = sha;
+    const ancestor = !i && current.mode === "merge-base";
+    const chip = element("code", (ancestor ? "" : current.refs[i] + " · ") + sha.slice(0, 10));
+    chip.title = ancestor ? "Common ancestor of " + current.refs.join(" and ") + " · " + sha : sha;
     pair.append(chip);
   });
   $("#source pre").replaceChildren();
@@ -319,10 +334,11 @@ export function reviewPage(data, dispatch, submit) {
     $("#nextFinding").onclick = e => step(1, e.currentTarget);
     $("#compare").onclick = () => {
       comparing = true;
-      action("compare", {base: refs()[0], head: refs()[1]});
+      const [base, head] = refs();
+      action("compare", {base, head, mode: mode.value});
     };
     $("#runReview").onclick = () => action("review", {comparison: current.id});
-    $("#base").oninput = $("#head").oninput = () => { comparisonError(); matchPair(); };
+    $("#base").oninput = $("#head").oninput = mode.onchange = () => { comparisonError(); matchPair(); };
     const scope = data.roots.includes(".") ? "repository" : data.roots.join(", ") || "no readable roots";
     $("#scope").textContent = "Read only · " + scope + " · " + data.model;
     switchTo(sessionStorage.getItem("page") === "review" || running);
@@ -332,12 +348,14 @@ export function reviewPage(data, dispatch, submit) {
   const result = actions.includes(data.result?.action) ? data.result : null;
   const changed = !rendered || rendered.id !== data.comparison?.id;
   current = data.comparison;
-  if (changed || rendered.report !== current?.report) {
+  const updated = changed || rendered.report !== current?.report;
+  const reviewing = data.active?.action === "review" && !current?.report;
+  if (updated || rendered.reviewing !== reviewing) {
     clearReviewRequest();
     if (changed) newComparison(data.demo);
-    rendered = {id: current?.id, report: current?.report};
-    overview(data.demo);
-    if (current) {
+    rendered = {id: current?.id, report: current?.report, reviewing};
+    overview(data.demo, reviewing);
+    if (current && updated) {
       files();
       findingIndex = -1;
       countFindings();
@@ -369,7 +387,9 @@ export function reviewPage(data, dispatch, submit) {
 
 export function reviewControls(data, busy) {
   locked = busy || Boolean(data.active);
-  for (const el of document.querySelectorAll("#switch button, #review input, .evidenceLink, #findingNav button")) el.disabled = locked;
+  const controls = "#switch button, #review input, #review select, .evidenceLink, #findingNav button";
+  for (const el of document.querySelectorAll(controls)) el.disabled = locked;
+  $("#previousReview span").hidden = data.active?.action === "compare";
   const stop = $("#stopReview");
   stop.hidden = !actions.includes(data.active?.action);
   stop.disabled = busy || !data.active?.cancellable || data.active.stopping;

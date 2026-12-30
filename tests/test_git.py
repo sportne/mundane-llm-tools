@@ -387,6 +387,7 @@ class GitTests(GitFixture):
             for op, kwargs in (("unknown", {}), ("--option", {}), ("resolve", {"ref": "-bad"}),
                                ("blob", {"oid": "--bad"}), ("size", {"oid": "a" * 39}),
                                ("status", {"paths": []}),
+                               ("merge-base", {"commits": ("--bad", self.head)}),
                                ("patch", {"paths": git.roots, "commits": (self.head, "-bad")}),
                                ("search", {"paths": git.roots, "oid": self.head, "query": "one\ntwo"})):
                 with self.subTest(operation=op), self.assertRaises(ValueError):
@@ -407,6 +408,36 @@ class GitTests(GitFixture):
             with self.assertRaisesRegex(ValueError, "object ID"):
                 repo.resolve("HEAD")
             launch.assert_called_once()
+        with patch.object(WorkingTree, "run", side_effect=["", self.base, self.head, "--invalid\n"]):
+            with self.assertRaisesRegex(ValueError, "object ID"):
+                Repository(self.access, self.base, self.head, merge_base=True)
+
+    def test_merge_base_pins_one_ancestor_for_all_review_tools(self):
+        # Siblings with identical trees have no tip-to-tip changes.
+        sibling = self.git("commit-tree", "HEAD^{tree}", "-p", self.base, "-m", "sibling")
+        direct = Repository(self.access, sibling, "HEAD")
+        self.assertEqual(direct.base, sibling)
+        self.assertFalse(direct.diff(names=True))
+        repo = Repository(self.access, sibling, "HEAD", merge_base=True)
+        self.assertEqual((repo.base, repo.head), (self.base, self.head))
+        self.assertIn("src/file.txt", repo.diff(names=True))
+        self.assertNotIn("outside.txt", repo.diff(names=True))
+        self.assertIn("-old", repo.diff("src/file.txt"))
+        self.assertIn("1: old", repo.read("base", "src/file.txt"))
+        self.assertIn(f"{self.base}:src/file.txt:1:old", repo.search("base", "old"))
+        self.assertIn(self.head[:7], repo.history())
+
+    def test_merge_base_requires_a_unique_common_ancestor(self):
+        tree = "HEAD^{tree}"
+        other = self.git("commit-tree", tree, "-m", "unrelated root")
+        with self.assertRaisesRegex(ValueError, "No common ancestor.*Branch tips"):
+            Repository(self.access, other, "HEAD", merge_base=True)
+        self.assertEqual(Repository(self.access, other, "HEAD").base, other)
+        # Two independent merges of the same parents have two best ancestors.
+        first = self.git("commit-tree", tree, "-p", self.head, "-p", other, "-m", "first merge")
+        second = self.git("commit-tree", tree, "-p", other, "-p", self.head, "-m", "second merge")
+        with self.assertRaisesRegex(ValueError, "Multiple best common ancestors.*Branch tips"):
+            Repository(self.access, first, second, merge_base=True)
 
     def test_literal_operands_and_fixed_executable(self):
         access = replace(self.access, readable=(self.root,))

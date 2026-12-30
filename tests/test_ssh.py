@@ -486,35 +486,43 @@ class GitWorkspaceTests(GitFixture):
                 self.assertNotIn("private marker", str(replies))
 
     def test_review_cli_sends_same_pinned_evidence_to_provider(self):
+        # Both CLI paths compare the supplied commits even with unrelated history.
+        base = self.git("commit-tree", self.base + "^{tree}", "-m", "unrelated base")
         steps = [{"call": "git_diff", "args": {"path": "src/file.txt"}}, {"text": "Reviewed"}]
         runs = []
         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             for flags in ([], ["--ssh"]):
                 with running_provider(steps) as provider:
                     path = provider.write_config(self.root, access='[ssh]\nhost="example-host"\n')
-                    args = ["review", self.base, self.head, "--config", str(path),
+                    args = ["review", base, self.head, "--config", str(path),
                             "--workspace", str(self.root), *flags]
                     with patch("mundane.ssh.ssh_command", return_value=LOCAL):
                         self.assertEqual(main(args), 0)
                     self.assertFalse(provider.steps)
                     runs.append(provider.requests)
         self.assertEqual(*runs)
+        self.assertIn(base, str(runs[1]))
         self.assertIn("base guidance", str(runs[1]))
         self.assertIn("+new", str(runs[1]))
         self.assertNotIn("uncommitted", str(runs[1]))
 
     def test_pinned_review_and_reconnect(self):
+        sibling = self.git("commit-tree", "HEAD^{tree}", "-p", self.base, "-m", "sibling")
         with (patch("mundane.ssh.ssh_command", return_value=LOCAL), redirect_stderr(io.StringIO()),
-              connect(settings(self.root), MODEL, self.base, "HEAD") as ws):
+              connect(settings(self.root), MODEL, sibling, "HEAD", merge_base=True) as ws):
+            self.assertEqual(ws.base, self.base)
             self.assertEqual(ws.head, self.head)
             self.assertIn("base guidance", ws.guidance)
             self.assertNotIn("edit_file", ws.tools)
             self.assertIn("src/file.txt", ws.changed)
             self.git("add", "src/file.txt")
             self.git("commit", "-qm", "moved")
-            channel = ws.tools["git_read_file"].worker.channel
+            worker = ws.tools["git_read_file"].worker
+            self.assertFalse(worker.request["merge_base"])
+            channel = worker.channel
             with patch.object(channel, "exchange", side_effect=Disconnected("lost reply")):
                 result = execute(ws, "git_read_file", revision="head", path="src/file.txt")
-            self.assertIsNot(ws.tools["git_read_file"].worker.channel, channel)
+            self.assertIsNot(worker.channel, channel)
+            self.assertIn("1: old", execute(ws, "git_read_file", revision="base", path="src/file.txt"))
             self.assertIn("1: new", result)
             self.assertNotIn("uncommitted", result)

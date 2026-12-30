@@ -52,7 +52,7 @@ def workspace_access(request):
 
 def setup(request):
     access = workspace_access(request)
-    workspace = prepare(access, request["base"], request["head"])
+    workspace = prepare(access, request["base"], request["head"], merge_base=request.get("merge_base", False))
     send(ready={"workspace": str(access.workspace), "windows": os.name == "nt",
                 "readable": access.relative_roots(access.readable),
                 "writable": access.relative_roots(access.writable),

@@ -50,10 +50,10 @@ you use the current chat.
 
 ## Review two commits
 
-1. Choose **Commit review**. The demo creates a private repository with
-   `baseline` and `HEAD`. Select **Compare commits** to pin the two IDs
-   without making a model request. **Changes** shows the first available
-   patch in place. Pick a file in the sidebar to inspect another patch.
+1. Choose **Commit review**. Leave **Base** at `release`, **Head** at
+   `HEAD` and **Comparison** at **Common ancestor (PR style)**. Select
+   **Compare commits** to pin the two IDs without making a model request.
+   **Changes** shows the one file modified on the head branch, `stock.py`.
 2. Select **Run review**. Keep reading the diff while the model works.
    When the review finishes, an expandable comment appears under the
    changed comparison in `stock.py`. The sidebar counts findings per file.
@@ -62,9 +62,26 @@ you use the current chat.
    coverage. Select **head:stock.py:2** to return to the corresponding
    line in **Changes**. Select **head:test_stock.py:3** for evidence in an
    unchanged file. **Back to review** returns to the view you came from.
-4. **Copy report** and **Download .md** include both full commit IDs.
-   Return to **Chat** to continue the same conversation. Editing the
-   working tree there leaves the committed comparison unchanged.
+4. **Copy report** and **Download .md** include the comparison mode and
+   both full commit IDs. Save a copy before trying a different comparison.
+5. Choose **Branch tips** and compare again. The sidebar now also lists
+   `release-notes.md` as deleted. The demo added that file only on
+   `release` after the branches diverged. Select either file to see its patch.
+
+For a pull request, put the target branch in **Base** and the branch
+you want to review in **Head**. Neither branch needs to be checked out.
+
+| Comparison | What the review covers |
+| --- | --- |
+| **Common ancestor (PR style)**, the browser default | Changes from the best shared ancestor to Head, equivalent to `git diff base...head` when there is a single merge base. This excludes changes made only on Base. |
+| **Branch tips** | All differences between the two selected snapshots, equivalent to `git diff base head`. This is also how the terminal review command works. |
+
+Git runs on the workspace host, including over SSH. If the available
+history has no common ancestor or has several equally good merge bases,
+the browser explains the problem. Select **Branch tips** to compare the
+snapshots directly or supply a specific ancestor as Base in that mode.
+Mundane never fetches missing history. Both modes use committed files
+only. Compare again to pick up branch movement.
 
 For your project use the Git repository root as the workspace. Supply
 a local branch, tag or SHA in each field. Use plain refs such as `main`
@@ -76,9 +93,9 @@ request further pages. A citation is a model claim. Check it against
 the pinned code. Only findings with an explicit primary location appear
 as inline comments. Deletions use the base line number. Other findings
 remain in the report. Citations outside the displayed patch open a
-read-only source panel. Changing either revision or failing to compare
-leaves the previous results labeled until you restore the inputs or
-successfully compare again.
+read-only source panel. If you edit either revision, switch modes or a
+comparison fails, the previous results stay visible with a warning.
+Restore the inputs or compare again to update the view.
 
 Each review uses the same isolated, read-only workflow as terminal review.
 No chat history goes into the review. All tabs share the latest comparison.
@@ -95,7 +112,8 @@ Configure [SSH](../../docs/configuration.md) as for the CLI. The SSH host
 comes from the trusted configuration. The header shows the host and worker
 connection status. The server and the model client stay local. Workspace
 tools run remotely. The session store and approval decisions stay local.
-A remote review uses a separate worker pinned to the selected commits.
+A remote review uses a separate worker pinned to the comparison's
+effective base and head commits.
 An idle worker may reconnect during the next tool request. After losing
 a write reply Mundane reports the affected path and blocks writes until
 a successful `read_file` on that path. Check the resulting contents.

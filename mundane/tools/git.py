@@ -180,6 +180,9 @@ class WorkingTree:
                 if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_./-]*", ref) or ".." in ref:
                     raise ValueError("Expected a commit ID or local ref.")
                 args = ["rev-parse", "--verify", "--end-of-options", ref + "^{commit}"]
+            case "merge-base":
+                base, head = commits
+                args = ["merge-base", "--all", object_id(base), object_id(head)]
             case "changed" | "patch":
                 base, head = commits
                 attributes = head
@@ -232,6 +235,9 @@ class WorkingTree:
             if error.errno == errno.E2BIG or getattr(error, "winerror", None) == 206:
                 raise ValueError("Git argument list too long. Select a narrower path.") from None
             raise
+        if result.returncode == 1 and args[0] == "merge-base":
+            raise ValueError("No common ancestor found in the available history. "
+                             "Choose Branch tips to compare the commits directly.")
         if result.returncode and not (args[0] in ("check-ignore", "grep") and result.returncode == 1):
             if attributes and b"--attr-source" in result.stderr:
                 raise ValueError("Review requires Git with --attr-source support. Upgrade Git on the workspace host.")
@@ -245,12 +251,19 @@ def revision_error(label):
 
 
 class Repository(WorkingTree):
-    def __init__(self, access, base, head):
+    def __init__(self, access, base, head, *, merge_base=False):
         super().__init__(access)
         if self.run("prefix").strip():
             raise ValueError("Use the Git repository root as --workspace.")
         self.base = self.resolve(base, "Base")
         self.head = self.resolve(head, "Head")
+        if merge_base:
+            # Pin one baseline for patches, source reads and repository guidance.
+            ancestor = self.run("merge-base", commits=(self.base, self.head)).strip()
+            if "\n" in ancestor:
+                raise ValueError("Multiple best common ancestors found. "
+                                 "Choose Branch tips to compare the commits directly.")
+            self.base = object_id(ancestor)
 
     def resolve(self, ref, label="revision"):
         try:

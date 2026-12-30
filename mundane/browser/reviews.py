@@ -21,6 +21,10 @@ def valid_request(data):
     action = data["action"]
     fields = {"action", "revision"}
     if action == "compare":
+        if "mode" in data:
+            if data["mode"] not in ("merge-base", "direct"):
+                return False
+            fields.add("mode")
         return data.keys() == fields | {"base", "head"} and all(
             isinstance(data[k], str) and 0 < len(data[k]) <= 512 for k in ("base", "head"))
     if type(data.get("comparison")) is not int:
@@ -32,14 +36,13 @@ def valid_request(data):
             and type(data["index"]) is int and data["index"] >= 0)
 
 
-def comparison(workspace, data, sequence):
+def comparison(workspace, refs, mode, sequence):
     files = []
     for line in workspace.changed.splitlines():
         status, tab, path = line.partition("\t")
         if tab:
             files.append(dict(status=status, path=path))
-    return dict(id=sequence, base=workspace.base, head=workspace.head,
-                refs=[data["base"], data["head"]], files=files,
+    return dict(id=sequence, refs=refs, mode=mode, base=workspace.base, head=workspace.head, files=files,
                 partial="[More available:" in workspace.changed, references=[], findings=[], report=None)
 
 
@@ -116,21 +119,23 @@ def run_review(chat, data):
         interaction.check_cancelled()
         if action == "compare":
             base, head = data["base"], data["head"]
+            mode = data.get("mode", "merge-base")
         else:
             if not current or current["id"] != data["comparison"]:
                 raise ValueError("Compare the revisions again.")
             base, head = current["base"], current["head"]
+            mode = "direct"  # The pinned base already accounts for the selected mode.
         chat.progress("Checking committed changes…")
         if chat.remote:
-            workspace = ssh.connect(chat.settings, chat.client.model, base, head)
+            workspace = ssh.connect(chat.settings, chat.client.model, base, head, merge_base=mode == "merge-base")
         else:
-            workspace = nullcontext(prepare(chat.settings, base, head))
+            workspace = nullcontext(prepare(chat.settings, base, head, merge_base=mode == "merge-base"))
         with workspace as pinned:
             interaction.check_cancelled()
             if pinned.access.workspace != chat.context.workspace or pinned.access.readable != chat.context.readable:
                 raise ValueError("Workspace scope changed. Restart before continuing.")
             if action == "compare":
-                current = comparison(pinned, data, chat.sequence)
+                current = comparison(pinned, [base, head], mode, chat.sequence)
                 if current["files"]:
                     first = current["files"][0]
                     with suppress(*ERRORS):  # An optional preview must not block review.

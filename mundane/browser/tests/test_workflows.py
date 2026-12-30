@@ -35,6 +35,10 @@ class Workflows(BrowserCase):
         (self.root / "test_stock.py").write_text("from stock import can_fulfill\n\nassert can_fulfill(5, 5)\n")
         repository(self.root)
 
+    def git(self, *args):
+        env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
+        return subprocess.check_output(["git", *args], cwd=self.root, env=env, text=True).strip()
+
     def remote(self):
         settings = SSHSettings("sample", "python3", str(self.root),
                                {"readable_dirs": ["."], "writable_dirs": ["."]}, self.root / "config.toml", 0)
@@ -46,20 +50,23 @@ class Workflows(BrowserCase):
     def test_review_uses_pinned_pair_and_keeps_dirty_chat(self):
         self.repo()
         self.turn("Private chat", "Chat response")
-        state = self.action("compare", base="baseline", head="HEAD")
+        state = self.action("compare", base="release", head="HEAD")
         pair = state["comparison"]
+        self.assertEqual(pair["mode"], "merge-base")
+        self.assertEqual(pair["refs"], ["release", "HEAD"])
+        self.assertEqual(pair["base"], self.git("rev-parse", "baseline"))
         self.assertEqual(pair["files"], [{"path": "stock.py", "status": "M"}])
         preview = state["result"]["evidence"]
         self.assertIn("available > requested", preview["text"])
         self.assertEqual(pair["findings"], [])
         self.assertEqual(len(self.provider.requests), 1)
-        subprocess.run(["git", "branch", "-f", "baseline", "HEAD"], cwd=self.root, check=True,
-                       env={k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")})
+        self.git("branch", "-f", "release", "HEAD")
         self.file.write_text("DO NOT USE WORKTREE")
         self.provider.steps.extend([{"call": "git_diff", "args": {}}, {"text": "See head:stock.py:2"}])
         state = self.action("review", comparison=pair["id"])
         self.assertEqual(state["turns"][0]["question"], "Private chat")
         self.assertTrue(state["dirty"])
+        self.assertEqual(state["comparison"]["mode"], "merge-base")
         self.assertEqual(state["comparison"]["report"], "See head:stock.py:2")
         self.assertEqual(state["comparison"]["findings"], [])
         self.assertNotIn("evidence", state["result"])
@@ -73,6 +80,21 @@ class Workflows(BrowserCase):
         self.assertIn("available > requested", state["result"]["evidence"]["text"])
         self.assertEqual(state["result"]["evidence"]["patch"], preview["text"])
         self.assertEqual(state["count"], 1)
+
+    def test_direct_review_keeps_base_only_changes_and_citations(self):
+        self.repo()
+        pair = self.action("compare", base="release", head="HEAD", mode="direct")["comparison"]
+        self.assertEqual(pair["mode"], "direct")
+        self.assertEqual(pair["base"], self.git("rev-parse", "release"))
+        self.assertEqual(pair["files"], [{"path": "release-notes.md", "status": "D"},
+                                         {"path": "stock.py", "status": "M"}])
+        self.git("branch", "-f", "release", "HEAD")
+        self.provider.steps.append({"text": "See base:release-notes.md:1"})
+        review = self.action("review", comparison=pair["id"])["comparison"]
+        self.assertEqual(review["mode"], "direct")
+        self.assertIn("release-notes.md", str(self.provider.requests[-1]))
+        state = self.action("evidence", comparison=pair["id"], kind="references", index=0)
+        self.assertIn("Inventory release notes", state["result"]["evidence"]["text"])
 
     def test_demo_review_distinguishes_primary_line_and_supporting_test(self):
         self.repo()
@@ -148,9 +170,30 @@ Fix the hint."""
         self.assertIn("Stopped", state["result"]["error"])
         self.assertNotIn("evidence", state["result"])
 
+    def test_no_common_ancestor_preserves_review_until_direct_retry(self):
+        self.repo()
+        pair = self.action("compare", base="baseline", head="HEAD")["comparison"]
+        self.provider.steps.append({"text": "First report"})
+        previous = self.action("review", comparison=pair["id"])["comparison"]
+        self.assertEqual(previous["report"], "First report")
+
+        orphan = self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                          "commit-tree", "release^{tree}", "-m", "Unrelated root")
+        state = self.action("compare", base=orphan, head="HEAD")
+        self.assertRegex(state["result"]["error"], "No common ancestor.*Branch tips")
+        self.assertNotIn("field", state["result"])
+        self.assertEqual(state["comparison"], previous)
+
+        direct = self.action("compare", base=orphan, head="HEAD", mode="direct")["comparison"]
+        self.assertEqual(direct["base"], orphan)
+        self.assertIsNone(direct["report"])
+        self.assertIn({"path": "release-notes.md", "status": "D"}, direct["files"])
+
     def test_bad_refs_stale_actions_and_empty_review(self):
         self.repo()
         self.action("compare", base="", head="HEAD", status=400)
+        for mode in ("unknown", None, ["direct"]):
+            self.action("compare", base="baseline", head="HEAD", mode=mode, status=400)
         self.action("port", task="list", status=400)
         for field, ref in (("base", "--help"), ("head", "missing-branch")):
             result = self.action("compare", **{"base": "HEAD", "head": "HEAD", field: ref})["result"]
@@ -161,6 +204,7 @@ Fix the hint."""
         self.assertNotIn("evidence", state["result"])
         pair = state["comparison"]
         self.action("evidence", kind="files", index=0, comparison=pair["id"], path="a", status=400)
+        self.action("review", comparison=pair["id"], mode="direct", status=400)
         self.assertIn("error", self.action("review", comparison=0)["result"])
         self.assertIn("No changes", self.action("review", comparison=pair["id"])["comparison"]["report"])
         self.assertFalse(self.provider.requests)
@@ -182,9 +226,14 @@ Fix the hint."""
         self.repo()
         self.remote()
         self.assertEqual(self.action("compare", base="missing", head="HEAD")["result"]["field"], "base")
-        pair = self.action("compare", base="baseline", head="HEAD")["comparison"]
+        pair = self.action("compare", base="release", head="HEAD", mode="merge-base")["comparison"]
+        self.assertEqual(pair["base"], self.git("rev-parse", "baseline"))
         result = self.action("evidence", comparison=pair["id"], kind="files", index=0)["result"]
         self.assertIn("available > requested", result["evidence"]["text"])
+        direct = self.action("compare", base="release", head="HEAD", mode="direct")["comparison"]
+        self.assertEqual(direct["base"], self.git("rev-parse", "release"))
+        result = self.action("evidence", comparison=direct["id"], kind="files", index=0)["result"]
+        self.assertIn("-Inventory release notes", result["evidence"]["text"])
 
     def test_remote_browser_approval_and_uncertain_write(self):
         self.remote()

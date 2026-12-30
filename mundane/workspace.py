@@ -35,9 +35,9 @@ class Workspace:
     changed: str = ""
 
 
-def prepare(access, base=None, head=None):
+def prepare(access, base=None, head=None, *, merge_base=False):
     if base is not None:
-        repo = Repository(access, base, head)
+        repo = Repository(access, base, head, merge_base=merge_base)
         changed = repo.diff(names=True)
         guidance = ""
         if changed and repo.roots == ["."]:

@@ -135,6 +135,13 @@
       <h2><svg><use href="#branch"/></svg>Compare revisions</h2>
       <label>Base<input id="base" placeholder="Branch, tag or SHA" spellcheck="false" maxlength="512"></label>
       <label>Head<input id="head" value="HEAD" spellcheck="false" maxlength="512"></label>
+      <label>Comparison
+        <select id="compareMode" aria-describedby="compareHelp">
+          <option value="merge-base">Common ancestor (PR style)</option>
+          <option value="direct">Branch tips</option>
+        </select>
+      </label>
+      <p id="compareHelp"></p>
       <p id="compareError" role="alert" hidden></p>
       <button id="compare">Compare commits</button>
       <p id="scope"></p>
@@ -147,7 +154,7 @@
         <button id="runReview" class="primary">Run review</button>
         <button id="stopReview" hidden>Stop</button>
       </div>
-      <div id="previousReview" hidden>Showing the previous comparison. Compare again to update the files and report.</div>
+      <div id="previousReview" hidden>Showing the previous comparison. <span>Compare again to update the files and report.</span></div>
       <div id="reviewNav" hidden>
         <button id="overviewTab" aria-controls="report">Overview</button>
         <button id="changesTab" aria-controls="changes">Changes</button>

@@ -2,7 +2,7 @@
 import { serialize } from "/conversation.js";
 import { portPage } from "/port.js";
 import { format } from "/format.js";
-import { clearReviewRequest, reviewPage, reviewControls } from "/review.js";
+import { clearReviewRequest, reviewPage, reviewControls, reviewText } from "/review.js";
 import { permissions } from "/approval.js";
 
 const $ = selector => document.querySelector(selector);
@@ -219,29 +219,68 @@ async function sessions() {
 
 function reviews() {
   $("#reviewTab").click();
+  const mode = $("#compareMode");
+  check(mode.value === "merge-base", "Commit review defaults to the common ancestor");
+  function choose(value) {
+    mode.value = value;
+    mode.dispatchEvent(new Event("change"));
+  }
   const file = {path: "one.py", status: "M"};
   const evidence = {...file, text: "diff --git a/one.py b/one.py\n@@ -1 +1 @@\n-before\n+after"};
-  const comparison = {id: 10, base: "a", head: "b", refs: ["base", "HEAD"],
+  const comparison = {id: 9, mode: "direct", base: "a", head: "b", refs: ["release", "HEAD"],
     files: [file, {path: "two.py", status: "D"}], references: [], findings: []};
   let requested;
-  function update(result) {
-    const data = {comparison, result};
+  function update(result, active) {
+    const data = {comparison, result, active};
     reviewPage(data, (_, args) => { requested = args; });
     reviewControls(data, false);
   }
-  update({id: 10, action: "compare", evidence});
+  update({id: 9, action: "compare", evidence});
   check(!$("#changes").hidden && $("#changes .plus") && $("#files").children.length === 3,
     "Comparison opens the first patch in place");
+  check(mode.value === "direct" && $("#review .pair").textContent.includes("release · a"),
+    "A shared branch tips comparison restores the mode and base ref");
+  reviewControls({comparison}, true);
+  check(mode.disabled, "Busy reviews lock the comparison mode");
+  reviewControls({comparison}, false);
+  choose("merge-base");
+  check(!$("#previousReview").hidden && $("#runReview").disabled, "A mode change marks the old comparison stale");
+  $("#compare").click();
+  check(requested.mode === "merge-base" && requested.base === "release" && requested.head === "HEAD",
+    "Compare sends the selected mode and both refs");
+  update(null, {action: "compare", events: []});
+  check(!$("#previousReview").hidden && !$("#previousReview").innerText.includes("Compare again"),
+    "An active comparison labels previous results without prompting a second request");
   comparison.files.pop();
   comparison.id++;
-  update({id: 11, action: "compare", evidence});
+  comparison.mode = "merge-base";
+  comparison.base = "c".repeat(40);
+  update({id: 10, action: "compare", evidence});
   check($("#files").children.length === 2 && !$("#changes").hidden, "A smaller comparison replaces the prior file list");
+  check($("#review .pair").textContent.includes("Common ancestor") &&
+    $("#review .pair code").textContent === comparison.base.slice(0, 10),
+    "The common ancestor hash is distinct from the base ref");
+  $("#overviewTab").click();
+  update(null, {action: "review", events: []});
+  check($("#report").innerText.includes("Review in progress"), "Overview reflects the pending first review");
+  update({id: 11, action: "review", error: "Stopped."});
+  check($("#report").innerText.includes("Ready for review"), "Stopping restores the review prompt");
+  $("#changesTab").click();
   const source = {side: "head", path: "test.py", line: 3};
   comparison.references = [source, {side: "base", path: "one.py", line: 1}, {side: "head", path: "one.py", line: 1}];
   comparison.findings = ["Outside", "Before", "After"].map((title, primary) =>
     ({title, primary, severity: "High", body: "Check this line."}));
   comparison.report = "Overall.\n### High · Before — `base:one.py:1`\nSee `head:test.py:3` and `head:one.py:1`";
   update({id: 12, action: "review"});
+  const answer = $("#report .answer");
+  update(null, {action: "review", events: []});
+  check(answer.isConnected, "A repeat review keeps the previous report in place");
+  update();
+  choose("direct");
+  check(reviewText(comparison).includes("Comparison: Common ancestor\nBase: " + comparison.base + "\nHead: b"),
+    "The exported report keeps the pinned mode and full effective IDs after a mode change");
+  choose("merge-base");
+  check($("#previousReview").hidden && !$("#runReview").disabled, "Restoring the pinned mode re-enables review");
   $("#changes .diffModes button:first-child").click();
   check(!$("#changes").hidden && !$("#reviewReady").hidden &&
     $("#changes .minus + .finding").textContent.includes("Before") &&

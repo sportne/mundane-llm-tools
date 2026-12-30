@@ -55,10 +55,15 @@ pending decision after 90 seconds without an authenticated state poll.
 Keep approvals out of saved sessions. Report actual tool write outcomes
 independently of the model response, including on cancellation or failure.
 
-Compare two commits in the configured repository using the existing
-workspace preparation and read-only review tools. Pin both IDs before
-review. Keep chat context, history, write tools and uncommitted files out
-of the review. Show the scoped file list, persistent changes and narrative
+Resolve both revisions on the workspace host. Browser review defaults to
+comparing their unique best common ancestor with Head. If there is no
+unique merge base, report the problem and leave the last comparison intact.
+Offer **Branch tips** for direct comparison. Pin the effective pair once
+and use it for the file list, guidance, review, citations and export,
+including after an SSH reconnect. Keep chat context, history, write tools
+and uncommitted files out of the review.
+
+Show the scoped file list, persistent changes and narrative
 overview for the same comparison. Place inline findings only at explicit
 primary locations matching the revision side, path and patch line.
 Keep the whole report available when a finding cannot be placed. Link
@@ -133,8 +138,9 @@ control characters. Preview formatting never changes the bytes written.
 
 Run one noninteractive conversation with a predefined review prompt and a
 read-only set of tools. Resolve both commit IDs before contacting the model.
-Compare the two snapshots directly, as in `git diff <base> <head>`. Never
-check out either commit or mix uncommitted changes into the evidence.
+Terminal review compares the two supplied snapshots directly, as in
+`git diff <base> <head>`. Never check out either commit or mix uncommitted
+changes into the evidence.
 Use Git's [attribute source](https://git-scm.com/docs/git)
 option to read `.gitattributes` from the head revision for comparisons
 and history, and from the searched revision for `git_search`. Fail review

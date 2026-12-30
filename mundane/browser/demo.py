@@ -184,7 +184,7 @@ def demo_migration(prompt, messages):
 
 
 def repository(project):
-    """Two private commits, independent of the user's checkout and Git settings."""
+    """Divergent branches in a private repository, independent of the user's checkout."""
     from ..tools.git import find_git
     try:
         executable = find_git([project])
@@ -205,6 +205,12 @@ def repository(project):
     git("add", "stock.py", "test_stock.py")
     git("commit", "-qm", "Accept exact stock orders")
     git("branch", "baseline")
+    # This file appears as a deletion only when comparing the two tips.
+    git("switch", "-qc", "release")
+    (project / "release-notes.md").write_text("Inventory release notes\n", encoding="utf-8")
+    git("add", "release-notes.md")
+    git("commit", "-qm", "Document the inventory release")
+    git("switch", "-q", "main")
     stock.write_text(original, encoding="utf-8")
     git("add", "stock.py")
     git("commit", "-qm", "Tighten stock comparison")

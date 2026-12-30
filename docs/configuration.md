@@ -1,6 +1,6 @@
 # Configuration
 
-Use an OpenAI-compatible Chat Completions endpoint. Use repositories with
+Use an OpenAI-compatible Chat Completions or Responses endpoint. Use repositories with
 trusted Git metadata and local helpers. Mundane resolves Git once from
 absolute PATH entries outside configured writable directories. Windows
 requires `git.exe`.
@@ -27,6 +27,19 @@ readable_dirs = ["C:/Projects/example"]
 writable_dirs = ["C:/Projects/example/src"]
 write_approval = "always"
 ```
+
+## Model API
+
+Keep the version prefix (typically `/v1`) in `base_url`. The default
+`api = "chat"` uses `/chat/completions`. Set `api = "responses"` in
+`[model]` to use `/responses` with native tool calling and no `[translator]`.
+Mundane sends synchronous requests with `store = false`. With
+`reasoning_effort` set, it requests encrypted reasoning and replays it
+between tool rounds in memory. Saved sessions and diagnostic traces
+omit the reasoning payloads.
+
+`doctor` checks the configured API. Model discovery never changes it,
+and `doctor --probe-all` always probes Chat Completions.
 
 ## Local overrides
 

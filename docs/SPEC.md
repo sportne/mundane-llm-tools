@@ -388,8 +388,9 @@ configuration.
 
 ### Model interaction
 
-Use one HTTP client for OpenAI-compatible Chat Completions and Models. Set request
-timeouts and report endpoint errors clearly.
+Use one HTTP client for OpenAI-compatible Chat Completions, Responses and Models.
+Default to Chat Completions and [opt into Responses](configuration.md#model-api)
+only through configuration. Set request timeouts and report endpoint errors clearly.
 
 Native models receive the available schemas directly. In
 [delegated mode](configuration.md#optional-two-model-mode) the primary

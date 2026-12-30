@@ -18,10 +18,16 @@ from urllib.error import URLError
 from urllib.error import HTTPError
 
 from mundane.__main__ import parse_args
-from mundane.client import Client, doctor, retry_delay
+from mundane.agent import run_turn
+from mundane.client import Client, ContextTooLarge, Probe, doctor, responses_message, retry_delay
 from mundane.config import Model, load, load_model
+from mundane.context import history_budget, next_message
+from mundane.diagnostics import Diagnostics
 from mundane.models import show_models
 from mundane.network import HTTPSConnection
+from mundane.snapshots import encode_snapshot
+from mundane.tokens import estimate
+from mundane.tools.filesystem import ReadFile
 from scratch import scratch_workspace
 
 
@@ -40,6 +46,191 @@ def call(name, args, id="one"):
 
 def failure(code):
     return HTTPError("https://example.invalid", code, "secret", {"Retry-After": "4"}, None)
+
+
+def responses_reply(*output, status="completed", usage=None, **extra):
+    payload = dict(status=status, output=output, usage=usage, **extra)
+    return io.BytesIO(json.dumps(payload).encode())
+
+
+class ResponsesTests(unittest.TestCase):
+    def setUp(self):
+        self.client = Client(Model("http://localhost/v1/", "test", api="responses"))
+        self.question = {"role": "user", "content": "Check it"}
+        self.action = dict(type="function_call", name="probe", call_id="one", arguments='{"number": 42}')
+        self.answer = dict(type="message", role="assistant", content=[
+            dict(type="output_text", text="All "), dict(type="output_text", text="done")])
+
+    def test_config(self):
+        path = self.enterContext(scratch_workspace()) / "config.toml"
+        args = parse_args(["doctor", "--config", str(path)])
+        base = '[model]\nname="test"\nbase_url="http://localhost/v1"\n'
+        path.write_text(base)
+        self.assertEqual(load(args)[0].api, "chat")
+        path.write_text(base + 'api="responses"')
+        self.assertEqual(load(args)[0].api, "responses")
+        for bad in ('"auto"', '""', 'false'):
+            path.write_text(base + "api=" + bad)
+            with self.assertRaisesRegex(ValueError, "model.api"):
+                load(args)
+        translator = base.replace("[model]", "[translator]")
+        for config in (base + 'api="responses"\n' + translator, base + translator + 'api="responses"'):
+            path.write_text(config)
+            with self.assertRaisesRegex(ValueError, "translator"):
+                load(args)
+
+    def test_translation_and_gateway_fields(self):
+        schema = Probe().schema()
+        messages = [{"role": "system", "content": "First"}, {"role": "system", "content": "Second"},
+                    self.question, {"role": "assistant", "content": "Checking",
+                                    "tool_calls": [call("probe", {"number": 42})]},
+                    {"role": "tool", "tool_call_id": "one", "content": "42"}]
+        reply = responses_reply(self.answer, gateway={"request": 123}, choices=[])
+        with patch.object(self.client.opener, "open", return_value=reply) as send:
+            message = self.client.complete(messages, [schema], max_tokens=128)
+        self.assertEqual(message, {"role": "assistant", "content": "All done"})
+        request = send.call_args.args[0]
+        self.assertEqual(request.full_url, "http://localhost/v1/responses")
+        self.assertEqual(request.get_method(), "POST")
+        self.assertEqual(json.loads(request.data), dict(
+            model="test", stream=False, store=False, instructions="First\n\nSecond",
+            max_output_tokens=128, tools=[dict(type="function", strict=False, **schema["function"])],
+            input=[dict(type="message", **self.question),
+                   dict(type="message", role="assistant", content="Checking"), self.action,
+                   dict(type="function_call_output", call_id="one", output="42")]))
+
+    def test_optional_tool_arguments_and_explicit_strict_mode(self):
+        read = ReadFile().schema()
+        probe = Probe().schema()
+        probe["function"]["strict"] = True
+        with patch.object(self.client.opener, "open", return_value=responses_reply(self.answer)) as send:
+            self.client.complete([self.question], [read, probe])
+        optional, strict = json.loads(send.call_args.args[0].data)["tools"]
+        self.assertIs(optional["strict"], False)
+        self.assertEqual(optional["parameters"]["required"], ["path"])
+        self.assertNotIn("strict", read["function"])
+        self.assertIs(strict["strict"], True)
+
+    def test_reasoning_replay_through_agent(self):
+        class Echo(Probe):
+            def execute(self, context, args):
+                return str(args.number)
+
+        trace = io.StringIO()
+        client = Client(Model("http://localhost/v1", "test", api="responses", reasoning_effort="low"),
+                        Diagnostics(trace=trace))
+        messages = [{"role": "system", "content": "Help"}, self.question]
+        first = dict(type="reasoning", id="rs1", summary=[], encrypted_content="opaque1")
+        second = dict(first, id="rs2", encrypted_content="opaque2")
+        other = dict(self.action, call_id="two", arguments='{"number": 43}')
+        replies = [responses_reply(first, dict(self.action, id="fc1")),
+                   responses_reply(second, other), responses_reply(self.answer)]
+        with patch.object(client.opener, "open", side_effect=replies) as send:
+            answer = run_turn(client, messages, {"probe": Echo()}, None, base_prompt="Help")
+        self.assertEqual(answer, "All done")
+        self.assertEqual(messages[2], dict(role="assistant", content=None,
+                                           tool_calls=[call("probe", {"number": 42})]))
+        self.assertNotIn(b"opaque", encode_snapshot(messages[1:]))
+        self.assertNotIn("opaque", trace.getvalue())
+        bodies = [json.loads(c.args[0].data) for c in send.call_args_list]
+        for body in bodies:
+            self.assertEqual(body["include"], ["reasoning.encrypted_content"])
+            self.assertEqual(body["reasoning"], {"effort": "low"})
+            self.assertNotIn("previous_response_id", body)
+        row = [first, self.action, dict(type="function_call_output", call_id="one", output="42")]
+        self.assertEqual(bodies[1]["input"], bodies[0]["input"] + row)
+        self.assertEqual(bodies[2]["input"], bodies[1]["input"] + [
+            second, other, dict(type="function_call_output", call_id="two", output="43")])
+
+    def test_compaction_counts_reasoning_but_keeps_it_out_of_summaries(self):
+        model = Model("http://localhost/v1", "test", api="responses", reasoning_effort="low",
+                      tokens_per_minute=4096)
+        client = Client(model)
+        messages = [{"role": "system", "content": "Help"}, self.question]
+        for n in range(4):
+            item = dict(type="reasoning", id=f"rs{n}", summary=[], encrypted_content="a" * 3200)
+            action = dict(self.action, call_id=str(n))
+            messages.append(responses_message(dict(status="completed", output=[item, action])))
+            messages.append(dict(role="tool", tool_call_id=str(n), content="42"))
+        self.assertGreater(estimate(messages, []), history_budget(model))
+        replies = [responses_reply(self.answer), responses_reply(self.answer)]
+        with patch.object(client.opener, "open", side_effect=replies) as send:
+            self.assertEqual(next_message(client, messages, [])["content"], "All done")
+        summary, followup = [json.loads(c.args[0].data) for c in send.call_args_list]
+        self.assertNotIn("encrypted_content", json.dumps(summary["input"]))
+        self.assertEqual([i for i in followup["input"] if i["type"] == "reasoning"], [item])
+        self.assertLess(estimate(messages, []), history_budget(model))
+
+    def test_text_and_parallel_calls(self):
+        text = dict(type="message", role="assistant", phase="commentary",
+                    content=[dict(type="output_text", text="Checking")])
+        other = dict(self.action, call_id="two", arguments='{"number": 43}')
+        replies = [responses_reply(text, self.action, other), responses_reply(self.answer)]
+        with patch.object(self.client.opener, "open", side_effect=replies) as send:
+            message = self.client.complete([self.question], [Probe().schema()])
+            self.assertEqual(message, dict(role="assistant", content="Checking", tool_calls=[
+                call("probe", {"number": 42}), call("probe", {"number": 43}, "two")]))
+            self.client.complete([self.question, message,
+                                  dict(role="tool", tool_call_id="one", content="42"),
+                                  dict(role="tool", tool_call_id="two", content="43")], [])
+        self.assertEqual(json.loads(send.call_args.args[0].data)["input"][1:], [
+            dict(text, content="Checking"), self.action, other,
+            dict(type="function_call_output", call_id="one", output="42"),
+            dict(type="function_call_output", call_id="two", output="43")])
+
+    def test_reject_unfinished_or_malformed_calls(self):
+        for status in ("incomplete", "failed", "in_progress", None):
+            reply = responses_reply(self.action, status=status)
+            with patch.object(self.client.opener, "open", return_value=reply):
+                with self.assertRaisesRegex(RuntimeError, "completed"):
+                    self.client.complete([], [])
+        for item in (dict(self.action, call_id="two", status="incomplete"),
+                     dict(self.answer, status="in_progress")):
+            reply = responses_reply(dict(self.action, status="completed"), item)
+            with patch.object(self.client.opener, "open", return_value=reply):
+                with self.assertRaisesRegex(RuntimeError, "incomplete"):
+                    self.client.complete([], [])
+        reply = responses_reply(self.answer, dict(self.action, call_id=None, id="fc1"))
+        with patch.object(self.client.opener, "open", return_value=reply):
+            with self.assertRaisesRegex(RuntimeError, "Malformed tool call"):
+                self.client.complete([], [])
+
+    def test_probe_all_uses_chat_only_for_catalog(self):
+        replies = [io.BytesIO(b'{"data":[{"id":"other","api":"responses"}]}'),
+                   response(calls=[call("probe", {"number": 42})]), responses_reply(self.action)]
+        with patch.object(self.client.opener, "open", side_effect=replies) as send:
+            show_models(self.client, probe_all=True, output=lambda line: None)
+            self.assertIn("passed", doctor(self.client))
+        listing, probe, configured = [c.args[0] for c in send.call_args_list]
+        self.assertEqual(listing.selector, "/v1/models")
+        self.assertEqual(probe.selector, "/v1/chat/completions")
+        self.assertIn("messages", json.loads(probe.data))
+        self.assertEqual(configured.selector, "/v1/responses")
+
+    def test_usage_cache_and_rate_limit(self):
+        trace = io.StringIO()
+        client = Client(Model("http://localhost/v1", "test", api="responses", tokens_per_minute=1000,
+                              max_output_tokens=1500), Diagnostics(trace=trace))
+        usage = dict(input_tokens=100, output_tokens=15, input_tokens_details={"cached_tokens": 80})
+        replies = [responses_reply(self.answer, usage=usage), responses_reply(self.answer), failure(413)]
+        with patch.object(client.opener, "open", side_effect=replies) as send:
+            client.complete([self.question], [])
+            self.assertEqual(client.budget.charges[-1][1], 115)
+            body = json.loads(send.call_args.args[0].data)
+            self.assertNotIn("max_tokens", body)
+            prompt = estimate(body["input"], [])
+            self.assertEqual(body["max_output_tokens"], 1000 - prompt)
+            client.complete([self.question], [])
+            self.assertEqual(client.budget.charges[-1][1], prompt + estimate([self.answer], []))
+            with self.assertRaises(ContextTooLarge) as caught:
+                client.complete([self.question], [])
+            rejected = json.loads(send.call_args.args[0].data)
+            self.assertEqual(caught.exception.max_tokens, rejected["max_output_tokens"])
+        events = [json.loads(line) for line in trace.getvalue().splitlines()]
+        warm, unknown = [event["cache"] for event in events if event["event"] == "response"]
+        self.assertEqual(warm, dict(requests=1, input_tokens=100, cached_tokens=80,
+                                    uncached_tokens=20, hit_rate_pct=80))
+        self.assertIsNone(unknown)
 
 
 class ClientTests(unittest.TestCase):

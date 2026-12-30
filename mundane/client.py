@@ -26,7 +26,7 @@ from .diagnostics import Diagnostics
 from .delegated import STOP, instructions, translate
 from .network import SetupError, Transfer, make_opener
 from .interaction import pause, waiting
-from .tokens import TokenBudget, cache_stats, estimate
+from .tokens import TokenBudget, cache_stats, estimate, limit_key, request_tokens
 from .tools import ARGUMENTS, Tool, message_text, unpack_call
 
 
@@ -46,6 +46,108 @@ class ContextTooLarge(RuntimeError):
     max_tokens: int | None = None
 
 
+class ResponseCalls(list):
+    """The agent retains this list when rebuilding the assistant message.
+
+    Keep ordered replay items with their own batch, outside the JSON history
+    used for summaries and saved sessions. Call IDs alone aren't unique.
+    """
+    def __init__(self):
+        super().__init__()
+        self.replay = []
+        self.reasoning_tokens = 0
+
+
+def function_item(call):
+    call_id, name, arguments = unpack_call(call)
+    return dict(type="function_call", call_id=call_id, name=name, arguments=arguments)
+
+
+def responses_body(model, messages, tools, effort):
+    items = []
+    instructions = []
+    for message in messages:
+        role = message["role"]
+        content = message.get("content")
+        calls = message.get("tool_calls") or []
+        if role == "system":
+            instructions.append(content)
+        elif role == "tool":
+            items.append(dict(type="function_call_output", call_id=message["tool_call_id"],
+                              output=content))
+        elif isinstance(calls, ResponseCalls):
+            items.extend(calls.replay)
+        else:
+            if content is not None:
+                items.append(dict(type="message", role=role, content=content))
+            items.extend(function_item(call) for call in calls)
+
+    body = dict(model=model, input=items, stream=False, store=False)
+    if instructions:
+        body["instructions"] = "\n\n".join(instructions)
+    if tools:
+        # Responses may otherwise make optional parameters required, even in nested schemas.
+        body["tools"] = [{"type": "function", "strict": False, **tool["function"]} for tool in tools]
+    if effort is not None:
+        body["reasoning"] = {"effort": effort}
+        body["include"] = ["reasoning.encrypted_content"]
+    return body
+
+
+def responses_message(payload):
+    if not isinstance(payload, dict) or payload.get("status") != "completed":
+        raise RuntimeError("Responses API result incomplete or invalid. Expected status 'completed'.")
+    if not isinstance(payload.get("output"), list):
+        raise RuntimeError("Invalid Responses API output.")
+    calls = ResponseCalls()
+    texts = []
+    for item in payload["output"]:
+        if not isinstance(item, dict):
+            raise RuntimeError("Invalid Responses API output item.")
+        kind = item.get("type")
+        if kind in ("function_call", "message") and item.get("status", "completed") != "completed":
+            raise RuntimeError("Responses API returned an incomplete output item.")
+        if kind == "reasoning":
+            calls.replay.append(item)
+            calls.reasoning_tokens += estimate([item], [])
+        elif kind == "function_call":
+            call = dict(type="function", id=item.get("call_id"),
+                        function=dict(name=item.get("name"), arguments=item.get("arguments")))
+            calls.replay.append(function_item(call))
+            calls.append(call)
+        elif kind in ("message", "output_text"):
+            parts = item.get("content") if kind == "message" else [item]
+            if (item.get("role", "assistant") != "assistant" or not isinstance(parts, list)
+                    or not all(isinstance(p, dict) and p.get("type") == "output_text"
+                               and isinstance(p.get("text"), str) for p in parts)):
+                raise RuntimeError("Invalid Responses API message.")
+            text = "".join(part["text"] for part in parts)
+            texts.append(text)
+            replay = dict(type="message", role="assistant", content=text)
+            if item.get("phase") is not None:
+                replay["phase"] = item["phase"]
+            calls.replay.append(replay)
+    if not texts and not calls:
+        raise RuntimeError("Model returned no answer or tool calls.")
+    message = dict(role="assistant", content="".join(texts) if texts else None)
+    if calls:
+        message["tool_calls"] = calls
+    return message
+
+
+def chat_message(payload):
+    try:
+        choice = payload["choices"][0]
+        message = choice["message"]
+    except (TypeError, KeyError, IndexError):
+        raise RuntimeError("Invalid Chat Completions response.") from None
+    if not isinstance(message, dict) or message.get("role") != "assistant":
+        raise RuntimeError("Expected an assistant message.")
+    if choice.get("finish_reason") not in (None, "stop", "tool_calls"):
+        raise RuntimeError("Model stopped before completing the response.")
+    return message
+
+
 class Client:
     def __init__(self, model, diagnostics=None, role="reasoning", budget=None):
         self.model = model
@@ -62,7 +164,8 @@ class Client:
                 or (parts.scheme != "https" and not (
                     parts.scheme == "http" and local and not model.api_key_env))):
             raise ValueError("Use HTTPS or an unkeyed local HTTP endpoint without credentials.")
-        self.url = url.rstrip("/") + "/chat/completions"
+        self.chat_url = url.rstrip("/") + "/chat/completions"
+        self.url = url.rstrip("/") + "/responses" if model.api == "responses" else self.chat_url
         self.opener = make_opener(model.timeout_seconds, local=local)
         self.headers = {"Content-Type": "application/json"}
         if model.api_key_env:
@@ -92,21 +195,27 @@ class Client:
         return list(models.values())
 
     def complete(self, messages, tools, *, stop=None, max_tokens=None, model_name=None):
-        body = {"model": model_name or self.model.name, "messages": messages, "stream": False}
-        if self.model.reasoning_effort is not None:
-            body["reasoning_effort"] = self.model.reasoning_effort
-        if tools:
-            body["tools"] = tools
-        if stop:
-            body["stop"] = stop
+        # Only doctor --probe-all overrides the name. Always probe via Chat Completions.
+        if self.model.api == "responses" and model_name is None:
+            if stop:
+                raise ValueError("The Responses API does not support stop sequences.")
+            body = responses_body(self.model.name, messages, tools, self.model.reasoning_effort)
+        else:
+            body = {"model": model_name or self.model.name, "messages": messages, "stream": False}
+            if self.model.reasoning_effort is not None:
+                body["reasoning_effort"] = self.model.reasoning_effort
+            if tools:
+                body["tools"] = tools
+            if stop:
+                body["stop"] = stop
         if self.model.max_output_tokens:
-            remaining = self.model.context_window - estimate(messages, tools, stop=stop)
+            remaining = self.model.context_window - request_tokens(body)
             if remaining < 1:
                 raise ContextTooLarge("No space for a response in the configured context window.")
             limit = min(self.model.max_output_tokens, remaining)
             max_tokens = limit if max_tokens is None else min(limit, max_tokens)
         if max_tokens is not None:
-            body["max_tokens"] = max_tokens
+            body[limit_key(body)] = max_tokens
         started = time.monotonic()
         try:
             message, usage = self._send(body)
@@ -120,7 +229,8 @@ class Client:
         return message
 
     def _send(self, body):
-        request = Request(self.url, headers=self.headers)
+        responses = "input" in body
+        request = Request(self.url if responses else self.chat_url, headers=self.headers)
         activity = "Waiting for model"
         if self.role == "translator":
             activity = "Translating decision"
@@ -129,15 +239,7 @@ class Client:
         payload = send(self.opener, request, self.model.connect_timeout_seconds, self.model.retries,
                        self.diagnostics, body["model"], self.role, model_body=body,
                        budget=self.budget, context_window=self.model.context_window, activity=activity)
-        try:
-            choice = payload["choices"][0]
-            message = choice["message"]
-        except (TypeError, KeyError, IndexError):
-            raise RuntimeError("Invalid Chat Completions response.") from None
-        if not isinstance(message, dict) or message.get("role") != "assistant":
-            raise RuntimeError("Expected an assistant message.")
-        if choice.get("finish_reason") not in (None, "stop", "tool_calls"):
-            raise RuntimeError("Model stopped before completing the response.")
+        message = responses_message(payload) if responses else chat_message(payload)
         message["content"] = message_text(message.get("content"))
         if message.get("tool_calls"):
             # Check the entire batch before execution. Validate each envelope in order.
@@ -237,7 +339,12 @@ def send(opener, template, connect_timeout, retries, diagnostics, label, role, *
         try:
             if is_completion:
                 request.data = json.dumps(outgoing).encode()
-                diagnostics.record("request", label, role=role, body=outgoing)
+                logged = outgoing
+                if "input" in outgoing and diagnostics.trace:
+                    # Preserve the order of items without persisting replay data.
+                    logged = dict(outgoing, input=[{"type": "reasoning"} if item["type"] == "reasoning" else item
+                                                   for item in outgoing["input"]])
+                diagnostics.record("request", label, role=role, body=logged)
             with waiting(activity or f"Waiting for {label}"):
                 data = request.transfer.run(read_response, opener, request, connect_timeout, is_completion, label)
             payload = data if raw else json.loads(data)
@@ -250,7 +357,7 @@ def send(opener, template, connect_timeout, retries, diagnostics, label, role, *
             raise
         except ContextTooLarge as error:
             if is_completion:
-                error.max_tokens = outgoing.get("max_tokens")
+                error.max_tokens = outgoing.get(limit_key(outgoing))
             raise
         except HTTPError as error:
             reason = f"{source} endpoint returned HTTP {error.code}"

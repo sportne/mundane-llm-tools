@@ -28,7 +28,24 @@ def stop_tokens(stop):
 def estimate(messages, tools, *, stop=None):
     # Approximate code-heavy text at three UTF-8 bytes per token.
     prompt = len(encoded([messages, tools]).encode()) // BYTES_PER_TOKEN + 6 * len(messages)
+    # Internal tool batches keep reasoning outside JSON. Wire items already include it.
+    prompt += sum(getattr(m.get("tool_calls"), "reasoning_tokens", 0)
+                  for m in messages if isinstance(m, dict))
     return prompt + stop_tokens(stop)
+
+
+def request_tokens(body):
+    """Include instructions and any replayed reasoning in the outgoing estimate."""
+    if "input" in body:
+        items = body["input"]
+        if "instructions" in body:
+            items = [{"role": "system", "content": body["instructions"]}, *items]
+        return estimate(items, body.get("tools", []))
+    return estimate(body["messages"], body.get("tools", []), stop=body.get("stop"))
+
+
+def limit_key(body):
+    return "max_output_tokens" if "input" in body else "max_tokens"
 
 
 def cache_stats(usages):
@@ -63,7 +80,8 @@ def used_tokens(payload, prompt):
     if type(inputs) is not int or inputs <= 0:
         inputs = prompt
     if type(outputs) is not int or outputs < 0:
-        outputs = estimate(payload.get("choices", []), [])
+        items = payload.get("output", payload.get("choices"))
+        outputs = estimate(items if isinstance(items, list) else [], [])
     return inputs + outputs
 
 
@@ -82,14 +100,15 @@ class TokenBudget:
 
     def prepare(self, body, diagnostics, role, context_window):
         """Wait for prompt and response room, then count this HTTP attempt."""
-        prompt = estimate(body["messages"], body.get("tools", []), stop=body.get("stop"))
+        prompt = request_tokens(body)
         if prompt >= self.limit:
             raise ValueError(f"Estimated prompt ({prompt} tokens) leaves no response room "
                              f"at {self.limit} tokens per minute. Shorten the request or "
                              "increase --tokens-per-minute.")
 
         # Wait for useful response space instead of sending a nearly exhausted request.
-        maximum = min(body.get("max_tokens", self.limit), self.limit - prompt)
+        key = limit_key(body)
+        maximum = min(body.get(key, self.limit), self.limit - prompt)
         reserve = min(maximum, 2048, max(1, self.limit // 5))
         while True:
             now = time.monotonic()
@@ -113,7 +132,7 @@ class TokenBudget:
         self.charges.append((time.monotonic(), prompt))
         if remaining >= context_window:
             return body
-        return dict(body, max_tokens=min(maximum, remaining - prompt))
+        return {**body, key: min(maximum, remaining - prompt)}
 
     def cancel_unsent(self):
         # Only one attempt can be in flight. Leave earlier charges in place.

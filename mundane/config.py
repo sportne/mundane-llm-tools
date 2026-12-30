@@ -32,6 +32,13 @@ class Model:
     compaction_buffer_percent: int = 15
     max_output_tokens: int = 0
     reasoning_effort: str | None = None
+    api: str = "chat"
+
+    def __post_init__(self):
+        if self.api not in ("chat", "responses"):
+            raise ValueError('Set model.api to "chat" or "responses".')
+        if self.translator and (self.api == "responses" or self.translator.api == "responses"):
+            raise ValueError('api = "responses" is incompatible with [translator].')
 
 
 def merge(settings, overrides):
@@ -209,7 +216,7 @@ def load(args):
 
 
 def load_model(settings, section, args=None, *, discover=False):
-    allowed = {"base_url", "name", "api_key_env", "connect_timeout_seconds", "timeout_seconds",
+    allowed = {"base_url", "name", "api", "api_key_env", "connect_timeout_seconds", "timeout_seconds",
                "retries", "context_window", "max_output_tokens", "reasoning_effort"}
     if args:
         allowed.update(("max_rounds", "tokens_per_minute", "compaction_buffer_percent"))

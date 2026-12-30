@@ -8,7 +8,7 @@ selection shown to the user agrees with the line submitted on Enter.
 import sys
 import unicodedata
 
-from .commands import COMMANDS, SESSION_COMMANDS, normalize
+from .commands import COMMANDS, MODEL_COMMANDS, SESSION_COMMANDS, normalize
 from .keyboard import keyboard
 from .terminal import banner, terminal_size
 
@@ -20,8 +20,11 @@ def choices(text, names):
         # A collision suffix can make one complete name a prefix of another.
         matches.sort(key=lambda item: item[0] != prefix)
         return [("/load " + name, label) for name, label in matches]
-    return [(name, f"{name:11} {description}") for name, description in COMMANDS.items()
-            if name.startswith(text)]
+    options = [(name, f"{name:11} {description}") for name, description in COMMANDS.items()
+               if name.startswith(text)]
+    # /model is a complete command as well as a prefix of /models.
+    options.sort(key=lambda item: item[0] != text)
+    return options
 
 
 def edit(text, cursor, key):
@@ -67,10 +70,10 @@ def write(text):
     print(text, file=sys.stderr, end="", flush=True)
 
 
-def open_menu(width, height, rows):
+def open_menu(width, height, rows, status):
     # Remove the old header and make room using normal scrollback.
     write(f"\x1b[{height-1};1H\x1b[J\x1b[H\x1b[M\x1b[{height-2};1H")
-    banner(rows=rows + 2, size=(width, height))
+    banner(rows=rows + 2, size=(width, height), status=status)
 
 
 def close_menu(height, rows):
@@ -79,6 +82,9 @@ def close_menu(height, rows):
 
 
 def menu_lines(query, options, selected, rows, width):
+    command, space, _ = query.partition(" ")
+    if space and command in MODEL_COMMANDS + ("/tools", "/attach"):
+        return [""] * (rows - 1) + [f"  {COMMANDS[command]}", "Enter  Accept    Esc  Cancel"]
     if query.startswith(("/rename ", "/delete ")):
         command = query.partition(" ")[0]
         hint = "New name" if command == "/rename" else "Exact name of an inactive session"
@@ -107,7 +113,7 @@ def menu_rows(width, height):
     return min(5, height - 4) if width >= 40 and height >= 6 else 0
 
 
-def read_line(session_choices):
+def read_line(session_choices, *, image_hint="", status=""):
     width, height = terminal_size()
     rows = menu_rows(width, height)
     text = ""
@@ -119,7 +125,7 @@ def read_line(session_choices):
             query = normalize(text)
             active = rows > 0 and query.startswith("/") and not query.startswith("//")
             if active and not menu:
-                open_menu(width, height, rows)
+                open_menu(width, height, rows, status)
             elif menu and not active:
                 close_menu(height, rows)
             menu = active
@@ -129,10 +135,15 @@ def read_line(session_choices):
                 except (OSError, ValueError, RuntimeError):
                     names = []
             options = []
-            lines = ["Ready   / commands"] if rows else []
+            lines = ["Ready   / commands"] if rows and not image_hint else []
             if menu:
                 options = choices(query, names or [])
-                lines = menu_lines(query, options, selected, rows, width)
+                lines = menu_lines(query, options, selected, rows - bool(image_hint), width)
+            if image_hint and height >= 2:
+                hint = visible_input(image_hint, 0, width - 1)[0]
+                if hint != image_hint and width > 4:
+                    hint = visible_input(image_hint, 0, width - 4)[0] + "..."
+                lines.append(hint)
             draw(text, cursor, lines, width, height)
             k = next(keys)
             size = terminal_size()
@@ -145,7 +156,7 @@ def read_line(session_choices):
                     options = []
                 menu = False
                 write("\x1b[999B\r")
-                if not banner(size=size):
+                if not banner(size=size, status=status):
                     write("\n\n")
             if k == "\x03":
                 raise KeyboardInterrupt
@@ -158,7 +169,7 @@ def read_line(session_choices):
             if k in ("\t", "\n", "\r"):
                 if options:
                     text = options[selected][0]
-                    if text in SESSION_COMMANDS:
+                    if text in SESSION_COMMANDS + ("/attach",):
                         text += " "
                     cursor = len(text)
                     selected = 0

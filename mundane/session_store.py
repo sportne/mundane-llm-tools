@@ -15,6 +15,8 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from .access import within
+from .images import MAX_IMAGES
+from .message_times import valid_timestamp
 from .terminal import progress
 
 
@@ -79,6 +81,9 @@ class Info:
     version: int = 1
     legacy: str = ""
     ssh_host: str = ""
+    pending: str = ""
+    pending_at: int | None = None
+    pending_images: int = 0
 
     def path(self, name):
         if not self.ssh_host:
@@ -118,6 +123,9 @@ def metadata(directory):
         data = json.loads(path.read_text(encoding="utf-8"))
         if isinstance(data, dict):
             data.setdefault("ssh_host", "")  # Sessions created before SSH are local.
+            data.setdefault("pending", "")  # Older sessions only stored completed turns.
+            data.setdefault("pending_at", None)
+            data.setdefault("pending_images", 0)
         info = Info(**data)
         if data.keys() == asdict(info).keys() and valid_metadata(info, directory):
             return info
@@ -129,6 +137,12 @@ def metadata(directory):
 def valid_metadata(info, directory):
     if not isinstance(info.ssh_host, str) or not isinstance(info.workspace, str):
         return False
+    if not isinstance(info.pending, str) or not valid_timestamp(info.pending_at):
+        return False
+    if (type(info.pending_images) is not int or not 0 <= info.pending_images <= MAX_IMAGES
+            or (info.pending_images and not info.pending)):
+        return False
+    info.pending.encode("utf-8")  # Reject invalid surrogate escapes before displaying the prompt.
     if type(info.version) is not int or info.version != 1:
         return False
     if info.id != directory.name.removeprefix("deleting-") or info.context not in CONTEXTS:

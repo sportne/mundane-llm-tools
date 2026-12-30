@@ -173,7 +173,7 @@ class DelegationTests(unittest.TestCase):
         for approval, expected in [("no", "before"), ("yes", "after")]:
             replies = [response(proposal), response(calls=[self.change]),
                        response("ANSWER: Done"), response("ANSWER")]
-            with patch("builtins.input", side_effect=["fix", approval, "/exit"]):
+            with patch("builtins.input", side_effect=["fix", approval, "/exit", "discard"]):
                 code, out, err, requests = invoke(self.root, ["chat"], replies, interactive=True)
             self.assertEqual(code, 0, err)
             self.assertIn("Type yes", err)
@@ -249,7 +249,7 @@ class DelegationTests(unittest.TestCase):
         replies = [response("In a.txt replace before with after."), response(calls=[self.change]),
                    response("ANSWER: Done"), response("ANSWER")]
         with patch("sys.stdin.isatty", return_value=True), \
-                patch("builtins.input", side_effect=["edit", "yes", "/exit"]):
+                patch("builtins.input", side_effect=["edit", "yes", "/exit", "discard"]):
             code, out, err, sent = invoke(self.root, ["chat"], replies, interactive=True)
         self.assertEqual(code, 0, err)
         self.assertIn("Type yes", err)

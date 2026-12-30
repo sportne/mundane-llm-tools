@@ -6,7 +6,8 @@ const input = $("#sessionName");
 const confirm = $("#confirm");
 let state, current, sendAction, disabled = true, feedbackTimer, finishName;
 const labels = { save: "Saving…", rename: "Renaming…", delete: "Deleting…", refresh: "Refreshing…",
-  new: "Starting chat…", load: "Loading session…", compact: "Summarizing context…", models: "Discovering models…" };
+  new: "Starting chat…", load: "Loading session…", compact: "Summarizing context…", models: "Discovering models…",
+  model: "Switching model…", delegation: "Changing tool calling mode…" };
 
 // SVG is a drawing language inside the HTML page. createElementNS identifies these as SVG
 // elements. The namespace string names the language and triggers no download.
@@ -27,14 +28,16 @@ function nameError(message = "") {
 
 // Reuse the dialog in index.html for several tasks. The caller supplies a function named
 // accept here, which runs later if the user confirms the choice.
-function ask(title, description, action, accept, value, danger = false) {
+function ask(title, description, action, accept, value, danger = false, localDraft = false) {
   let revision = state.revision;
+  const conversation = state.conversation;
   finishName = null;
   input.readOnly = confirm.disabled = false;
   dialog.classList.toggle("catalog", !action);
   $("#dialogTitle").textContent = title;
   $("#description").textContent = description;
   $("#modelList").replaceChildren();
+  $("#modelPicker").hidden = true;
   $("#dismiss").textContent = action ? "Cancel" : "Close";
   confirm.hidden = !action;
   confirm.textContent = action;
@@ -45,7 +48,8 @@ function ask(title, description, action, accept, value, danger = false) {
   confirm.onclick = () => {
     // The confirmation belongs to what the user saw when this dialog opened. A different
     // tab may have changed the session in the meantime.
-    if (revision !== state.revision) {
+    // Local draft edits survive progress updates, but never a chat switch.
+    if (localDraft ? conversation !== state.conversation : revision !== state.revision) {
       dialog.close();
       feedback("The conversation changed. Check the current session and try again.", true);
       return;
@@ -93,29 +97,92 @@ input.oninput = () => nameError();
 input.onkeydown = event => { if (event.key === "Enter" && !event.isComposing) confirm.click(); };
 $("#dismiss").onclick = () => dialog.close();
 
+// Discovery is optional. Some endpoints accept a model ID but do not offer a catalog.
+let role, restoreFocus;
+const modelName = $("#modelName");
+function selectedModel() {
+  return role === "primary" ? state.model : state.translator;
+}
+
+function chooseRole(next, focus = true) {
+  role = next;
+  for (const button of document.querySelectorAll("#modelRoles [data-role]")) {
+    button.setAttribute("aria-pressed", String(button.dataset.role === role));
+  }
+  $("#modelList").replaceChildren();
+  modelName.value = selectedModel() || "";
+  if (focus) {
+    modelName.focus();
+    modelName.select();
+  }
+  modelStatus();
+  modelControls();
+}
+
+function modelStatus() {
+  const fallback = role === "primary" ? state.defaultModel : state.defaultTranslator;
+  $("#modelStatus").textContent = "Default · " + (fallback || selectedModel());
+}
+
+function modelControls() {
+  if (!dialog.open || $("#modelPicker").hidden) return;
+  for (const button of document.querySelectorAll("#modelPicker button")) button.disabled = disabled;
+  $("#modelRoles").hidden = !state.canDelegate;
+  $("#delegation").checked = Boolean(state.delegated);
+  const pending = role === "translator" && modelName.value.trim() !== selectedModel();
+  $("#delegation").disabled = disabled || !state.canDelegate || pending;
+  const translator = state.translatorConfigured ? "the configured translator endpoint" : "the primary endpoint";
+  $("#modeInfo").textContent = !state.canDelegate ? "Responses uses native tool calling." :
+    state.delegated ? "Primary replies and tool definitions go to " + state.translator + " on " + translator + "." :
+    "Native tool calling. Translation would send primary replies and tool definitions to " + state.translator + " on " + translator + ".";
+  if (state.delegated && !state.tools.length) {
+    $("#modeInfo").textContent = "Translation paused in chat. Enabling a tool resumes translation with " +
+      state.translator + " on " + translator + ".";
+  }
+  if (pending) {
+    $("#modeInfo").textContent += " Choose Use model or restore the current ID before changing modes.";
+  }
+  $("#modelContext").hidden = role !== "primary";
+  $("#applyModel").disabled = disabled || !modelName.value.trim() || modelName.value.trim() === selectedModel();
+  $("#resetModel").disabled = disabled ||
+    selectedModel() === (role === "primary" ? state.defaultModel : state.defaultTranslator);
+}
+
 function showModels(rows) {
-  ask("Available models", rows.length ? "Capabilities reported by the configured endpoint. The active model stays the same." :
-    "The endpoint returned no models.", "");
+  $("#modelList").replaceChildren();
+  $("#modelStatus").textContent = rows.length ? "Choose an ID, then select Use model." : "No models listed. Enter an ID above.";
   if (!rows.length) return;
   const table = element("table");
   [["Model", "Context", "Tools", "Thinking", "Vision"], ...rows].forEach((row, i) => {
     const tr = element("tr");
-    if (i && row[0] === state.model) tr.className = "selected";
-    for (const value of row) tr.append(element(i ? "td" : "th", value));
+    if (i && row[0] === selectedModel()) tr.className = "selected";
+    for (const [column, value] of row.entries()) {
+      const cell = element(i ? "td" : "th");
+      if (i && column === 0) {
+        const pick = element("button", value);
+        pick.onclick = () => {
+          modelName.value = value;
+          modelName.focus();
+          modelControls();
+        };
+        cell.append(pick);
+      } else cell.textContent = value;
+      tr.append(cell);
+    }
     table.append(tr);
   });
   $("#modelList").append(table);
 }
 
 export function confirmDraft(replace) {
-  ask("Replace your draft?", "Your unsent text will be lost.", "Replace draft", replace, undefined, true);
+  ask("Replace your draft?", "Your unsent text and attachments will be lost.", "Replace draft", replace, undefined, true, true);
 }
 
 // Two kinds of work can be lost when switching chats. Python tracks unsaved messages in
 // dirty. Only this tab knows about text still in the message box.
 function leave(item) {
   const go = () => sendAction(item ? "load" : "new", { id: item?.id, discard: state.dirty });
-  const draft = $("textarea").value.trim();
+  const draft = $("textarea").value.trim() || !$("#attachments").hidden;
   if (state.dirty || draft) {
     const loss = state.dirty ? (draft ? "Unsaved messages and your draft" : "Unsaved messages") : "Your unsent draft";
     ask("Leave this chat?", loss + " will be lost. Files already written stay on disk.",
@@ -182,16 +249,35 @@ function feedback(message, error = false) {
 export function setupSessions(data, action) {
   sendAction = action;
   const storage = $("#storage");
-  storage.append(element("strong", data.days ? "Automatic history" : "Manual saves"));
+  storage.append(element("strong", data.days ? "Automatic history" : "Saved chats"));
   storage.append(data.demo ? "Demo sessions disappear when the server stops." :
     data.days ? "Plaintext chat and tool results. Unkept sessions expire after " + data.days + " days." :
-    "Save to keep a conversation on this device.");
+    "Save once to keep this chat and autosave future messages on this device.");
   $("#filter").oninput = list;
   $("#newChat").onclick = () => leave();
   $("#refreshList").onclick = () => action("refresh");
-  $("#models").onclick = () => action("models");
+  $("#models").onclick = () => {
+    ask("Choose models", "Changes apply to this running workspace across tabs. Your config stays unchanged.", "");
+    $("#modelPicker").hidden = false;
+    chooseRole("primary");
+  };
+  function modelAction(operation, options) {
+    restoreFocus = document.activeElement;
+    action(operation, options);
+  }
+  $("#delegation").onchange = event => modelAction("delegation", {enabled: event.target.checked});
+  for (const button of document.querySelectorAll("#modelRoles [data-role]")) {
+    button.onclick = () => chooseRole(button.dataset.role);
+  }
+  modelName.oninput = modelControls;
+  modelName.onkeydown = event => {
+    if (event.key === "Enter" && !event.isComposing) $("#applyModel").click();
+  };
+  $("#discoverModels").onclick = () => modelAction("models", {role});
+  $("#applyModel").onclick = () => modelAction("model", {role, name: modelName.value.trim()});
+  $("#resetModel").onclick = () => modelAction("model", {role, name: null});
   $("#compact").onclick = () => ask("Compact context?", "Ask the model to summarize this chat. The visible transcript stays here. " +
-    (data.days ? "The summary will be saved automatically." : "After saving, reopening loads the summary and any later messages."),
+    (data.days || current?.kept ? "The summary will be saved automatically." : "After saving, reopening loads the summary and any later messages."),
     "Compact", () => action("compact"));
   $("#rename").onclick = () => ask("Rename session", "Use lowercase letters, digits and hyphens.",
     "Rename", name => action("rename", { name }), current.name);
@@ -206,7 +292,7 @@ export function setupSessions(data, action) {
       }
     }
     ask("Save session", "Choose a name using lowercase letters, digits and hyphens. " +
-      "This keeps the context, including tool results, in plaintext until you delete it.",
+      "This saves current and future messages, including tool results, in plaintext until you delete the chat.",
       "Save", name => action("save", { name }), label);
   };
 }
@@ -216,20 +302,45 @@ export function setupSessions(data, action) {
 export function updateSessions(data) {
   const previous = state;
   state = data;
+  const paused = data.delegated && !data.tools.length;
+  $("#model").textContent = paused ? data.model + " · Translator paused" :
+    data.delegated ? data.model + " + " + data.translator : data.model;
+  $("#models").title = "Choose models · " + $("#model").textContent;
+  const configured = data.window.toLocaleString() + " configured tokens";
+  const mismatch = data.primaryContext && data.primaryContext !== data.window ?
+    " Catalog reports " + data.primaryContext.toLocaleString() + " for " + data.model + "." : "";
+  $("#tokens").textContent = data.used.toLocaleString() + " estimated / " + configured + "." + mismatch;
+  $("#modelContext").textContent = "Context stays at " + configured + " when you switch." + mismatch;
+  if (dialog.open && !$("#modelPicker").hidden) {
+    const result = data.result;
+    if (data.active) $("#modelStatus").textContent = labels[data.active.action] || "Workspace busy…";
+    else if (result && result.id !== previous?.result?.id) {
+      const before = role === "primary" ? previous?.model : previous?.translator;
+      if (result.action === "delegation" && result.error) $("#modelStatus").textContent = result.error;
+      else if (result.role !== role) modelStatus();
+      else if (result.error) $("#modelStatus").textContent = result.error;
+      else if (result.action === "models") showModels(result.models);
+      else if (result.action === "model") {
+        // Another tab can change the active model while an ID is being typed.
+        if ([before, selectedModel()].includes(modelName.value.trim())) chooseRole(role, false);
+        else $("#modelStatus").textContent = "Now using " + selectedModel() + ". Your edit is still here.";
+      }
+    }
+  }
   current = data.sessions.find(item => item.id === data.selected);
   if (data.reset) $("#filter").value = "";
   $("#chatName").textContent = current?.name || (data.completed ? "Untitled chat" : "New chat");
   $("#rename").hidden = !current;
-  $("#savedState").textContent = data.dirty ? "Unsaved chat" : current ? (current.kept ? "Chat saved" : "Auto-saved") : "";
+  $("#savedState").textContent = data.dirty ? "Unsaved chat" : !current ? "" :
+    current.kept ? "Chat saved" : data.days ? "Auto-saved" : "Keep to autosave";
   $("#save span").textContent = current && !current.kept ? "Keep" : "Save";
-  if (["review", "compare", "evidence", "check"].includes((data.active || data.result)?.action)) {
+  if (["review", "compare", "evidence", "check", "port"].includes((data.active || data.result)?.action)) {
     feedback("");
   } else if (data.active) {
     feedback(labels[data.active.action]);
   } else if (data.result && data.result.id !== previous?.result?.id && previous) {
-    const { error, message, models } = data.result;
+    const { error, message } = data.result;
     feedback(error || message, Boolean(error));
-    if (models && !error && !dialog.open) showModels(models);
   }
   if (!previous || !data.active) list();
 }
@@ -242,6 +353,13 @@ export function sessionControls(busy) {
   }
   const changed = disabled !== busy;
   disabled = busy;
+  modelControls();
+  if (!busy && restoreFocus) {
+    if (dialog.open && !$("#modelPicker").hidden && [document.body, dialog, restoreFocus].includes(document.activeElement)) {
+      (restoreFocus.disabled || !restoreFocus.isConnected ? modelName : restoreFocus).focus();
+    }
+    restoreFocus = null;
+  }
   for (const id of ["newChat", "refreshList", "models", "rename"]) $("#" + id).disabled = busy;
   $("#compact").disabled = busy || !state.completed;
   $("#save").disabled = busy || !state.completed || (current?.kept && !state.dirty);

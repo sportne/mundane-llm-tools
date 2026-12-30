@@ -11,7 +11,8 @@ const labels = {
   success: "Last request succeeded", failed: "Request failed"
 };
 const good = ["verified", "reachable", "success"];
-let state, action, submit, previous, checking;
+const writerDialog = $("#writerDialog");
+let state, action, submit, previous, checking, restoreFocus;
 
 // Search the tool descriptions already in the latest state. Group remote tools by service
 // and keep them out of the separate workspace list.
@@ -20,6 +21,8 @@ function draw() {
   const query = $("#toolSearch").value.trim().toLowerCase();
   groups.replaceChildren();
   const services = Object.entries(state.services);
+  const available = state.availableTools || state.tools;
+  $("#writeWarning").hidden = state.configuredPolicy !== "never" || !state.writeTools?.length;
   const remote = new Set(services.flatMap(([, service]) => service.tools));
   function group(label, tools, key, service) {
     const matches = tools.filter(name =>
@@ -46,7 +49,7 @@ function draw() {
           else action("check", {service: key});
         };
         heading.append(button);
-      } else section.append(element("small", "Set the configured token in the launch environment and restart Mundane."));
+      } else section.append(element("small", "Save your chat first. Set the token in the launch environment and restart Mundane."));
       if (service.checked) {
         section.append(element("small", "Last result · " + new Date(service.checked).toLocaleString() +
           (service.status === "reachable" ? " · Access to private projects is unverified." : "")));
@@ -54,7 +57,17 @@ function draw() {
     }
     for (const name of matches) {
       const row = element("div");
-      row.append(element("code", name), element("span", state.descriptions[name]));
+      const toggle = element("input");
+      toggle.type = "checkbox";
+      toggle.dataset.tool = name;
+      toggle.setAttribute("aria-label", name);
+      toggle.checked = state.tools.includes(name);
+      toggle.onchange = () => change([name], toggle.checked, toggle);
+      const label = element("label");
+      label.append(toggle, element("code", name));
+      const description = element("span", state.descriptions[name]);
+      if (state.writeTools?.includes(name)) description.append(element("small", "Can write files"));
+      row.append(label, description);
       section.append(row);
     }
     groups.append(section);
@@ -62,8 +75,8 @@ function draw() {
   for (const [key, service] of services) {
     group(names[key] + (state.simulated ? " · simulated" : ""), service.tools, key, service);
   }
-  group(state.host ? "SSH workspace" : "Workspace", state.tools.filter(t => !remote.has(t) && t !== "search_history"));
-  if (state.tools.includes("search_history")) group("Session history", ["search_history"]);
+  group(state.host ? "SSH workspace" : "Workspace", available.filter(t => !remote.has(t) && t !== "search_history"));
+  if (available.includes("search_history")) group("Session history", ["search_history"]);
   if (!groups.childElementCount) groups.append(element("p", "No tools match your filter."));
   $("#serviceInfo").textContent = !services.length ? "No external services configured for chat." :
     state.simulated ? "Offline demo. Jira requests and checks use scripted responses." :
@@ -72,9 +85,55 @@ function draw() {
 }
 
 let locked;
+function visibleTools() {
+  return [...menu.querySelectorAll("[data-tool]")].map(box => box.dataset.tool);
+}
+
+function change(targets, enabled, control) {
+  const writers = targets.filter(name => state.writeTools?.includes(name) && !state.tools.includes(name));
+  const revision = state.revision;
+  const apply = () => {
+    if (revision !== state.revision || locked || state.active) return;
+    restoreFocus = control;
+    action("tool", {names: targets, enabled});
+  };
+  if (!enabled || state.configuredPolicy !== "never" || !writers.length) return apply();
+  lockButtons();
+  $("#writerInfo").textContent = writers.join(", ") +
+    " can change files in permitted directories without asking. This applies to all chats and tabs in this workspace.";
+  $("#cancelWriters").onclick = () => writerDialog.close();
+  $("#allowWriters").onclick = () => {
+    writerDialog.close();
+    apply();
+  };
+  writerDialog.showModal();
+}
+
 function lockButtons() {
+  const total = (state.availableTools || state.tools).length;
+  const busy = locked || Boolean(state.active);
+  const shown = visibleTools();
+  const count = shown.filter(name => state.tools.includes(name)).length;
+  const scope = $("#toolSearch").value.trim() ? shown.length + " shown" : "all " + total;
+  $("#enableTools").textContent = "Enable " + scope;
+  $("#disableTools").textContent = "Disable " + scope;
+  $("#enableTools").disabled = busy || count === shown.length;
+  $("#disableTools").disabled = busy || !count;
+  const error = state.result?.action === "tool" && state.result.error;
+  $("#toolSummary").textContent = error || (state.tools.length + " of " + total + " enabled for chat");
+  for (const box of menu.querySelectorAll("[data-tool]")) {
+    box.disabled = busy;
+    box.checked = state.tools.includes(box.dataset.tool);
+  }
   for (const button of menu.querySelectorAll("[data-check]")) {
     button.disabled = locked || Boolean(state.active && (checking !== button.dataset.check || state.active.stopping));
+  }
+  if (!busy && restoreFocus) {
+    if (document.activeElement === document.body || document.activeElement === menu) {
+      const target = restoreFocus.disabled || !restoreFocus.isConnected ? $("#toolSearch") : restoreFocus;
+      target.focus({preventScroll: true});
+    }
+    restoreFocus = null;
   }
 }
 
@@ -85,26 +144,29 @@ $("#tools").onclick = () => {
   $("#toolGroups").scrollTop = 0;
 };
 $("#closeTools").onclick = () => menu.close();
+$("#enableTools").onclick = event => change(visibleTools(), true, event.currentTarget);
+$("#disableTools").onclick = event => change(visibleTools(), false, event.currentTarget);
 $("#toolSearch").oninput = draw;
 
 export function updateTools(data, busy, dispatch, send) {
+  if (writerDialog.open && data.revision !== state.revision) writerDialog.close();
+  if (!menu.open) restoreFocus = null;
   action = dispatch;
   submit = send;
   state = data;
   locked = busy;
   checking = data.active?.action === "check" ? data.active.service : null;
   $("#tools").disabled = false;
+  $("#toolBadge").textContent = data.tools.length;
   // Compare the values inside the latest service data. Each JSON response creates new
   // objects even if the contents are identical. Avoid rebuilding an open menu on every
   // poll.
   const key = JSON.stringify([checking, data.services]);
   if (key !== previous) {
     previous = key;
-    $("#toolBadge").textContent = data.tools.length;
     const states = Object.values(data.services);
     $("#tools").classList.toggle("issue", states.some(s => !good.includes(s.status) && s.status !== "unchecked"));
     if (menu.open) draw();
   }
-  if (menu.open && data.approval) menu.close();
   if (menu.open) lockButtons();
 }

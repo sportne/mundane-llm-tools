@@ -1,42 +1,134 @@
 """Build a chat and run each turn on a private copy until it succeeds."""
 
-from .agent import run_turn
+from collections.abc import Mapping
+from copy import copy
+from dataclasses import replace
+from types import MappingProxyType
+
+from .agent import run_turn, system_message
 from .interaction import check_cancelled, progress
+from .message_times import TimedMessage, now_ms
+from .models import endpoint
 from .prompts import CHAT, HISTORY
+from .snapshots import text_history
 from .tools import tool_map
 from .tools.history import SearchHistory
 from .tools.remote import service_tools
 
 
+def valid_tool_names(names, available):
+    # Array entries always mean literal tool names. Only the single-name command
+    # accepts the 'all' shortcut.
+    return (isinstance(names, list) and 0 < len(names) <= len(available)
+            and all(isinstance(name, str) and name in available for name in names)
+            and len(set(names)) == len(names))
+
+
+class ChatTools(Mapping):
+    """Only the enabled subset of the startup registry can execute or supply schemas."""
+
+    def __init__(self, workspace, definitions):
+        self.available = MappingProxyType(tool_map(definitions))
+        self.enabled = self.available
+        self.access = workspace.access
+        self.guidance = workspace.guidance
+        self.instructions = self.prompt(self.enabled)
+
+    def __getitem__(self, name):
+        return self.enabled[name]
+
+    def __iter__(self):
+        return iter(self.enabled)
+
+    def __len__(self):
+        return len(self.enabled)
+
+    def prompt(self, tools):
+        access = self.access
+        text = CHAT + f"\nReadable roots: {access.relative_roots(access.readable)}"
+        if not tools:
+            text += "\nNo tools are enabled. Answer directly using only the available conversation."
+        if "search_history" in tools:
+            text += "\n" + HISTORY
+        writable = access.relative_roots(access.writable) if any(t.writes for t in tools.values()) else []
+        text += f"\nWritable roots: {writable}"
+        if writable:
+            text += f"\nWrite approval: {access.write_approval}"
+            text += "\nIf an edit is declined, respect that decision and do not retry it."
+            if "edit_file" in tools:
+                text += "\nPrefer edit_file for small changes."
+        if self.guidance:
+            text += "\nProject guidance from AGENTS.md:\n" + self.guidance
+        return text
+
+    def set_enabled(self, name, enabled, model, messages):
+        # Compute the entire selection before updating the prompt or enabling any tool.
+        if name == "all":
+            targets = self.available.keys()
+        else:
+            targets = [name] if isinstance(name, str) else name
+            if not valid_tool_names(targets, self.available):
+                raise ValueError("Unknown or unavailable chat tool. Use /tools to see the list.")
+        names = self.keys() | targets if enabled else self.keys() - targets
+        selected = {key: tool for key, tool in self.available.items() if key in names}
+        instructions = self.prompt(selected)
+        prompt = system_message(model, instructions, selected)
+        new_writers = any(t.writes and key not in self for key, t in selected.items())
+        if self.access.write_approval == "never" and new_writers:
+            progress("Chat can write to permitted directories without prompting.")
+        self.enabled = MappingProxyType(selected)
+        self.instructions = instructions
+        messages[0] = prompt
+
+
 def prepare_chat(workspace, diagnostics, services, history):
-    """Pair the enabled tools with instructions describing this workspace."""
+    """Build the tool registry once, retaining the original grants and service clients."""
     access = workspace.access
     tools = list(workspace.tools.values())
     if services:
         tools.extend(service_tools(services, diagnostics).values())
-    instructions = CHAT + f"\nReadable roots: {access.relative_roots(access.readable)}"
     if history:
         tools.append(SearchHistory(history))
-        instructions += "\n" + HISTORY
     writable = access.relative_roots(access.writable) if any(t.writes for t in tools) else []
-    instructions += f"\nWritable roots: {writable}"
-    if writable:
-        instructions += f"\nWrite approval: {access.write_approval}"
-        if access.write_approval == "never":
-            progress("Chat can write to permitted directories without prompting.")
-    elif access.write_approval == "always" and access.relative_roots(access.writable):
+    if writable and access.write_approval == "never":
+        progress("Chat can write to permitted directories without prompting.")
+    elif not writable and access.write_approval == "always" and access.relative_roots(access.writable):
         progress("Write tools unavailable. Approval requires interactive input and stderr.")
-    if workspace.guidance:
-        instructions += "\nProject guidance from AGENTS.md:\n" + workspace.guidance
-    return tool_map(tools), instructions
+    selection = ChatTools(workspace, tools)
+    return selection, selection.instructions
 
 
-def chat_turn(client, messages, tools, context, instructions, question, *, history=None, number=1):
+def set_delegation(client, enabled, messages, tools):
+    """Switch the model protocol without replaying any earlier tool calls."""
+    if client.model.api != "chat":
+        raise ValueError("Translation requires the Chat Completions API.")
+    if enabled == (client.translator is not None):
+        return
+    translator = endpoint(client, "translator") if enabled else None
+    model = replace(client.model, translator=translator.model if translator else None)
+    prompt = system_message(model, tools.instructions, tools)
+    history = text_history(messages[1:]) if enabled else messages[1:]
+    messages[:] = [prompt, *history]
+    client.model, client.translator = model, translator
+
+
+def chat_turn(client, messages, tools, context, question, *, session, sent_at=None, images=()):
     """The caller publishes the answer before adopting the new history."""
+    sent_at = session.sent(question, sent_at, image_count=len(images))
     turn = messages.copy()
-    turn.append({"role": "user", "content": question})
+    current = TimedMessage({"role": "user", "content": question}, sent_at, images=images)
+    turn.append(current)
+    history = session.history
     if history:
-        history.begin(question, number)
-    answer = run_turn(client, turn, tools, context, base_prompt=instructions, history=history)
+        history.begin(question, session.turns + 1, timestamp=sent_at)
+    if not tools and client.translator:
+        # A plain answer requires no translation. Keep the selected mode for future turns.
+        client = copy(client)
+        client.translator = None
+    try:
+        answer = run_turn(client, turn, tools, context, base_prompt=tools.instructions, history=history)
+    finally:
+        current.images = ()
+    turn[-1] = TimedMessage(turn[-1], now_ms())
     check_cancelled()
     return turn, answer

@@ -114,10 +114,10 @@ systems were not verified by the Windows replay.
 Start the [session replay](../examples/fake-provider/README.md#save-and-restore).
 For the fixed layout, try these keyboard checks.
 
-1. Type `/` and move down five times. Check that `/models` is selected and
-   the counter reads `6/12`. Move up, then press Esc to cancel.
+1. Type `/` and move down seven times. Check that `/models` is selected and
+   the counter reads `8/16`. Move up, then press Esc to cancel.
 2. Ask **Why does exact stock fail?** Type `/s`, Tab and Enter.
-3. Ask **How would you fix it?** Save again. Check that the name stays the same.
+3. Ask **How would you fix it?** Continue without saving again.
 4. Type `/cl`, Tab and Enter. Check that the confirmation mentions saved
    sessions and scrollback. The meter should return to its starting value.
 5. Type `/l` and Tab. Filter with `stock-` and check for one kept session

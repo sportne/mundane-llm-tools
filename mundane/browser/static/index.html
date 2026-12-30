@@ -47,6 +47,7 @@
     <symbol id="branch" viewBox="0 0 24 24"><circle cx="6" cy="18" r="3"/><circle cx="18" cy="6" r="3"/><path d="M6 15V3m0 12c0-6 12 0 12-6"/></symbol>
     <symbol id="code" viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></symbol>
     <symbol id="pulse" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></symbol>
+    <symbol id="image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8" cy="8" r="1.5"/><path d="m4 18 5-5 3 3 4-6 5 7"/></symbol>
     <symbol id="meter" viewBox="0 0 24 24"><path d="M4 18a10 10 0 1 1 16 0Zm8-5 5-5"/></symbol>
   </svg>
   <!-- An id names one element. A class groups elements for styling. JavaScript uses IDs
@@ -62,12 +63,19 @@
     <div id="switch" hidden>
       <button id="chatTab"><svg><use href="#chat"/></svg>Chat</button>
       <button id="reviewTab"><svg><use href="#branch"/></svg>Commit review</button>
+      <button id="portTab" hidden><svg><use href="#map"/></svg>Migration</button>
     </div>
     <span id="remote" hidden></span>
     <span class="badge"><svg><use href="#lock"/></svg><span id="policy">Connecting</span></span>
     <button id="theme" aria-label="Switch theme" title="Switch theme"><svg><use href="#moon"/></svg></button>
     <button id="toggle" aria-controls="inspector" aria-label="Toggle workspace details" title="Toggle workspace details"><svg><use href="#panel"/></svg></button>
   </header>
+  <div id="backgroundJob" hidden>
+    <span id="jobStatus" role="status"></span>
+    <button id="returnJob">Return</button>
+    <button id="stopJob">Stop</button>
+    <button id="dismissJob" hidden>Dismiss</button>
+  </div>
   <div id="notice" role="alert" hidden></div>
   <div id="uncertain" role="alert" hidden></div>
   <!-- The chat layout has three columns. sessions.js fills the left list,
@@ -123,10 +131,18 @@
              menu cannot send a draft. app.js handles submission without reloading the
              page. -->
         <form>
+          <input id="imageFiles" type="file" multiple hidden accept="image/png,image/jpeg,image/webp">
+          <div id="attachments" hidden>
+            <div id="thumbnails"></div>
+            <span id="imageHint" role="status"></span>
+            <button id="allowImages" type="button" hidden>Confirm recipient</button>
+          </div>
+          <div id="imageError" role="alert" hidden></div>
           <textarea rows="1" aria-label="Message Mundane" placeholder="Ask about your workspace…" maxlength="40000" disabled></textarea>
           <div class="controls">
-            <button id="models" type="button" title="Discover models" aria-label="Discover models"><svg><use href="#chip"/></svg><span id="model">Connecting…</span><svg><use href="#down"/></svg></button>
+            <button id="models" type="button" title="Choose models" aria-label="Choose models" aria-haspopup="dialog"><svg><use href="#chip"/></svg><span id="model">Connecting…</span><svg><use href="#down"/></svg></button>
             <button type="button" id="tools" disabled aria-haspopup="dialog" title="Chat tools and connection status"><svg><use href="#wrench"/></svg>Tools <span id="toolBadge"></span></button>
+            <button type="button" id="attach" disabled title="Attach or paste images · PNG, JPEG or WebP · Up to 4 images and 6 MiB total" aria-label="Attach images"><svg><use href="#image"/></svg><span>Images</span></button>
             <button id="send" disabled aria-label="Send message" title="Send message"><svg><use href="#up"/></svg></button>
           </div>
         </form>
@@ -143,7 +159,7 @@
       </section>
       <section>
         <h2><svg><use href="#meter"/></svg>Context <span id="percent"></span></h2>
-        <progress aria-label="Estimated context usage" value="0" max="100"></progress>
+        <progress aria-label="Estimated use of configured context" value="0" max="100"></progress>
         <div id="tokens"></div>
         <button id="compact">Compact context</button>
       </section>
@@ -170,6 +186,11 @@
       <p id="compareError" role="alert" hidden></p>
       <button id="compare">Compare commits</button>
       <p id="scope"></p>
+      <button id="openPreviousReport" hidden aria-haspopup="dialog">View previous report</button>
+      <details id="reviewActivity" hidden>
+        <summary>Review activity<span id="latestReviewEvent"></span></summary>
+        <ol id="reviewEvents"></ol>
+      </details>
       <div id="files"></div>
     </div>
     <div id="reviewDesk">
@@ -179,16 +200,17 @@
         <button id="runReview" class="primary">Run review</button>
         <button id="stopReview" hidden>Stop</button>
       </div>
-      <div id="previousReview" hidden>Showing the previous comparison. <span>Compare again to update the files and report.</span></div>
+      <div id="previousReview" hidden>Showing the previous comparison. <span>Compare again to refresh the files. Run a new review if the commits or mode change.</span></div>
       <div id="reviewNav" hidden>
         <button id="overviewTab" aria-controls="report">Overview</button>
         <button id="changesTab" aria-controls="changes">Changes</button>
         <span id="reviewStatus" role="status"></span>
         <button id="reviewReady" hidden>Review ready · Open overview →</button>
       </div>
+      <div id="evidenceStatus" role="status" hidden></div>
       <!-- These containers start empty. JavaScript fills them with the response from
            Python. tabindex="0" lets a keyboard user focus and scroll the patch. -->
-      <div id="report"></div>
+      <div id="report" tabindex="0" role="region" aria-label="Review overview"></div>
       <section id="changes" hidden>
         <div class="codeBar">
           <strong id="patchName"></strong>
@@ -207,8 +229,7 @@
       </section>
     </div>
   </section>
-  <!-- The migration dashboard is selected at startup. In this code, port means moving a
-       project to a new target language. -->
+  <!-- The migration dashboard works on its own or alongside chat and review. -->
   <section class="work" id="port" aria-label="Migration dashboard" hidden>
     <div class="rail">
       <h2><svg><use href="#map"/></svg>Migrations<button id="reloadPorts" aria-label="Refresh migrations"><svg><use href="#refresh"/></svg></button></h2>
@@ -223,7 +244,7 @@
       <p id="portScope"></p>
     </div>
     <div class="desk">
-      <div class="bar"><h1 id="portTitle">Migration dashboard</h1>
+      <div class="bar"><h1 id="portTitle" tabindex="-1">Migration dashboard</h1>
         <button id="plan" title="Plan without writing files or running checks." hidden>Edit plan only</button>
         <button id="pendingPort" hidden>Review file</button>
         <button id="pausePort" title="Stop the current operation and keep the saved checkpoint." hidden>Pause</button>
@@ -252,13 +273,37 @@
       <div id="portLog"></div>
     </div>
   </section>
+  <p id="aiNotice">AI can make mistakes. Review its work.</p>
+  <dialog id="previousReport" class="chatDialog" aria-labelledby="previousTitle">
+    <div class="bar">
+      <h2 id="previousTitle">Previous review</h2>
+      <button id="closePreviousReport" autofocus>Close</button>
+    </div>
+    <div id="previousDownloads"></div>
+    <pre tabindex="0" aria-label="Previous report and pinned commits"></pre>
+  </dialog>
   <!-- A dialog stays closed until JavaScript opens it. showModal() keeps keyboard focus
        inside and blocks interaction with the page behind it. -->
   <dialog class="chatDialog" id="toolMenu" aria-labelledby="toolTitle">
     <div class="bar"><h2 id="toolTitle">Chat tools</h2><button id="closeTools" aria-label="Close tools"><svg><use href="#close"/></svg></button></div>
     <input type="search" id="toolSearch" placeholder="Filter tools or services…" aria-label="Filter tools or services" autofocus>
+    <p>Changes apply to every chat and tab in this workspace until restart.</p>
+    <div id="toolActions" class="controls">
+      <span id="toolSummary" role="status"></span>
+      <button id="enableTools">Enable all</button>
+      <button id="disableTools">Disable all</button>
+    </div>
+    <small id="writeWarning" hidden>Enabled write tools can change files without asking for approval.</small>
     <div id="toolGroups"></div>
     <p id="serviceInfo" role="status"></p>
+  </dialog>
+  <dialog class="chatDialog" id="writerDialog" aria-labelledby="writerTitle" aria-describedby="writerInfo">
+    <h2 id="writerTitle">Enable automatic writes?</h2>
+    <p id="writerInfo"></p>
+    <div class="actions">
+      <button id="cancelWriters" autofocus>Cancel</button>
+      <button id="allowWriters">Enable automatic writes</button>
+    </div>
   </dialog>
   <dialog class="chatDialog" id="exportMenu" aria-labelledby="exportTitle">
     <div class="bar"><h2 id="exportTitle">Export conversation</h2><button id="closeExport" aria-label="Close export"><svg><use href="#close"/></svg></button></div>
@@ -273,7 +318,25 @@
     <p id="description"></p>
     <input id="sessionName" aria-label="Session name" aria-describedby="nameError" maxlength="64" autocomplete="off" spellcheck="false" hidden>
     <p id="nameError" role="alert" hidden></p>
-    <div id="modelList"></div>
+    <section id="modelPicker" hidden>
+      <div id="modelRoles" class="controls">
+        <button data-role="primary">Primary</button>
+        <button data-role="translator">Translator</button>
+        <label><input type="checkbox" id="delegation"> Use translator</label>
+      </div>
+      <p id="modeInfo" role="status"></p>
+      <p id="modelContext"></p>
+      <div class="controls modelEntry">
+        <input id="modelName" type="text" aria-label="Model ID" aria-describedby="modeInfo" placeholder="Enter a model ID" autocomplete="off" spellcheck="false">
+        <button id="applyModel" class="primary">Use model</button>
+        <button id="resetModel">Use default</button>
+      </div>
+      <div class="controls">
+        <p id="modelStatus" role="status"></p>
+        <button id="discoverModels">List models</button>
+      </div>
+      <div id="modelList"></div>
+    </section>
     <div class="actions">
       <button id="dismiss">Cancel</button>
       <button id="confirm">Save</button>

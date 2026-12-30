@@ -104,7 +104,7 @@ def context_percent():
     return min(100, 100 * estimate(messages, schemas) // window)
 
 
-def banner(rows=2, size=None):
+def banner(rows=2, size=None, status=""):
     """Insert a header without overwriting any history or setting scroll margins."""
     if not _fixed:
         return False
@@ -116,10 +116,17 @@ def banner(rows=2, size=None):
     title = f"  Mundane LLM Tools  |  {_fixed.title()}"
     if _tool:
         title += f"  |  Latest tool  {_tool}"
-    if len(title) > space:
+    room = space - (len(status) + 3 if status else 0)
+    if len(title) > room:
         title = f" Mundane | {_fixed.title()}"
         if _tool:
             title += f" | {_tool}"
+    if status:
+        if len(title) > room:
+            title = " Chat" if room >= 5 else ""
+        title = f"{title} | {status}" if title else f" {status}"
+        if len(title) > space:
+            title = title[:space-3] + "..."
     title = title[:space].ljust(space) + meter
     # Make room with normal newlines. Inserting at the top consumes a blank
     # bottom row. Leave the cursor at the first reserved footer row.
@@ -138,12 +145,20 @@ def show_answer(text):
     print(text, flush=True)
 
 
-def read_question(session_choices, *, first=False):
-    if banner():
+def read_question(session_choices, *, first=False, image_hint="", status=""):
+    if banner(status=status):
         from .menu import read_line
-        return read_line(session_choices)
+        return read_line(session_choices, image_hint=image_hint, status=status)
+    output = sys.stdout if sys.stdout.isatty() and not sys.stderr.isatty() else sys.stderr
     if first:
-        progress("Chat ready. Use /exit to finish.")
+        if sys.stdin.isatty():
+            print("Chat ready. Use /help for commands or /exit to finish.", file=output, flush=True)
+        else:
+            progress("Chat ready. Use /exit to finish.")
+    if status and sys.stdin.isatty():
+        print(status, file=output, flush=True)
+    if image_hint:
+        print(image_hint, file=output, flush=True)
     if not sys.stdin.isatty():
         return input()
     if sys.stdout.isatty():
@@ -178,6 +193,29 @@ def confirm_delete(name):
         return input().strip() == "yes"
     except EOFError:
         return False
+
+
+def leave_choice(command, dirty, images):
+    """An automatic choice must never consume the next command in a pipe."""
+    if not sys.stdin.isatty() or not (sys.stderr.isatty() or sys.stdout.isatty()):
+        return "discard"
+    output = sys.stderr if sys.stderr.isatty() else sys.stdout
+    if dirty:
+        print("Unsaved chat. Saving keeps plaintext messages and tool results on disk"
+              " and may ask the primary model for a name.", file=output)
+    if images:
+        print("Leaving clears pending images. Saving cannot keep them.", file=output)
+    options = "save or discard" if dirty else "discard"
+    try:
+        discard_pending_input()
+    except (OSError, ValueError) as error:
+        print(f"Could not clear pending input. {error}", file=output, flush=True)
+        raise EOFError from error
+    print(f"Before {command}, type {options}, or press Enter to cancel: ", end="", file=output, flush=True)
+    choice = input().strip().lower()
+    if choice == "discard" or (dirty and choice == "save"):
+        return choice
+    return ""
 
 
 def read_approval(name):

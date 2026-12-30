@@ -46,8 +46,8 @@ workspace's `.mundane-llm-tools/sessions/` and disappear when the server stops.
 
 1. Ask “Why does exact stock fail?” Enter `/save`. Expect a name beginning
    with `stock-review-`.
-2. Ask “How would you fix it?” Enter `/save` again. Expect the same
-   name and no second naming request.
+2. Ask “How would you fix it?” The reply saves automatically under the
+   same name without a second naming request.
 3. Enter `/clearctx`. Use `/load` to select the **stock-review** conversation.
    In line mode, paste the full `/load` command from the list.
 4. Ask “What was the problem?” The comparison should come back without

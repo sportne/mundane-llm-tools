@@ -4,6 +4,19 @@ const box = document.querySelector("#questionBox");
 const heading = document.querySelector("#portQuestion");
 const content = document.querySelector("#replyChoices");
 let current;
+// Keep one unsent answer per migration in this tab. A resume creates a fresh
+// prompt ID, so match the displayed question and plan instead of the ID.
+const drafts = new Map();
+
+export function hasAnswerDraft() {
+  return drafts.size > 0;
+}
+
+function questionKey(migration, item) {
+  const {source, target, objective, tests, components, recommendations, gaps} = migration;
+  return JSON.stringify([source, target, objective, tests, components, recommendations, gaps,
+    item.kind, item.prompt, item.errors]);
+}
 
 // Each choice has three parts in order. The first is the answer Python expects, the second
 // is the button label and the third explains what will happen.
@@ -54,20 +67,26 @@ function options(title, choices, answer) {
 
 // Free-form questions get a text box tied to the heading for screen readers. Enable
 // submission only after the user types something besides whitespace.
-function textAnswer(title, placeholder, label, answer) {
+function textAnswer(title, placeholder, label, answer, draft) {
   heading.textContent = title;
   const input = element("textarea");
   input.rows = 3;
   input.placeholder = placeholder;
   input.setAttribute("aria-labelledby", "portQuestion");
   const send = button(label, label, () => answer(input.value.trim()), "primary");
-  send.disabled = true;
-  input.oninput = () => { send.disabled = !input.value.trim(); };
+  const saved = drafts.get(draft.name);
+  if (saved?.key === draft.key) input.value = saved.text;
+  send.disabled = !input.value.trim();
+  input.oninput = () => {
+    send.disabled = !input.value.trim();
+    if (input.value) drafts.set(draft.name, {...draft, text: input.value});
+    else drafts.delete(draft.name);
+  };
   content.append(input);
   return row(send);
 }
 
-function plan(migration, item, answer) {
+function plan(migration, item, answer, draft) {
   const parts = migration.components;
   const dryRun = item.kind === "dryRun";
   const errors = item.errors || [];
@@ -113,7 +132,7 @@ function plan(migration, item, answer) {
   // rebuilds the same question without sending an answer.
   const back = () => {
     content.replaceChildren();
-    plan(migration, item, answer);
+    plan(migration, item, answer, draft);
     heading.focus();
   };
   const cancel = button("Back to plan", "Return without changing the plan.", back);
@@ -126,7 +145,7 @@ function plan(migration, item, answer) {
   const revise = button("Request changes", "Describe how the model should revise the plan.", () => {
     content.replaceChildren();
     textAnswer("What should change?", "Describe the changes to the plan…", "Revise plan",
-      value => answer("revise " + value)).append(cancel);
+      value => answer("revise " + value), draft).append(cancel);
     content.querySelector("textarea").focus();
   });
   const accept = dryRun
@@ -161,11 +180,15 @@ export function ask(item, migration, submit) {
   box.hidden = !item;
   content.replaceChildren();
   if (!item) return;
+  const draft = {name: migration.name, key: questionKey(migration, item)};
   // All choices return a text answer for one specific prompt. Check that it is still active
   // before passing it to the common request code in app.js.
   function answer(value) {
     if (current?.id === item.id && !box.disabled) {
-      submit("reply", {turn: item.turn, id: item.id, answer: value});
+      const saved = drafts.get(draft.name);
+      submit("reply", {turn: item.turn, id: item.id, answer: value}, () => {
+        if (saved?.key === draft.key && drafts.get(draft.name) === saved) drafts.delete(draft.name);
+      });
     }
   }
   switch (item.kind) {
@@ -173,9 +196,9 @@ export function ask(item, migration, submit) {
     case "mode": options("How should the migration run?", modes, answer); break;
     case "writes": options("How should file changes be approved?", writes, answer); break;
     case "plan":
-    case "dryRun": plan(migration, item, answer); break;
+    case "dryRun": plan(migration, item, answer, draft); break;
     case "goal":
-      textAnswer("What would you like to migrate?", "Describe the source, destination and intended behavior…", "Choose test strategy", answer);
+      textAnswer("What would you like to migrate?", "Describe the source, destination and intended behavior…", "Choose test strategy", answer, draft);
       break;
     case "continue": {
       heading.textContent = "Component reviewed";
@@ -185,7 +208,7 @@ export function ask(item, migration, submit) {
       break;
     }
     case "retry":
-      textAnswer("How should this component be retried?", "Give the model additional instructions…", "Retry", answer)
+      textAnswer("How should this component be retried?", "Give the model additional instructions…", "Retry", answer, draft)
         .append(button("Defer component", "Mark it as blocked and continue with other work.", () => answer("defer")));
       break;
     case "reopen": {
@@ -208,7 +231,7 @@ export function ask(item, migration, submit) {
     default: {
       const decision = decisions[item.kind];
       if (!decision) {
-        textAnswer(item.prompt, "Your answer…", "Send answer", answer);
+        textAnswer(item.prompt, "Your answer…", "Send answer", answer, draft);
         break;
       }
       const [title, help, yes, no] = decision;

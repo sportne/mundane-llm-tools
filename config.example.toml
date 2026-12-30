@@ -57,7 +57,7 @@ write_approval = "always"        # "never" skips approval. "disabled" blocks edi
 
 [history]
 ## Interactive chat only. Logs can contain private code and conversation text.
-enabled = false                  # Save completed turns and enable search_history.
+enabled = false                  # Record all chats and enable search_history. Kept chats always autosave.
 retention_days = 30              # Expire inactive sessions unless kept with /save.
 
 ## Optional two-model mode. Uncomment the translator section for a text-only

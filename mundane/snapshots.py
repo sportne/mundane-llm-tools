@@ -8,6 +8,7 @@ Version one is also the format used by older standalone snapshots.
 import json
 
 from .diagnostics import redact
+from .message_times import TimedMessage, timestamp, valid_timestamp
 from .tools import message_text, unpack_call
 
 
@@ -36,6 +37,9 @@ def encode_snapshot(history):
     if not valid_history(history):
         raise ValueError("Invalid conversation history.")
     data = {"version": 1, "messages": history}
+    times = [timestamp(message) for message in history]
+    if any(t is not None for t in times):
+        data["timestamps"] = times
     return json.dumps(data, ensure_ascii=False, allow_nan=False, indent=2).encode("utf-8")
 
 
@@ -106,8 +110,15 @@ def read_snapshot(path):
         data = json.loads(path.read_text(encoding="utf-8"))
         if type(data["version"]) is int and data["version"] == 1:
             # Check round-trip safety. JSON escapes can hide invalid UTF-8.
-            encode_snapshot(data["messages"])
-            return data["messages"]
+            messages = data["messages"]
+            encode_snapshot(messages)
+            if "timestamps" in data:
+                times = data["timestamps"]
+                if (not isinstance(times, list) or len(times) != len(messages)
+                        or not all(valid_timestamp(t) for t in times)):
+                    raise ValueError("Invalid saved message timestamps.")
+                messages = [TimedMessage(m, t) if t is not None else m for m, t in zip(messages, times)]
+            return messages
     except (KeyError, TypeError, ValueError, RecursionError):
         pass
     raise ValueError("Invalid or unsupported saved session.")

@@ -1,6 +1,6 @@
 // Run the production modules and markup in a real browser without a model or workspace.
 import { serialize } from "/conversation.js";
-import { portPage } from "/port.js";
+import { portControls, portPage } from "/port.js";
 import { format } from "/format.js";
 import { clearReviewRequest, reviewPage, reviewControls, reviewText } from "/review.js";
 import { permissions } from "/approval.js";
@@ -11,6 +11,17 @@ let finished = false;
 function check(value, label) {
   if (!value) throw Error(label);
   results.push("PASS  " + label);
+}
+
+function checkNotice(panel, tab) {
+  const notice = $("#aiNotice");
+  check(document.querySelectorAll("#aiNotice").length === 1 &&
+    notice.innerText.trim() === "AI can make mistakes. Review its work.", tab + " shows one AI notice");
+  const box = notice.getBoundingClientRect();
+  check(parseFloat(getComputedStyle(notice).fontSize) >= 12 && notice.scrollHeight <= notice.clientHeight &&
+    box.top >= $(panel).getBoundingClientRect().bottom - 1 && box.bottom <= innerHeight + 1 &&
+    document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2) === notice,
+    tab + " keeps the notice readable below its controls");
 }
 
 // Some buttons start work that finishes on a later poll. Yield to the browser between
@@ -26,7 +37,11 @@ async function until(predicate) {
 async function sessions() {
   const state = {
     name: "Fixture", workspace: ".", roots: ["."], writable: [], policy: "disabled",
-    tools: [], services: {}, sessions: [], model: "Offline", window: 1000, used: 0,
+    tools: ["read_file", "edit_file"], availableTools: ["read_file", "edit_file"], writeTools: ["edit_file"],
+    descriptions: {read_file: "Read a file", edit_file: "Edit a file"}, configuredPolicy: "never",
+    services: {}, sessions: [], model: "Offline", defaultModel: "Offline", primaryRevision: 0,
+    withPort: true, commands: ["build"], migrations: [], execution: "always",
+    translator: "Helper", defaultTranslator: "Helper", delegated: true, canDelegate: true, window: 1000, used: 0,
     revision: 0, conversation: 0, turns: [], pageSize: 24, activity: null
   };
   function switchChat() {
@@ -34,14 +49,50 @@ async function sessions() {
     state.turns = [];
     state.activity = null;
   }
-  let decision;
+  let decision, sent, cancelled, rejectImage = true;
   // Intercept the same requests app.js sends to Python. Update this in-memory workspace and
   // return browser Response objects, including deliberate delays and conflicts.
   window.fetch = async (url, options) => {
     if (finished) return new Promise(() => {}); // Leave the last scheduled poll idle.
+    if (url === "/api/cancel") {
+      cancelled = JSON.parse(options.body);
+      if (cancelled.id !== state.active?.id) return new Response(null, {status: 409});
+      state.result = state.portResult = {id: cancelled.id, action: "port", message: "Migrations paused."};
+      state.active = null;
+      state.revision++;
+      return new Response(null, {status: 202});
+    }
+    if (url === "/api/chat") {
+      sent = JSON.parse(options.body);
+      if (rejectImage) return new Response(null, {status: 409});
+      state.turns.push({question: sent.question + "\n\n[1 image attached, omitted from saved chat]",
+        imageCount: 1, writes: [], answer: null, error: "Unsupported image"});
+      state.revision++;
+      return new Response(null, {status: 202});
+    }
     if (url === "/api/action") {
-      const {action, name, revision} = JSON.parse(options.body);
-      if (action === "new") {
+      const {action, name, names, revision, role, enabled} = JSON.parse(options.body);
+      if (action === "port") {
+        const id = ++state.revision;
+        state.active = {id, action, events: [{text: "Loading migrations"}], cancellable: true};
+      } else if (action === "tool") {
+        state.tools = state.availableTools.filter(id => (names || [name]).includes(id) ? enabled : state.tools.includes(id));
+        state.policy = state.tools.includes("edit_file") ? "never" : "disabled";
+        state.writable = state.policy === "never" ? ["."] : [];
+        state.result = {id: ++state.revision, action};
+      } else if (action === "delegation") {
+        state.delegated = enabled;
+        state.result = {id: ++state.revision, action};
+      } else if (action === "models") {
+        state.result = {id: ++state.revision, action, role, models: [[role + "-choice", 2048, "Yes", "No", "No"]]};
+      } else if (action === "model") {
+        if (role === "primary") {
+          state.model = name ?? state.defaultModel;
+          state.primaryContext = name ? 2048 : null;
+        }
+        else state.translator = name ?? state.defaultTranslator;
+        state.result = {id: ++state.revision, action, role};
+      } else if (action === "new") {
         switchChat();
         // Simulate a response arriving after the next scheduled poll.
         if (state.conversation === 2) await new Promise(resolve => setTimeout(resolve, 1600));
@@ -70,7 +121,7 @@ async function sessions() {
       writes.push({write: "rejected", change: {path: state.approval.path}, text: "User declined."});
       const error = "Model request failed";
       state.turns.push({question, writes, error, answer: null});
-      state.activity = {events, error};
+      state.activity = {events, error, startedAt: state.active.startedAt, finishedAt: receivedAt};
       state.active = state.approval = null;
       state.revision++;
       return new Response(null, {status: 202});
@@ -92,6 +143,8 @@ async function sessions() {
   await import("/app.js");
   const input = $("form textarea");
   await until(() => !input.disabled);
+  const warnsBeforeLeaving = () => !window.dispatchEvent(new Event("beforeunload", {cancelable: true}));
+  check(!warnsBeforeLeaving(), "An empty composer needs no unload warning");
   permissions({...state, writable: ["."], policy: "never"});
   check($("#draftScope") && $("#composerHint").textContent.includes("Automatic writes"),
     "Automatic write warnings preserve the unsent draft indicator");
@@ -99,12 +152,14 @@ async function sessions() {
   const scenes = new Set([scene()]);
   input.value = "private draft";
   input.dispatchEvent(new Event("input"));
+  check(warnsBeforeLeaving(), "Leaving a tab with a draft requests a browser warning");
   $(".suggestions button").click();
   check($("#dialog").open && input.value === "private draft", "A starter asks before replacing a draft");
   $("#dismiss").click();
   check(!$("#draftScope").hidden && input.value === "private draft", "Cancel keeps the draft and its scope visible");
   switchChat(); // Another tab switched the shared conversation.
   await until(() => !$("#draftRecovery").hidden);
+  check(warnsBeforeLeaving(), "A set-aside draft still needs a warning");
   check(!input.value && $("#send").disabled, "A remote switch cannot send the old draft in the new chat");
   scenes.add(scene());
   input.value = "new text";
@@ -133,9 +188,14 @@ async function sessions() {
   switchChat();
   state.turns.push({retained: ["First", "Second"], question: null, answer: "Recap\n".repeat(150), writes: []});
   for (let i = 1; i <= 24; i++) state.turns.push({question: String(i), answer: "Done", writes: []});
+  const sentAt = Date.UTC(2026, 1, 8, 18, 12), receivedAt = sentAt + 45000;
+  Object.assign(state.turns[1], {sentAt, receivedAt});
   $("#refreshList").click();
   await until(() => $("#range").textContent === "2–25 of 25");
   check($("#events").textContent === "Session loaded", "Loaded sessions have no live activity");
+  check($("#transcript .question").title === "Sent " + new Date(sentAt).toLocaleString() &&
+    $("#transcript .answer").title === "Received " + new Date(receivedAt).toLocaleString() &&
+    !$("#transcript article:last-child .answer").title, "Use each message's local hover time when known");
   $("#older").click();
   await until(() => $("#transcript .summary"));
   check($("#range").textContent === "1–1 of 25" && $("#transcript").textContent.includes("Saved summary") &&
@@ -153,22 +213,42 @@ async function sessions() {
   check(first === $("#transcript article"), "Latest on the current page scrolls without replacing entries");
   scroll.scrollTop = 0;
   await until(() => !$("#latest").hidden);
-  state.active = {action: "chat", id: 7, question: "Edit", cancellable: true, events: [{text: "Checking file"}],
+  state.active = {action: "chat", id: 7, question: "Edit", sentAt, startedAt: sentAt, cancellable: true,
+    events: [{text: "Checking file", at: sentAt + 1000}],
     writes: [{write: "saved", change: {path: "first.py", added: 1, removed: 0}}]};
   state.approval = {turn: 7, id: "second", path: "second.py", added: 1, removed: 1, diff: "@@ -1 +1 @@\n-old\n+new"};
+  state.approval.waitingAt = sentAt + 2000;
   state.revision++;
   $("#refreshList").click();
   await until(() => $("#approval").open);
+  check([...document.querySelectorAll("#events time")].map(el => Date.parse(el.dateTime)).join() ===
+    [sentAt + 2000, sentAt + 1000, sentAt].join(), "Approval, tool and question use original activity times");
+  check($("#pending .question").title && !$("#pending .answer").title, "No received time before a reply");
   check($("#pending .receipt.saved code").textContent === "first.py", "Earlier writes stay visible during approval");
   $("#approval .diffModes button:last-child").click();
   check($("#diff .diffPair .minus") && $("#diff .diffPair .plus"), "Side-by-side preview shows both revisions");
   $("#hideEdit").click();
+  $("#reviewTab").click();
+  check(!$("#review").hidden && !$("#backgroundJob").hidden && $("#jobStatus").textContent.includes("Chat") &&
+    $("#stopJob").textContent.includes("Stop"), "A pending chat edit keeps its owner and Stop action in Review");
+  $("#returnJob").click();
+  check(!$("#layout").hidden && $("#backgroundJob").hidden && !$("#reviewEdit").hidden && !decision,
+    "Returning to Chat keeps the same edit pending without approving it");
+  if ($("#approval").open) $("#hideEdit").click();
+  $("#tools").click();
+  state.active.events.push({text: "Waiting"});
+  state.revision++;
+  await until(() => $("#events").textContent.includes("Checking file") && $("#events").children.length >= 4);
+  check($("#toolMenu").open && $("#enableTools").disabled && $("#disableTools").disabled,
+    "Tools stays open for inspection during a pending approval");
+  $("#closeTools").click();
   $("#older").click();
   await until(() => $("#range").textContent === "1–1 of 25");
   $("#reviewEdit").click();
   $("#rejectEdit").click();
   await until(() => $("#range").textContent === "3–26 of 26");
   check(decision.turn === 7 && decision.id === "second" && decision.approved === false, "Reject the displayed proposal");
+  check($("#events time").textContent === new Date(receivedAt).toTimeString().slice(0, 8), "Local completion time survives a failed turn");
   check($("#events .failed") && $("#transcript .receipt.saved") && $("#transcript .receipt.rejected") && $("#transcript .error"),
     "A failed turn retains receipts separately from progress");
   state.revision++;
@@ -207,6 +287,12 @@ async function sessions() {
   await until(() => !$("#dialog").open && $("#chatName").textContent === "other");
   check($("#savedState").textContent === "Chat saved" && !$("#draftScope").hidden && input.value === "another draft",
     "Saving under a corrected name keeps the draft separate from saved history");
+  state.sessions.at(-1).kept = false;
+  state.days = 0;
+  state.revision++;
+  $("#refreshList").click();
+  await until(() => $("#savedState").textContent === "Keep to autosave");
+  check($("#save span").textContent === "Keep", "An unkept chat with history off does not claim autosaving");
   $("#filter").value = " STOCK   Boundary ";
   $("#filter").dispatchEvent(new Event("input"));
   check(document.querySelectorAll(".openChat").length === 1 && $(".openChat strong").textContent === "stock-boundary",
@@ -221,12 +307,216 @@ async function sessions() {
   check(!$("#paging").hidden, "Latest is available for one long answer without paging");
   $("#latest").click();
   await until(() => $("#paging").hidden && atEnd());
+
+  $("#models").click();
+  $("#modelName").value = "manual-id";
+  $("#modelName").dispatchEvent(new Event("input"));
+  $("#applyModel").click();
+  await until(() => $("#model").textContent === "manual-id + Helper");
+  check($("#tokens").textContent.includes("configured") && $("#tokens").textContent.includes("Catalog") &&
+    $("#modelContext").textContent.includes((2048).toLocaleString()) && state.window === 1000,
+    "A known catalog mismatch is visible without changing configured context");
+  $("#resetModel").click();
+  await until(() => $("#model").textContent === "Offline + Helper");
+  check($("#modelName").value === "Offline", "Change and reset the primary without model discovery");
+  $("#modelRoles [data-role=translator]").click();
+  $("#discoverModels").focus();
+  $("#discoverModels").click();
+  await until(() => $("#modelList td button"));
+  check(document.activeElement === $("#discoverModels"), "Model discovery restores keyboard focus");
+  $("#modelList td button").click();
+  check($("#delegation").disabled && $("#modeInfo").textContent.includes("Use model"),
+    "Resolve an unapplied translator ID before switching modes");
+  check($("#modelName").value === "translator-choice" && state.translator === "Helper",
+    "Catalog selection previews the translator before applying");
+  $("#applyModel").focus();
+  $("#applyModel").click();
+  await until(() => $("#model").textContent === "Offline + translator-choice");
+  check(document.activeElement === $("#modelName"), "Applying a model returns focus to its ID");
+  check(state.model === "Offline", "Translator selection leaves the primary unchanged");
+  $("#delegation").click();
+  await until(() => $("#model").textContent === "Offline");
+  check(!$("#delegation").checked && $("#modeInfo").textContent.includes("primary endpoint"),
+    "Native mode makes the translator destination clear before enabling it");
+  $("#delegation").click();
+  await until(() => $("#model").textContent === "Offline + translator-choice");
+  check($("#delegation").checked, "Re-enabling delegation restores the selected translator");
+  $("#dismiss").click();
+  $("#tools").click();
+  $("#disableTools").click();
+  await until(() => $("#toolBadge").textContent === "0");
+  check($("#model").textContent.includes("paused"), "Disabling every chat tool visibly pauses translation");
+  check(!$("#toolGroups [data-tool=read_file]").checked && !$("#enableTools").disabled, "Disabled tools remain available to restore");
+  const filterTools = value => {
+    $("#toolSearch").value = value;
+    $("#toolSearch").dispatchEvent(new Event("input"));
+  };
+  filterTools("read_file");
+  check($("#enableTools").textContent === "Enable 1 shown", "Bulk scope identifies the number of matches");
+  $("#enableTools").click();
+  await until(() => $("#toolBadge").textContent === "1" && !$("#disableTools").disabled);
+  check(state.policy === "disabled" && !state.tools.includes("edit_file"), "Hidden writers stay disabled");
+  $("#disableTools").click();
+  await until(() => $("#toolBadge").textContent === "0" && !$("#enableTools").disabled);
+  filterTools("");
+  $("#enableTools").click();
+  check($("#writerDialog").open && $("#writerInfo").textContent.includes("edit_file"), "Name automatic writers before bulk activation");
+  $("#cancelWriters").click();
+  check(!state.tools.length, "Cancelling writer activation leaves all tools disabled");
+  $("#toolGroups [data-tool=edit_file]").click();
+  $("#allowWriters").click();
+  await until(() => $(".badge").classList.contains("automatic") && $("#toolBadge").textContent === "1");
+  check($("#toolsList").textContent.includes("edit_file") && !$("#toolsList").textContent.includes("read_file"),
+    "Enabling a write tool updates the workspace permissions and list");
+  const writer = $("#toolGroups [data-tool=edit_file]");
+  writer.focus();
+  writer.click();
+  await until(() => !$(".badge").classList.contains("automatic"));
+  check(document.activeElement === writer, "Keyboard focus returns to the updated tool");
+  check($("#policy").textContent === "Read only" && !$(".hint").classList.contains("automatic"),
+    "Disabling the last write tool restores read-only indicators");
+  $("#closeTools").click();
+  const canvas = document.createElement("canvas");
+  const png = await new Promise(resolve => canvas.toBlob(resolve));
+  const photo = new File([png], "private-name.png", {type: "image/png"});
+  function clipboard(file, count = 1) {
+    const data = new DataTransfer();
+    for (let i = 0; i < count; i++) data.items.add(file);
+    return data;
+  }
+  function paste(file, count) {
+    input.dispatchEvent(new ClipboardEvent("paste", {clipboardData: clipboard(file, count), cancelable: true}));
+  }
+  input.value = "";
+  const cells = clipboard(photo);
+  cells.setData("text/plain", "A1\tB1");
+  check(input.dispatchEvent(new ClipboardEvent("paste", {clipboardData: cells, cancelable: true})) &&
+    $("#attachments").hidden, "Mixed text and image clipboard leaves native text paste intact");
+  paste(photo, 5);
+  check($("#imageError").textContent.includes("four") && $("#attachments").hidden, "Too many images are rejected together");
+  paste(new File(["bad"], "text.svg", {type: "image/svg+xml"}));
+  check($("#imageError").textContent.includes("PNG") && $("#attachments").hidden, "Reject unsupported clipboard formats");
+  paste(new File(["bad"], "text.png", {type: "image/png"}));
+  await until(() => $("#imageError").textContent.includes("Cannot preview"));
+  check($("#send").disabled, "Undecodable previews cannot be sent");
+  $("#thumbnails button").click();
+  const picker = $("#imageFiles");
+  picker.addEventListener("click", event => event.preventDefault(), {once: true});
+  $("#attach").click();
+  picker.files = clipboard(photo).files;
+  picker.dispatchEvent(new Event("change"));
+  await until(() => $("#thumbnails img")?.naturalWidth && !$("#send").disabled);
+  check($("#thumbnails img").src.startsWith("blob:") && $("#imageHint").textContent.includes(state.model),
+    "File selection previews locally and names the receiving model");
+  $("#newChat").click();
+  check($("#dialog").open && $("#description").textContent.includes("draft"), "Image-only draft needs confirmation");
+  $("#dismiss").click();
+  switchChat();
+  await until(() => !$("#draftRecovery").hidden && $("#attachments").hidden);
+  check($("#attachments").hidden && $("#send").disabled, "A remote change sets attached files aside");
+  $("#restoreDraft").click();
+  await until(() => $("#thumbnails img")?.naturalWidth && !$("#send").disabled);
+  state.primaryRevision++;
+  state.primaryVision = "No";
+  state.model = "Other";
+  state.revision++;
+  $("#refreshList").click();
+  await until(() => !$("#allowImages").hidden && !$("#allowImages").disabled);
+  check($("#send").disabled && $("#imageHint").textContent.includes("Other") &&
+    $("#imageHint").textContent.includes("no vision"), "Changed recipient and negative vision need a deliberate choice");
+  paste(photo);
+  check($("#thumbnails").childElementCount === 2, "Paste adds to an existing selection");
+  $("#thumbnails button").click();
+  check($("#send").disabled && !$("#allowImages").hidden, "Removing a file cannot approve the new recipient");
+  $("#allowImages").click();
+  await until(() => !$("#send").disabled);
+  $("#send").click();
+  await until(() => sent && !$("#send").disabled);
+  check(!$("#attachments").hidden && sent.images.length === 1 && sent.images[0].startsWith("data:image/png;base64,") &&
+    !JSON.stringify(sent).includes(photo.name) && sent.question.trim(), "A rejected upload retains the draft and omits local names");
+  rejectImage = false;
+  $("#send").click();
+  await until(() => $("#attachments").hidden && $("#transcript .retry"));
+  check($("#send").disabled && !$("#thumbnails img"), "An accepted image-only turn clears the selection");
+  $("#transcript .retry").click();
+  check(input.value === sent.question && $("#thumbnails img") && $("#send").disabled,
+    "Explicit retry restores the failed upload only to the draft and checks vision again");
+  $("#thumbnails button").click();
+  $("#transcript .retry").click();
+  check(!$("#thumbnails img") && $("#notice").textContent.includes("again"), "A removed retry attachment stays removed");
+  input.value = "Chat";
+  $("#portTab").click();
+  check(!$("#port").hidden && $("#layout").hidden && $("#review").hidden &&
+    $("#portScope").textContent.includes("build"), "Integrated migration shows configured commands");
+  checkNotice("#port", "Migration");
+  $("#portName").value = "Inventory";
+  $("#reloadPorts").click();
+  await until(() => $("#portLog").textContent.includes("Loading migrations"));
+  const job = state.active.id;
+  check(!$("#chatTab").disabled && !$("#reviewTab").disabled && !$("#pausePort").hidden && $("#backgroundJob").hidden,
+    "Migration keeps its pause control and allows passive navigation");
+  $("#chatTab").click();
+  input.value += " draft";
+  input.dispatchEvent(new Event("input"));
+  state.active.events.push({text: "Reading checkpoints"});
+  state.revision++;
+  await until(() => $("#portLog").textContent.includes("Reading checkpoints"));
+  check(!$("#layout").hidden && !input.disabled && $("#send").disabled && $("#newChat").disabled &&
+    !$("#backgroundJob").hidden && $("#jobStatus").textContent.includes("Migration"),
+    "A migration poll leaves Chat open for drafting without allowing a second job");
+  $("#returnJob").click();
+  check(!$("#port").hidden && $("#backgroundJob").hidden, "Return goes to the active migration");
+  $("#reviewTab").click();
+  check(!$("#review").hidden && $("#compare").disabled && !$("#backgroundJob").hidden &&
+    $("#stopJob").textContent.includes("Pause"), "Review can pause a background migration");
+  $("#stopJob").click();
+  await until(() => cancelled && $("#backgroundJob").hidden && !$("#chatTab").disabled);
+  check(cancelled.id === job && $("#portStatus").textContent.includes("Migrations paused."),
+    "Pause targets the migration shown in the banner");
+  $("#chatTab").click();
+  check($("#port").hidden && input.value === "Chat draft" && $("#policy").textContent === "Read only" &&
+    !$("#events").textContent.includes("Migrations"), "Chat keeps its draft, permissions and activity");
+  state.active = {action: "port", id: ++state.revision, events: [], cancellable: true};
+  await until(() => !$("#backgroundJob").hidden);
+  $("#transcript .retry").click();
+  state.active.events.push({text: "Planning"});
+  state.revision++;
+  await until(() => $("#jobStatus").textContent.includes("Planning"));
+  $("#confirm").click();
+  check(input.value !== "Chat draft", "Progress updates allow a confirmed local draft replacement");
+  input.value = "Chat draft";
+  state.result = state.portResult = {id: state.active.id, action: "port", error: "Plan failed"};
+  state.active = null;
+  state.revision++;
+  await until(() => !$("#dismissJob").hidden);
+  check($("#stopJob").hidden && $("#jobStatus").textContent.includes("Plan failed"),
+    "Background failure stays visible without a stale Pause action");
+  $("#dismissJob").click();
+  check($("#backgroundJob").hidden, "The failure can be dismissed without changing screens");
+  checkNotice("#layout", "Chat");
+  $("#portTab").click();
+  check($("#portName").value === "Inventory", "Migration draft survives a trip to chat");
+  switchChat(); // Another tab resets the conversation while the composer is hidden.
+  await until(() => !input.value && !$("#draftRecovery").hidden);
+  $("#chatTab").click();
+  await new Promise(requestAnimationFrame);
+  check(input.clientHeight >= parseFloat(getComputedStyle(input).lineHeight) && !input.disabled,
+    "Chat returns with a usable message box after a reset during migration");
+  $("#restoreDraft").click();
+  check(input.value === "Chat draft" && document.activeElement === input,
+    "The hidden reset keeps the draft available for editing");
 }
 
 // Feed successive snapshots directly to the review screen. Capture what its buttons would
 // submit and inspect the resulting page after each state change.
-function reviews() {
+async function reviews() {
   $("#reviewTab").click();
+  function checkReadingArea(selector, label) {
+    const area = $(selector);
+    area.focus();
+    check(area.tabIndex === 0 && document.activeElement === area && area.clientHeight > 48,
+      label + " stays keyboard accessible with room to read after review");
+  }
   const mode = $("#compareMode");
   check(mode.value === "merge-base", "Commit review defaults to the common ancestor");
   function choose(value) {
@@ -237,17 +527,52 @@ function reviews() {
   const evidence = {...file, text: "diff --git a/one.py b/one.py\n@@ -1 +1 @@\n-before\n+after"};
   const comparison = {id: 9, mode: "direct", base: "a", head: "b", refs: ["release", "HEAD"],
     files: [file, {path: "two.py", status: "D"}], references: [], findings: []};
-  let requested;
-  function update(result, active) {
-    const data = {comparison, result, active};
-    reviewPage(data, (_, args) => { requested = args; });
+  let requested, respond, reviewActivity;
+  const read = (path, args) => {
+    requested = {path, ...args};
+    return new Promise(resolve => { respond = item => resolve(Response.json(item)); });
+  };
+  function update(result, active, previousReport) {
+    const data = {comparison, result, active, previousReport, reviewActivity};
+    reviewPage(data, (_, args) => { requested = args; }, null, read);
     reviewControls(data, false);
   }
   update({id: 9, action: "compare", evidence});
+  checkNotice("#review", "Review");
   check(!$("#changes").hidden && $("#changes .plus") && $("#files").children.length === 3,
     "Comparison opens the first patch in place");
   check(mode.value === "direct" && $("#review .pair").textContent.includes("release · a"),
     "A shared branch tips comparison restores the mode and base ref");
+  const at = Date.UTC(2026, 1, 8, 18, 12);
+  const running = {action: "review", startedAt: at - 1000, events: [{text: "Reading one.py", at}], cancellable: true};
+  update(null, running);
+  const panel = $("#reviewActivity");
+  const latest = $("#latestReviewEvent");
+  check(!panel.open && latest.getBoundingClientRect().height && latest.textContent.includes("Reading one.py") &&
+    Date.parse(latest.querySelector("time").dateTime) === at, "Compact review activity shows the latest event and time");
+  update(null, {...running, events: [{text: "Reading " + "path/".repeat(120), at}]});
+  check(latest.scrollWidth > latest.clientWidth && panel.scrollWidth <= panel.clientWidth,
+    "A long activity path stays within the collapsed summary");
+  panel.querySelector("summary").click();
+  update(null, running);
+  check(panel.open && !$("#latestReviewEvent").getBoundingClientRect().height && $("#reviewEvents").clientHeight,
+    "Polling keeps expanded review activity open without duplicating the latest event");
+  panel.querySelector("summary").click();
+  $("#files button:last-child").click();
+  check(requested.path === "evidence" && requested.index === 1 && !$("#reviewActivity").hidden &&
+    $("#reviewEvents").textContent.includes("Reading one.py"), "Open a second file alongside live review activity");
+  check(Date.parse($("#reviewEvents time").dateTime) === at, "Review activity shows original event times");
+  const delayed = respond;
+  $("#files button:first-of-type").click();
+  delayed({...comparison.files[1], text: "stale"});
+  await new Promise(resolve => setTimeout(resolve, 10));
+  check($("#patchName").textContent === "one.py", "A late read cannot replace the current selection");
+  $("#files button:last-child").click();
+  update(null, running);
+  respond({...comparison.files[1], text: "deleted"});
+  await until(() => $("#patchName").textContent === "two.py");
+  check(!$("#stopReview").disabled && mode.disabled, "Inspecting another patch leaves the review running");
+  update();
   reviewControls({comparison}, true);
   check(mode.disabled, "Busy reviews lock the comparison mode");
   reviewControls({comparison}, false);
@@ -279,10 +604,18 @@ function reviews() {
   comparison.findings = ["Outside", "Before", "After"].map((title, primary) =>
     ({title, primary, severity: "High", body: "Check this line."}));
   comparison.report = "Overall.\n### High · Before — `base:one.py:1`\nSee `head:test.py:3` and `head:one.py:1`";
+  reviewActivity = {startedAt: running.startedAt, finishedAt: at + 1000, events: running.events};
   update({id: 12, action: "review"});
+  checkReadingArea("#changes .patch", "The committed patch");
   const answer = $("#report .answer");
   update(null, {action: "review", events: []});
   check(answer.isConnected, "A repeat review keeps the previous report in place");
+  update(null, null, {mode: "direct", base: "old-a", head: "old-b", report: "Earlier `head:one.py:1`"});
+  $("#openPreviousReport").click();
+  check($("#previousReport").open && $("#previousReport pre").textContent.includes("Head: old-b") &&
+    !$("#previousReport .evidenceLink") && $("#previousDownloads").querySelectorAll("button").length === 2 &&
+    $("#report .answer") === answer, "Previous review exports its own pins without mixing old citations into the new report");
+  $("#closePreviousReport").click();
   update();
   choose("direct");
   check(reviewText(comparison).includes("Comparison: Common ancestor\nBase: " + comparison.base + "\nHead: b"),
@@ -299,20 +632,26 @@ function reviews() {
     "Split mode groups file headers without hiding the hunk");
   $("#nextFinding").click();
   check(requested.kind === "references" && requested.index === 0, "An out-of-patch finding requests committed evidence");
-  update({id: 13, action: "evidence", evidence: {...source, text: "test.py\n3: test"}});
+  respond({...source, text: "test.py\n3: test"});
+  await until(() => !$("#source").hidden);
   check(!$("#source").hidden && $("#source .focusLine"), "Supporting source opens in place");
+  checkReadingArea("#source pre", "Committed source");
   $("#backToReview").click();
+  check(document.activeElement === $("#nextFinding") && $("#nextFinding").getBoundingClientRect().top >= 0,
+    "Back to review restores the visible finding control");
   $("#nextFinding").click();
   check($("#changes .minus.focusLine") && $("#findingNav span").textContent === "2 of 3",
     "Navigation continues past out-of-patch findings");
   $("#changes [data-finding='1'] > button").click();
   check(!$("#report").hidden && document.activeElement.textContent === "base:one.py:1", "Backlink focuses the cited finding");
+  checkReadingArea("#report", "Overview");
   $("#head").value = "unknown";
   $("#head").dispatchEvent(new Event("input"));
   $("#compare").click();
   update({id: 14, action: "compare", error: "Cannot resolve Head.", field: "head"});
   $("#report [data-reference='0']").click();
-  update({id: 15, action: "evidence", evidence: {...source, path: "unrelated.py", text: "other"}});
+  respond({...source, path: "unrelated.py", text: "other"});
+  await until(() => $("#evidenceStatus").hidden);
   check(!$("#report").hidden && $("#source").hidden, "An unrelated tab's response cannot open the wrong source");
   $("#report [data-reference='2']").click();
   check(!$("#changes").hidden && !$("#previousReview").hidden && $("#runReview").disabled &&
@@ -439,11 +778,52 @@ function migration() {
     (_, args) => { resumed = args; });
   $("#resume").click();
   check(resumed.task === "resume", "A saved repair continues from its checkpoint");
+
+  // Only an accepted reply gets the acknowledgement callback before the next poll.
+  const replies = [];
+  let accept = false;
+  function submit(path, body, accepted) {
+    replies.push({path, ...body});
+    if (accept) accepted();
+  }
+  function clickChoice(label) {
+    [...document.querySelectorAll("#replyChoices button")].find(button => button.textContent === label).click();
+  }
+  function openRevision(turn, migration = plan) {
+    const approval = {...prompt, id: "plan-" + turn, turn, errors: []};
+    const snapshot = {...data, active: {...active, id: turn}, migration, approval};
+    portPage(snapshot, null, submit);
+    portControls(snapshot, false);
+    clickChoice("Request changes");
+    return $("#replyChoices textarea");
+  }
+  const draft = "Keep the stock boundary test.";
+  const editor = openRevision(21);
+  editor.value = draft;
+  editor.dispatchEvent(new Event("input"));
+  clickChoice("Back to plan");
+  clickChoice("Request changes");
+  check($("#replyChoices textarea").value === draft && !replies.length, "Back keeps plan edits without submitting");
+  portPage({...data, migration: plan, active: null, result: {pausedTask: "plan"}});
+  check(openRevision(22).value === draft && !$("#replyChoices .primary").disabled && !replies.length,
+    "Resuming the same plan restores the draft under its new prompt ID without replying");
+  check(!openRevision(23, {...plan, name: "Other"}).value, "Drafts stay with their own migration");
+  check(!openRevision(24, {...plan, components: [{...part, description: "New scope"}]}).value,
+    "A different plan cannot inherit an earlier draft");
+  openRevision(25);
+  clickChoice("Revise plan");
+  check(replies.length === 1 && replies[0].path === "reply" && replies[0].id === "plan-25" &&
+    replies[0].turn === 25 && replies[0].answer === "revise " + draft && openRevision(26).value === draft,
+    "A rejected revision keeps the draft for the matching prompt");
+  accept = true;
+  clickChoice("Revise plan");
+  check(replies.length === 2 && !openRevision(27).value && $("#replyChoices .primary").disabled,
+    "An accepted revision clears the submitted draft");
 }
 
 try {
   await sessions();
-  reviews();
+  await reviews();
   exportsAndFormatting();
   migration();
   document.title = "Passed " + results.length + " browser checks";

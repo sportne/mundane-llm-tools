@@ -258,8 +258,8 @@ class HistoryTests(unittest.TestCase):
     def test_write_failure_keeps_the_answer_and_leaves_no_partial_turn(self):
         append = History.append
 
-        def fail_second_turn(history, path, answer):
-            result = append(history, path, answer)
+        def fail_second_turn(history, path, answer, **kwargs):
+            result = append(history, path, answer, **kwargs)
             if answer == "Second":
                 raise OSError("Disk full")
             return result

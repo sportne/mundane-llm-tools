@@ -30,10 +30,19 @@ Switch the transcript and context together. Page the displayed transcript
 and export all its pages as Markdown, text or JSON. Include user exchanges,
 final answers, saved summaries, errors and file outcomes. Exclude internal
 prompts and raw tool records. Never replay model calls on load.
+Show local send and reply times on hover when known. Preserve the original
+times across saves, loads and compaction for retained messages. Store epoch
+milliseconds alongside the context and in recorded exchanges. Keep these
+values out of model requests. Leave times unknown for older messages.
 Use the same public entries for paging and export. Limit state polls to
 24 completed entries. Keep up to 60 activity events for the latest chat
 turn separately from file outcomes. Clear that activity on a session switch.
+Use server wall-clock milliseconds for activity entries, file outcomes,
+pending decisions and job start and finish times. Keep the original times
+across polls and reloads. Use a monotonic clock for elapsed time and expiry.
 Listing advertised models leaves the active chat and model unchanged.
+Share selected model IDs between chat, browser review and enabled
+migrations. Preserve a separately configured migration review model.
 
 Bind to IPv4 loopback on a dynamically assigned port. Serve only named
 first-party assets. Authenticate API calls per launch, validate the host
@@ -45,7 +54,7 @@ previous exchanges and prevents any further calls for that turn.
 Show live activity and estimated context, then publish the complete answer.
 Shutting down releases the session lock and discards any unsaved changes.
 
-Keep file operations on the main execution thread. Under `always`, show
+Keep chat file operations on the main execution thread. Under `always`, show
 the path and a unified or side-by-side diff before enabling a decision. Only one authenticated
 decision for the current turn and random proposal ID may release the
 waiting tool. Never accept file contents or paths from the decision.
@@ -72,11 +81,32 @@ edited inputs or a failed comparison, even when opening a citation.
 Copy and download the report locally. Keep the latest comparison in
 server memory across page reloads.
 
+Let the browser read committed evidence during a review without modifying
+its job, progress, result or cancellation state. Use an authenticated
+comparison ID, list and index to resolve paths on the server. Bound
+concurrent reads and check each independent workspace against the pinned
+commits and read scope. Reject stale comparisons and superseded citations.
+Resolve refs again on every comparison. Assign a fresh comparison ID on
+success and reject evidence from earlier IDs, including in-flight reads.
+When the effective base, head and comparison mode are unchanged, retain
+the report, findings, citations and review activity. Otherwise clear the
+active review and retain one previous report for separate viewing and
+download with its original commit IDs and mode. Keep this copy through
+unreviewed comparisons. Never apply its citations to the new diff.
+
 With `--ssh`, use the configured worker and keep HTTP, model requests,
 approvals and storage local. Report disconnections and uncertain saves.
 Require verification through the same worker before further edits.
 
-Reserve migration operations for `--port`. Use the CLI workflow and its
+Enable the Migration tab in the disposable demo. For real projects,
+require an explicit `--with-port` at startup to add the tab or `--port`
+to run only the migration dashboard. Apply both chat and migration
+configuration checks in combined mode. Require matching workspace grants
+and keep independent SSH workers. Serialize jobs across tabs and reject
+stale or mismatched replies. Preserve the selected checkpoint, pause
+state and migration activity across chat and review jobs.
+
+Use the CLI workflow and its
 locked checkpoints, recheck current grants, and bind each interactive
 response to a unique pending prompt. Use the workflow's question type
 and eligible IDs to choose controls. Treat model questions as plain text.
@@ -86,7 +116,7 @@ over HTTP. Explain blocking plan errors at the approval action. Name the
 next guided step and keep resume actions beside the paused state. Show
 build and test outcomes separately from integration review completion.
 Show components, dependencies, recovery state, approvals and reports.
-Permit setup and inspection without a model.
+Permit standalone setup and inspection without a model.
 
 ### Software migration
 
@@ -116,6 +146,29 @@ in native and delegated modes. Omit unavailable tools and recheck permission
 at execution. Terminal approval requires interactive input and stderr.
 Only a case-insensitive `yes` after trimming whitespace approves a terminal preview.
 Respect refusals. Trace output grants no edit tools.
+
+Allow up to four PNG, JPEG or WebP images totaling 6 MiB per chat turn.
+Check signatures and require canonical base64 data URLs in authenticated
+browser submissions. Preserve the existing text limit. Never fetch an
+image from a URL. Terminal `/attach PATH` reads a local file through the
+workspace read grants. Reject this command under SSH. Clear pending
+images on `/detach`, submission, loading a chat or clearing context.
+Show the pending count and recipient before each terminal prompt.
+Preserve earlier attachments on a failed addition and require detaching
+before changing the primary model ID. On failure or cancellation of an
+image turn, remind the user to reattach before retrying.
+
+Use only the latest successful explicit primary model listing to warn
+about advertised lack of vision. Treat missing information as unknown.
+Track actual primary ID changes for browser attachment consent even if
+display names are redacted.
+
+Include images only in the current turn's primary inference calls,
+including retries, tool follow-ups and final requests. Use Chat
+Completions `image_url` or Responses `input_image` parts. Keep a count
+in the text conversation. Omit attachment data and filenames from
+summaries, translator requests, traces, activity, saved chats and
+exports. Reject direct echoes of the attachment before logging replies.
 
 Report each confirmed local or SSH save on stderr immediately, even if
 the next model request fails. If writing or closing an opened file fails,
@@ -186,6 +239,10 @@ or an empty probe list. Other commands do not require discovery.
   to stderr. It shows the fraction of input tokens served from cache
   when the provider reports it.
   Retry and error messages also appear without this flag.
+- Browser and demo `--verbose` report queue, action and independent evidence
+  times. Include model roles, tool names and migration command durations.
+  Omit polling, typed model IDs, arguments, file paths, headers and content.
+  Keep CLI chat and review totals separate from JSON Lines traces.
 - In local chat and review, `--trace PATH` explicitly requests a new JSON Lines file of model
   requests, responses, and tool activity, including delegated calls.
   Response events include `cache` statistics or `null` if unavailable.
@@ -266,8 +323,8 @@ If the write also fails, warn that the file may be incomplete and honor
 cancellation before any further model request or tool call. Treat an
 interrupted remote write as [uncertain](#ssh-workspaces) if its result
 has not arrived.
-At the idle prompt, Ctrl+C exits. Keep exit status 130 for interrupted
-noninteractive runs, review and doctor.
+At the idle prompt, Ctrl+C requests an exit. Keep exit status 130 for
+interrupted noninteractive runs, review and doctor.
 
 ### Chat commands and sessions
 
@@ -275,6 +332,48 @@ Handle [slash commands](interactive.md#chat-commands) locally. Reject
 unknown commands. An initial `//` sends a literal slash to the model.
 Plain chat starts fresh. Explicit resume selects the newest compatible
 session. Never silently switch if it is busy or damaged.
+On load and resume, show the current model, translator mode, chat tool
+count and effective write policy.
+
+Show the current saving status at each interactive prompt. When terminal
+input and a visible output stream are available, check for unsaved turns,
+changed summaries or pending images before exiting, clearing or loading a
+session. Offer save, discard and cancel. Only offer saving for changes to
+the conversation. Default to cancel and clear queued keys before asking.
+Keep active messages and pending images on failure or cancellation.
+If end of input requests an exit and input ends again during confirmation,
+warn and exit. Preserve noninteractive command behavior.
+
+Allow model selection by printable ID on the primary and translator
+endpoints. List each endpoint separately. Keep the API, credentials,
+timeouts, context limits, diagnostics and token budget unchanged. Allow
+each role to reset to its startup selection. Keep choices across chat
+switches in this process and exclude them from stored sessions.
+Reject unrecognized double-dash options on `/model` and `/translator`.
+After an explicit primary catalog listing, show any difference between
+the selected model's advertised context window and the configured limit.
+Leave the configured limit unchanged.
+On a primary ID change, discard Responses API reasoning replay items
+while keeping the visible text and tool calls with their results.
+
+For Chat Completions, allow translation to be switched on and off between
+turns. Use the configured translator when present. Otherwise start in
+native mode and use the primary endpoint with its startup model ID as the
+translator default. Remember the selection while disabled. Rebuild system
+instructions and tool schemas on each switch. Convert past native calls
+and results to text on entry to delegated mode and never replay them.
+
+Allow individual chat tools, a filtered selection or all chat tools to be
+disabled and restored between turns. Accept only tools registered at
+startup. Validate a filtered selection as a nonempty list of distinct
+tool names before applying the whole change together. Keep tools outside
+the selection unchanged. Use the enabled
+subset for schemas, instructions and execution while retaining the same
+workspace grants and approval policy. With every tool off, answer directly
+without a translation request. Show enabled translation as paused and
+resume it automatically when a tool is re-enabled. Keep selection through
+conversation switches and leave service checks, review and migration
+tools independent.
 
 On the first `/save`, request a short name with tools disabled and a
 512-token limit. Fall back to `session` on failure. Repeated saves update
@@ -291,7 +390,7 @@ Names are display labels and never determine filesystem paths.
 
 | File | Contents |
 | --- | --- |
-| `metadata.json` | Version, ID, name, times, turn count, workspace, read scope, retention, active context file and committed history boundary |
+| `metadata.json` | Version, ID, name, times, turn count, workspace, read scope, retention, active context file, committed history boundary and any unanswered prompt |
 | `context.json` or `context-2.json` | Working context with summaries and recent messages |
 | `history.jsonl` | Original recorded exchanges, including evidence removed by compaction |
 | `.lock` | Operating system lock held by the active writer |
@@ -299,8 +398,15 @@ Names are display labels and never determine filesystem paths.
 Apply the [history settings](configuration.md#interactive-history) only
 to interactive chat. When enabled, create storage on the first completed
 turn using a provisional name derived locally from the redacted question.
-Update it on completed turns and successful manual compactions. Otherwise
-only explicit saves persist context and existing logs remain untouched.
+Update it on completed turns and successful manual compactions. Kept chats
+also autosave these changes when recording is disabled or input is piped.
+In those modes leave search disabled and existing logs untouched.
+
+Before sending a question in an existing chat that autosaves, atomically
+store the redacted question in metadata. Keep completed context and history
+intact. Stop before contacting the model if the write fails. Show an
+unanswered question on load without replaying it. Replace it on the next
+send and clear it when committing a reply.
 
 Restore the saved working context directly. Reconnect the same session's
 recorded history when enabled and continue its numbering. Loading alone
@@ -415,8 +521,8 @@ returned value to be exactly 42.
 
 ### Context management
 
-Estimate input size locally, including instructions, tool schemas and
-any delegated stop strings.
+Estimate input size locally, including instructions, tool schemas,
+any delegated stop strings and 1,024 tokens per attached image.
 Use the configured context window, limited by `tokens_per_minute` when
 enabled. Reserve `[model].compaction_buffer_percent` of this window for
 the reply and estimation error (integer 1–99, default 15). Start automatic
@@ -777,8 +883,8 @@ creation of new `.mundane/config.toml` overrides by tools. Protect both
 default targets even when missing, including through a linked parent or
 when `--config` selects another file. On the worker, protect the remote
 home and workspace defaults without loading them. The CLI can read its own configuration
-and manage adjacent session storage on explicit commands or when
-automatic recording is enabled. These operations do not grant model
+and manage adjacent session storage on explicit commands, when autosaving
+kept chats or when recording is enabled. These operations do not grant model
 tools filesystem access to those paths.
 
 ## Delivery and acceptance

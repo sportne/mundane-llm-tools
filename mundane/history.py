@@ -11,6 +11,7 @@ import json
 import os
 
 from .diagnostics import redact
+from .message_times import valid_timestamp
 from .session_store import check_file
 
 
@@ -25,10 +26,10 @@ class History:
         self.count = count
         self.pending = []
 
-    def begin(self, question, turn):
+    def begin(self, question, turn, *, timestamp=None):
         self.turn = turn
         self.pending.clear()
-        self.record("user", question)
+        self.record("user", question, timestamp=timestamp)
 
     def record(self, role, content, **details):
         self.pending.append({
@@ -48,9 +49,9 @@ class History:
             if name != "search_history":
                 self.record("tool", result, name=name, tool_call_id=call_id)
 
-    def append(self, path, answer):
+    def append(self, path, answer, *, timestamp=None):
         """Stage bytes on disk. Only publishing the context commits them."""
-        self.record("assistant", answer)
+        self.record("assistant", answer, timestamp=timestamp)
         try:
             check_file(path)
             file = path.open("r+b")
@@ -92,6 +93,7 @@ def entries(path, boundary):
                     json.dumps(entry, ensure_ascii=False).encode("utf-8")
                 if (entry["role"] in ("user", "assistant", "tool")
                         and isinstance(entry["content"], str)
+                        and valid_timestamp(entry.get("timestamp"))
                         and isinstance(entry.get("name", ""), str)
                         and isinstance(entry["id"], int) and isinstance(entry["turn"], int)
                         and all(isinstance(c["name"], str) and isinstance(c["arguments"], str)

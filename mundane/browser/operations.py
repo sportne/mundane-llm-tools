@@ -6,7 +6,8 @@ import time
 from contextlib import contextmanager
 
 from .. import interaction
-from ..diagnostics import redact
+from ..diagnostics import Diagnostics, redact
+from ..message_times import now_ms
 from ..tokens import estimate
 from ..workspace import WorkspaceError
 from .approvals import proposal
@@ -26,7 +27,9 @@ class Operations:
 
     def __init__(self, client):
         self.client = client
-        self.credentials = client.diagnostics.secrets if client else []
+        self.diagnostics = client.diagnostics if client else Diagnostics()
+        self.diagnostics.role_labels = True
+        self.credentials = self.diagnostics.secrets
         self.lock = threading.Condition()
         self.pending = self.decision = self.last_change = None
         self.jobs = queue.Queue()
@@ -36,16 +39,17 @@ class Operations:
         self.revision = self.sequence = 0
         self.active = self.result = None
 
-    def connection(self):
-        if self.remote:
-            channel = self.remote.channel
+    @staticmethod
+    def connection_status(remote):
+        if remote:
+            channel = remote.channel
             return "Connected" if channel and channel.process.poll() is None else "Disconnected"
 
     def snapshot(self, after=-1, seen=0):
         with self.lock:
             if self.pending and self.connected():
                 self.last_poll = time.monotonic()
-            status = self.connection()
+            status = self.connection_status(self.remote)
             if status != self.info.get("connection"):
                 self.info["connection"] = status
                 self.revision += 1
@@ -74,14 +78,15 @@ class Operations:
             self.last_change = None
             self.sequence += 1
             self.result = None
-            self.active = dict(id=self.sequence, action=action, events=[],
+            self.active = dict(id=self.sequence, action=action, events=[], startedAt=now_ms(),
                                cancellable=action in ("chat", "compact", "models", "check", "compare", "review", "evidence", "port"))
             self.revision += 1
             if action == "chat":
-                self.active.update(question=redact(data["question"], self.credentials, session=True), writes=[])
+                self.active.update(question=redact(data["question"], self.credentials, session=True),
+                                   sentAt=self.active["startedAt"], writes=[])
             elif action == "check":
                 self.active["service"] = data["service"]
-            self.jobs.put(data)
+            self.jobs.put((time.monotonic(), data))
             return True
 
     def cancel(self, turn_id):
@@ -112,7 +117,7 @@ class Operations:
     def wait_reply(self, preview):
         with self.lock:
             interaction.check_cancelled()
-            self.pending = preview
+            self.pending = dict(preview, waitingAt=now_ms())
             self.decision = None
             self.last_poll = time.monotonic()
             self.revision += 1
@@ -146,10 +151,11 @@ class Operations:
     def add_event(self, text, tool=None, *, write=None, change=None):
         """Retain each chat receipt independently of the rolling activity log."""
         action = self.active["action"]
+        at = now_ms()
         if write and action == "chat":
-            self.active["writes"].append(dict(write=write, text=text, change=change))
+            self.active["writes"].append(dict(write=write, text=text, change=change, at=at))
         events = self.active["events"]
-        events.append(dict(text=text, tool=tool))
+        events.append(dict(text=text, tool=tool, at=at))
         if action in ("chat", "port") and len(events) > EVENT_LIMIT:
             events.pop(0)
             self.active["eventStart"] = self.active.get("eventStart", 0) + 1
@@ -200,18 +206,27 @@ class Operations:
             self.active["cancellable"] = False
             self.revision += 1
 
-    def finish(self, result):
+    def finish(self, result, *, activity_key=None, activity_error=None):
         """Publish the result and its state changes under the caller's lock."""
-        self.result = redact(result, self.credentials, session=not self.port)
+        times = dict(startedAt=self.active["startedAt"], finishedAt=now_ms())
+        if activity_key:
+            activity = dict(events=self.active["events"], error=activity_error, **times)
+            self.info[activity_key] = redact(activity, self.credentials, session=True)
+        self.result = redact(dict(result, **times), self.credentials, session=result["action"] != "port")
         self.active = None
         self.revision += 1
 
     def run_next(self, timeout=0.2):
         try:
-            data = self.jobs.get(timeout=timeout)
+            queued, data = self.jobs.get(timeout=timeout)
         except queue.Empty:
             return
-        # Route the existing tools' progress and approval callbacks to this controller for
-        # the duration of the job.
-        with interaction.using(self, self.stop):
+        # Only validated action, task and service names belong in timing output.
+        label = data["action"]
+        if label == "port":
+            label += "." + data["task"]
+        elif label == "check":
+            label += "." + data["service"]
+        self.diagnostics.report("queue", label, time.monotonic() - queued)
+        with self.diagnostics.timed("action", label), interaction.using(self, self.stop):
             self.execute(data)

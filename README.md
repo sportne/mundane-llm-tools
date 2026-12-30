@@ -13,8 +13,9 @@ or `python -m mundane.browser --config config.example.toml --model MODEL_ID`
 with a local model. The example config is read-only. The terminal commands
 work without `mundane/browser/`. Choose **Commit review** to compare
 two committed snapshots. Add `--ssh` for a configured remote workspace.
-For migrations, try `python -m mundane.browser.demo --port` in a disposable
-workspace or launch `python -m mundane.browser --port` for your project.
+Try **Migration** in the demo. Add `--with-port` to the browser command
+for a trusted project or use `--port` for the standalone dashboard.
+Configured migration commands can run project code.
 
 **Without a model**, run this from the checkout.
 

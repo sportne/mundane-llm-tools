@@ -9,6 +9,8 @@ paths and tool results can still contain private information.
 import json
 import re
 import sys
+import time
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from .access import within
@@ -52,19 +54,42 @@ def redact(value, secrets, *, session=False):
 class Diagnostics:
     def __init__(self, verbose=False, trace=None):
         self.verbose = verbose
+        self.role_labels = False
         self.trace = trace
         self.secrets = []
         self.turn = 0
         self.round = 0
 
-    def record(self, event, label, *, seconds=None, **data):
+    def report(self, event, label, seconds=None, cache=None):
+        """Timing summaries go only to stderr, never into a conversation or trace."""
         if self.verbose:
-            duration = "" if seconds is None else f" ({seconds:.2f}s)"
+            duration = "" if seconds is None else f" ({seconds:.3f}s)"
             line = f"{event} {label}{duration}"
-            if cache := data.get("cache"):
+            if cache:
                 line += (f" cached {cache['cached_tokens']}/{cache['input_tokens']} input tokens"
                          f" ({cache['hit_rate_pct']}%)")
-            print(redact(line, self.secrets), file=sys.stderr, flush=True)
+            # A closed console must not interrupt a queued action or leave a
+            # completed migration command waiting for reconciliation.
+            if sys.stderr is not None:
+                with suppress(OSError, ValueError):
+                    sys.stderr.write(redact(line, self.secrets) + "\n")
+                    sys.stderr.flush()
+
+    @contextmanager
+    def timed(self, event, label):
+        if not self.verbose:
+            yield
+            return
+        started = time.monotonic()
+        try:
+            yield
+        finally:
+            self.report(event, label, time.monotonic() - started)
+
+    def record(self, event, label, *, seconds=None, **data):
+        # A browser user can type arbitrary model IDs. Log the role instead.
+        display = data.get("role", label) if self.role_labels else label
+        self.report(event, display, seconds, data.get("cache"))
         if self.trace:
             entry = {"event": event, "name": label, "turn": self.turn, "round": self.round, **data}
             if seconds is not None:

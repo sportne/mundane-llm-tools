@@ -189,6 +189,10 @@ class WorkerTests(unittest.TestCase):
             self.assertFalse(provider.steps, self.err.getvalue())
             return provider.requests
 
+    def test_attach_is_local_only(self):
+        self.assertEqual(self.chat([], "/attach photo.png\n", interactive=False, expected=1), [])
+        self.assertIn("unavailable in SSH", self.err.getvalue())
+
     def test_identical_model_requests_for_local_and_ssh_in_both_modes(self):
         for delegated in (False, True):
             steps = [READ, {"text": "OK"}]

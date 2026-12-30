@@ -1,6 +1,7 @@
 """A browser controller for the port package's locked checkpoints and workflow."""
 
 import secrets
+from dataclasses import replace
 
 from .. import interaction
 from ..config import credential_values
@@ -82,23 +83,27 @@ def details(record):
                 final=state.get("final", {}).get("status"), report=report.render(record))
 
 
-# In migration mode the server uses this controller in place of Chat. port.js reads a
-# summary of the selected migration and submits tasks by name.
-class Dashboard(Operations):
-    port = True
+class MigrationActions:
+    """Run migrations on the same queue as other jobs, with a separate scoped host."""
+
+    host = None
     record = None
 
-    def __init__(self, client, host, options):
-        super().__init__(client)
+    def configure_migrations(self, host, options):
+        access = host.access
+        if not self.port and replace(access, approve=None, history_days=0) != replace(
+                self.context, approve=None, history_days=0):
+            raise ValueError("Migration workspace or permissions differ from chat. Restart with one configuration.")
         self.reviewer, self.policy, self.retries = settings_for_run(options)
         self.host = host
-        access = host.access
-        if access.ssh_host:
-            self.remote = host
-        self.credentials = [*self.credentials, *credential_values(host.credentials)]
-        self.info = dict(port=True, host=access.ssh_host, name=access.workspace.name,
-                         workspace=str(access.workspace), model=client.model.name if client else None,
-                         execution=self.policy, commands=list(host.commands), migrations=self.choices())
+        self.credentials[:] = sorted(set(self.credentials).union(credential_values(host.credentials)),
+                                     key=len, reverse=True)
+        self.info.update(withPort=not self.port, execution=self.policy, commands=list(host.commands),
+                         migrations=self.choices(), portResult=None, portConnection=self.port_connection())
+
+    def port_connection(self):
+        if self.host and self.host.access.ssh_host:
+            return self.connection_status(self.host)
 
     def choices(self):
         return [dict(name=name, done=done, total=total)
@@ -114,11 +119,16 @@ class Dashboard(Operations):
                 self.info["migrationRevision"] = self.revision
 
     def snapshot(self, after=-1, seen=0):
-        state = super().snapshot(after, seen)
-        if state and after >= state.get("migrationRevision", 0):
-            # The tab already has this checkpoint, including its large check outputs.
-            state.pop("migration", None)
-        return state
+        with self.lock:
+            status = self.port_connection()
+            if status != self.info.get("portConnection"):
+                self.info["portConnection"] = status
+                self.revision += 1
+            state = super().snapshot(after, seen)
+            if state and after >= state.get("migrationRevision", 0):
+                # The tab already has this checkpoint, including its large check outputs.
+                state.pop("migration", None)
+            return state
 
     def progress(self, text, tool=None):
         last = self.info.get("migration")
@@ -128,7 +138,7 @@ class Dashboard(Operations):
 
     # The workflow supplies the kind of question and any allowed choices. port-prompts.js
     # picks the corresponding controls and sends the answer to /api/reply.
-    def ask(self, prompt):
+    def ask_migration(self, prompt):
         self.publish(self.record)
         text = redact(prompt.text, self.credentials)
         if prompt.kind == "command" and text != prompt.text:
@@ -147,6 +157,8 @@ class Dashboard(Operations):
         return value
 
     def wait_reply(self, preview):
+        if self.active["action"] != "port":
+            return super().wait_reply(preview)
         # Retain only the interrupted step, never a decision, diff or approval token.
         kind = preview.get("kind")
         if "path" in preview:
@@ -186,9 +198,9 @@ class Dashboard(Operations):
                 if task in ("open", "create"):
                     return
                 record.state["execution_approval"] = self.policy
-                # The same workflow runs in the terminal. Here self.ask displays questions
+                # The same workflow runs in the terminal. Here ask_migration displays questions
                 # in the dashboard and self.approve opens the shared file preview.
-                worker = Workflow(record, self.host, self.client, self.reviewer, self.ask,
+                worker = Workflow(record, self.host, self.client, self.reviewer, self.ask_migration,
                                   self.retries, approve_edit=self.approve)
                 text = redact(data.get("text"), self.credentials)
                 worker.run(dry_run=task == "plan", instruction=text if task == "instruct" else None,
@@ -208,7 +220,7 @@ class Dashboard(Operations):
                 finally:
                     self.publish(saved)
 
-    def execute(self, data):
+    def execute_port(self, data):
         result = dict(action="port", id=self.sequence)
         rows = self.info["migrations"]
         task = data["task"]
@@ -216,8 +228,8 @@ class Dashboard(Operations):
         self.resume_task = task
         try:
             interaction.check_cancelled()
-            if self.remote and self.connection() != "Connected":
-                self.remote.reconnect()
+            if self.port_connection() == "Disconnected":
+                self.host.reconnect()
                 interaction.check_cancelled()
             if task != "list":
                 self.migrate(task, data)
@@ -237,7 +249,7 @@ class Dashboard(Operations):
         if self.paused_at and "error" not in result:
             result["message"] = f"Paused · {self.paused_at}"
             result["pausedTask"] = self.resume_task
-        if not self.stop.is_set() and (not self.remote or self.connection() == "Connected"):
+        if not self.stop.is_set() and self.port_connection() != "Disconnected":
             try:
                 rows = self.choices()
             except interaction.Cancelled:
@@ -249,3 +261,24 @@ class Dashboard(Operations):
             result["eventStart"] = self.active.get("eventStart", 0)
             self.info["migrations"] = rows
             self.finish(result)
+            if not self.port:
+                self.info["portResult"] = self.result
+
+
+class Dashboard(MigrationActions, Operations):
+    """Standalone migration mode has no chat session, review tools or chat SSH worker."""
+
+    port = True
+
+    def __init__(self, client, host, options):
+        super().__init__(client)
+        access = host.access
+        if access.ssh_host:
+            self.remote = host
+        self.info = dict(port=True, host=access.ssh_host, name=access.workspace.name,
+                         workspace=str(access.workspace))
+        self.configure_migrations(host, options)
+        self.info["model"] = redact(client.model.name, self.credentials) if client else None
+
+    ask = MigrationActions.ask_migration
+    execute = MigrationActions.execute_port

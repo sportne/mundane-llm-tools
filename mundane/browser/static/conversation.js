@@ -36,7 +36,7 @@ function pageControls() {
 
 function show(startAt, turns) {
   const fragment = document.createDocumentFragment();
-  for (const turn of turns) fragment.append(render(turn, false));
+  turns.forEach((turn, i) => fragment.append(render(turn, false, startAt + i)));
   start = startAt;
   end = start + turns.length;
   const pending = $("#pending");
@@ -111,7 +111,7 @@ export function updateConversation(data, get, renderTurn, notify) {
           transcript.firstElementChild.remove();
           start++;
         }
-        transcript.append(render(turn, false));
+        transcript.append(render(turn, false, end));
         end++;
       }
     }

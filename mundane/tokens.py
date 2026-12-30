@@ -15,6 +15,8 @@ from .interaction import pause, waiting
 
 # Shared by the context estimate and the byte budget for summary batches.
 BYTES_PER_TOKEN = 3
+# Provider image costs vary by model and resolution. Never count base64 as text.
+TOKENS_PER_IMAGE = 1024
 
 
 def encoded(value):
@@ -31,6 +33,7 @@ def estimate(messages, tools, *, stop=None):
     # Internal tool batches keep reasoning outside JSON. Wire items already include it.
     prompt += sum(getattr(m.get("tool_calls"), "reasoning_tokens", 0)
                   for m in messages if isinstance(m, dict))
+    prompt += TOKENS_PER_IMAGE * sum(len(getattr(m, "images", ())) for m in messages)
     return prompt + stop_tokens(stop)
 
 

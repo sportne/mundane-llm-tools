@@ -29,6 +29,13 @@ Use `--verbose` for timings and prompt cache usage. For example,
 tokens on that request. If the provider omits counts, the line shows no
 cache percentage and the response trace has `"cache": null`.
 
+Use `python -m mundane.browser --verbose` for browser timing summaries
+on stderr. A `queue` line measures the wait before work starts. The
+`action` time includes model requests, retries, tools and any wait for
+your approval. Independent evidence reads have their own action timing.
+Browser logs use model roles to keep typed IDs out of these lines. The
+terminal CLI also reports totals for each chat turn and review.
+
 For local chat or review, add `--trace src/session.jsonl` to create a new
 trace under a writable directory.
 Each event includes the turn and round. Model events identify the role.

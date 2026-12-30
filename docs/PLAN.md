@@ -5,6 +5,11 @@ See the [specification](SPEC.md) for current behavior and the
 
 ## Open questions and verification gaps
 
+- [Concurrent browser chats](concurrent-chats.md) covers the current
+  two-launch workaround, queued conversations and parallel reads.
+- [Tool ideas](tool-ideas.md) prioritizes search context and compares
+  five potential additions with the tools we have today.
+
 - Keep browser code, assets, tests and instructions
   under `mundane/browser/`. No core imports of that package, worker UI
   assets, third-party code, build step or external resources. Exercise

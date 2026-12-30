@@ -1,6 +1,8 @@
 """Exercise the browser transcript and remote service boundary offline."""
 
 import os
+import time
+from dataclasses import replace
 from unittest.mock import patch
 from urllib.error import HTTPError
 
@@ -11,9 +13,58 @@ from test_services import SETTINGS, TOKENS, payload
 
 
 class TranscriptTests(BrowserCase):
+    def test_message_times_survive_save_autosave_and_reload_without_reaching_model(self):
+        before = time.time_ns() // 1_000_000
+        self.provider.steps.append({"text": "One"})
+        self.submit("First")
+        sent = self.request()["active"]["sentAt"]
+        self.assertIs(type(sent), int)
+        generation = time.time_ns() // 1_000_000
+        self.assertLessEqual(before, sent)
+        self.assertLessEqual(sent, generation)
+        self.chat.run_next()
+        first, = self.request()["turns"]
+        self.assertEqual(first["sentAt"], sent)
+        self.assertIs(type(first["receivedAt"]), int)
+        self.assertLessEqual(generation, first["receivedAt"])
+        self.assertLessEqual(first["receivedAt"], time.time_ns() // 1_000_000)
+
+        selected = self.action("save", name="timed")["selected"]
+        self.turn("Second", "Two")
+        second = self.request()["turns"][-1]
+        self.assertLessEqual(first["receivedAt"], second["sentAt"])
+        self.assertLessEqual(second["sentAt"], second["receivedAt"])
+        self.action("new")
+        restored = self.action("load", id=selected)
+        self.assertEqual(restored["turns"], [first, second])
+        exported = self.request(f"/api/transcript?conversation={restored['conversation']}&count=2")
+        self.assertEqual(exported, [first, second])
+        self.turn("Third", "Three")
+        self.assertEqual(self.provider.requests[-1]["messages"][1:], [
+            dict(role="user", content="First"), dict(role="assistant", content="One"),
+            dict(role="user", content="Second"), dict(role="assistant", content="Two"),
+            dict(role="user", content="Third")])
+
+    def test_history_preserves_original_message_times_after_compaction(self):
+        access = replace(self.chat.context, history_days=14)
+        self.chat = self.server.chat = Chat(self.chat.client, access)
+        self.addCleanup(self.chat.session.reset)
+        self.turn("Repeat", "Long answer. " * 100)
+        self.turn("Repeat", "Another answer")
+        original = self.request()
+        for turn in original["turns"]:
+            self.assertIs(type(turn["sentAt"]), int)
+            self.assertIs(type(turn["receivedAt"]), int)
+        self.provider.steps.append({"text": "Short recap"})
+        self.assertLess(self.action("compact")["used"], original["used"])
+        self.action("new")
+        restored = self.action("load", id=original["selected"])
+        self.assertEqual(restored["turns"], original["turns"])
+
     def test_reopen_automatic_compaction_without_history(self):
         self.turn("First instruction", "long " * 3000)
         self.turn("Second instruction", "long " * 3000)
+        sent = [turn["sentAt"] for turn in self.request()["turns"]]
         messages = self.chat.messages
         messages.append(dict(role="user", content="Next question"))
         with patch("mundane.context.summarize", return_value="A recap"):
@@ -27,6 +78,7 @@ class TranscriptTests(BrowserCase):
         for summary, latest in (state["turns"], exported):
             self.assertIsNone(summary["question"])
             self.assertEqual(summary["retained"], ["First instruction", "Second instruction"])
+            self.assertEqual(summary["retainedAt"], sent)
             self.assertEqual(summary["answer"], "Earlier conversation summary:\nA recap")
             self.assertEqual((latest["question"], latest["answer"]), ("Next question", "Next answer"))
 
@@ -40,7 +92,10 @@ class TranscriptTests(BrowserCase):
         self.assertIsNone(first["question"])
         self.assertIsNone(second["question"])
         self.assertEqual(second["retained"], ["Keep this", "And this"])
+        self.assertEqual(second["retainedAt"], [None, None])
         self.assertEqual(latest["question"], "Next")
+        self.assertIsNone(latest["sentAt"])
+        self.assertIsNone(latest["receivedAt"])
 
     # The screen and the download read the same public turns. Use more than two pages so the
     # test can catch a missing first or last entry.
@@ -67,18 +122,24 @@ class TranscriptTests(BrowserCase):
         self.provider.steps.append({"text": "Done"})
         self.submit("Save f")
         self.chat.write_result("Saved f.", failed=False)
+        receipt_time = self.request()["active"]["events"][-1]["at"]
         for i in range(90):
             self.chat.progress(f"Step {i}")
         active = self.request()["active"]
+        self.assertEqual(active["startedAt"], active["sentAt"])
+        self.assertLessEqual(active["startedAt"], receipt_time)
         self.assertEqual(len(active["events"]), 60)
         self.assertEqual(active["events"][0]["text"], "Step 30")
-        self.assertEqual(active["writes"], [dict(write="saved", text="Saved f.", change=None)])
+        self.assertEqual(active["writes"], [dict(write="saved", text="Saved f.", change=None, at=receipt_time)])
         self.chat.run_next()
         state = self.request()
         turn, = state["turns"]
-        self.assertEqual(set(turn), {"question", "retained", "answer", "error", "writes"})
+        self.assertEqual(set(turn), {"question", "retained", "answer", "error", "writes",
+                                     "sentAt", "receivedAt", "retainedAt"})
         self.assertEqual(turn["writes"], active["writes"])
         self.assertEqual(len(state["activity"]["events"]), 60)
+        self.assert_activity_times(active, state, "activity")
+        self.assertLessEqual(turn["receivedAt"], state["activity"]["finishedAt"])
         saved = self.action("save", name="receipt")
         self.assertEqual(saved["activity"], state["activity"])
         self.turn("Next", "Answer")

@@ -2,11 +2,14 @@
 
 from ..diagnostics import redact
 from ..history import entries
+from ..message_times import timestamp
 
 
-def public_turn(question, answer, *, retained=None, error=None, writes=None):
+def public_turn(question, answer, *, retained=None, error=None, writes=None,
+                sent_at=None, received_at=None, retained_at=None):
     """Only these fields belong in transcript pages and downloads."""
-    return dict(question=question, retained=retained or [], answer=answer, error=error, writes=writes or [])
+    return dict(question=question, retained=retained or [], answer=answer, error=error, writes=writes or [],
+                sentAt=sent_at, receivedAt=received_at, retainedAt=retained_at or [])
 
 
 def transcript(messages, session):
@@ -25,7 +28,7 @@ def transcript(messages, session):
     questions = []
     for index, message in enumerate(messages):
         if message["role"] == "user" and not message.get("name"):
-            questions.append(message["content"])
+            questions.append(message)
         elif message["role"] == "assistant" and not message.get("tool_calls"):
             # Delegated instructions precede a named tool result. Skip those too.
             if index + 1 < len(messages) and messages[index + 1].get("name") == "tool_result":
@@ -34,9 +37,12 @@ def transcript(messages, session):
             # before the summary. None of them is a question it answered.
             answer = message["content"]
             if answer.startswith("Earlier conversation summary:\n"):
-                pairs.append(public_turn(None, answer, retained=questions))
+                pairs.append(public_turn(None, answer, retained=[q["content"] for q in questions],
+                                         retained_at=[timestamp(q) for q in questions], received_at=timestamp(message)))
             elif questions:
-                pairs.append(public_turn(questions[-1], answer))
+                question = questions[-1]
+                pairs.append(public_turn(question["content"], answer, sent_at=timestamp(question),
+                                         received_at=timestamp(message)))
             questions = []
     return pairs
 
@@ -46,9 +52,10 @@ def recorded(log):
     question = None
     for entry in log:
         if entry["role"] == "user":
-            question = entry["content"]
+            question = entry
         elif entry["role"] == "assistant" and not entry.get("calls") and question is not None:
-            pairs.append(public_turn(question, entry["content"]))
+            pairs.append(public_turn(question["content"], entry["content"], sent_at=question.get("timestamp"),
+                                     received_at=entry.get("timestamp")))
             question = None
     return pairs
 

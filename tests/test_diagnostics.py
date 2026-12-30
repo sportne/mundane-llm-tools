@@ -41,6 +41,7 @@ class DiagnosticTests(GitFixture):
         with patch("builtins.input", side_effect=["dummy-test-token\nAuthorization: Bearer test-2", "/exit"]):
             self.assertEqual(self.invoke(["chat", "--verbose", "--trace", str(target)], replies), 0)
         self.assertIn("response demo", self.err)
+        self.assertRegex(self.err, r"action chat \(\d+\.\d+s\)")
         self.assertIn("cached 75/100 input tokens (75.0%)", self.err)
         self.assertIn("tool read_file", self.err)
         self.assertIn("source code", self.err)
@@ -64,9 +65,11 @@ class DiagnosticTests(GitFixture):
         self.assertEqual(self.invoke(command, [response("Report")]), 0)
         self.assertFalse(target.exists())
         self.assertNotIn("response demo", self.err)
+        self.assertNotIn("action review", self.err)
         traced = command + ["--verbose", "--trace", "src/session.jsonl"]
         self.assertEqual(self.invoke(traced, [response("Report")]), 0)
         self.assertEqual(self.out, "Report\n")
+        self.assertRegex(self.err, r"action review \(\d+\.\d+s\)")
         before = target.read_bytes()
         self.assertEqual(self.invoke(traced, []), 1)
         self.assertEqual(target.read_bytes(), before)

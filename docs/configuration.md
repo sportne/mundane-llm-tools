@@ -184,8 +184,8 @@ directory in the host's temporary folder.
 
 ## Optional two-model mode
 
-By default, the primary model calls tools directly. To use a text-only
-reasoning model, add a `[translator]` section to the same config.
+By default, the primary model calls tools directly. To start with a
+text-only reasoning model, add a `[translator]` section to the same config.
 The translator must support native tool calling. A separately configured
 `[port.review_model]` also calls tools directly.
 
@@ -196,6 +196,11 @@ name = "gemma4:e4b"
 timeout_seconds = 300
 retries = 1
 ```
+
+Chat Completions users can [switch modes during chat](interactive.md#change-models-during-a-chat).
+Without a `[translator]` section, the translator uses the primary endpoint,
+credentials and request settings. Choose a tool-capable ID before enabling
+translation if the primary model cannot call tools.
 
 The primary model sees the conversation and tool descriptions, acts as
 the sole assistant, and receives tool results as text. Each round the
@@ -220,8 +225,9 @@ Each port stage reserves its last round for its [submission tool](PORT.md#how-a-
 and keeps translation enabled when configured. A limit of 1 leaves no
 round for reading files or making edits.
 
-Configure each endpoint's `api_key_env` independently. CLI model overrides
-apply to the primary model. Running two large models on one Ollama server
+Configure each endpoint's `api_key_env` independently. Startup model flags
+apply to the primary model. During chat, [select a model ID](interactive.md#change-models-during-a-chat)
+for either role without changing its endpoint. Running two large models on one Ollama server
 can add substantial latency if each request must reload a model.
 
 ## Interactive history
@@ -239,8 +245,10 @@ Mundane announces recording at startup. Interactive terminal chat and
 [browser chat](../mundane/browser/README.md) automatically save completed
 turns and manual compactions when recording is enabled.
 You can continue the conversation with `/load` or `chat --resume`.
-With piped input or recording disabled, use `/save` each time you want to
-update the saved context. Review and doctor never record sessions.
+With piped input or recording disabled, use `/save` or **Save** once to
+keep a chat. Kept chats autosave new messages and manual compactions,
+including after you reopen them. This leaves history logs untouched and
+search disabled when recording is off. Review and doctor never record sessions.
 
 Each conversation has a private directory under
 `.mundane-llm-tools/sessions/` beside the last loaded configuration file.
@@ -270,6 +278,11 @@ The default of 15 leaves 85% of the effective context window for input.
 For example, a 250,000-token window allows about 212,500 input tokens
 before automatic compaction. A smaller `tokens_per_minute` limits the
 window first. Override the percentage with `--compaction-buffer-percent 20`.
+
+Each [attached image](interactive.md#ask-about-an-image) adds 1,024
+tokens to the local estimate for each primary request during its turn.
+Actual usage varies by model and resolution. Check the provider's
+limits if it rejects a request that appears to fit.
 
 Set `max_output_tokens` independently in `[model]` and `[translator]` to
 match each model's maximum generation size. For example, a model with

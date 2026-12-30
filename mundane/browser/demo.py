@@ -11,7 +11,7 @@ from ..access import Access
 from ..client import Client
 from ..config import Model
 from ..interaction import pause, waiting
-from ..prompts import REVIEW, SUMMARY, PORT_PLAN, PORT_REVIEW, PORT_CHANGE
+from ..prompts import CHAT, REVIEW, SUMMARY, PORT_PLAN, PORT_REVIEW, PORT_CHANGE
 from ..sessions import Session
 from .chat import Chat
 from .server import serve
@@ -42,11 +42,43 @@ class DemoClient(Client):
 
     def _send(self, body):
         messages = body["messages"]
+        for message in messages:
+            count = len(getattr(message, "images", ()))
+            if count:
+                noun = "image" if count == 1 else "images"
+                return dict(role="assistant", content=f"Received {count} {noun}. "
+                            "The scripted demo does not analyze images."), {}
+        if self.role == "translator":
+            text = messages[-1]["content"]
+            if text.startswith("REQUEST: "):
+                name, _, arguments = text.removeprefix("REQUEST: ").partition(" ")
+                return call(messages, name, **json.loads(arguments))
+            return dict(role="assistant", content="ANSWER"), {}
+
+        if not body.get("tools") and not self.translator and messages[0]["content"].startswith(CHAT):
+            return dict(role="assistant", content="I can discuss this example without reading or changing files."), {}
+
+        # Let the same script exercise the real delegated chat loop. The
+        # primary describes its request in text and receives named results.
+        if self.translator and "stop" in body:
+            messages = [dict(role="tool", content=m["content"].partition("\n")[2])
+                        if m.get("name") == "tool_result" else m for m in messages]
+            reply, usage = self.scripted(messages)
+            if reply.get("tool_calls"):
+                fn = reply["tool_calls"][0]["function"]
+                text = f"REQUEST: {fn['name']} {fn['arguments']}"
+            else:
+                text = "ANSWER: " + reply["content"]
+            return dict(role="assistant", content=text), usage
+        return self.scripted(messages)
+
+    def scripted(self, messages):
         prompt = messages[0]["content"]
-        if prompt == REVIEW:
+        if prompt.startswith(REVIEW):
             return demo_review(messages)
-        if prompt in (PORT_PLAN, PORT_CHANGE, PORT_REVIEW):
-            return demo_migration(prompt, messages)
+        for stage in (PORT_PLAN, PORT_CHANGE, PORT_REVIEW):
+            if prompt.startswith(stage):
+                return demo_migration(stage, messages)
         if prompt == SUMMARY:
             with waiting("Summarizing the demo"):
                 pause(0.7)
@@ -279,8 +311,9 @@ assert can_fulfill(5, 5)
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--no-open", action="store_true")
-    parser.add_argument("--port", action="store_true", help="Try a disposable migration")
+    parser.add_argument("--port", action="store_true", help="Open only the disposable migration dashboard")
     parser.add_argument("--history", action="store_true", help="Demonstrate automatic recording")
+    parser.add_argument("--verbose", action="store_true", help="Print queue, action, model and tool timings to stderr")
     args = parser.parse_args()
     # Only this walkthrough needs the checkout's disposable workspace helper.
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests"))
@@ -289,35 +322,40 @@ def main():
     # The browser uses the regular server. Changes made during the walkthrough live in this
     # temporary workspace, which is removed on exit.
     with scratch_workspace() as root:
-        project = root / ("legacy" if args.port else "inventory")
-        project.mkdir()
-        (project / "stock.py").write_text(
+        from ..port.host import LocalHost
+        from ..port import store
+        from .migrations import Dashboard, details
+        project = root if args.port else root / "inventory"
+        source = project / "legacy"
+        source.mkdir(parents=True)
+        target = project / "target"
+        target.mkdir()
+        (source / "stock.py").write_text(
             "def can_fulfill(available, requested):\n    return available > requested\n", encoding="utf-8")
-        (project / "test_stock.py").write_text(
+        (source / "test_stock.py").write_text(
             "from stock import can_fulfill\n\nassert can_fulfill(5, 5)\n", encoding="utf-8")
         client = DemoClient(Model("http://127.0.0.1", "Scripted demo"))
+        access = Access(project, (project,), (target if args.port else project,), root / "demo.toml",
+                        history_days=30 if args.history and not args.port else 0)
+        host = LocalHost(access, {})
+        with store.create(host, "Inventory", "legacy", "target") as record:
+            record.state["objective"] = "Port the inventory check from Python to JavaScript."
+            record.save()
+            sample = details(record)
         if args.port:
-            from ..port.host import LocalHost
-            from ..port import store
-            from .migrations import Dashboard, details
-            (root / "target").mkdir()
-            access = Access(root, (root,), (root / "target",), root / "demo.toml")
-            host = LocalHost(access, {})
-            with store.create(host, "Inventory", "legacy", "target") as record:
-                record.state["objective"] = "Port the inventory check from Python to JavaScript."
-                record.save()
-                sample = details(record)
             chat = Dashboard(client, host, {})
-            chat.info["migration"] = sample
         else:
+            # Chat edits a separate copy so it cannot change the scripted migration's source.
+            for name in ("stock.py", "test_stock.py"):
+                (project / name).write_bytes((source / name).read_bytes())
             has_git = repository(project)
-            access = Access(project, (project,), (project,), root / "demo.toml", history_days=30 if args.history else 0)
             seed(access)
             from ..tools.jira import TOOLS
             jira = DemoJira()
-            chat = Chat(client, access, extra_tools=[tool(jira) for tool in TOOLS])
+            chat = Chat(client, access, extra_tools=[tool(jira) for tool in TOOLS], migrations=(host, {}))
             chat.info.update(simulated=True, demoGit=has_git)
-        chat.info["demo"] = True
+        chat.info.update(demo=True, migration=sample)
+        chat.diagnostics.verbose = args.verbose
         try:
             serve(chat, launch=not args.no_open)
         except KeyboardInterrupt:

@@ -1,4 +1,4 @@
-import { ask } from "./port-prompts.js";
+import { ask, hasAnswerDraft } from "./port-prompts.js";
 import { element } from "./format.js";
 import { reportActions } from "./review.js";
 
@@ -7,6 +7,11 @@ const $ = selector => document.querySelector(selector);
 // unsent instruction drafts belong to this page.
 let migration, selected;
 const drafts = new Map();
+
+export function hasMigrationDraft() {
+  return hasAnswerDraft() || Boolean($("#instructions").value.trim()) ||
+    [...drafts.values()].some(text => text.trim());
+}
 
 // The server marks which checks still apply. An earlier successful build can become
 // outdated after an edit, so only current results count toward the displayed status.
@@ -169,16 +174,19 @@ function activity(last) {
   log.firstChild.textContent = start ? "Recent activity" : "Activity";
 }
 
-// app.js calls this instead of drawing chat in migration mode. All migration tasks use the
-// same action route, with a task name to tell migrations.py what to do.
+// All migration tasks use the same action route. In the combined workspace, only
+// migration jobs may update the dashboard's progress or prompt for a decision.
 export function portPage(data, dispatch, submit) {
   // The three dots copy the fields from options into a new object alongside task. For
   // example, opening a migration also supplies its name.
   const send = (task, options = {}) => dispatch("port", {task, ...options});
-  $("#layout").hidden = $("#toggle").hidden = $("#toggleSessions").hidden = true;
-  $("#port").hidden = false;
-  $("#policy").textContent = "Migration · " + (data.model || "Setup only");
-  $("#portScope").textContent = data.workspace + "\n\nConfigured checks · " + (data.commands.join(", ") || "None") +
+  if (!data.withPort) {
+    $("#layout").hidden = $("#toggle").hidden = $("#toggleSessions").hidden = true;
+    $("#port").hidden = false;
+    $("#policy").textContent = "Migration · " + (data.model || "Setup only");
+  }
+  $("#portScope").textContent = data.workspace + (data.withPort ? "\nModel · " + data.model : "") +
+    "\n\nConfigured checks · " + (data.commands.join(", ") || "None") +
     "\nCommand approval · " + data.execution + (data.commands.length ? "\nProject code can access files outside directory grants." : "");
   if (!data.migrations.length) $("#newMigration").open = true;
   $("#createPort").onclick = () => send("create", {name: $("#portName").value.trim(),
@@ -194,6 +202,7 @@ export function portPage(data, dispatch, submit) {
     const field = $("#instructions");
     if (migration) drafts.set(migration.name, field.value);
     field.value = drafts.get(next?.name) || "";
+    drafts.delete(next?.name);
   }
   const isPlan = ["dryRun", "plan"].includes(data.approval?.kind);
   if (next !== migration || planning !== isPlan) {
@@ -234,7 +243,10 @@ export function portPage(data, dispatch, submit) {
   // that app.js already sent to approval.js.
   ask(data.approval?.prompt ? data.approval : null, migration, submit);
   $("#pausePort").hidden = !data.active;
-  $("#pausePort").onclick = () => submit("cancel", {id: data.active.id});
+  $("#pausePort").onclick = () => {
+    $("#portTitle").focus();
+    submit("cancel", {id: data.active.id});
+  };
   $("#pendingPort").hidden = !data.approval?.path;
   if (data.approval?.path) $("#stopEdit").textContent = "Pause migration";
   $("#pendingPort").onclick = () => $("#reviewEdit").click();

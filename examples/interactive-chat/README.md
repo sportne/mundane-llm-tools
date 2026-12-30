@@ -88,8 +88,8 @@ python -m mundane chat --config .mundane/config.toml --resume
 
 To choose an older session, start chat without `--resume` and use `/load`.
 Ask “What did we change?” The prior messages return without replaying the
-edit. Check the file again if it may have changed. With the sample config,
-enter `/save` again to keep the latest turns under the same name.
+edit. Check the file again if it may have changed. Later messages save
+automatically under the same name.
 
 If you started from the checkout, repeat that launch command with
 `--resume`. The standalone `chat.toml` stores plaintext conversations and

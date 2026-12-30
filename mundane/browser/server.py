@@ -2,12 +2,15 @@
 
 import json
 import secrets
+import sys
 import threading
 import webbrowser
+from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs
 
+from .. import images
 from . import chat, migrations, reviews
 
 STATIC = Path(__file__).with_name("static")
@@ -27,6 +30,7 @@ ASSETS = {
     "/diff.js": ("diff.js", "text/javascript"),
     "/chat.css": ("chat.css", "text/css"),
     "/app.js": ("app.js", "text/javascript"),
+    "/images.js": ("images.js", "text/javascript"),
     "/sessions.js": ("sessions.js", "text/javascript"),
     "/sessions.css": ("sessions.css", "text/css"),
     "/format.js": ("format.js", "text/javascript"),
@@ -74,7 +78,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         # Ask the browser to load resources from this server, block embedding in other pages
         # and prevent ordinary form navigation. app.js submits forms through the API.
-        self.send_header("Content-Security-Policy", "default-src 'self'; object-src 'none'; "
+        self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' blob:; object-src 'none'; "
                          "base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
         self.end_headers()
         self.wfile.write(body)
@@ -139,25 +143,36 @@ class Handler(BaseHTTPRequestHandler):
             size = int(self.headers.get("Content-Length", "0"))
         except ValueError:
             return self.reply(400)
-        payload = self.rfile.read(min(MAX_BODY + 1, max(0, size)))
-        if not self.allowed():
+        allowed = self.allowed()
+        limit = MAX_BODY
+        if allowed and self.path == "/api/chat" and not self.server.chat.port:
+            limit += images.MAX_ENCODED
+        payload = self.rfile.read(min(limit + 1, max(0, size)))
+        if not allowed:
             return self.reply(403)
-        if self.path not in ("/api/chat", "/api/cancel", "/api/action", "/api/approval", "/api/reply"):
+        if self.path not in ("/api/chat", "/api/cancel", "/api/action", "/api/approval", "/api/reply",
+                             "/api/evidence"):
             return self.reply(404)
         if self.headers.get_content_type() != "application/json":
             return self.reply(415)
         try:
-            if not 0 < size <= MAX_BODY:
+            if not 0 < size <= limit:
                 return self.reply(413)
             if len(payload) != size:
                 raise ValueError
+            if size > MAX_BODY and b'"images"' not in payload:
+                return self.reply(413)
             data = json.loads(payload.decode("utf-8"))
             if not isinstance(data, dict):
                 raise ValueError
+            if self.path == "/api/evidence":
+                if self.server.chat.port:
+                    raise ValueError
+                return self.reply(*reviews.read_evidence(self.server.chat, data))
             # New work goes on the queue. Replies, approvals and stops must reach the
             # running job directly because it may already be waiting for this tab.
             if self.path == "/api/reply":
-                if (not self.server.chat.port or data.keys() != {"turn", "id", "answer"}
+                if (not self.server.chat.host or data.keys() != {"turn", "id", "answer"}
                         or type(data["turn"]) is not int or not isinstance(data["id"], str)
                         or not isinstance(data["answer"], str) or "\0" in data["answer"]):
                     raise ValueError
@@ -167,11 +182,17 @@ class Handler(BaseHTTPRequestHandler):
                 if self.server.chat.port:
                     raise ValueError
                 question = data.get("question")
-                if (data.keys() != {"question", "revision"} or not isinstance(question, str) or not question.strip()
+                if (data.keys() - {"images"} != {"question", "revision"}
+                        or not isinstance(question, str) or not question.strip()
                         or type(data.get("revision")) is not int):
                     raise ValueError
                 question.encode("utf-8")
-                accepted = self.server.chat.enqueue(dict(data, action="chat"))
+                attachments = data.get("images", [])
+                images.validate(attachments)
+                if size - sum(map(len, attachments)) > MAX_BODY:
+                    return self.reply(413)
+                accepted = self.server.chat.enqueue(dict(data, action="chat",
+                                                         question=question + images.marker(attachments)))
             elif self.path == "/api/approval":
                 if (data.keys() != {"turn", "id", "approved"} or type(data["turn"]) is not int
                         or not isinstance(data["id"], str) or type(data["approved"]) is not bool):
@@ -181,12 +202,14 @@ class Handler(BaseHTTPRequestHandler):
                 action = data.get("action")
                 if not isinstance(action, str) or type(data.get("revision")) is not int:
                     raise ValueError
-                if self.server.chat.port:
-                    valid = action == "port" and migrations.valid_request(data)
+                if action == "port":
+                    valid = self.server.chat.host is not None and migrations.valid_request(data)
+                elif self.server.chat.port:
+                    valid = False
                 elif action in reviews.REVIEW_ACTIONS:
                     valid = reviews.valid_request(data)
                 else:
-                    valid = chat.valid_request(data, self.server.chat.services)
+                    valid = chat.valid_request(data, self.server.chat.services, self.server.chat.tools.available)
                 if not valid:
                     raise ValueError
                 for value in data.values():
@@ -197,6 +220,8 @@ class Handler(BaseHTTPRequestHandler):
                 if type(data.get("id")) is not int:
                     raise ValueError
                 accepted = self.server.chat.cancel(data["id"])
+        except images.ImageTooLarge:
+            return self.reply(413)
         except (ValueError, RecursionError):
             return self.reply(400)
         # 202 means accepted. The page polls for the outcome. A 409 means the request no
@@ -204,8 +229,35 @@ class Handler(BaseHTTPRequestHandler):
         return self.reply(202 if accepted else 409)
 
 
+def run_jobs(chat):
+    """Give an idle terminal user one chance to save the current chat in the browser."""
+    warned = None
+    while True:
+        try:
+            chat.run_next()
+        except KeyboardInterrupt:
+            terminal = next((s for s in (sys.stderr, sys.stdout) if s and s.isatty()), None)
+            if chat.port or not terminal or not sys.stdin or not sys.stdin.isatty():
+                raise
+            with chat.lock:
+                # A poll can change SSH connection status between interrupts.
+                # Only a new job should reset the warning.
+                if chat.active or not chat.info["dirty"] or warned == chat.sequence:
+                    raise
+                warned = chat.sequence
+            hint = "Export it before leaving the demo." if chat.info.get("demo") else "Use Save in the browser."
+            print(f"Unsaved chat. {hint} Press Ctrl+C again to exit without saving.", file=terminal, flush=True)
+
+
 def serve(chat, *, launch=True):
-    with Server(chat) as server:
+    with ExitStack() as stack:
+        # The launcher owns the migration host. Release the chat worker even if loading
+        # the browser assets or binding the listener fails.
+        if chat.remote and not chat.port:
+            stack.callback(chat.remote.close)
+        if chat.session:
+            stack.callback(chat.session.reset)
+        server = stack.enter_context(Server(chat))
         # Keep HTTP requests responsive on background threads while the main thread runs one
         # job at a time, even during a long model call or approval prompt.
         listener = threading.Thread(target=server.serve_forever, args=(0.1,), daemon=True)
@@ -213,20 +265,22 @@ def serve(chat, *, launch=True):
         try:
             if chat.session and chat.session.history:
                 print("History enabled. Saving plaintext chat and tool results on disk.")
-            if chat.port:
-                mode = "Migration dashboard. Command approval policy: " + chat.policy
-            else:
+            mode = ""
+            if not chat.port:
                 mode = {"disabled": "Read-only workspace", "always": "Approval required for each file",
                         "never": "Warning! Files can be written without approval"}[chat.info["policy"]]
-            print(f"Open {server.url}\n{mode}. Press Ctrl+C to exit.", flush=True)
+            if chat.host:
+                mode = (mode + "\nMigration dashboard. Command approval policy: " + chat.policy
+                        + ". Commands can access files outside workspace grants.").strip()
+            print(f"Open {server.url}\n{mode}.")
+            if chat.info.get("demo"):
+                print("The demo workspace and its saved data are deleted on exit.")
+            elif not chat.port:
+                print("Use Save in the browser to keep your chat before stopping the server.")
+            print("Press Ctrl+C to exit.", flush=True)
             if launch:
                 webbrowser.open(server.url)
-            while True:
-                chat.run_next()
+            run_jobs(chat)
         finally:
             server.shutdown()
             listener.join()
-            if chat.session:
-                chat.session.reset()
-            if chat.remote and not chat.port:
-                chat.remote.close()

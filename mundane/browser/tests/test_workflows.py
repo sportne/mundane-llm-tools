@@ -1,9 +1,13 @@
 """Exercise pinned Git, a local SSH worker process, and port checkpoints."""
 
+import io
 import os
 import subprocess
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stderr
 from dataclasses import replace
 from unittest.mock import patch
 
@@ -52,6 +56,7 @@ class Workflows(BrowserCase):
     def test_review_uses_pinned_pair_and_keeps_dirty_chat(self):
         self.repo()
         self.turn("Private chat", "Chat response")
+        self.assertEqual(self.action("tool", name="all", enabled=False)["tools"], [])
         state = self.action("compare", base="release", head="HEAD")
         pair = state["comparison"]
         self.assertEqual(pair["mode"], "merge-base")
@@ -74,6 +79,8 @@ class Workflows(BrowserCase):
         self.assertNotIn("evidence", state["result"])
         self.assertNotIn("Private chat", str(self.provider.requests[-1]))
         self.assertNotIn("DO NOT USE WORKTREE", str(self.provider.requests[-1]))
+        self.assertIn("available > requested", self.provider.requests[-1]["messages"][-1]["content"])
+        self.assertEqual(state["tools"], [])
         self.assertIn(pair["base"], str(self.provider.requests[-1]))
         self.assertNotIn("edit_file", str(self.provider.requests[-1]))
         args = dict(comparison=pair["id"], index=0)
@@ -97,6 +104,182 @@ class Workflows(BrowserCase):
         self.assertIn("release-notes.md", str(self.provider.requests[-1]))
         state = self.action("evidence", comparison=pair["id"], kind="references", index=0)
         self.assertIn("Inventory release notes", state["result"]["evidence"]["text"])
+
+    def test_same_pinned_comparison_preserves_review_and_renews_evidence_id(self):
+        self.repo()
+        pair = self.action("compare", base="release", head="HEAD")["comparison"]
+        report = "### High · Incorrect boundary — `head:stock.py:2`\nExact stock is rejected."
+        self.provider.steps.append({"text": report})
+        reviewed = self.action("review", comparison=pair["id"])
+        self.assertTrue(reviewed["comparison"]["findings"])
+        self.assertTrue(reviewed["reviewActivity"]["events"])
+        # Different labels resolve to the same effective merge base and head.
+        current = self.action("compare", base="baseline", head="main")
+        updated = current["comparison"]
+        self.assertNotEqual(updated["id"], pair["id"])
+        self.assertEqual(updated["refs"], ["baseline", "main"])
+        for key in ("mode", "base", "head", "report", "findings", "references"):
+            self.assertEqual(updated[key], reviewed["comparison"][key])
+        self.assertEqual(current["reviewActivity"], reviewed["reviewActivity"])
+        self.assertIsNone(current["previousReport"])
+        data = dict(kind="references", index=0, comparison=pair["id"])
+        self.request("/api/evidence", data, status=409)
+        source = self.request("/api/evidence", dict(data, comparison=updated["id"]))
+        self.assertIn("available > requested", source["text"])
+        self.assertEqual(len(self.provider.requests), 1)
+
+    def test_changed_mode_and_moving_branch_rotate_only_the_last_reviewed_report(self):
+        self.repo()
+        # Distinct object IDs can have identical public labels after redaction.
+        self.chat.credentials.extend(["private-value", self.git("rev-parse", "baseline"),
+                                      self.git("rev-parse", "release")])
+        refs = dict(base="baseline", head="HEAD")
+        pair = self.action("compare", **refs)["comparison"]
+        self.provider.steps.extend([{"text": "First private-value at head:stock.py:2"}, {"text": "Second"}])
+        first = self.action("review", comparison=pair["id"])["comparison"]
+        self.assertIn("[redacted]", first["report"])
+        direct = self.action("compare", mode="direct", **refs)
+        self.assertEqual(direct["previousReport"], {k: first[k] for k in ("mode", "base", "head", "report")})
+        self.assertNotIn("private-value", str(direct))
+        self.assertEqual(direct["comparison"]["references"], [])
+        self.assertIsNone(direct["comparison"]["report"])
+        self.assertIsNone(direct["reviewActivity"])
+        reviewed = self.action("review", comparison=direct["comparison"]["id"])
+        self.assertEqual(reviewed["previousReport"], direct["previousReport"])
+        failed = self.action("compare", base="missing-branch", head="HEAD")
+        self.assertIn("error", failed["result"])
+        for key in ("comparison", "previousReport", "reviewActivity"):
+            self.assertEqual(failed[key], reviewed[key])
+        self.git("branch", "-f", "baseline", "release")
+        changed = self.action("compare", mode="direct", **refs)
+        second = reviewed["comparison"]
+        self.assertEqual(changed["comparison"]["base"], "[redacted]")
+        self.assertNotEqual(changed["comparison"]["files"], second["files"])
+        self.assertEqual(changed["previousReport"], {k: second[k] for k in ("mode", "base", "head", "report")})
+        self.assertIsNone(changed["comparison"]["report"])
+        unreviewed = self.action("compare", base="HEAD", head="HEAD")
+        self.assertEqual(unreviewed["previousReport"], changed["previousReport"])
+        self.assertEqual(len(self.provider.requests), 2)
+
+    def test_rerun_archives_only_distinct_published_reports(self):
+        self.repo()
+        self.chat.credentials.extend(["private-first", "private-second"])
+        pair = self.action("compare", base="baseline", head="HEAD")["comparison"]
+        self.provider.steps.extend([{"text": "First private-first at head:stock.py:2"},
+                                    {"text": "Updated private-first"}, {"text": "Updated private-second"},
+                                    {"status": 400}])
+        first = self.action("review", comparison=pair["id"])["comparison"]
+        archive = {key: first[key] for key in ("base", "head", "mode", "report")}
+        self.assertIn("[redacted]", archive["report"])
+        for attempt in range(3):
+            state = self.action("review", comparison=pair["id"])
+            self.assertEqual("error" in state["result"], attempt == 2)
+            self.assertEqual(state["comparison"]["report"], "Updated [redacted]")
+            self.assertEqual(state["comparison"]["references"], [])
+            self.assertEqual(state["previousReport"], archive)
+            self.assertNotIn("private-", str(state))
+
+    def test_browse_other_file_during_review_without_touching_the_job(self):
+        self.repo()
+        pair = self.action("compare", base="release", head="HEAD", mode="direct")["comparison"]
+        self.assertEqual(pair["files"][0]["path"], "release-notes.md")
+        self.file.write_text("Uncommitted work", encoding="utf-8")
+        self.git("branch", "-f", "release", "HEAD")
+        self.provider.steps.append({"text": "See head:stock.py:2"})
+        waiting, resume = threading.Event(), threading.Event()
+        complete = self.chat.client.complete
+
+        def wait_for_browser(*args, **kwargs):
+            waiting.set()
+            self.assertTrue(resume.wait(10))
+            return complete(*args, **kwargs)
+
+        data = dict(comparison=pair["id"], kind="files", index=1)
+        with patch.object(self.chat.client, "complete", wait_for_browser), ThreadPoolExecutor(1) as pool:
+            before = time.time_ns() // 1_000_000
+            job = pool.submit(self.action, "review", comparison=pair["id"])
+            try:
+                self.assertTrue(waiting.wait(10))
+                active = self.request()
+                self.assertEqual(active["active"]["action"], "review")
+                self.assertLessEqual(before, active["active"]["startedAt"])
+                other = self.request("/api/evidence", data)
+                self.assertEqual(other["path"], "stock.py")
+                self.assertIn("available > requested", other["text"])
+                self.assertNotIn("Uncommitted work", other["text"])
+                self.assertEqual(self.request(), active)
+            finally:
+                resume.set()
+            result = job.result()
+        self.assertEqual(result["comparison"]["report"], "See head:stock.py:2")
+        self.assertTrue(result["reviewActivity"]["events"])
+        self.assert_activity_times(active["active"], result, "reviewActivity")
+        self.assertEqual(result["reviewActivity"], dict(events=result["result"]["events"], error=None,
+                                                       startedAt=result["result"]["startedAt"],
+                                                       finishedAt=result["result"]["finishedAt"]))
+        source = self.request("/api/evidence", dict(data, kind="references", index=0))
+        self.assertEqual(source["patch"], other["text"])
+        self.assertEqual(self.request(), result)
+        self.assertIsNone(self.action("compare", base="baseline", head="HEAD")["reviewActivity"])
+        self.request("/api/evidence", data, status=409)
+
+    def test_evidence_requires_authentication_valid_indexes_and_matching_scope(self):
+        self.repo()
+        self.chat.credentials.append("stock.py")
+        pair = self.action("compare", base="baseline", head="HEAD")["comparison"]
+        data = dict(comparison=pair["id"], kind="files", index=0)
+        self.request("/api/evidence", data, status=403, Authorization="")
+        self.request("/api/evidence", data, status=403, Origin="null")
+        for extra in (dict(path="stock.py"), dict(index=-1), dict(index=True), dict(index=1),
+                      dict(comparison=True), dict(kind="references"), dict(kind="unknown")):
+            self.request("/api/evidence", data | extra, status=400)
+        evidence = self.request("/api/evidence", data)
+        self.assertIn("available > requested", evidence["text"])
+        self.assertNotIn("stock.py", str(evidence))
+        self.chat.credentials.append("private-key")
+        self.chat.diagnostics.verbose = True
+        with (patch("mundane.browser.reviews.evidence", side_effect=OSError("Read failed: private-key")),
+              redirect_stderr(io.StringIO()) as log):
+            failed = self.request("/api/evidence", data, status=422)
+        self.assertRegex(log.getvalue(), r"action evidence \(\d+\.\d+s\)")
+        self.assertNotIn("private-key", log.getvalue())
+        self.assertNotIn("Read failed", log.getvalue())
+        self.chat.diagnostics.verbose = False
+        self.assertIn("Read failed", failed["error"])
+        self.assertNotIn("private-key", str(failed))
+        restricted = self.root / "restricted"
+        restricted.mkdir()
+        with patch.object(self.chat, "settings", replace(self.chat.settings, readable=(restricted,))):
+            denied = self.request("/api/evidence", data, status=422)
+        self.assertIn("scope", denied["error"].lower())
+        self.assertNotIn("available > requested", str(denied))
+        self.assertFalse(self.provider.requests)
+
+    def test_pending_reference_reads_are_bounded_and_discarded_when_report_changes(self):
+        self.repo()
+        pair = self.action("compare", base="baseline", head="HEAD")["comparison"]
+        self.provider.steps.extend([{"text": "See head:stock.py:2"}, {"text": "See base:stock.py:1"}])
+        self.action("review", comparison=pair["id"])
+        data = dict(comparison=pair["id"], kind="references", index=0)
+        reading, release = threading.Barrier(3, timeout=6), threading.Event()
+
+        def wait_for_report(*args, **kwargs):
+            reading.wait()
+            release.wait(6)
+            return {"text": "Old citation"}
+
+        with patch("mundane.browser.reviews.evidence", wait_for_report), ThreadPoolExecutor(2) as pool:
+            reads = [pool.submit(self.request, "/api/evidence", data, status=409, timeout=10) for _ in range(2)]
+            try:
+                reading.wait()
+                self.request("/api/evidence", data, status=429)
+                newer = self.action("review", comparison=pair["id"])
+                self.assertEqual(newer["comparison"]["report"], "See base:stock.py:1")
+            finally:
+                release.set()
+            for read in reads:
+                self.assertNotIn("Old citation", str(read.result()))
+        self.assertEqual(self.request("/api/evidence", data)["side"], "base")
 
     def test_demo_review_distinguishes_primary_line_and_supporting_test(self):
         self.repo()
@@ -236,6 +419,23 @@ Fix the hint."""
         self.assertEqual(direct["base"], self.git("rev-parse", "release"))
         result = self.action("evidence", comparison=direct["id"], kind="files", index=0)["result"]
         self.assertIn("-Inventory release notes", result["evidence"]["text"])
+
+        # A Stop belongs to the running reviewer, even while another worker reads a patch.
+        def stop_review(*args, **kwargs):
+            active = self.request()["active"]
+            self.request("/api/cancel", {"id": active["id"]}, status=202)
+            stopping = self.request()
+            self.assertTrue(stopping["active"]["stopping"])
+            data = dict(comparison=direct["id"], kind="files", index=1)
+            evidence = self.request("/api/evidence", data, timeout=10)
+            self.assertIn("available > requested", evidence["text"])
+            self.assertEqual(self.request(), stopping)
+            return dict(role="assistant", content="Late reply")
+
+        with patch.object(self.chat.client, "complete", stop_review):
+            stopped = self.action("review", comparison=direct["id"])
+        self.assertIn("Stopped", stopped["reviewActivity"]["error"])
+        self.assertIsNone(stopped["comparison"]["report"])
 
     def test_remote_browser_approval_and_uncertain_write(self):
         self.remote()
@@ -509,6 +709,8 @@ Fix the hint."""
 
         def confirm(state, ids):
             self.assertEqual(state["approval"]["kind"], "command")
+            self.assertLessEqual(state["active"]["startedAt"], state["approval"]["waitingAt"])
+            self.assertLessEqual(state["approval"]["waitingAt"], time.time_ns() // 1_000_000)
             self.assertIn("Command test", state["approval"]["prompt"])
             self.request("/api/reply", dict(ids, answer="yes"), status=202)
             deadline = time.monotonic() + 4
@@ -524,8 +726,14 @@ Fix the hint."""
 
     def test_check_output_and_approval_scope(self):
         self.dashboard({"test": [sys.executable, "-c", "print('test complete')"]})
+        self.chat.diagnostics.verbose = True
         self.action("port", task="resume", name="sample", argv=["untrusted"], status=400)
-        result = self.migrate("resume", ["Convert stock", "port", "approve", "automatic", "file", "yes", True, True])
+        with redirect_stderr(io.StringIO()) as log:
+            result = self.migrate("resume", ["Convert stock", "port", "approve", "automatic", "file", "yes", True, True])
+        self.assertRegex(log.getvalue(), r"command test \(\d+\.\d+s\)")
+        self.assertRegex(log.getvalue(), r"action port\.resume \(\d+\.\d+s\)")
+        self.assertNotIn("test complete", log.getvalue())
+        self.assertNotIn("Convert stock", log.getvalue())
         check = result["migration"]["checks"][-1]
         self.assertTrue(check["baseline"])
         self.assertEqual(check["status"], "passed")

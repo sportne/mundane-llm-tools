@@ -26,6 +26,8 @@ from .diagnostics import Diagnostics
 from .delegated import STOP, instructions, translate
 from .network import SetupError, Transfer, make_opener
 from .interaction import pause, waiting
+from .images import reject_echo, wire_body
+from .message_times import TimedMessage
 from .tokens import TokenBudget, cache_stats, estimate, limit_key, request_tokens
 from .tools import ARGUMENTS, Tool, message_text, unpack_call
 
@@ -79,7 +81,10 @@ def responses_body(model, messages, tools, effort):
             items.extend(calls.replay)
         else:
             if content is not None:
-                items.append(dict(type="message", role=role, content=content))
+                item = dict(type="message", role=role, content=content)
+                if getattr(message, "images", ()):
+                    item = TimedMessage(item, message.timestamp, images=message.images)
+                items.append(item)
             items.extend(function_item(call) for call in calls)
 
     body = dict(model=model, input=items, stream=False, store=False)
@@ -150,8 +155,11 @@ def chat_message(payload):
 
 class Client:
     def __init__(self, model, diagnostics=None, role="reasoning", budget=None):
+        self.startup_model = model
         self.model = model
         self.role = role
+        self.vision_by_model = {}
+        self.context_by_model = {}
         self.budget = budget
         if budget is None and model.tokens_per_minute:
             self.budget = TokenBudget(model.tokens_per_minute)
@@ -179,6 +187,7 @@ class Client:
         self.translator = None
         if model.translator:
             self.translator = Client(model.translator, self.diagnostics, "translator", self.budget)
+        self.translator_choice = self.translator
 
     def list_models(self):
         request = Request(self.model.base_url.rstrip("/") + "/models", headers=self.headers)
@@ -239,8 +248,11 @@ class Client:
         payload = send(self.opener, request, self.model.connect_timeout_seconds, self.model.retries,
                        self.diagnostics, body["model"], self.role, model_body=body,
                        budget=self.budget, context_window=self.model.context_window, activity=activity)
+        reject_echo(body, payload)
         message = responses_message(payload) if responses else chat_message(payload)
         message["content"] = message_text(message.get("content"))
+        # Joining split text parts can reconstruct a data URL absent in the raw JSON.
+        reject_echo(body, message)
         if message.get("tool_calls"):
             # Check the entire batch before execution. Validate each envelope in order.
             try:
@@ -338,13 +350,13 @@ def send(opener, template, connect_timeout, retries, diagnostics, label, role, *
             outgoing = budget.prepare(model_body, diagnostics, role, context_window)
         try:
             if is_completion:
-                request.data = json.dumps(outgoing).encode()
                 logged = outgoing
                 if "input" in outgoing and diagnostics.trace:
                     # Preserve the order of items without persisting replay data.
                     logged = dict(outgoing, input=[{"type": "reasoning"} if item["type"] == "reasoning" else item
                                                    for item in outgoing["input"]])
                 diagnostics.record("request", label, role=role, body=logged)
+                request.data = json.dumps(wire_body(outgoing)).encode()
             with waiting(activity or f"Waiting for {label}"):
                 data = request.transfer.run(read_response, opener, request, connect_timeout, is_completion, label)
             payload = data if raw else json.loads(data)

@@ -18,7 +18,7 @@ from .tools import ARGUMENTS, tool_error, tool_schemas, unpack_call
 
 
 def system_message(model, text, tools):
-    if model.translator:
+    if model.translator and tools:
         text += "\n\n" + instructions(tool_schemas(tools))
     return {"role": "system", "content": text}
 

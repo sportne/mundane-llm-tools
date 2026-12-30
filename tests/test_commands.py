@@ -21,13 +21,25 @@ from scratch import scratch_workspace
 
 
 class MenuTests(unittest.TestCase):
-    def submit(self, keys, names=(), *, sizes=None):
+    def submit(self, keys, names=(), *, sizes=None, image_hint=""):
         screen = io.StringIO()
         with (patch("mundane.menu.keyboard", return_value=nullcontext(iter(keys))),
               patch("mundane.menu.terminal_size", return_value=(80, 24), side_effect=sizes),
               patch("sys.stderr", screen)):
-            result = menu.read_line(lambda: [(n, n) for n in names])
+            result = menu.read_line(lambda: [(n, n) for n in names], image_hint=image_hint)
         return result, screen.getvalue()
+
+    def test_image_destination_stays_visible_while_typing(self):
+        hint = "1 image -> primary"
+        result, screen = self.submit("Look\r", image_hint=hint)
+        self.assertEqual(result, "Look")
+        self.assertIn(hint, screen[:screen.index("> Look")].split("\x1b[J")[-1])
+
+    def test_attachment_help_fits_an_80_column_menu(self):
+        _, screen = self.submit("/attach sample.png\r")
+        hint = commands.COMMANDS["/attach"]
+        self.assertIn("PNG, JPEG or WebP", hint)
+        self.assertIn(f"{'/attach':11} {hint}", screen)
 
     def test_navigation_filters_completion_and_escape(self):
         result, screen = self.submit(["/", "c", "down", "\t", "\r"])
@@ -35,6 +47,9 @@ class MenuTests(unittest.TestCase):
         self.assertIn("> /compact", screen)
         self.assertEqual(self.submit(["/", "up", "\r"])[0], "/quit")
         self.assertEqual(self.submit(["/", "m", "\t", "\r"])[0], "/models")
+        self.assertEqual(self.submit("/model\r")[0], "/model")
+        self.assertEqual(self.submit("/model org/name\r")[0], "/model org/name")
+        self.assertEqual(self.submit("/attach sample file.png\r")[0], "/attach sample file.png")
         self.assertEqual(self.submit(["/", "up", "\x1b", "a", "c", "left", "b", "\r"])[0], "abc")
         self.assertEqual(self.submit(["/", "/", "a", "\r"])[0], "//a")
 
@@ -81,10 +96,10 @@ class MenuTests(unittest.TestCase):
     def test_position_and_hints_fit_when_scrolling(self):
         options = menu.choices("/", [])
         for rows, width in ((5, 80), (2, 40)):
-            lines = menu.menu_lines("/", options, 5, rows, width)
+            lines = menu.menu_lines("/", options, 7, rows, width)
             self.assertEqual(len(lines), rows + 1)
             self.assertTrue(lines[-2].startswith("> /models"))
-            self.assertIn("6/12", lines[-1])
+            self.assertIn("8/16", lines[-1])
             self.assertIn("Esc", lines[-1])
             self.assertLess(len(lines[-1]), width)
 

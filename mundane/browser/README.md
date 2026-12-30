@@ -23,6 +23,10 @@ you use the current chat.
 
 ## Review the chat features
 
+- Hover over a question or reply to see when it was sent or received
+  in your local time. Older messages without timestamps have no tooltip.
+  Chat and commit review activity show each event's local time to the
+  second. Hover over a time to see the date.
 - Open **formatting** for nested lists, task boxes, a table, a quote,
   a link and fenced code. Links open only when clicked. HTML and images
   stay as text. Very large or markup-heavy replies use plain text.
@@ -40,7 +44,16 @@ you use the current chat.
   and raw tool records. A reopened session can have less detail after
   compaction. Exported answers may contain private data and untrusted
   Markdown. Keep downloads private. Use **Save** to resume a session.
+- In **Translator**, apply an edited ID with **Use model** before changing
+  modes. Translation pauses in chat when all tools are off and resumes
+  when you enable one. Switching primary models keeps the configured
+  context limit. **List models** can flag a different advertised limit.
 - Open **Tools** beside the model name and filter by tool or service.
+  Turn individual tools on or off between messages. With a filter, the
+  bulk buttons affect only the matches. Clear the filter to change all
+  tools. Confirm before enabling tools that can write without approval.
+  Changes apply across tabs until you change them or restart. Review
+  and migration use their own scoped tools.
   Select **Check** beside **Jira · simulated**. Ask “Read Jira STOCK-42”
   in chat and reopen **Tools** to see the last request result.
   The demo uses an offline Jira fixture for both actions.
@@ -48,13 +61,41 @@ you use the current chat.
   or a commit patch. The tab remembers the choice. Very large patches
   use a plain unified view to keep the interface responsive.
 
+## Ask about an image
+
+Choose **Images** beside **Tools** or paste a screenshot into the
+message box. When a clipboard contains both text and an image, pasting
+inserts the text. Preview up to four PNG, JPEG or WebP images totaling
+6 MiB. Use **×** to remove one. Ask a question or press Send with
+just the images to request a description. The demo acknowledges the
+upload. For analysis select a primary model that accepts images.
+
+The files come from your browser device, even in an SSH workspace.
+Choosing a file explicitly shares it with the primary model when you
+send. The original file may contain private metadata. Images accompany
+the current turn's primary requests, including tool rounds. A translator
+can see the primary model's description. Saved chats, traces and exports
+omit the attachments. They can still contain text about what was visible.
+The composer identifies the receiving model. Confirm before sending if
+it changed or if the last model listing reports no vision support.
+After a failure, **Edit and retry** can restore the last upload in the
+original tab for the same model and conversation. Review it before
+sending. Switching chats or models, reloading or sending another message
+clears this retry copy. Attach images again for follow-ups.
+
+In local terminal chat, use `/attach path/to/image.png` once per image,
+then type your question. The path must be readable under the workspace
+grants. Use `/detach` to clear the selection.
+
 ## Review two commits
 
 1. Choose **Commit review**. Leave **Base** at `release`, **Head** at
    `HEAD` and **Comparison** at **Common ancestor (PR style)**. Select
    **Compare commits** to pin the two IDs without making a model request.
    **Changes** shows the one file modified on the head branch, `stock.py`.
-2. Select **Run review**. Keep reading the diff while the model works.
+2. Select **Run review**. **Review activity** shows the latest event.
+   Expand it for the full list. Open any file while the review runs.
+   Each tab can read a different patch without interrupting the model.
    When the review finishes, an expandable comment appears under the
    changed comparison in `stock.py`. The sidebar counts findings per file.
    Use the arrows to step through findings or select **View in overview**.
@@ -63,7 +104,12 @@ you use the current chat.
    line in **Changes**. Select **head:test_stock.py:3** for evidence in an
    unchanged file. **Back to review** returns to the view you came from.
 4. **Copy report** and **Download .md** include the comparison mode and
-   both full commit IDs. Save a copy before trying a different comparison.
+   both full commit IDs. Comparing again resolves the refs and preserves
+   the report for the same commits and mode. If either changes, use
+   **View previous report** to read or download the last reviewed pair.
+   A rerun that produces a different report also keeps the prior one here.
+   The browser server keeps one previous report until it is replaced or
+   the server stops.
 5. Choose **Branch tips** and compare again. The sidebar now also lists
    `release-notes.md` as deleted. The demo added that file only on
    `release` after the branches diverged. Select either file to see its patch.
@@ -99,8 +145,8 @@ Restore the inputs or compare again to update the view.
 
 Each review uses the same isolated, read-only workflow as terminal review.
 No chat history goes into the review. All tabs share the latest comparison.
-A successful new comparison replaces the previous report. Download reports
-you want to keep before comparing again or stopping the server.
+Download reports you want to keep beyond the current and previous
+versions or after stopping the server.
 
 ## SSH workspaces
 
@@ -121,14 +167,28 @@ Never assume a disconnected write failed.
 
 ## Migration dashboard
 
+Choose **Migration** next to **Chat** and **Commit review** in the
+demo. For a real workspace, enable the tab at launch with `--with-port`.
+Use `--port` to open just the dashboard.
+
 ```sh
+python -m mundane.browser --with-port --config your-config.toml
 python -m mundane.browser.demo --port
 python -m mundane.browser --port --config your-config.toml
 python -m mundane.browser --port --ssh --config your-config.toml
 ```
 
-The separate dashboard uses the [port workflow](../../docs/PORT.md).
-The normal chat and review server rejects migration requests. Anyone
+The dashboard uses the [port workflow](../../docs/PORT.md).
+Switch screens during a job to read chat, inspect a comparison or
+prepare a draft. A banner shows progress and pending decisions.
+Choose **Return** or **Review request** to go back, or stop or pause
+the job from the banner. Only one job can run at a time.
+The model you select in chat
+also applies to migration work. Migration tools and approvals are
+independent of your chat tool selections. Pause a migration before
+starting another operation.
+
+Without either option the regular server rejects migration requests. Anyone
 with the dashboard link can interact with migrations, including approving
 configured commands. **Commands run project code with the account's
 permissions and can access files outside the directory grants.** Use a
@@ -160,7 +220,10 @@ resuming, especially when it is set to `never`.
   directory checks leaves no new migration. Once Mundane starts creating
   the checkpoint, it finishes that step. **Resume** replaces **Pause** in
   the header. For unsaved instructions or repair diagnostics it returns
-  to the draft so you can review and resubmit it. The saved checkpoint determines which approvals
+  to the draft so you can review and resubmit it. To recover plan feedback
+  after pausing, choose **Request changes** again. This tab restores
+  unsent text only for the same migration, question and plan. Reloading
+  the tab clears the draft. The saved checkpoint determines which approvals
   still apply. **Change approvals** updates those choices and retries
   deferred components. Resolve uncertain operations before continuing.
   An unattended command with an unknown outcome requires **Change approvals**
@@ -223,6 +286,11 @@ python -m mundane.browser --workspace C:/Projects/example --no-open
 - `--config FILE` selects one TOML file. Without it the home settings
   and launch directory overrides apply. `--workspace` changes the tool
   root. It cannot grant access. Expand **Readable roots** to check scope.
+- Add `--verbose` to the browser or demo command to see timing information
+  in the launching terminal. Compare queue and total action times with
+  model calls, tools, file previews and migration commands. Timing lines
+  omit prompts, paths, arguments, headers and response text. The launch
+  link itself is private, so avoid sharing the entire terminal log.
 - The browser connects to Python on IPv4 loopback. **The configured model
   receives prompts and tool results**, including project content. Use a
   local endpoint with no external services for offline work. Terminal
@@ -245,9 +313,12 @@ python -m mundane.browser --workspace C:/Projects/example --no-open
   suggestions and **Edit and retry** ask before replacing it.
   If a different tab switches chats, **Restore draft** recovers
   your unsent message in an empty composer. Drafts stay in this tab's
-  memory and disappear on reload or close. Closing a tab leaves the server
-  running. Press Ctrl+C in the terminal to release the active lock.
-  Unsaved changes are lost on exit.
+  memory and disappear on reload or close. The page asks the browser to
+  warn you before leaving a draft. Browsers can suppress that warning.
+  Closing a tab leaves the server running. Save your chat before stopping
+  the server. In an interactive terminal, Ctrl+C while idle with unsaved
+  messages gives you a chance to save. Pressing it again without further
+  work exits and discards those changes.
 
 ## Checking service connections
 
@@ -275,9 +346,14 @@ The chat server always starts with a fresh chat.
 
 - **Save** lets you name a conversation locally, without a naming request
   to the model. Use up to 64 lowercase letters, digits and hyphens, starting
-  with a letter or digit. With history off, save again after each change
-  you want to keep. The pencil renames the active saved session.
+  with a letter or digit. Save once and new messages and manual compactions
+  save automatically, even after reopening the chat. The pencil renames
+  the active saved session.
   If a name is taken, correct it in the same dialog.
+- In a chat that autosaves, Mundane saves your question before sending
+  it. If you reopen a chat with an unanswered question, check for file
+  changes before using **Edit and retry**. The question stays out of the
+  model context and search. Your next message replaces it.
 - **New chat** releases the active session. Selecting another session
   first checks its scope and lock. A failed switch leaves the current
   chat intact. Hover over an inactive row or tab to its trash button to
@@ -292,7 +368,15 @@ The chat server always starts with a fresh chat.
   restores the saved summary and recent turns unless automatic recording
   has a complete original transcript. The model receives the saved context
   in either case. Expand **Available tools** to read each tool's purpose.
-  Click the model name to inspect the endpoint's catalog without changing models.
+- Click the model name and choose **Primary** or **Translator**. Enter an
+  ID directly or select **List models** and pick an ID from that endpoint.
+  **Use model** applies it to the running workspace across tabs.
+  **Use default** restores the startup choice for that role. These changes
+  do not edit configuration files or change endpoint credentials.
+- Toggle **Use translator** to switch between native tool calling and a
+  second model that interprets tool requests. With no `[translator]`,
+  select the translator ID on the primary endpoint before enabling it.
+  Responses models use native tool calling only.
 
 To move between interfaces, use the same config, workspace and sufficient
 read access. Save and select **New chat** before using `/load NAME` in

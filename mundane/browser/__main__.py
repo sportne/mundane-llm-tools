@@ -2,6 +2,8 @@
 
 import argparse
 import sys
+from contextlib import ExitStack
+from dataclasses import replace
 from pathlib import Path
 
 from ..client import Client
@@ -14,11 +16,14 @@ from .server import serve
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m mundane.browser", description=__doc__)
     parser.add_argument("--ssh", action="store_true", help="Use the configured SSH workspace")
-    parser.add_argument("--port", action="store_true", help="Open only the migration dashboard")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--port", action="store_true", help="Open only the migration dashboard")
+    modes.add_argument("--with-port", action="store_true", help="Enable the Migration tab and configured commands")
     parser.add_argument("--workspace", help="Local or remote workspace root")
     parser.add_argument("--config", type=Path, help="Use only this TOML file")
     parser.add_argument("--model", dest="name", help="Override the configured model name")
     parser.add_argument("--no-open", action="store_true", help="Print the URL without opening a tab")
+    parser.add_argument("--verbose", action="store_true", help="Print queue, action, model and tool timings to stderr")
     parser.set_defaults(setup=False, base_url=None)
     args = parser.parse_args(argv)
     try:
@@ -26,15 +31,27 @@ def main(argv=None):
         # migration. The operating system chooses the network port separately in server.py.
         args.command = "port" if args.port else "chat"
         model, access, options = load(args)
-        # Both screens use the same HTTP server. The object passed to serve decides which
-        # actions the page can request.
-        if args.port:
-            from ..port.host import connect
-            from .migrations import Dashboard
-            with connect(access, options.get("commands", {}), model=model, credentials=options["credentials"]) as host:
-                serve(Dashboard(Client(model) if model else None, host, options), launch=not args.no_open)
-        else:
-            serve(Chat(Client(model), access, options), launch=not args.no_open)
+        with ExitStack() as stack:
+            migrations = None
+            if args.port or args.with_port:
+                from ..port.host import connect
+                from .migrations import Dashboard
+                port_access, settings = access, options
+                if args.with_port:
+                    # Apply both commands' credential and endpoint checks. Refuse a
+                    # configuration change between reads, before opening either worker.
+                    port_model, port_access, settings = load(argparse.Namespace(**(vars(args) | {"command": "port"})))
+                    if port_model != model or port_access != replace(access, history_days=0):
+                        raise ValueError("Chat and migration settings differ. Restart with one configuration.")
+                host = stack.enter_context(connect(port_access, settings.get("commands", {}), model=model,
+                                                   credentials=settings["credentials"]))
+                migrations = host, settings
+            if args.port:
+                chat = Dashboard(Client(model) if model else None, *migrations)
+            else:
+                chat = Chat(Client(model), access, options, migrations=migrations)
+            chat.diagnostics.verbose = args.verbose
+            serve(chat, launch=not args.no_open)
     except KeyboardInterrupt:
         return 130
     except (OSError, RuntimeError, ValueError, WorkspaceError) as error:

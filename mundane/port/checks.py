@@ -6,7 +6,7 @@ import json
 from ..access import within
 from ..config import credential_values
 from ..diagnostics import redact
-from ..interaction import NotDispatched, progress
+from ..interaction import NotDispatched, progress, timed
 from ..workspace import WorkspaceError
 from .questions import Prompt
 from . import store
@@ -141,7 +141,8 @@ def perform(record, host, name, ask, *, before):
         progress(f"Running {name}...")
         with store.dispatch(record, f"Run {name}", "command_pending", result):
             try:
-                response = host.command(name)
+                with timed("command", name):
+                    response = host.command(name)
             except KeyboardInterrupt as error:
                 if not record.workspace.access.ssh_host and not isinstance(error, NotDispatched):
                     result.update(status="cancelled", reason="Interrupted locally.")

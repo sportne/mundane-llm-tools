@@ -14,6 +14,7 @@ from datetime import datetime
 from . import session_store as store
 from .diagnostics import redact
 from .history import History, validate_log
+from .message_times import now_ms, timestamp
 from .prompts import SESSION_NAME
 from .snapshots import encode_snapshot, read_snapshot, snapshot_message, text_history
 from .interaction import progress
@@ -77,6 +78,7 @@ class Session:
         self.legacy = ""
         self.turns = 0
         self.first_question = ""
+        self.pending = ""
         if self.history:
             self.history.attach(None)
 
@@ -146,7 +148,7 @@ class Session:
                 if self.history:
                     validate_log(log, info)
             if announce:
-                announce(info.name)
+                announce(info.name, info)
         except BaseException:
             if not same:
                 lock.close()
@@ -154,15 +156,46 @@ class Session:
         if not same:
             self.reset()
         self.lock, self.info, self.turns = lock, info, info.turns
+        self.pending = info.pending
         if self.history:
             self.history.attach(log, info.boundary, info.count)
         return messages
+
+    @property
+    def autosave(self):
+        return self.history is not None or bool(self.info and self.info.kept)
+
+    def readable_scope(self):
+        roots = self.access.relative_roots(self.access.readable)
+        return [str(self.access.workspace / p) for p in roots]
+
+    def sent(self, question, sent_at=None, *, image_count=0):
+        """Keep one unanswered prompt outside model context and searchable history."""
+        if sent_at is None:
+            sent_at = now_ms()
+        if not self.info or not self.autosave:
+            return sent_at
+        directory = self.root / self.info.id
+        try:
+            store.check_current(directory, self.info)
+            pending = redact(question, self.credentials, session=True)
+            pending.encode("utf-8")  # Piped input can contain undecodable bytes.
+            info = replace(self.info, updated=time.time_ns(), readable=self.readable_scope(),
+                           pending=pending, pending_at=sent_at, pending_images=image_count)
+            store.publish(directory, info)
+        except (ValueError, RuntimeError, OSError) as error:
+            raise ValueError(f"Could not save the message. Nothing was sent. {error}") from error
+        self.info = info
+        self.pending = info.pending
+        return sent_at
 
     def completed(self, question, answer, messages):
         if not self.turns:
             self.first_question = redact(question, self.credentials)
         self.turns += 1
-        if self.history:
+        # If writing the reply fails, a manual save must also clear its prompt.
+        self.pending = ""
+        if self.autosave:
             self.save(messages, answer=answer)
 
     def publish_named(self, directory, info, prefix, name=None):
@@ -216,16 +249,18 @@ class Session:
             if self.info:
                 store.check_current(directory, self.info)
             log = directory / "history.jsonl"
-            if answer is not None:
-                boundary, count = self.history.append(log, answer)
+            if answer is not None and self.history:
+                boundary, count = self.history.append(log, answer, timestamp=timestamp(messages[-1]))
                 info = replace(info, boundary=boundary, count=count)
             # Alternate slots so publishing metadata is the only commit point.
             first, second = store.CONTEXTS
             slot = second if self.info and self.info.context == first else first
             store.atomic_write(directory / slot, data)
-            roots = self.access.relative_roots(self.access.readable)
             info = replace(info, context=slot, updated=time.time_ns(), turns=self.turns,
-                           readable=[str(self.access.workspace / p) for p in roots])
+                           pending=redact(self.pending, self.credentials, session=True),
+                           pending_at=info.pending_at if self.pending else None,
+                           pending_images=info.pending_images if self.pending else 0,
+                           readable=self.readable_scope())
             if name is not None:
                 info = self.publish_named(directory, info, "", name)
             elif prefix or not self.info:
@@ -263,7 +298,7 @@ class Session:
                 raise ValueError("Session name already in use.")
             directory = self.root / self.info.id
             store.check_current(directory, self.info)
-            info = replace(self.info, name=name)
+            info = replace(self.info, name=name, pending=redact(self.info.pending, self.credentials, session=True))
             store.publish(directory, info)
             self.info = info
 

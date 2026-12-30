@@ -12,10 +12,20 @@
 .chatDialog h2 { font-size: 21px }
 .chatDialog p { font-size: 13px; color: var(--muted); margin: 14px 0 0 }
 #toolMenu[open] { display: flex; flex-direction: column }
+#writerDialog { max-width: 440px }
+#allowWriters { border: 1px solid var(--ink); color: var(--ink) }
 #toolSearch { font: inherit; color: inherit; padding: 9px 13px; border-radius: 8px; border: 1px solid var(--line); background: var(--paper) }
 /* The tool list scrolls inside its dialog, keeping the search field above it. tools.js
    adds a section for each group and marks service status with a class. */
 #toolGroups { overflow: auto; padding-right: 8px; margin-top: 12px }
+#toolActions { margin: 12px 0 4px; font-size: 13px; color: var(--muted); flex-wrap: wrap }
+#toolSummary { flex: 1; min-width: 130px }
+#toolActions button { border: 1px solid var(--line); color: var(--text); padding: 5px 10px }
+#toolActions button:disabled { opacity: .5 }
+#toolGroups label { display: flex; align-items: start; gap: 8px; min-width: 0; cursor: pointer }
+#toolGroups label input { margin: 2px 0 0; accent-color: var(--accent); flex: none }
+#toolGroups label:has(:not(:checked)[type=checkbox]) code { color: var(--muted) }
+#writeWarning, #toolGroups div small { color: var(--ink) }
 #toolGroups section { padding: 6px 0 14px }
 #toolGroups section + section { border-top: 1px solid var(--line); padding-top: 15px }
 #toolGroups h3 { font-size: 15px; margin: 0; display: flex; align-items: center; gap: 10px }
@@ -77,3 +87,22 @@
 #draftRecovery button { border: 1px solid var(--line); font-size: inherit; padding: 5px 8px }
 #restoreDraft:enabled { color: var(--ink) }
 #restoreDraft:disabled { opacity: .5 }
+#attach { display: flex; align-items: center; gap: 6px; font-size: 13px; padding: 5px 8px }
+#attachments, #thumbnails { display: flex; align-items: center; gap: 10px }
+#attachments { flex-wrap: wrap; margin-bottom: 14px; font-size: 12px; color: var(--muted) }
+#imageHint { flex: 1 1 180px; overflow-wrap: anywhere }
+#allowImages { color: var(--ink); border: 1px solid var(--accent); font-size: 13px }
+#imageError { color: var(--ink); margin-bottom: 9px; font-size: 13px }
+#thumbnails > div { position: relative }
+#thumbnails img { display: block; width: 58px; height: 58px; object-fit: contain; border: 1px solid var(--line); border-radius: 8px; background: var(--side) }
+#thumbnails button { position: absolute; right: -5px; top: -6px; width: 21px; height: 21px; padding: 0; font-size: 16px; line-height: 1; border-radius: 50%; background: var(--surface); border: 1px solid var(--line); color: var(--text) }
+@media (max-width: 990px) {
+  #attach span { display: none }
+}
+@media (max-height: 540px) {
+  footer { padding: 6px 0 }
+  form { padding: 8px 12px }
+  form .controls, .hint { margin-top: 5px }
+  #attachments { margin-bottom: 6px }
+  #thumbnails img { width: 40px; height: 40px }
+}

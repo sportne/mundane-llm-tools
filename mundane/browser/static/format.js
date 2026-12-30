@@ -8,6 +8,19 @@ export function element(tag, text, className) {
   return node;
 }
 
+// Use the time Python published the event, even after polling or reloading.
+export function activityItem(text, at, className) {
+  const item = element("li", text, className);
+  const date = new Date(at);
+  if (Number.isSafeInteger(at) && !Number.isNaN(date.valueOf())) {
+    const clock = element("time", date.toTimeString().slice(0, 8));
+    clock.dateTime = date.toISOString();
+    clock.title = date.toLocaleString();
+    item.prepend(clock, " ");
+  }
+  return item;
+}
+
 // A Blob holds the file contents in browser memory. Give it a temporary address, activate a
 // download link and release the address once the browser has had time to start saving.
 export function downloadText(text, filename, type) {

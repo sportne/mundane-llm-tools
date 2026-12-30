@@ -1,8 +1,20 @@
 # Tools and services
 
-Run `/tools` in chat to see what the current session actually offers.
-The CLI picks a list for the command, then enforces the relevant permissions
-on each call. The [configuration guide](configuration.md) explains grants.
+Run `/tools` to see which chat tools are available and enabled. Turn one
+off with `/tools off search_text` and restore it with `/tools on search_text`.
+Use `all` in place of a name to change the entire list. In the browser,
+open **Tools** to change individual tools. Filter the list to enable or
+disable all matching tools together. Hidden tools keep their current
+settings. Clear the filter to change the entire list. These choices apply
+to chat until you change them or restart, including after loading another
+conversation.
+
+Disabled tools cannot execute even if the model requests them. Earlier
+results remain in the conversation. Disabling `search_history` leaves
+recording unchanged. With every tool off, the primary answers directly
+and the selected translator resumes when you enable a tool. Enabling a
+tool cannot expand [configured grants](configuration.md). Review and
+migration have separate tool lists.
 
 | Task | Chat | Review |
 | --- | --- | --- |

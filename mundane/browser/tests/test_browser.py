@@ -1,6 +1,7 @@
 """Exercise real loopback requests, the shared agent and the CLI in isolation."""
 
 import http.client
+import io
 import json
 import shutil
 import subprocess
@@ -15,7 +16,7 @@ from unittest.mock import patch
 
 from mundane.browser.__main__ import main
 from mundane.browser.chat import Chat
-from mundane.browser.server import ASSETS, MAX_BODY, Server
+from mundane.browser.server import ASSETS, MAX_BODY, Server, run_jobs, serve
 from mundane.client import Client
 from mundane.config import Model
 from mundane.access import Access
@@ -48,8 +49,8 @@ class BrowserCase(unittest.TestCase):
 
     # Send the same headers as app.js by default. A test can override a header to check how
     # the server handles an invalid or missing value.
-    def request(self, path="/api/state", body=None, *, status=200, **headers):
-        conn = http.client.HTTPConnection(*self.server.server_address, timeout=3)
+    def request(self, path="/api/state", body=None, *, status=200, timeout=3, **headers):
+        conn = http.client.HTTPConnection(*self.server.server_address, timeout=timeout)
         try:
             defaults = {"Origin": self.server.origin, "Content-Type": "application/json",
                         "Authorization": "Bearer " + self.server.token}
@@ -82,6 +83,17 @@ class BrowserCase(unittest.TestCase):
         self.provider.steps.append({"text": answer})
         self.submit(question)
         self.chat.run_next()
+
+    def assert_activity_times(self, active, state, key):
+        activity = state[key]
+        started, finished = activity["startedAt"], activity["finishedAt"]
+        self.assertEqual(started, active["startedAt"])
+        self.assertEqual(started, state["result"]["startedAt"])
+        self.assertEqual(finished, state["result"]["finishedAt"])
+        times = [started, *(event["at"] for event in activity["events"]), finished]
+        self.assertTrue(all(type(value) is int for value in times))
+        self.assertEqual(times, sorted(times))
+        self.assertLessEqual(finished, time.time_ns() // 1_000_000)
 
     def respond(self, answers):
         """Run the real job on this thread and answer prompts over HTTP."""
@@ -130,6 +142,56 @@ class BrowserCase(unittest.TestCase):
 
 
 class BrowserTests(BrowserCase):
+    def test_idle_shutdown_warns_once_per_dirty_job_without_saving(self):
+        self.turn("Private question", "Private reply")
+        terminal = io.StringIO()
+        terminal.isatty = lambda: True
+        run_next = self.chat.run_next
+
+        def interrupt():
+            if calls.call_count == 2:
+                # Another job after the first warning disarms the exit.
+                self.assertTrue(self.chat.enqueue(dict(action="tool", name="all", enabled=False,
+                                                       revision=self.chat.revision)))
+                run_next()
+            if calls.call_count == 3:
+                # Polling can report a disconnected SSH worker without any new work.
+                self.chat.revision += 1
+            if calls.call_count > 3:
+                self.fail("A second interrupt without another job must exit")
+            raise KeyboardInterrupt
+
+        with (patch("sys.stdin.isatty", return_value=True), patch("sys.stderr", terminal),
+              patch("sys.stdout", new_callable=io.StringIO) as launch,
+              patch.object(self.chat, "run_next", side_effect=interrupt) as calls,
+              self.assertRaises(KeyboardInterrupt)):
+            serve(self.chat, launch=False)
+        self.assertIn("Save", launch.getvalue())
+        self.assertEqual(calls.call_count, 3)
+        self.assertEqual(terminal.getvalue().count("Ctrl+C again"), 2)
+        self.assertIn("Save in the browser", terminal.getvalue())
+        self.assertNotIn("Private", terminal.getvalue())
+        self.assertFalse(self.chat.session.choices())
+        self.assertEqual(len(self.provider.requests), 1)
+
+    def test_clean_active_and_redirected_shutdown_skip_warning(self):
+        terminal = io.StringIO()
+        terminal.isatty = lambda: True
+
+        def interrupt(interactive=True):
+            with (patch("sys.stdin.isatty", return_value=interactive), patch("sys.stderr", terminal),
+                  patch.object(self.chat, "run_next", side_effect=[KeyboardInterrupt]) as calls,
+                  self.assertRaises(KeyboardInterrupt)):
+                run_jobs(self.chat)
+            calls.assert_called_once()
+            self.assertEqual(terminal.getvalue(), "")
+
+        interrupt()
+        self.turn("Question", "Reply")
+        interrupt(interactive=False)
+        self.submit("Still working")
+        interrupt()
+
     def test_manual_sessions_switch_and_confirm(self):
         self.turn("First", "One")
         self.assertTrue(self.request()["dirty"])
@@ -214,7 +276,7 @@ class BrowserTests(BrowserCase):
     def test_round_trip_through_real_cli(self):
         config = self.provider.write_config(self.root)
         self.turn("From browser", "Browser reply")
-        item = self.action("save", name="shared")["selected"]
+        saved = self.action("save", name="shared")
         self.action("new")
         self.provider.steps.append({"text": "Terminal reply"})
         result = subprocess.run([sys.executable, "-B", "-m", "mundane", "chat", "--resume",
@@ -223,8 +285,13 @@ class BrowserTests(BrowserCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.provider.requests[-1]["messages"][-2]["content"], "Browser reply")
         self.action("refresh")
-        loaded = self.action("load", id=item)
+        loaded = self.action("load", id=saved["selected"])
         self.assertEqual([t["answer"] for t in loaded["turns"]], ["Browser reply", "Terminal reply"])
+        browser, terminal = loaded["turns"]
+        self.assertEqual(browser, saved["turns"][0])
+        self.assertLessEqual(browser["receivedAt"], terminal["sentAt"])
+        self.assertLessEqual(terminal["sentAt"], terminal["receivedAt"])
+        self.assertLessEqual(terminal["receivedAt"], time.time_ns() // 1_000_000)
         self.assertEqual(len(self.provider.requests), 2)
 
     def test_narrower_access_excludes_session(self):
@@ -333,12 +400,15 @@ class BrowserTests(BrowserCase):
 
     def test_cancel_before_chat_dispatch(self):
         self.submit("Never sent")
-        self.request("/api/cancel", {"id": self.request()["active"]["id"]}, status=202)
+        active = self.request()["active"]
+        self.request("/api/cancel", {"id": active["id"]}, status=202)
         with patch("mundane.browser.chat.chat_turn", side_effect=AssertionError):
             self.chat.run_next()
         state = self.request()
         self.assertIsNone(state["active"])
         self.assertIn("Stopped", state["turns"][-1]["error"])
+        self.assert_activity_times(active, state, "activity")
+        self.assertEqual(state["activity"]["error"], state["turns"][-1]["error"])
         self.turn("Next", "OK")
         self.assertNotIn("Never sent", str(self.provider.requests))
 
@@ -455,21 +525,29 @@ class ApprovalTests(BrowserCase):
         self.submit()
 
         first = {}
+        waiting = []
 
         def decline(state, ids):
+            waiting.append(state["approval"]["waitingAt"])
             first.update(ids)
             self.decision(ids, False)
 
         def accept(state, ids):
+            waiting.append(state["approval"]["waitingAt"])
             self.assertEqual(first["turn"], ids["turn"])
             self.decision(first, True, status=409)
             self.decision(ids, True)
 
-        self.respond([decline, accept])
+        state = self.respond([decline, accept])
         self.assertEqual(self.file.read_text(), STOCK)
         self.assertEqual((self.root / "new.txt").read_text(), "ok")
-        writes = self.request()["turns"][0]["writes"]
+        writes = state["turns"][0]["writes"]
         self.assertEqual([e["write"] for e in writes], ["rejected", "saved"])
+        self.assertTrue(all(type(stamp) is int for stamp in waiting))
+        self.assertLessEqual(state["result"]["startedAt"], waiting[0])
+        self.assertLessEqual(waiting[0], writes[0]["at"])
+        self.assertLessEqual(writes[0]["at"], waiting[1])
+        self.assertLessEqual(waiting[1], writes[1]["at"])
 
     def test_create_empty_and_replace_with_controls(self):
         path = self.root / "notes.txt"

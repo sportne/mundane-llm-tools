@@ -158,9 +158,11 @@ class FixedLayoutTests(unittest.TestCase):
 
     def test_small_terminal_uses_normal_prompt(self):
         self.size.return_value = os.terminal_size((32, 10))
+        self.screen.isatty = lambda: True
         with fixed_layout("chat"), patch("builtins.input", return_value="hello"):
             self.assertEqual(read_question(Path("."), first=True), "hello")
-        self.assertEqual(self.screen.getvalue(), "Chat ready. Use /exit to finish.\n")
+            self.assertEqual(read_question(Path(".")), "hello")
+        self.assertEqual(self.screen.getvalue(), "Chat ready. Use /help for commands or /exit to finish.\n")
 
     def test_fallback_still_discards_queued_approval(self):
         with patch("sys.stdout.isatty", return_value=False), fixed_layout("chat"):

@@ -62,17 +62,21 @@ through the list and exits nonzero if any probe fails or the list is empty.
 Type `/` in the fixed prompt to browse commands. Type more letters to
 filter, use ↑ and ↓ to move, Tab to complete, Enter to accept and Esc
 to cancel. The counter shows your position among the matches. For example,
-`6/12` means the sixth of twelve choices. Type `//` to start a question with a slash.
+`8/16` means the eighth of sixteen choices. Type `//` to start a question with a slash.
 
 | Command | Action |
 | --- | --- |
 | `/help` | List the commands. |
-| `/tools` | Show the tools available in this chat. |
-| `/models` | List models as in `doctor --list`. Keep the selected model and conversation unchanged. |
+| `/attach PATH` | Add a readable local image to the next question. |
+| `/detach` | Remove all pending images. |
+| `/tools` | List chat tools and their status. Use `/tools off NAME` or `/tools on NAME` to change one. |
+| `/models` | List primary models as in `doctor --list`. Use `/models translator` for the translator endpoint. |
+| `/model [NAME]` | Show the primary model or select a model ID. Use `/model --reset` for the startup selection. |
+| `/translator [NAME]` | Show or select the translator model. Use `--on` or `--off` to switch modes and `--reset` to restore the startup ID. |
 | `/context` | Show estimated token use, the context window and any rate limit. |
 | `/compact` | Ask the primary model to summarize the conversation. Compare estimated use before and after. |
 | `/clearctx` | Start fresh. Keep stored chats, project instructions, tools and terminal scrollback. |
-| `/save` | Name this conversation and keep it indefinitely. Later saves update it in place. |
+| `/save` | Name and keep this conversation indefinitely. Future messages save automatically. |
 | `/load` | Pick a compatible session, most recent first. `[kept]` marks sessions exempt from expiration. |
 | `/rename NAME` | Change the current stored name. This leaves retention unchanged. |
 | `/delete NAME` | Delete an inactive session and its history. Type `yes` to confirm at the terminal. |
@@ -83,6 +87,77 @@ saved sessions are still available through `/load`. The new chat starts
 without those messages. Its context meter can still show some usage
 because project instructions and tool definitions count toward the total.
 
+Run `/tools off all` to answer without tools or translation. You can
+then enable just one tool with `/tools on read_file`, or restore every
+available tool with `/tools on all`. See [chat tool controls](tools.md)
+for how these choices affect tool access and history.
+
+### Ask about an image
+
+Choose a primary model that accepts images. In local chat, enter a
+workspace-relative path within a readable grant. Use forward slashes,
+even on Windows. Spaces in the path need no quotes.
+
+```text
+/attach screenshots/checkout error.png
+Which fields are failing validation?
+```
+
+Repeat `/attach` before the question to send up to four PNG, JPEG or
+WebP files totaling 6 MiB. Mundane reads them when you attach them.
+The prompt shows the pending count and receiving model. If another
+attachment fails, earlier attachments stay queued. To change models,
+use `/detach`, switch the primary model, then attach the files again.
+Sending a question clears the attachments even on failure or cancellation.
+So do `/clearctx` and loading a saved chat. The terminal disables
+`/attach` for SSH workspaces.
+
+Run `/models` to check advertised capabilities. A **No vision** warning
+means the last successful primary listing explicitly reported no image
+support for this model. The warning still lets you send. An unknown
+capability gives no assurance that the model accepts images.
+
+**The primary provider receives the original files, including embedded
+metadata.** Remove sensitive details before attaching. Each primary
+request for the turn can send them again. In delegated mode the
+translator sees the primary's text, which can describe the image.
+Mundane keeps the question, attachment count and any answer in the
+conversation. It omits the image data and filenames from saved chats
+and traces. Reattach the files to ask another visual question.
+
+### Change models during a chat
+
+Run `/models` to see advertised IDs, then enter `/model org/model-id`.
+You can enter an ID directly if the server lacks a catalog. Check the
+model supports the configured API, tools and context window. Selection
+doesn't probe the model or change those settings. The next request uses
+the selected ID with the existing conversation, endpoint, credentials
+and rate limit.
+
+After a successful primary `/models` listing, Mundane compares the
+advertised context window with your configured limit. If they differ,
+`/model` and `/context` show both. The configured limit stays in effect.
+An absent or unknown listing gives no assurance that the limit fits.
+
+Each selection lasts until you reset that role or exit. Starting a new
+chat or loading a session keeps the active selections. They are never
+written to the configuration or session files. Use `/model --reset`
+or `/translator --reset` to return to that role's startup ID. The CLI
+rejects unrecognized options beginning with `--` before making changes.
+
+For [two-model mode](configuration.md#optional-two-model-mode), choose
+a tool-capable model with `/translator NAME`, then run `/translator --on`.
+With a configured `[translator]`, this mode starts enabled and uses that
+endpoint. Otherwise the translator shares the primary endpoint and starts
+with the primary startup ID. Run `/translator --off` to let the primary
+call tools directly. Switching modes keeps the selected ID and the
+conversation. Earlier native tool calls and results become text when
+you enable translation. They stay as text if you switch back.
+Turning off all chat tools pauses an enabled translator. The primary
+answers directly until you enable any chat tool, which resumes translation
+automatically. Check the current mode with `/translator` or `/tools`.
+The Responses API supports native mode only.
+
 ### Continue a conversation
 
 Plain `chat` starts fresh. Add `--resume` to continue the most recently
@@ -90,6 +165,10 @@ updated compatible conversation. If it is busy, close the other chat or
 start fresh and choose a different conversation with `/load`. Use the same
 command to choose a readable session if damaged metadata prevents Mundane
 from determining which session was most recent.
+
+`/load NAME` and `--resume` report the active primary model, translator
+mode, tool count and write policy. These follow your current settings.
+Check them before asking the model to edit files.
 
 ```sh
 python -m mundane chat --workspace C:/Projects/example --resume
@@ -101,12 +180,31 @@ To shorten the name, enter `/rename stock-review`. Use 1-64 lowercase
 letters, digits and hyphens, starting with a letter or digit. To delete
 the current conversation, first leave it with `/clearctx`.
 
-**By default, run `/save` again to keep later turns.** The first save
-asks the primary model for a short name and adds a timestamp. With
-[interactive history](configuration.md#interactive-history) enabled,
-Mundane automatically saves completed turns and manual compactions.
-Use `/save` once to keep the conversation beyond the retention period.
-Piped chat always requires explicit saves.
+**Save once to keep a chat.** The first `/save` asks the primary model
+for a short name and adds a timestamp. Kept chats autosave new messages
+and manual compactions, including after `/load` or `--resume` and with
+piped input. With [interactive history](configuration.md#interactive-history)
+enabled, recording starts after the first completed turn. Use `/save` to
+keep that chat beyond the retention period.
+
+The interactive prompt shows **Unsaved** for changes held only in
+memory, including after a failed autosave. **History** means recording
+with the configured retention period. **Autosave** shows the name of
+a kept chat.
+
+Before `/exit`, `/quit`, `/clearctx` or `/load NAME` would lose changes,
+type `save` to keep the conversation or `discard` to continue without
+saving those changes. Press Enter to cancel. A failed save leaves the
+chat open. Leaving clears queued images even if you save the chat.
+When only images are pending, choose `discard` or cancel.
+These prompts require terminal input and at least one visible output
+stream. Piped questions and commands never supply confirmation replies.
+
+In a chat that autosaves, Mundane saves your next question before sending
+it. If the turn stops before a reply is saved, reopening the chat shows
+the unanswered question. Check for file changes before resending it.
+Mundane keeps the question out of model context and search. Your next
+message replaces it.
 
 Sessions live in `.mundane-llm-tools/sessions/` beside the last loaded
 TOML file. A local override selects local storage. With only the home file,
@@ -142,8 +240,8 @@ first search misses. To check today's contents, ask it to read the file
 again.
 
 Recording starts with the first completed turn. During a long turn the
-assistant can also search results from earlier tool rounds in that turn. Cancelled
-turns are discarded. Any edits already applied still stand.
+assistant can also search results from earlier tool rounds in that turn.
+Cancelled turns stay out of the search log. Any edits already applied still stand.
 
 `/compact` keeps recorded exchanges searchable. `/load` and `--resume`
 reconnect the selected session to its own log. `/clearctx` detaches that
@@ -205,8 +303,10 @@ If you press Ctrl+C during a local file write, Mundane finishes the write
 and reports the saved path before returning to chat.
 Cancellation still stops the turn. If an SSH write is interrupted, the remote file may
 have changed. Check it with `read_file` before requesting another edit.
-At the idle prompt, Ctrl+C exits. A provider may continue processing
-an interrupted request.
+At the idle prompt, Ctrl+C or end of input requests an exit with the same
+unsaved-change check. If input ends again during that check, Mundane warns
+and exits without saving. A provider may continue processing an interrupted
+request.
 
 Both layouts show the diff and repeat the file path in the approval
 prompt when space allows. Wide characters in a filename can make the

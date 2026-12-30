@@ -2,10 +2,11 @@
 // neighboring file. To trace a message, start at the form handler at the bottom, then
 // follow submit, poll and update.
 import { updateTools } from "./tools.js";
+import { setupImages, imageControls, images, setImages, encodeImages, readyToSend, destination, imageRecipient } from "./images.js";
 import { updateConversation } from "./conversation.js";
-import { clearReviewRequest, reviewPage, reviewControls } from "./review.js";
-import { portPage, portControls } from "./port.js";
-import { element, format } from "./format.js";
+import { clearReviewRequest, reviewPage, reviewControls, reviewing } from "./review.js";
+import { portPage, portControls, hasMigrationDraft } from "./port.js";
+import { activityItem, element, format } from "./format.js";
 import { setupSessions, updateSessions, sessionControls, confirmDraft } from "./sessions.js";
 import { permissions, approvalControls, showProposal, writeReceipts } from "./approval.js";
 
@@ -30,27 +31,35 @@ if (location.hash) {
 // state reported to screen readers when it opens or closes.
 function panel(button, open) {
   const target = document.getElementById(button.getAttribute("aria-controls"));
+  if (!open && target.contains(document.activeElement)) button.focus({preventScroll: true});
   target.hidden = !open;
   button.setAttribute("aria-expanded", String(open));
 }
 
 const left = $("#toggleSessions");
 const right = $("#toggle");
-panel(left, window.innerWidth >= 800);
-panel(right, window.innerWidth >= 1110);
+const floatingSessions = matchMedia("(max-width: 799px)");
+const floatingInspector = matchMedia("(max-width: 1109px)");
+panel(left, !floatingSessions.matches);
+panel(right, !floatingInspector.matches);
 // Assigning a function to onclick tells the browser what to run later when someone
 // activates this button. The window widths match the floating panels in sessions.css.
 left.onclick = () => {
-  if (window.innerWidth < 800) panel(right, false);
+  if (floatingSessions.matches) panel(right, false);
   panel(left, $("#sessions").hidden);
 };
 right.onclick = () => {
-  if (window.innerWidth < 800) panel(left, false);
+  if (floatingSessions.matches) panel(left, false);
   panel(right, $("#inspector").hidden);
 };
 function closeFloatingPanels() {
-  if (window.innerWidth < 1110) panel(right, false);
-  if (window.innerWidth < 800) panel(left, false);
+  if (floatingInspector.matches) panel(right, false);
+  if (floatingSessions.matches) panel(left, false);
+}
+for (const query of [floatingSessions, floatingInspector]) {
+  query.addEventListener("change", event => {
+    if (event.matches) closeFloatingPanels();
+  });
 }
 $("main").addEventListener("pointerdown", closeFloatingPanels);
 document.addEventListener("keydown", event => {
@@ -75,34 +84,136 @@ const suggestions = [
 // Unsent text belongs to this tab. Only the tab that agreed to discard
 // a specific draft may clear it when a session switch succeeds.
 const recovered = [];
-let discardOnSwitch;
+let discardOnSwitch, lastUpload;
+
+// Chat history lives on the server. These drafts exist only in this tab.
+window.addEventListener("beforeunload", event => {
+  if (prompt.value.trim() || images().length || recovered.length || hasMigrationDraft()) {
+    event.preventDefault();
+    event.returnValue = true;
+  }
+});
+setupImages(() => state, resize);
+
+function currentDraft() {
+  return {text: prompt.value, files: images(), recipient: imageRecipient()};
+}
+
 function recoveryControls() {
   const box = $("#draftRecovery");
   box.hidden = !recovered.length;
   if (box.hidden) return;
   const restore = $("#restoreDraft");
-  restore.disabled = prompt.disabled || Boolean(prompt.value);
-  restore.title = prompt.value ? "Clear the message box before restoring a draft." : "Restore into the current chat";
+  restore.disabled = prompt.disabled || submitting || Boolean(prompt.value || images().length);
+  restore.title = prompt.value || images().length ? "Clear the message box before restoring a draft." : "Restore into the current chat";
   const count = recovered.length === 1 ? "One draft" : recovered.length + " drafts";
   $("#draftRecovery span").textContent = "Chat changed. " + count + " set aside in this tab.";
 }
 
-$("#restoreDraft").onclick = () => draft(recovered.pop());
+$("#restoreDraft").onclick = () => {
+  const {text, files, recipient} = recovered.pop();
+  draft(text, files, "", recipient);
+};
 $("#discardDraft").onclick = () => {
   recovered.pop();
   recoveryControls();
 };
 
-function draft(text) {
+function draft(text, files = [], reminder = "", recipient) {
   prompt.value = text;
-  resize();
+  setImages(files, recipient);
+  if (reminder) notice(reminder);
   prompt.focus();
 }
 
-function offerDraft(text) {
-  if (prompt.disabled) return;
-  if (prompt.value.trim() && prompt.value !== text) confirmDraft(() => draft(text));
-  else draft(text);
+function offerDraft(text, reminder, upload) {
+  if (prompt.disabled || submitting) return;
+  const replace = () => {
+    if (upload && lastUpload !== upload) return notice("This retry expired. Reattach images before sending.");
+    draft(text, upload?.files, reminder, upload?.recipient);
+    if (upload) lastUpload = undefined;
+  };
+  if (images().length || (prompt.value.trim() && prompt.value !== text)) confirmDraft(replace);
+  else replace();
+}
+
+// Keep drafts, selected files and checkpoints in place when changing screens.
+// The active job owns the workspace while waiting for approvals or cancellation.
+const pages = {chat: "#layout", review: "#review", port: "#port"};
+const jobPage = data => data.active?.action === "port" ? "port" : reviewing(data) ? "review" : "chat";
+let followChat = true, background;
+
+// Other screens can show existing data and accept local drafts. Keep the
+// current decision and cancellation within reach without starting a second job.
+function backgroundJob(data) {
+  const {active, approval} = data;
+  const bar = $("#backgroundJob");
+  if (active) background = {id: active.id, owner: jobPage(data)};
+  // Only announce failures observed while reading another screen. Never
+  // resurrect old errors on reload, or offer to stop a finished job.
+  const failure = !active && background && data.result?.id === background.id &&
+    (data.result.error || (data.result.action === "chat" && data.activity?.error));
+  if (!background || (!active && !failure) || !$(pages[background.owner]).hidden) {
+    bar.hidden = true;
+    background = null;
+    return;
+  }
+  bar.hidden = false;
+  const {owner} = background;
+  const name = $("#" + owner + "Tab").textContent.trim();
+  const detail = failure ? failure : active.stopping ? "Stopping…" : approval?.path ? "Waiting for approval" :
+    approval ? "Waiting for your answer" : active.events.at(-1)?.text || "Working…";
+  const status = $("#jobStatus");
+  const text = name + " · " + detail;
+  if (status.textContent !== text) status.textContent = status.title = text;
+  $("#returnJob").textContent = approval ? "Review request" : "Return";
+  $("#returnJob").onclick = () => {
+    showPage(owner, data);
+    $("#" + owner + "Tab").focus();
+    if (approval?.path) $("#reviewEdit").click();
+    else if (approval?.prompt) $("#portQuestion").focus();
+  };
+  const stop = $("#stopJob");
+  $("#dismissJob").hidden = !failure;
+  $("#dismissJob").onclick = () => {
+    background = null;
+    bar.hidden = true;
+    $("#switch [aria-pressed=true]").focus();
+  };
+  stop.textContent = owner === "port" ? "Pause" : "Stop";
+  stop.hidden = !active?.cancellable;
+  stop.disabled = !active || !online || submitting || Boolean(active.stopping);
+  stop.onclick = active ? async () => {
+    await submit("cancel", {id: active.id});
+    if (document.activeElement === document.body) $("#switch [aria-pressed=true]").focus();
+  } : null;
+}
+
+function showPage(page, data) {
+  const revealingChat = page === "chat" && $("#layout").hidden;
+  if (page !== "chat" && !$("#layout").hidden) {
+    followChat = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80;
+  }
+  for (const [name, screen] of Object.entries(pages)) {
+    $(screen).hidden = name !== page;
+    $("#" + name + "Tab").setAttribute("aria-pressed", String(name === page));
+  }
+  for (const el of document.querySelectorAll("#toggle, #toggleSessions, .badge")) el.hidden = page !== "chat";
+  if (revealingChat) {
+    fitPrompt();
+    if (followChat) scroll.scrollTop = scroll.scrollHeight;
+  }
+  sessionStorage.setItem("page", page);
+  backgroundJob(data);
+  connection(data);
+}
+
+function connection(data) {
+  if (!data.host) return;
+  const status = data.withPort && !$("#port").hidden ? data.portConnection : data.connection;
+  $("#remote").hidden = false;
+  $("#remote").textContent = "SSH · " + data.host + " · " + status;
+  $("#remote").classList.toggle("error", status !== "Connected");
 }
 
 // The first server reply describes this workspace. Fill in the stable parts of the page
@@ -112,15 +223,15 @@ function configure(data) {
   $("#workspace").textContent = data.name;
   $("#path").textContent = data.workspace;
   if (data.port) return;
-  permissions(data);
+  $("#reviewTab").hidden = data.demoGit === false;
+  $("#portTab").hidden = !data.withPort;
+  $("#switch").hidden = $("#reviewTab").hidden && $("#portTab").hidden;
+  for (const name of Object.keys(pages)) $("#" + name + "Tab").onclick = () => showPage(name, state);
+  const page = data.active ? jobPage(data) : sessionStorage.getItem("page");
+  showPage(Object.hasOwn(pages, page) && !$("#" + page + "Tab").hidden ? page : "chat", data);
   setupSessions(data, action);
-  $("#model").textContent = data.model;
   $("#rootCount").textContent = data.roots.length;
   $("#roots").textContent = data.roots.join("\n") || "No file access";
-  $("#toolCount").textContent = data.tools.length;
-  for (const name of data.tools) {
-    $("#toolsList").append(element("code", name), data.descriptions[name]);
-  }
   if (data.demo) {
     $("#intro").textContent = "Review real edits in a disposable inventory project. Replies are scripted.";
     if (data.demoGit === false) $("#intro").textContent += " Install Git to try commit review.";
@@ -148,29 +259,48 @@ function controls() {
   const locked = !online || submitting;
   if (state?.port) return portControls(state, locked);
   if (state) {
+    for (const button of document.querySelectorAll("#switch button")) button.disabled = submitting;
+    backgroundJob(state);
+    if (state.withPort) portControls(state, locked);
     reviewControls(state, locked);
     updateTools(state, locked, action, submit);
   }
   prompt.disabled = !state || ["new", "load"].includes(active?.action);
   sessionControls(locked || Boolean(active));
-  send.title = active?.cancellable ? (active.action === "chat" ? "Stop response" : "Stop operation") : "Send message";
+  const canStop = active?.cancellable && jobPage(state) === "chat";
+  send.title = canStop ? (active.action === "chat" ? "Stop response" : "Stop operation") : "Send message";
   send.setAttribute("aria-label", send.title);
-  $("#send use").setAttribute("href", active?.cancellable ? "#stop" : "#up");
+  $("#send use").setAttribute("href", canStop ? "#stop" : "#up");
   composerControls();
 }
 
 function composerControls() {
   const active = state?.active;
   recoveryControls();
-  send.disabled = !online || submitting || (active ? active.stopping || !active.cancellable : !prompt.value.trim());
+  imageControls(prompt.disabled || submitting);
+  const valid = (prompt.value.trim() || images().length) && readyToSend();
+  send.disabled = !online || submitting || (active ? jobPage(state) !== "chat" || active.stopping || !active.cancellable : !valid);
 }
 
 // Let the message box shrink first, then measure the height its text needs. Typing only
 // updates the composer so the rest of the page stays in place.
-function resize() {
+function fitPrompt() {
+  if (!prompt.clientWidth) return; // A hidden conversation has no measurable text height.
   prompt.style.height = "auto";
   prompt.style.height = prompt.scrollHeight + "px";
-  $("#draftScope").hidden = !prompt.value.trim();
+}
+
+// Sidebar and window changes can rewrap a draft. Ignore height changes from fitting it.
+let formWidth;
+new ResizeObserver(([entry]) => {
+  const width = entry.contentRect.width;
+  if (width && width !== formWidth) fitPrompt();
+  formWidth = width;
+}).observe(prompt.form);
+
+function resize() {
+  fitPrompt();
+  $("#draftScope").hidden = !prompt.value.trim() && !images().length;
   composerControls();
 }
 prompt.oninput = resize;
@@ -183,22 +313,42 @@ prompt.onkeydown = e => {
   }
 };
 
+// Older sessions can lack message times. Never substitute the time the chat was opened.
+function timestamp(node, label, millis) {
+  if (!Number.isSafeInteger(millis)) return;
+  const date = new Date(millis);
+  if (Number.isNaN(date.valueOf())) return;
+  node.title = label + " " + date.toLocaleString();
+  node.setAttribute("aria-description", node.title);
+}
+
 // Build one article in memory. conversation.js inserts completed turns in the transcript.
 // update() also uses this function for the temporary progress row.
-function renderTurn(turn, active) {
+function renderTurn(turn, active, index) {
   const article = element("article");
   if (turn.retained?.length) {
     article.append(element("div", "Retained instructions", "summary"));
-    for (const request of turn.retained) article.append(element("div", request, "question"));
+    turn.retained.forEach((request, i) => {
+      const retained = element("div", request, "question");
+      timestamp(retained, "Sent", turn.retainedAt?.[i]);
+      article.append(retained);
+    });
   }
-  if (turn.question !== null) article.append(element("div", turn.question, "question"));
-  else article.append(element("div", "Saved summary", "summary"));
+  if (turn.question !== null) {
+    const question = element("div", turn.question, "question");
+    timestamp(question, "Sent", turn.sentAt);
+    article.append(question);
+  } else article.append(element("div", "Saved summary", "summary"));
   const byline = element("div", undefined, "byline");
   const logo = element("img");
   logo.src = "/mark.svg";
   logo.alt = "";
   byline.append(logo, "Mundane");
   const answer = element("div", undefined, "answer");
+  if (!active && !turn.error) {
+    timestamp(byline, "Received", turn.receivedAt);
+    timestamp(answer, "Received", turn.receivedAt);
+  }
   article.append(byline, answer);
   writeReceipts(answer, turn.writes);
   if (active) {
@@ -209,7 +359,14 @@ function renderTurn(turn, active) {
   } else if (turn.error) {
     answer.append(element("div", turn.error, "error"));
     const retry = element("button", "Edit and retry", "retry");
-    retry.onclick = () => offerDraft(turn.question);
+    retry.onclick = () => {
+      if (!turn.imageCount) return offerDraft(turn.question);
+      const original = turn.question.replace(/\n\n\[\d+ images? attached, omitted from saved chat\]$/, "");
+      if (lastUpload?.index === index && lastUpload.recipient === destination(state)) {
+        return offerDraft(original, "Images restored for review. Check for file changes before sending again.", lastUpload);
+      }
+      offerDraft(original, "Attach the images again before retrying. Only the question was kept.");
+    };
     answer.append(retry);
   } else {
     format(answer, turn.answer);
@@ -252,17 +409,19 @@ function updateActivity({active, activity, approval, result, count}) {
   const latest = active || activity;
   log.replaceChildren();
   if (!active) {
-    if (result?.error && result.action !== "chat") log.append(element("li", "Operation failed", "failed"));
-    else if (result?.message) log.append(element("li", result.message));
-    if (activity) log.append(element("li", activity.error ? "Turn ended" : "Response complete", activity.error ? "failed" : ""));
-    else if (!log.childElementCount) log.append(element("li", count ? "Session loaded" : "Ready for a question"));
+    if (result?.error && result.action !== "chat") log.append(activityItem("Operation failed", result.finishedAt, "failed"));
+    else if (result?.message) log.append(activityItem(result.message, result.finishedAt));
+    if (activity) log.append(activityItem(activity.error ? "Turn ended" : "Response complete",
+      activity.finishedAt, activity.error ? "failed" : ""));
+    else if (!log.childElementCount) log.append(activityItem(count ? "Session loaded" : "Ready for a question",
+      result?.action === "load" ? result.finishedAt : undefined));
   }
   if (!latest) return;
-  if (approval) log.append(element("li", "Waiting for approval", "busy"));
+  if (approval) log.append(activityItem("Waiting for approval", approval.waitingAt, "busy"));
   for (const event of latest.events.slice().reverse()) {
-    log.append(element("li", event.text, log.childElementCount ? "" : "busy"));
+    log.append(activityItem(event.text, event.at, log.childElementCount ? "" : "busy"));
   }
-  if (!active || active.action === "chat") log.append(element("li", "Question received"));
+  if (!active || active.action === "chat") log.append(activityItem("Question received", latest.startedAt));
 }
 
 // Apply one snapshot from Python. Measure the distance from the bottom before changing the
@@ -273,26 +432,53 @@ function update(data) {
   const chat = data.active?.action === "chat" ? data.active : null;
   const starting = chat && !state?.active;
   if (!state) configure(data);
-  if (data.host) {
-    $("#remote").hidden = false;
-    $("#remote").textContent = "SSH · " + data.host + " · " + data.connection;
-    $("#remote").classList.toggle("error", data.connection !== "Connected");
-  }
+  const migrating = data.active?.action === "port";
+  connection(data);
   $("#uncertain").hidden = !data.uncertain;
   if (data.uncertain) $("#uncertain").textContent =
     "Remote write outcome unknown. Ask to read " + data.uncertain + " before editing again.";
-  showProposal(data.approval?.path ? data.approval : null, submit);
+  $("#stopEdit").textContent = migrating ? "Pause migration" : "Stop turn";
+  const closingPreview = $("#approval").open && !data.approval;
+  showProposal(data.approval?.path ? data.approval : null, submit, data.port || !$(pages[jobPage(data)]).hidden);
+  $("#reviewEdit").hidden = migrating || !data.approval?.path;
+  // Closing the preview can restore focus to a button that is about to disappear.
+  if (closingPreview && [document.body, $("#reviewEdit"), $("#pendingPort")].includes(document.activeElement)) {
+    if (!$("#port").hidden) $("#portTitle").focus();
+    else if (!$("#layout").hidden) prompt.focus();
+  }
   if (data.port) {
     portPage(data, action, submit);
     state = data;
     return;
   }
-  reviewPage(data, action, submit);
+  // Retain at most one failed upload, only in the submitting tab and only
+  // while that turn is the last one in this conversation with this model.
+  if (lastUpload) {
+    const {conversation, index, recipient} = lastUpload;
+    const completed = data.turns[index - data.start];
+    if (data.conversation !== conversation || destination(data) !== recipient || data.count > index + 1 ||
+        (completed && !completed.imageCount)) lastUpload = undefined;
+  }
+  if (data.withPort) {
+    portPage({...data, active: migrating ? data.active : null, approval: migrating ? data.approval : null,
+      result: data.portResult}, action, submit);
+  }
+  if (!state || state.policy !== data.policy || state.active?.action !== data.active?.action) permissions(data);
+  if (!state || JSON.stringify(state.tools) !== JSON.stringify(data.tools)) {
+    $("#toolCount").textContent = data.tools.length;
+    $("#toolsList").replaceChildren();
+    for (const name of data.tools) {
+      $("#toolsList").append(element("code", name), data.descriptions[name]);
+    }
+    if (!data.tools.length) $("#toolsList").textContent = "All chat tools are off.";
+  }
+  reviewPage(data, action, submit, request);
   if (data.reset) {
     closeFloatingPanels();
-    if (prompt.value.trim() && prompt.value !== discardOnSwitch) recovered.push(prompt.value);
+    if ((prompt.value.trim() || images().length) &&
+        (prompt.value !== discardOnSwitch?.text || images() !== discardOnSwitch?.files)) recovered.push(currentDraft());
     prompt.value = "";
-    resize();
+    setImages([]);
   }
   if (data.reset || !data.active) discardOnSwitch = undefined;
   updateSessions(data);
@@ -302,12 +488,16 @@ function update(data) {
   if (welcome && (!state || data.reset)) welcomeScene();
   updateConversation(data, request, renderTurn, notice);
   if (chat) transcript.append(renderTurn({...chat, review: Boolean(data.approval)}, true));
-  updateActivity(data);
+  if (!migrating && !reviewing(data)) {
+    const result = ["port", "compare", "review", "evidence"].includes(data.result?.action) ? null : data.result;
+    updateActivity({...data, result});
+  }
   const percent = Math.round(100 * data.used / data.window);
   $("progress").value = percent;
   $("#percent").textContent = percent + "%";
-  $("#tokens").textContent = data.used.toLocaleString() + " / " + data.window.toLocaleString() + " tokens (est.)";
-  if (welcome) {
+  if ($("#layout").hidden) {
+    if (data.reset || starting) followChat = true;
+  } else if (welcome) {
     if (!state || data.reset) scroll.scrollTop = 0;
   } else if (starting || pinned || !state || data.reset) {
     // Keep the beginning of long answers in view when they arrive.
@@ -331,7 +521,7 @@ function request(path, body) {
     method: body ? "POST" : "GET",
     headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
     body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(path.startsWith("transcript?") ? 60000 : 10000)
+    signal: AbortSignal.timeout(path === "evidence" || path.startsWith("transcript?") ? 60000 : 10000)
   });
 }
 
@@ -364,7 +554,7 @@ async function poll() {
   } catch {
     if (current !== generation) return;
     online = false;
-    notice("Connection lost. Retrying… Check that Mundane is running.");
+    notice("Connection lost. Retrying… If you restarted Mundane, copy your draft and open the new link.");
   }
   controls();
   timer = setTimeout(poll, !online ? 2200 : state.active ? 300 : 1400);
@@ -372,10 +562,10 @@ async function poll() {
 
 // Wait for acknowledgement, then read the latest state. If contact is lost, Python may
 // still have accepted the command, so retry only the read.
-async function submit(path, body) {
+async function submit(path, body, accepted) {
   if (submitting || !online) return;
   const leaving = path === "action" && ["new", "load"].includes(body.action);
-  const originalDraft = prompt.value;
+  const originalDraft = currentDraft();
   // The POST must resolve before a poll can process its conversation switch.
   clearTimeout(timer);
   generation++;
@@ -383,17 +573,30 @@ async function submit(path, body) {
   controls();
   notice();
   try {
+    if (path === "chat" && originalDraft.files.length) {
+      body.images = await encodeImages(originalDraft.files);
+      if (!body.question.trim()) body.question = "Describe the attached " + (body.images.length === 1 ? "image." : "images.");
+    }
     const response = await request(path, body);
     if (response.ok) {
+      accepted?.();
       if (leaving) discardOnSwitch = originalDraft;
-      if (path === "chat" && prompt.value === body.question) draft("");
+      if (path === "chat") {
+        lastUpload = originalDraft.files.length ? {files: originalDraft.files, recipient: originalDraft.recipient,
+          index: state.count, conversation: state.conversation} : undefined;
+        draft(prompt.value === originalDraft.text ? "" : prompt.value);
+      }
     } else {
       clearReviewRequest();
       notice(response.status === 409 ? "The workspace changed. Check the latest state." :
+        response.status === 413 ? "Message too large. Reduce the text or image size." :
+        response.status === 400 && body.images ? "Check your images. Choose valid PNG, JPEG or WebP files." :
         "Request rejected. Check your message and try again.");
     }
   } catch {
-    notice("Request unconfirmed. Check the current state before resending.");
+    notice(path === "chat" && originalDraft.files.length && !body.images ?
+      "Cannot read an attachment. Remove it and choose the file again." :
+      "Request unconfirmed. Check the current state before resending.");
   }
   await poll();
   submitting = false;

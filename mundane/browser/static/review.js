@@ -1,5 +1,5 @@
 import { renderPatch } from "./diff.js";
-import { downloadText, element, format } from "./format.js";
+import { activityItem, downloadText, element, format } from "./format.js";
 
 const $ = selector => document.querySelector(selector);
 // Compare asks Python for the committed changes, Review requests model feedback, and
@@ -8,19 +8,11 @@ const $ = selector => document.querySelector(selector);
 const actions = ["compare", "review", "evidence"];
 const mode = $("#compareMode");
 const comparisonName = value => value === "merge-base" ? "Common ancestor" : "Branch tips";
-let current, action, rendered, lastResult, open;
+let current, action, request, rendered, lastResult;
 const refs = () => [$("#base").value.trim(), $("#head").value.trim()];
 
-// Keep both screens in the document. Hiding the chat preserves the draft and loaded
-// conversation. sessionStorage remembers the selected screen across reloads in this tab.
-function switchTo(review) {
-  open = review;
-  $("#layout").hidden = review;
-  $("#review").hidden = !review;
-  for (const el of document.querySelectorAll("#toggle, #toggleSessions, .badge")) el.hidden = review;
-  $("#reviewTab").setAttribute("aria-pressed", String(review));
-  $("#chatTab").setAttribute("aria-pressed", String(!review));
-  sessionStorage.setItem("page", review ? "review" : "chat");
+export function reviewing(data) {
+  return actions.includes(data.active?.action);
 }
 
 export function reportActions(parent, text, filename) {
@@ -47,12 +39,18 @@ let selected, pending, comparing, findingIndex = -1, locked;
 
 // Clear local navigation intent on rejection, completion or a new comparison.
 export function clearReviewRequest() {
-  pending?.button.removeAttribute("aria-busy");
-  pending = null;
+  clearEvidence();
   comparing = false;
 }
 
+function clearEvidence() {
+  pending?.button.removeAttribute("aria-busy");
+  pending = null;
+  $("#evidenceStatus").hidden = true;
+}
+
 function show(view) {
+  clearEvidence();
   report.hidden = view !== report;
   $("#changes").hidden = view !== $("#changes");
   $("#source").hidden = view !== $("#source");
@@ -252,10 +250,37 @@ function step(delta, button) {
   goTo(current.findings[i].primary, button, i);
 }
 
-function load(kind, index, button) {
-  pending = {index, button, expected: current[kind][index], from: report.hidden ? $("#changes") : report};
+// A read belongs to this tab, independently of the shared review job. Only the
+// most recent navigation may change the view, even when two reads finish out of order.
+async function load(kind, index, button) {
+  clearEvidence();
+  const target = {kind, index, button, expected: current[kind][index], from: report.hidden ? $("#changes") : report};
+  pending = target;
   button.setAttribute("aria-busy", "true");
-  action("evidence", {comparison: current.id, kind, index});
+  const status = $("#evidenceStatus");
+  status.hidden = false;
+  status.textContent = "Loading " + target.expected.path + "…";
+  try {
+    const response = await request("evidence", {comparison: current.id, kind, index});
+    if (target !== pending) return;
+    if (!response.ok) {
+      const message = {409: "Comparison changed. Select the file again.", 429: "Another file is loading. Try again shortly."};
+      const detail = response.status === 422 ? (await response.json()).error : null;
+      if (target === pending) status.textContent = detail || message[response.status] || "Could not load this file.";
+      return;
+    }
+    const item = await response.json();
+    if (target !== pending) return;
+    status.hidden = true;
+    evidence(item);
+  } catch {
+    if (target === pending) status.textContent = "Could not load this file. Check your connection and try again.";
+  } finally {
+    if (target === pending) {
+      button.removeAttribute("aria-busy");
+      pending = null;
+    }
+  }
 }
 
 function evidence(item) {
@@ -279,7 +304,7 @@ function evidence(item) {
   }
   $("#backToReview").onclick = () => {
     show(from);
-    if (button.isConnected) button.focus({preventScroll: true});
+    if (button.isConnected) reveal(button);
   };
   show($("#source"));
   pre.focus();
@@ -340,18 +365,31 @@ function newComparison(demo) {
 
 // app.js calls this for each new state. Register handlers once. The server shares
 // comparison results across tabs, while each tab tracks which file and view it has open.
-export function reviewPage(data, dispatch, submit) {
+export function reviewPage(data, dispatch, submit, read) {
   if (data.demoGit === false) return;
   action = dispatch;
-  const running = actions.includes(data.active?.action);
-  if (open === undefined) {
-    $("#switch").hidden = false;
-    $("#chatTab").onclick = () => switchTo(false);
-    $("#reviewTab").onclick = () => switchTo(true);
+  request = read;
+  const running = reviewing(data);
+  // Export the old report with its own commit IDs. Its citations must
+  // never become links into a different comparison's files.
+  const previous = data.previousReport;
+  const dialog = $("#previousReport");
+  $("#openPreviousReport").hidden = !previous;
+  $("#openPreviousReport").onclick = () => {
+    const text = reviewText(previous);
+    const downloads = $("#previousDownloads");
+    downloads.replaceChildren();
+    reportActions(downloads, text, "previous-review-" + previous.head.slice(0, 10) + ".md");
+    dialog.querySelector("pre").textContent = text;
+    dialog.showModal();
+    dialog.querySelector("pre").scrollTop = 0;
+  };
+  $("#closePreviousReport").onclick = () => dialog.close();
+  if (!rendered) {
     $("#overviewTab").onclick = $("#reviewReady").onclick = () => show(report);
     $("#changesTab").onclick = () => {
       show($("#changes"));
-      if (!selected && !locked) $("#files button")?.click();
+      if (!selected) $("#files button")?.click();
     };
     $("#prevFinding").onclick = e => step(-1, e.currentTarget);
     $("#nextFinding").onclick = e => step(1, e.currentTarget);
@@ -362,11 +400,11 @@ export function reviewPage(data, dispatch, submit) {
     };
     $("#runReview").onclick = () => action("review", {comparison: current.id});
     $("#base").oninput = $("#head").oninput = mode.onchange = () => { comparisonError(); matchPair(); };
+  }
+  if (data.roots) {
     const scope = data.roots.includes(".") ? "repository" : data.roots.join(", ") || "no readable roots";
     $("#scope").textContent = "Read only · " + scope + " · " + data.model;
-    switchTo(sessionStorage.getItem("page") === "review" || running);
   }
-  if (data.active && running !== open) switchTo(running);
   $("#stopReview").onclick = () => submit("cancel", {id: data.active.id});
   const result = actions.includes(data.result?.action) ? data.result : null;
   const changed = !rendered || rendered.id !== data.comparison?.id;
@@ -374,22 +412,39 @@ export function reviewPage(data, dispatch, submit) {
   // Redrawing the entire patch would lose the scroll position and open comments. During the
   // first review we can update just the Overview message.
   const updated = changed || rendered.report !== current?.report;
-  const reviewing = data.active?.action === "review" && !current?.report;
-  if (updated || rendered.reviewing !== reviewing) {
-    clearReviewRequest();
+  const firstReview = data.active?.action === "review" && !current?.report;
+  if (updated || rendered.firstReview !== firstReview) {
+    if (changed) clearReviewRequest();
+    else if (updated && pending?.kind === "references") clearEvidence();
     if (changed) newComparison(data.demo);
-    rendered = {id: current?.id, report: current?.report, reviewing};
-    overview(data.demo, reviewing);
+    rendered = {id: current?.id, report: current?.report, firstReview};
+    overview(data.demo, firstReview);
     if (current && updated) {
       files();
       findingIndex = -1;
       countFindings();
-      if (changed && result?.action === "compare" && result.evidence) {
+      if (changed && result?.action === "compare" && result.evidence && !current.report) {
         displayPatch(result.evidence.path, result.evidence.text);
       } else if (!changed) comments();
     }
   }
   const status = $("#reviewStatus");
+  const reviewingNow = data.active?.action === "review";
+  const activity = reviewingNow ? data.active : data.reviewActivity;
+  const panel = $("#reviewActivity");
+  panel.hidden = !activity;
+  panel.classList.toggle("running", reviewingNow);
+  if (activity) {
+    const events = $("#reviewEvents");
+    events.replaceChildren();
+    if (!reviewingNow) events.append(activityItem(activity.error || "Review complete", activity.finishedAt, activity.error ? "failed" : ""));
+    for (const event of activity.events.slice().reverse()) events.append(activityItem(event.text, event.at));
+    events.append(activityItem("Review started", activity.startedAt));
+    const latest = events.firstElementChild;
+    $("#latestReviewEvent").replaceChildren(...latest.cloneNode(true).childNodes);
+    $("#latestReviewEvent").title = latest.textContent;
+  }
+  status.classList.toggle("reviewing", reviewingNow);
   $("#reviewNav").hidden = !current?.files.length && !running;
   status.textContent = "";
   status.title = "";
@@ -402,18 +457,20 @@ export function reviewPage(data, dispatch, submit) {
     if (result.id !== lastResult) {
       lastResult = result.id;
       if (comparing && result.action === "compare" && result.error) comparisonError(result.error, result.field);
-      if (result.action === "evidence" && result.evidence && pending && !changed) evidence(result.evidence);
     }
     if (result.error && result.action !== "compare") status.append(element("span", result.error, "error"));
   }
-  if (!running) clearReviewRequest();
+  if (!running) comparing = false;
   $("#reviewReady").hidden = !report.hidden || !current?.report || running || !!status.textContent;
 }
 
 export function reviewControls(data, busy) {
   locked = busy || Boolean(data.active);
-  const controls = "#switch button, #review input, #review select, .evidenceLink, #findingNav button";
+  const controls = "#review input, #review select";
   for (const el of document.querySelectorAll(controls)) el.disabled = locked;
+  for (const el of document.querySelectorAll(".evidenceLink, #findingNav button")) {
+    el.disabled = busy || data.active?.action === "compare";
+  }
   $("#previousReview span").hidden = data.active?.action === "compare";
   const stop = $("#stopReview");
   stop.hidden = !actions.includes(data.active?.action);

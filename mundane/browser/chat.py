@@ -2,13 +2,15 @@
 
 import time
 from dataclasses import replace
+from threading import BoundedSemaphore
 
 from .. import interaction
 from ..agent import system_message
-from ..chat import chat_turn, prepare_chat
+from ..chat import chat_turn, prepare_chat, set_delegation, valid_tool_names
 from ..context import compact, history_budget
 from ..diagnostics import redact
-from ..models import advertised
+from ..message_times import timestamp
+from ..models import advertised, endpoint, model_state, remember_catalog, select_model, valid_name
 from ..sessions import Session
 from ..tokens import estimate
 from ..tools import primary_schemas
@@ -16,6 +18,7 @@ from ..access import Access
 from ..workspace import prepare
 from .services import register
 from .operations import ERRORS, Operations
+from .migrations import MigrationActions
 from .reviews import REVIEW_ACTIONS, run_review
 from .conversations import catalog, public_turn, transcript
 
@@ -25,14 +28,29 @@ PAGE_SIZE = 24
 
 # Anyone can change a form in their own tab. Check the fields again here before a request
 # from sessions.js or tools.js can reach the workspace.
-def valid_request(data, services):
+def valid_request(data, services, available):
     action = data["action"]
     fields = {"action", "revision"}
     if action in ("new", "load") and "discard" in data:
         if type(data["discard"]) is not bool:
             return False
         fields.add("discard")
-    if action in ("new", "refresh", "compact", "models"):
+    if action == "delegation":
+        return data.keys() == fields | {"enabled"} and type(data["enabled"]) is bool
+    if action == "tool":
+        if type(data.get("enabled")) is not bool:
+            return False
+        if data.keys() == fields | {"names", "enabled"}:
+            return valid_tool_names(data["names"], available)
+        return (data.keys() == fields | {"name", "enabled"}
+                and isinstance(data["name"], str) and (data["name"] == "all" or data["name"] in available))
+    if action in ("model", "models"):
+        if data.get("role", "primary") not in ("primary", "translator"):
+            return False
+        if action == "models":
+            return data.keys() == fields or data.keys() == fields | {"role"}
+        return data.keys() == fields | {"role", "name"} and (data["name"] is None or valid_name(data["name"]))
+    if action in ("new", "refresh", "compact"):
         return data.keys() == fields
     if action in ("save", "rename"):
         return data.keys() == fields | {"name"} and isinstance(data["name"], str)
@@ -47,9 +65,9 @@ def valid_request(data, services):
             and isinstance(data["id"], str) and bool(data["id"]))
 
 
-class Chat(Operations):
+class Chat(MigrationActions, Operations):
 
-    def __init__(self, client, access, services=None, *, extra_tools=()):
+    def __init__(self, client, access, services=None, *, extra_tools=(), migrations=None):
         super().__init__(client)
         if services is None:
             services = {}
@@ -68,10 +86,19 @@ class Chat(Operations):
                 workspace = self.remote.start()
                 access = workspace.access
             self._configure(workspace, access, services, extra_tools)
+            if migrations is not None:
+                self.configure_migrations(*migrations)
         except BaseException:
             if self.remote:
                 self.remote.close()
             raise
+
+    def configure_migrations(self, host, options):
+        super().configure_migrations(host, options)
+        # Account for any additional reviewer credentials when displaying startup labels.
+        self.info.update(model_state(self.client))
+        self.info["sessions"] = [dict(row, name=redact(self.items[row["id"]].name, self.credentials))
+                                 for row in self.info["sessions"]]
 
     def _configure(self, workspace, access, services, extra_tools):
         client = self.client
@@ -79,10 +106,10 @@ class Chat(Operations):
         for tool in extra_tools:
             workspace.tools[tool.name] = tool
         self.session = Session(self.context, client.diagnostics.secrets, automatic=bool(access.history_days))
-        self.tools, self.instructions = prepare_chat(workspace, client.diagnostics, services, self.session.history)
+        self.tools, instructions = prepare_chat(workspace, client.diagnostics, services, self.session.history)
         self.services, states = register(self, services)
-        writable = access.relative_roots(access.writable) if any(t.writes for t in self.tools.values()) else []
-        self.messages = [system_message(client.model, self.instructions, self.tools)]
+        writers = [name for name, tool in self.tools.items() if tool.writes]
+        self.messages = [system_message(client.model, instructions, self.tools)]
         self.schemas = primary_schemas(client.model, self.tools)
         self.used = estimate(self.messages, self.schemas)
         self.current = self.messages
@@ -91,16 +118,26 @@ class Chat(Operations):
         self.turns = []
         self.switched = 0
         self.dirty = False
+        self.comparison = None
+        self.evidence_slots = BoundedSemaphore(2)
         self.items, rows = catalog(self.session)
         # These values become named properties in the JSON state. For example, app.js reads
         # data.roots to populate the workspace panel.
-        self.info = dict(services=states, host=access.ssh_host, model=client.model.name, window=client.model.context_window,
+        self.info = dict(port=False, withPort=False, services=states, host=access.ssh_host,
+                         **model_state(client), primaryRevision=0, window=client.model.context_window,
                          workspace=str(access.workspace), name=access.workspace.name or str(access.workspace),
-                         roots=access.relative_roots(access.readable), tools=list(self.tools),
-                         writable=writable, policy=access.write_approval if writable else "disabled",
+                         roots=access.relative_roots(access.readable), availableTools=list(self.tools.available),
+                         configuredWritable=access.relative_roots(access.writable) if writers else [],
+                         configuredPolicy=access.write_approval if writers else "disabled", writeTools=writers,
                          descriptions={name: tool.description for name, tool in self.tools.items()},
                          days=access.history_days, sessions=rows, selected=None, dirty=False, completed=0,
-                         activity=None)
+                         activity=None, reviewActivity=None, previousReport=None)
+        self.update_tools()
+
+    def update_tools(self):
+        enabled = any(name in self.tools for name in self.info["writeTools"])
+        self.info.update(tools=list(self.tools), writable=self.info["configuredWritable"] if enabled else [],
+                         policy=self.info["configuredPolicy"] if enabled else "disabled")
 
     def snapshot(self, after=-1, seen=0):
         with self.lock:
@@ -130,16 +167,15 @@ class Chat(Operations):
             self.info["services"] = services
             self.revision += 1
 
-    def ask(self, question, result):
-        turn, answer = chat_turn(self.client, self.messages, self.tools, self.context,
-                                 self.instructions, question, history=self.session.history,
-                                 number=self.session.turns + 1)
+    def ask(self, question, result, images=()):
+        turn, answer = chat_turn(self.client, self.messages, self.tools, self.context, question,
+                                 session=self.session, sent_at=self.active["sentAt"], images=images)
         self.commit()
         self.messages = turn
         self.dirty = True
         try:
             self.session.completed(question, answer, turn)
-            self.dirty = not self.session.history
+            self.dirty = not self.session.autosave
         except ERRORS as error:
             result["error"] = f"Automatic save failed. Save manually before leaving. {error}"
         return answer
@@ -159,6 +195,12 @@ class Chat(Operations):
             else:
                 messages = session.load(self.client, item.name, expected=item)
                 turns = transcript(messages, session)
+                if session.info.pending:
+                    turns.append(public_turn(session.info.pending, None,
+                                             sent_at=session.info.pending_at,
+                                             error="No saved reply. Check for file changes before retrying."))
+                    if session.info.pending_images:
+                        turns[-1]["imageCount"] = session.info.pending_images
             self.messages[1:] = messages
             self.dirty = False
             return redact(turns, session.credentials, session=True)
@@ -185,10 +227,10 @@ class Chat(Operations):
             copy = self.messages.copy()
             if compact(self.client, copy, self.schemas, history_budget(self.client.model), manual=True):
                 self.commit()
-                if session.history:
+                if session.autosave:
                     session.save(copy)
                 self.messages = copy
-                self.dirty = not session.history
+                self.dirty = not session.autosave
                 used = estimate(copy, self.schemas)
                 result["message"] = f"Context reduced from {self.used:,} to {used:,} tokens."
             else:
@@ -202,10 +244,28 @@ class Chat(Operations):
                 result["error"] = "Service check failed. See Tools for details."
             self.commit()
         elif action == "models":
-            entries = self.client.list_models()
+            result["role"] = data.get("role", "primary")
+            target = endpoint(self.client, result["role"])
+            entries = target.list_models()
             self.commit()
+            remember_catalog(target, entries)
             result["models"] = [[redact(entry["id"], session.credentials), *advertised(entry)]
                                 for entry in entries]
+        elif action == "model":
+            result["role"] = data["role"]
+            select_model(self.client, data["role"], data["name"], self.messages)
+            result["message"] = f"{data['role'].title()} model updated."
+        elif action == "delegation":
+            set_delegation(self.client, data["enabled"], self.messages, self.tools)
+            self.schemas = primary_schemas(self.client.model, self.tools)
+            result["message"] = "Translator enabled." if data["enabled"] else "Translator disabled."
+            if data["enabled"] and not self.tools:
+                result["message"] = "Translator paused. Enable a chat tool to resume automatically."
+        elif action == "tool":
+            targets = data["names"] if "names" in data else data["name"]
+            self.tools.set_enabled(targets, data["enabled"], self.client.model, self.messages)
+            self.schemas = primary_schemas(self.client.model, self.tools)
+            result["message"] = f"{len(self.tools)} of {len(self.tools.available)} chat tools enabled."
         elif action == "refresh":
             result["message"] = "Sessions refreshed."
 
@@ -213,14 +273,17 @@ class Chat(Operations):
     # slow work before taking the lock to publish the result to all tabs.
     def execute(self, data):
         action = data["action"]
+        if action == "port" and self.host:
+            return self.execute_port(data)
         if action in REVIEW_ACTIONS:
             return run_review(self, data)
         result = dict(action=action, id=self.sequence)
+        previous_model = self.client.model.name
         answer = error = replacement = None
         try:
             interaction.check_cancelled()
             if action == "chat":
-                answer = self.ask(data["question"], result)
+                answer = self.ask(data["question"], result, data.get("images", ()))
             else:
                 replacement = self.manage(action, data, result)
         except interaction.Cancelled:
@@ -228,12 +291,13 @@ class Chat(Operations):
         except ERRORS as exc:
             error = str(exc) or "Request failed."
         rows = self.info["sessions"]
-        if not self.stop.is_set() and action not in ("check", "models"):
+        if not self.stop.is_set() and action not in ("check", "models", "model", "delegation", "tool"):
             try:
                 self.items, rows = catalog(self.session)
             except ERRORS as exc:
                 result["error"] = f"Unable to refresh sessions. {exc}"
-        used = estimate(self.messages, self.schemas) if action in ("chat", "compact", "new", "load") else self.used
+        context_actions = ("chat", "compact", "new", "load", "model", "delegation", "tool")
+        used = estimate(self.messages, self.schemas) if action in context_actions else self.used
         with self.lock:
             if self.stop.is_set():
                 error = "Stopped. Previous context retained."
@@ -241,20 +305,32 @@ class Chat(Operations):
                 result["error"] = error
             if self.remote:
                 self.info["uncertain"] = redact(self.remote.uncertain, self.credentials)
+            if action in ("models", "model", "delegation"):
+                self.info.update(model_state(self.client))
+                if self.client.model.name != previous_model:
+                    self.info["primaryRevision"] += 1
+            if action == "tool":
+                self.update_tools()
             self.current = self.messages
             self.used = used
             if replacement is not None:
                 self.turns = replacement
                 self.info["activity"] = None
             elif action == "chat":
-                turn = public_turn(data["question"], answer, error=error, writes=self.active["writes"])
+                turn = public_turn(data["question"], answer, error=error, writes=self.active["writes"],
+                                   sent_at=self.active["sentAt"],
+                                   received_at=timestamp(self.messages[-1]) if answer is not None else None)
+                if error and data.get("images"):
+                    turn["imageCount"] = len(data["images"])
                 turn = redact(turn, self.credentials, session=True)
                 self.turns.append(turn)
-                self.info["activity"] = dict(events=self.active["events"], error=turn["error"])
             self.info["first"] = next((q[:160] for t in self.turns
                                        for q in t.get("retained") or [t["question"]] if q), "")
             self.info.update(sessions=rows, selected=self.session.info.id if self.session.info else None,
                              dirty=self.dirty, completed=self.session.turns)
-            self.finish(result)
+            if action == "chat":
+                self.finish(result, activity_key="activity", activity_error=turn["error"])
+            else:
+                self.finish(result)
             if replacement is not None:
                 self.switched = self.revision

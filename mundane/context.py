@@ -10,6 +10,7 @@ from collections import deque
 
 from .client import ContextTooLarge
 from .interaction import progress
+from .message_times import TimedMessage, now_ms
 from .delegated import STOP
 from .prompts import FINAL_ANSWER, REVIEW_SUMMARY, SUMMARY
 from .tokens import BYTES_PER_TOKEN, encoded, estimate, stop_tokens
@@ -265,7 +266,7 @@ def compact(client, messages, tools, budget, *, manual=False, review=False):
         keep = budget // 2 if before > budget else 0
         older, recent = split_history(messages, tools, keep)
         task = next(m["content"] for m in reversed(recent) if user_request(m))
-    summary = {"role": "assistant", "content": "Earlier conversation summary:\n"}
+    summary = TimedMessage({"role": "assistant", "content": "Earlier conversation summary:\n"}, None)
     compacted = [messages[0], summary, *recent]
     summary_space = budget - estimate(compacted, tools)
     minimum = min(128, client.model.max_output_tokens or 128)
@@ -279,6 +280,7 @@ def compact(client, messages, tools, budget, *, manual=False, review=False):
 
     progress("Summarizing earlier exchanges...")
     summary["content"] += summarize(client, older, task, summary_space, review)
+    summary.timestamp = now_ms()
     after = estimate(compacted, tools)
     if manual and after >= before:
         return False

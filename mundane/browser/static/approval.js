@@ -17,11 +17,11 @@ export function permissions(data) {
   $(".badge use").setAttribute("href", data.writable.length ? "#pencil" : "#lock");
   $("#writeCount").textContent = data.writable.length;
   $("#writable").textContent = data.writable.join("\n") || "No write access";
-  if (automatic) {
-    $(".badge").title = "The configured model can write in permitted directories without asking.";
-    $("#composerHint").textContent = "Automatic writes enabled. Files can change without a preview.";
-    $(".hint").classList.add("automatic");
-  }
+  $(".badge").title = automatic ? "The configured model can write in permitted directories without asking." : "";
+  $("#composerHint").textContent = automatic ? "Automatic writes enabled. Files can change without a preview." :
+    data.active ? "Draft only while work is in progress" :
+    "Enter to send · Shift + Enter for a new line";
+  $(".hint").classList.toggle("automatic", automatic);
 }
 
 function show() {
@@ -45,7 +45,7 @@ export function approvalControls(online, busy) {
 
 // Repeated state updates can contain the same proposal. Only rebuild the preview for a new
 // ID so the reader keeps their place while inspecting a file.
-export function showProposal(change, submit) {
+export function showProposal(change, submit, visible = true) {
   if (change?.id === pending?.id) return;
   modal.close();
   pending = change;
@@ -77,7 +77,7 @@ export function showProposal(change, submit) {
       }
     };
   }
-  show();
+  if (visible) show();
   $("#diff").scrollTop = 0;
   $("#diff").scrollLeft = 0;
 }

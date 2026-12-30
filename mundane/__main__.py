@@ -11,7 +11,7 @@ from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
 
-from . import commands
+from . import commands, images
 from .agent import system_message
 from .client import Client, doctor
 from .config import load
@@ -82,33 +82,61 @@ def chat(model, workspace, diagnostics, services, session, resume):
     tools, instructions = prepare_chat(workspace, diagnostics, services, history)
     messages = [system_message(model, instructions, tools)]
     if resume:
-        commands.restore(session, client, messages)
+        commands.restore(session, client, messages, tools=tools)
+    draft = commands.Draft()
+    pending_images = draft.images
     first = True
     while True:
-        track_context(model, messages, tools)
+        track_context(client.model, messages, tools)
+        eof = False
         try:
-            question = commands.normalize(read_question(session.choices, first=first))
+            hint = commands.image_hint(client, pending_images)
+            question = commands.normalize(read_question(session.choices, first=first, image_hint=hint,
+                                                        status=draft.status(session)))
             first = False
         except EOFError:
-            break
+            if not sys.stdin.isatty() or not (draft.dirty or pending_images):
+                break
+            eof = True
+            question = "/exit"
+        except KeyboardInterrupt:
+            if not sys.stdin.isatty() or not (draft.dirty or pending_images):
+                raise
+            question = "/exit"
         if not question:
             continue
         command = question.startswith("/") and not question.startswith("//")
         try:
             if command:
-                if not commands.run(question, client, messages, tools, session):
+                if not commands.run(question, client, messages, tools, session, draft=draft):
                     break
                 continue
             if question.startswith("//"):
                 question = question[1:]
-            turn, answer = chat_turn(client, messages, tools, workspace.context, instructions,
-                                     question, history=history, number=session.turns + 1)
-            show_answer(answer)
-            messages = turn
-            try:
-                session.completed(question, answer, messages)
-            except (OSError, ValueError, RuntimeError) as error:
-                progress(f"Could not record this turn: {error}")
+            with diagnostics.timed("action", "chat"):
+                question += images.marker(pending_images)
+                try:
+                    turn, answer = chat_turn(client, messages, tools, workspace.context, question,
+                                             session=session, images=pending_images)
+                except (KeyboardInterrupt, RuntimeError, ValueError, OSError, WorkspaceError):
+                    if pending_images:
+                        progress("Images cleared. Reattach with /attach before retrying.")
+                    raise
+                finally:
+                    pending_images.clear()
+                show_answer(answer)
+                messages = turn
+                draft.dirty = True
+                try:
+                    session.completed(question, answer, messages)
+                    draft.dirty = not session.autosave
+                except (OSError, ValueError, RuntimeError) as error:
+                    progress(f"Could not record this turn. Use /save before leaving. {error}")
+        except EOFError:
+            if eof:
+                progress("Input ended. Leaving without saving pending changes.")
+                break
+            progress("Cancelled. Back to chat.")
         except KeyboardInterrupt:
             if not sys.stdin.isatty():
                 raise
@@ -142,6 +170,7 @@ def main(argv=None):
                     print(doctor(client))
                 return 0
             if args.command == "review":
+                stack.enter_context(diagnostics.timed("action", "review"))
                 progress("Checking committed changes...")
             base, head = getattr(args, "base", None), getattr(args, "head", None)
             if args.ssh:

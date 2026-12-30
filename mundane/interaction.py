@@ -1,7 +1,7 @@
 """Route a turn's feedback and cooperative stops to the active interface."""
 
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 
 from . import terminal
@@ -72,3 +72,9 @@ def track_context(model, messages, tools):
 def waiting(label, *, keep=False):
     check_cancelled()
     return _output.get().waiting(label, keep=keep)
+
+
+def timed(event, label):
+    """Report named stages for controllers that collect diagnostics."""
+    diagnostics = getattr(_output.get(), "diagnostics", None)
+    return diagnostics.timed(event, label) if diagnostics else nullcontext()

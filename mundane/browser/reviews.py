@@ -1,7 +1,7 @@
 """Compare first, then review or inspect only the pinned snapshots."""
 
 import re
-from contextlib import nullcontext, suppress
+from contextlib import contextmanager, nullcontext, suppress
 from itertools import pairwise
 
 from .. import interaction, ssh
@@ -27,12 +27,14 @@ def valid_request(data):
             fields.add("mode")
         return data.keys() == fields | {"base", "head"} and all(
             isinstance(data[k], str) and 0 < len(data[k]) <= 512 for k in ("base", "head"))
-    if type(data.get("comparison")) is not int:
-        return False
-    fields.add("comparison")
     if action == "review":
-        return data.keys() == fields
-    return (data.keys() == fields | {"kind", "index"} and data["kind"] in ("files", "references")
+        return data.keys() == fields | {"comparison"} and type(data["comparison"]) is int
+    return action == "evidence" and valid_evidence(data, fields)
+
+
+def valid_evidence(data, fields=frozenset()):
+    return (data.keys() == fields | {"comparison", "kind", "index"} and type(data["comparison"]) is int
+            and data["kind"] in ("files", "references")
             and type(data["index"]) is int and data["index"] >= 0)
 
 
@@ -46,6 +48,15 @@ def comparison(workspace, refs, mode, sequence):
             files.append(dict(status=status, path=path))
     return dict(id=sequence, refs=refs, mode=mode, base=workspace.base, head=workspace.head, files=files,
                 partial="[More available:" in workspace.changed, references=[], findings=[], report=None)
+
+
+def retain_review(chat, current):
+    """Carry findings forward only when the resolved commits and comparison mode match."""
+    previous = chat.comparison
+    if previous and all(previous[key] == current[key] for key in ("base", "head", "mode")):
+        current.update(report=previous["report"], references=previous["references"], findings=previous["findings"])
+        return
+    chat.info["reviewActivity"] = None
 
 
 def headings(lines):
@@ -114,12 +125,66 @@ def evidence(workspace, current, data):
     return result
 
 
+@contextmanager
+def review_workspace(chat, base, head, *, merge_base=False, pinned=False):
+    """Open a separate read-only workspace for each comparison, review or evidence read."""
+    if chat.remote:
+        workspace = ssh.connect(chat.settings, chat.client.model, base, head, merge_base=merge_base)
+    else:
+        workspace = nullcontext(prepare(chat.settings, base, head, merge_base=merge_base))
+    with workspace as opened:
+        interaction.check_cancelled()
+        if opened.access.workspace != chat.context.workspace or opened.access.readable != chat.context.readable:
+            raise ValueError("Workspace scope changed. Restart before continuing.")
+        if pinned and (opened.base, opened.head) != (base, head):
+            raise ValueError("Pinned commits changed. Compare the revisions again.")
+        yield opened
+
+
+class EvidenceReader:
+    """Keep SSH feedback and cancellation independent of the active job."""
+
+    def waiting(self, label, *, keep=False):
+        return nullcontext()
+
+    def progress(self, text):
+        pass
+
+
+def read_evidence(chat, data):
+    """Resolve an index under the state lock, then run Git without holding that lock."""
+    if not valid_evidence(data):
+        return 400, {"error": "Invalid evidence request."}
+    with chat.lock:
+        current = chat.comparison
+        if not current or current["id"] != data["comparison"]:
+            return 409, {"error": "The comparison has changed."}
+        entries = current[data["kind"]]
+        if data["index"] >= len(entries):
+            return 400, {"error": "Unknown file or reference."}
+    if not chat.evidence_slots.acquire(blocking=False):
+        return 429, {"error": "Evidence reads are busy. Try again."}
+    try:
+        with chat.diagnostics.timed("action", "evidence"), interaction.using(EvidenceReader(), None):
+            with review_workspace(chat, current["base"], current["head"], pinned=True) as workspace:
+                preview = evidence(workspace, current, data)
+    except ERRORS as error:
+        return 422, {"error": redact(str(error) or "Could not read evidence.", chat.credentials)}
+    finally:
+        chat.evidence_slots.release()
+    with chat.lock:
+        # A new review replaces citations. Re-comparing the same commits renews the ID.
+        if chat.comparison["id"] != data["comparison"] or chat.comparison[data["kind"]] is not entries:
+            return 409, {"error": "The comparison or its references changed."}
+    return 200, redact(preview, chat.credentials, session=True)
+
+
 # Compare builds a file list and an optional first patch. Only Review asks the model for a
 # report. Evidence loads code on demand as the user follows a link.
 def run_review(chat, data):
     action = data["action"]
     result = dict(action=action, id=chat.sequence)
-    current = chat.info.get("comparison")
+    current = chat.comparison
     preview = None
     try:
         interaction.check_cancelled()
@@ -132,14 +197,7 @@ def run_review(chat, data):
             base, head = current["base"], current["head"]
             mode = "direct"  # The pinned base already accounts for the selected mode.
         chat.progress("Checking committed changes…")
-        if chat.remote:
-            workspace = ssh.connect(chat.settings, chat.client.model, base, head, merge_base=mode == "merge-base")
-        else:
-            workspace = nullcontext(prepare(chat.settings, base, head, merge_base=mode == "merge-base"))
-        with workspace as pinned:
-            interaction.check_cancelled()
-            if pinned.access.workspace != chat.context.workspace or pinned.access.readable != chat.context.readable:
-                raise ValueError("Workspace scope changed. Restart before continuing.")
+        with review_workspace(chat, base, head, merge_base=mode == "merge-base", pinned=action != "compare") as pinned:
             if action == "compare":
                 current = comparison(pinned, [base, head], mode, chat.sequence)
                 if current["files"]:
@@ -168,7 +226,19 @@ def run_review(chat, data):
     # Keep the last successful comparison available if the new request failed. The page can
     # display the error beside the original results.
     with chat.lock:
-        if "error" not in result:
-            chat.info["comparison"] = redact(current, chat.credentials, session=True)
+        if "error" not in result and action != "evidence":
+            if action == "compare":
+                retain_review(chat, current)
+            # Use exact paths and object IDs internally, even when their browser labels are masked.
+            published = redact(current, chat.credentials, session=True)
+            previous = chat.info.get("comparison")
+            if previous and previous["report"] and previous["report"] != published["report"]:
+                # Archive only the last distinct public report, without active citation targets.
+                chat.info["previousReport"] = {key: previous[key] for key in ("base", "head", "mode", "report")}
+            chat.comparison = current
+            chat.info["comparison"] = published
         result["events"] = chat.active["events"]
-        chat.finish(result)
+        if action == "review" and current and current["id"] == data["comparison"]:
+            chat.finish(result, activity_key="reviewActivity", activity_error=result.get("error"))
+        else:
+            chat.finish(result)

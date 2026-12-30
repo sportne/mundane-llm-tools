@@ -6,6 +6,7 @@ a cancelled turn must preserve edits that finished before the interruption.
 """
 
 import _thread
+import base64
 import io
 import json
 import signal
@@ -20,6 +21,7 @@ from fake_provider import DEMO, EDIT, STOCK, Handler, example_steps, running_pro
 from mundane.__main__ import main
 from scratch import scratch_workspace
 from test_client import call
+from test_image_inputs import PNG
 
 
 DELEGATED_EDIT = [{"text": "REQUEST: edit_file " + json.dumps(EDIT["args"])}, EDIT,
@@ -68,7 +70,7 @@ class CancellationTests(unittest.TestCase):
 
     def test_scripted_approval_walkthrough(self):
         self.err.isatty = lambda: True
-        inputs = ["Why does exact stock fail?", "Fix it", "no", "Try again", "yes", "Show it", "/exit"]
+        inputs = ["Why does exact stock fail?", "Fix it", "no", "Try again", "yes", "Show it", "/exit", "discard"]
         with patch("mundane.terminal.discard_pending_input"), patch("builtins.input", side_effect=inputs):
             requests = self.chat("", DEMO, approval="always")
         self.assertEqual(requests[3]["messages"][-1]["content"], "User declined. File unchanged.")
@@ -76,6 +78,14 @@ class CancellationTests(unittest.TestCase):
         self.assertIn("Saved stock.py", requests[5]["messages"][-1]["content"])
         self.assertIn("return available >= requested", self.out.getvalue())
         self.assertEqual(self.stock.read_text(encoding="utf-8"), EDITED)
+
+    def test_cancelled_image_turn_requires_reattachment(self):
+        (self.root / "photo.png").write_bytes(base64.b64decode(PNG.split(",")[1]))
+        sent, later = self.chat("/attach photo.png\nInspect\nNext\n", [{"text": "Old"}, {"text": "New"}], {1})
+        self.assertIn(PNG, str(sent))
+        self.assertIn("Reattach", self.err.getvalue())
+        self.assertNotIn(PNG, str(later) + self.err.getvalue())
+        self.assertEqual(later["messages"][-1]["content"], "Next")
 
     def test_cancelled_edit_never_runs_and_follow_up_keeps_prior_turn(self):
         steps = example_steps("cancellation")
@@ -101,7 +111,7 @@ class CancellationTests(unittest.TestCase):
                  {"message": {"role": "assistant", "tool_calls": calls}},
                  {"text": "Only the note was saved."}, {"text": "ANSWER"}]
         with patch("mundane.terminal.discard_pending_input"), \
-                patch("builtins.input", side_effect=["Edit", "no", "yes", "/exit"]):
+                patch("builtins.input", side_effect=["Edit", "no", "yes", "/exit", "discard"]):
             requests = self.chat("", steps, delegated=True, approval="always")
         self.assertEqual(self.err.getvalue().count("Type yes to apply, Enter to decline"), 2)
         self.assertEqual(self.stock.read_text(), STOCK)
@@ -147,7 +157,7 @@ class CancellationTests(unittest.TestCase):
         ]}
         self.err.isatty = lambda: True
         with patch("mundane.terminal.discard_pending_input"), \
-                patch("builtins.input", side_effect=["Edit", "yes", KeyboardInterrupt, "Next", "/exit"]):
+                patch("builtins.input", side_effect=["Edit", "yes", KeyboardInterrupt, "Next", "/exit", "discard"]):
             requests = self.chat("", [{"message": batch}, {"text": "Done"}], approval="always")
         self.assertEqual(self.stock.read_text(), EDITED)
         self.assertFalse((self.root / "second.txt").exists())
@@ -160,14 +170,15 @@ class CancellationTests(unittest.TestCase):
 
     def test_queued_yes_cannot_approve_an_edit(self):
         self.err.isatty = lambda: True
+        queued = iter(["yes\n", "discard\n"])
 
         def flush():
             self.assertIn("+    return available >= requested", self.err.getvalue())
-            self.assertEqual(sys.stdin.readline(), "yes\n")
+            self.assertEqual(sys.stdin.readline(), next(queued))
 
         with patch("mundane.terminal.discard_pending_input", side_effect=flush) as discard:
-            requests = self.chat("Edit\nyes\n\n/exit\n", [EDIT, {"text": "Done"}], approval="always")
-        discard.assert_called_once()
+            requests = self.chat("Edit\nyes\n\n/exit\ndiscard\ndiscard\n", [EDIT, {"text": "Done"}], approval="always")
+        self.assertEqual(discard.call_count, 2)
         self.assertIn("User declined", requests[1]["messages"][-1]["content"])
         self.assertEqual(self.stock.read_text(), STOCK)
 

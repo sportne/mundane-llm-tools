@@ -55,6 +55,7 @@
 #dialog p { font-size: 14px; color: var(--muted); margin: 10px 0; overflow-wrap: anywhere }
 #sessionName { color: var(--text); width: 100%; font: inherit }
 #sessionName:invalid { border-color: var(--ink) }
+#dialog #nameError { color: var(--ink) }
 .actions { margin-top: 22px; justify-content: flex-end }
 #dismiss, #confirm { padding: 7px 15px; font-size: 14px; border-radius: 8px }
 #confirm.danger { background: #bc3529; border-color: #ad3226 }

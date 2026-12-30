@@ -121,9 +121,12 @@ progress::-moz-progress-bar { background: var(--accent) }
 .status::before { content: ''; border: 2px solid var(--line); border-top-color: var(--accent); width: 11px; height: 11px; border-radius: 50%; animation: spin 1s linear infinite }
 @keyframes spin { to { transform: rotate(360deg) } }
 @media (max-height: 720px) {
-  #welcome { padding: 18px 0 }
+  #welcome { padding: 12px 0 }
   .art { max-height: 92px; margin-bottom: 12px }
   #intro { margin: 8px 0 18px }
+  .suggestions button { padding: 12px 14px; row-gap: 7px }
+  aside section { padding: 16px 0 }
+  footer { padding: 10px 0 12px }
 }
 @media (prefers-reduced-motion: reduce) {
   .status::before { animation: none }

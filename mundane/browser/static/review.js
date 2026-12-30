@@ -34,149 +34,346 @@ export function reportActions(parent, text, filename) {
   parent.append(row);
 }
 
-function evidenceLink(kind, index, title, status) {
-  const button = element("button", undefined, "evidenceLink");
-  if (status) button.append(element("b", status, "status" + status));
-  button.append(element("code", title));
-  button.onclick = () => action("evidence", {comparison: current.id, kind, index});
-  return button;
+const patch = $("#changes .patch");
+const report = $("#report");
+let selected, pending, comparing, findingIndex = -1, locked;
+
+// Clear local navigation intent on rejection, completion or a new comparison.
+export function clearReviewRequest() {
+  pending?.button.removeAttribute("aria-busy");
+  pending = null;
+  comparing = false;
 }
 
-function draw(data) {
-  const files = $("#files");
-  const report = $("#report");
-  files.replaceChildren();
+function show(view) {
+  report.hidden = view !== report;
+  $("#changes").hidden = view !== $("#changes");
+  $("#source").hidden = view !== $("#source");
+  $("#overviewTab").setAttribute("aria-pressed", String(!report.hidden));
+  $("#changesTab").setAttribute("aria-pressed", String(!$("#changes").hidden));
+  $("#reviewReady").hidden = !report.hidden || !current?.report;
+}
+
+function reveal(node) {
+  node.focus({preventScroll: true});
+  node.scrollIntoView({block: "center"});
+}
+
+function cite(index, title) {
+  const link = element("button", undefined, "evidenceLink");
+  link.append(element("code", title));
+  link.dataset.reference = index;
+  link.onclick = () => goTo(index, link);
+  return link;
+}
+
+const label = ref => ref.side + ":" + ref.path + ":" + ref.line;
+
+function narrative(node, text) {
+  format(node, text);
+  for (const code of node.querySelectorAll(":not(pre) > code")) {
+    const index = current.references.findIndex(r => label(r) === code.textContent);
+    if (index >= 0) code.replaceWith(cite(index, code.textContent));
+  }
+}
+
+function overview(demo) {
   report.replaceChildren();
   const intro = element("div", undefined, "intro");
-  if (!current) {
-    intro.append(element("h3", "Choose two commits"),
-      element("p", "Compare local branches, tags or commit IDs to see which files changed. " +
-        "The review uses committed files only. Your chat stays separate."));
-    if (data.demo) intro.append(element("p", "Try baseline → HEAD. This disposable repository has a stock regression. The model replies are scripted."));
+  if (!current?.report) {
+    if (!current) {
+      intro.append(element("h3", "Choose two commits"),
+        element("p", "Compare local branches, tags or commit IDs. Only committed files are reviewed. Your chat stays separate."));
+      if (demo) intro.append(element("p", "Try baseline → HEAD. This disposable repository has a stock regression. The model replies are scripted."));
+    } else if (!current.files.length) intro.append(element("h3", "No changes in the permitted scope."));
+    else intro.append(element("h3", "Ready for review"),
+      element("p", "Inspect the changes or run a review to see the overall assessment, findings and coverage here."));
     report.append(intro);
     return;
   }
-  const {base, head, files: rows, partial, references, report: answer} = current;
-  const count = rows.length + (partial ? "+" : "") + (rows.length === 1 && !partial ? " changed file" : " changed files");
-  files.append(element("h2", count));
-  rows.forEach((row, i) => files.append(evidenceLink("files", i, row.path, row.status)));
-  if (partial) files.append(element("small", "Showing the first page of changes."));
-  const pair = element("div", undefined, "pair");
-  [base, head].forEach((sha, i) => {
-    if (i) pair.append(" → ");
-    const chip = element("code", current.refs[i] + " · " + sha.slice(0, 10));
-    chip.title = sha;
-    pair.append(chip);
-  });
-  report.append(pair);
-  if (!rows.length) {
-    report.append(element("h3", "No changes in the permitted scope."));
-    return;
-  }
-  if (!answer) {
-    intro.append(element("h3", count + " ready for review"),
-      element("p", "Select a file to inspect its committed patch. Run review to send this comparison to " + data.model + "."));
-    report.append(intro);
-    return;
-  }
+  const {base, head, references, report: answer} = current;
   const body = element("div", undefined, "answer");
-  format(body, answer);
-  for (const code of body.querySelectorAll(":not(pre) > code")) {
-    const index = references.findIndex(r => r.side + ":" + r.path + ":" + r.line === code.textContent);
-    if (index >= 0) code.replaceWith(evidenceLink("references", index, code.textContent));
+  narrative(body, answer);
+  // Match in report order. Titles can repeat and contain Markdown.
+  let last = -1;
+  for (const link of body.querySelectorAll("h5 [data-reference]")) {
+    const primary = Number(link.dataset.reference);
+    const heading = link.closest("h5").textContent;
+    if (!heading.endsWith(" — " + link.textContent)) continue;
+    const i = current.findings.findIndex((f, n) => n > last && f.primary === primary &&
+      heading.startsWith(f.severity + " · "));
+    if (i >= 0) {
+      last = i;
+      link.dataset.finding = i;
+      link.onclick = () => goTo(primary, link, i);
+    }
   }
   report.append(body);
-  if (references.length) {
-    report.append(element("h2", "Cited lines"));
-    const links = element("div", undefined, "row");
-    references.forEach((ref, i) => links.append(evidenceLink("references", i,
-      ref.side + ":" + ref.path + ":" + ref.line)));
-    report.append(links);
-  }
+  // Plain-text citations and markup too large to format still get a route to source.
+  const links = element("div", undefined, "row");
+  references.forEach((ref, i) => {
+    if (!body.querySelector('[data-reference="' + i + '"]')) links.append(cite(i, label(ref)));
+  });
+  if (links.childElementCount) report.append(element("h2", "Cited lines"), links);
   const text = "# Commit review\n\nBase: " + base + "\nHead: " + head + "\n\n" + answer + "\n";
   reportActions(report, text, "review-" + head.slice(0, 10) + ".md");
 }
 
-function evidence(item) {
-  const dialog = $("#evidence");
-  $("#sourceName").textContent = item.side ? item.side + ":" + item.path + ":" + item.line : item.path;
-  const pre = $("#evidence pre");
-  const patch = $("#evidence .patch");
-  const modes = dialog.querySelector(".diffModes");
-  pre.hidden = !item.line;
-  patch.hidden = modes.hidden = Boolean(item.line);
-  pre.replaceChildren();
-  if (item.line) {
-    dialog.classList.remove("split");
-    for (const line of item.text.split("\n")) {
-      pre.append(element("div", line || " ", line.startsWith(item.line + ":") ? "focusLine" : ""));
+function files() {
+  const list = $("#files");
+  const {files, partial, findings, references} = current;
+  const count = files.length + (partial ? "+" : "");
+  $("#changesTab").textContent = "Changes (" + count + ")";
+  list.replaceChildren(element("h2", count + (count === "1" ? " changed file" : " changed files")));
+  files.forEach(({status, path}, i) => {
+    const button = element("button", undefined, "evidenceLink");
+    button.append(element("b", status, "status" + status), element("code", path));
+    const total = findings.filter(f => references[f.primary].path === path).length;
+    if (total) {
+      const badge = element("span", total);
+      badge.title = total + (total === 1 ? " finding" : " findings");
+      button.append(badge);
     }
-  } else renderPatch(patch, item.text, ["Base", "Head"]);
-  if (!dialog.open) dialog.showModal();
-  const view = item.line ? pre : patch;
-  view.scrollTop = view.scrollLeft = 0;
-  view.focus();
-  if (item.line) pre.querySelector(".focusLine")?.scrollIntoView({block: "center"});
+    button.setAttribute("aria-current", String(path === selected));
+    button.onclick = () => path === selected ? show($("#changes")) : load("files", i, button);
+    list.append(button);
+  });
+  if (partial) list.append(element("small", "Showing the first page of changes."));
+}
+
+function lineFor(ref) {
+  if (selected === ref.path) return patch.querySelector('[data-' + ref.side + '="' + ref.line + '"]');
+}
+
+function comments() {
+  for (const note of patch.querySelectorAll(".finding")) note.remove();
+  current.findings.forEach(({primary, title, severity, body}, i) => {
+    const ref = current.references[primary];
+    const line = lineFor(ref);
+    if (!line) return;
+    const note = element("details", undefined, "finding");
+    note.open = true;
+    note.dataset.finding = i;
+    const heading = element("summary");
+    heading.append(element("span", severity, severity.toLowerCase()), title,
+      element("small", ref.side + " · " + ref.line));
+    const message = element("div", undefined, "answer");
+    narrative(message, body);
+    const back = element("button", "View in overview →");
+    back.onclick = () => {
+      show(report);
+      const selector = '[data-reference="' + primary + '"]';
+      reveal(report.querySelector('[data-finding="' + i + '"]') || report.querySelector(selector));
+    };
+    note.append(heading, message, back);
+    (line.closest(".diffPair") || line).after(note);
+  });
+}
+
+function displayPatch(path, text) {
+  selected = path;
+  $("#patchName").textContent = path;
+  renderPatch(patch, text, ["Base", "Head"], () => {
+    // Keep Git headers available without pushing the first change below the fold.
+    const first = patch.querySelector(".hunk");
+    if (first && patch.querySelector(".line") && !first.textContent.startsWith("@@")) {
+      const info = element("details", undefined, "patchInfo");
+      info.append(element("summary", first.textContent.startsWith("[Patch") ?
+        "Patch headers · carriage returns and backslashes escaped" : "Patch headers"));
+      first.before(info);
+      while (info.nextSibling?.classList.contains("hunk") && !info.nextSibling.textContent.startsWith("@@")) {
+        info.append(info.nextSibling);
+      }
+    }
+    comments();
+  });
+  patch.scrollTop = patch.scrollLeft = 0;
+  document.querySelectorAll("#files button").forEach((button, i) =>
+    button.setAttribute("aria-current", String(current.files[i].path === path)));
+  show($("#changes"));
+}
+
+function countFindings() {
+  const n = current.findings.length;
+  $("#findingNav").hidden = !n;
+  $("#findingNav span").textContent = findingIndex < 0 ? n + (n === 1 ? " finding" : " findings") :
+    findingIndex + 1 + " of " + n;
+}
+
+function jump(index) {
+  const line = lineFor(current.references[index]);
+  if (!line) return false;
+  show($("#changes"));
+  patch.querySelector(".focusLine")?.classList.remove("focusLine");
+  line.classList.add("focusLine");
+  line.tabIndex = -1;
+  const note = patch.querySelector('[data-finding="' + findingIndex + '"]');
+  if (note) note.open = true;
+  reveal(note?.firstChild || line);
+  return true;
+}
+
+function goTo(index, button, finding = current.findings.findIndex(f => f.primary === index)) {
+  findingIndex = finding;
+  countFindings();
+  if (!jump(index)) load("references", index, button);
+}
+
+function step(delta, button) {
+  const n = current.findings.length;
+  const i = ((findingIndex < 0 && delta < 0 ? 0 : findingIndex) + delta + n) % n;
+  goTo(current.findings[i].primary, button, i);
+}
+
+function load(kind, index, button) {
+  pending = {index, button, expected: current[kind][index], from: report.hidden ? $("#changes") : report};
+  button.setAttribute("aria-busy", "true");
+  action("evidence", {comparison: current.id, kind, index});
+}
+
+function evidence(item) {
+  const {index, expected, button, from} = pending;
+  // Another tab can win a simultaneous request. Only open our own target.
+  if (item.path !== expected.path || item.side !== expected.side || item.line !== expected.line) return;
+  if (!item.side) {
+    findingIndex = -1;
+    countFindings();
+    displayPatch(item.path, item.text);
+    return;
+  }
+  if (item.patch && item.path !== selected) displayPatch(item.path, item.patch);
+  if (jump(index)) return;
+  // Unchanged files and lines outside a bounded patch are source evidence.
+  const pre = $("#source pre");
+  $("#sourceName").textContent = "Read-only source · " + label(item);
+  pre.replaceChildren();
+  for (const line of item.text.split("\n")) {
+    pre.append(element("div", line || " ", line.startsWith(item.line + ":") ? "focusLine" : ""));
+  }
+  $("#backToReview").onclick = () => {
+    show(from);
+    if (button.isConnected) button.focus({preventScroll: true});
+  };
+  show($("#source"));
+  pre.focus();
+  pre.querySelector(".focusLine")?.scrollIntoView({block: "center"});
+}
+
+function comparisonError(error = "", field) {
+  const message = $("#compareError");
+  message.textContent = error;
+  message.hidden = !error;
+  for (const input of [$("#base"), $("#head")]) {
+    input.setAttribute("aria-invalid", String(field === input.id));
+    if (field === input.id) input.after(message);
+  }
+  if (!field) $("#compare").before(message);
+}
+
+function matchPair() {
+  const pair = refs();
+  const stale = current && (current.refs.some((v, i) => v !== pair[i]) || !$("#compareError").hidden);
+  $("#previousReview").hidden = !stale;
+  $("#compare").disabled = locked || !pair.every(Boolean);
+  $("#runReview").disabled = locked || !current?.files.length || stale;
+  $("#runReview").textContent = current?.report ? "Run again" : "Run review";
+}
+
+function newComparison(demo) {
+  selected = undefined;
+  comparisonError();
+  $("#base").value = current?.refs[0] || (demo ? "baseline" : "");
+  $("#head").value = current?.refs[1] || "HEAD";
+  $("#overviewTab").hidden = $("#changesTab").hidden = !current?.files.length;
+  if (!current) return;
+  const pair = $("#review .pair");
+  pair.replaceChildren();
+  [current.base, current.head].forEach((sha, i) => {
+    if (i) pair.append("→");
+    const chip = element("code", current.refs[i] + " · " + sha.slice(0, 10));
+    chip.title = sha;
+    pair.append(chip);
+  });
+  $("#source pre").replaceChildren();
+  $("#backToReview").onclick = null;
+  $("#patchName").textContent = "Select a file to inspect its changes";
+  $("#changes .diffModes").replaceChildren();
+  patch.replaceChildren();
+  show(report);
 }
 
 export function reviewPage(data, dispatch, submit) {
   if (data.demoGit === false) return;
   action = dispatch;
-  current = data.comparison;
   const running = actions.includes(data.active?.action);
   if (open === undefined) {
     $("#switch").hidden = false;
     $("#chatTab").onclick = () => switchTo(false);
     $("#reviewTab").onclick = () => switchTo(true);
-    $("#closeSource").onclick = () => $("#evidence").close();
-    $("#base").value = current?.refs[0] || (data.demo ? "baseline" : "");
-    $("#head").value = current?.refs[1] || "HEAD";
-    $("#compare").onclick = () => action("compare", {base: refs()[0], head: refs()[1]});
+    $("#overviewTab").onclick = $("#reviewReady").onclick = () => show(report);
+    $("#changesTab").onclick = () => {
+      show($("#changes"));
+      if (!selected && !locked) $("#files button")?.click();
+    };
+    $("#prevFinding").onclick = e => step(-1, e.currentTarget);
+    $("#nextFinding").onclick = e => step(1, e.currentTarget);
+    $("#compare").onclick = () => {
+      comparing = true;
+      action("compare", {base: refs()[0], head: refs()[1]});
+    };
     $("#runReview").onclick = () => action("review", {comparison: current.id});
-    $("#base").oninput = $("#head").oninput = matchPair;
+    $("#base").oninput = $("#head").oninput = () => { comparisonError(); matchPair(); };
     const scope = data.roots.includes(".") ? "repository" : data.roots.join(", ") || "no readable roots";
     $("#scope").textContent = "Read only · " + scope + " · " + data.model;
     switchTo(sessionStorage.getItem("page") === "review" || running);
   }
   if (data.active && running !== open) switchTo(running);
   $("#stopReview").onclick = () => submit("cancel", {id: data.active.id});
-  const renderedBefore = rendered !== undefined;
-  if (!rendered || rendered.id !== current?.id || rendered.report !== current?.report) {
-    if (current && !data.active && data.result?.action === "compare") {
-      $("#base").value = current.refs[0];
-      $("#head").value = current.refs[1];
-    }
-    rendered = {id: current?.id, report: current?.report};
-    draw(data);
-  }
   const result = actions.includes(data.result?.action) ? data.result : null;
-  const status = $("#reviewStatus");
-  status.replaceChildren();
-  if (running) {
-    status.append(element("p", data.active.stopping ? "Stopping…" :
-      data.active.events.at(-1)?.text || "Checking revisions…", "status"));
-    const steps = data.active.events.filter(event => event.tool);
-    if (steps.length) status.append(element("small", steps.map(event => event.tool).join(" → ")));
-  } else if (result && result.id !== lastResult) {
-    lastResult = result.id;
-    if (result.evidence && open && renderedBefore) evidence(result.evidence);
+  const changed = !rendered || rendered.id !== data.comparison?.id;
+  current = data.comparison;
+  if (changed || rendered.report !== current?.report) {
+    clearReviewRequest();
+    if (changed) newComparison(data.demo);
+    rendered = {id: current?.id, report: current?.report};
+    overview(data.demo);
+    if (current) {
+      files();
+      findingIndex = -1;
+      countFindings();
+      if (changed && result?.action === "compare" && result.evidence) {
+        displayPatch(result.evidence.path, result.evidence.text);
+      } else if (!changed) comments();
+    }
   }
-  if (result?.error) status.append(element("p", result.error, "error"));
-}
-
-let locked;
-function matchPair() {
-  const pair = refs();
-  $("#compare").disabled = locked || !pair.every(Boolean);
-  $("#runReview").disabled = locked || !current?.files.length || current.refs.some((v, i) => v !== pair[i]);
-  $("#runReview").textContent = current?.report ? "Run again" : "Run review";
+  const status = $("#reviewStatus");
+  $("#reviewNav").hidden = !current?.files.length && !running;
+  status.textContent = "";
+  status.title = "";
+  if (running) {
+    const {action, events, stopping} = data.active;
+    status.textContent = stopping ? "Stopping…" : action === "evidence" ? "Loading code…" :
+      events.at(-1)?.text || "Checking revisions…";
+    status.title = events.filter(e => e.tool).map(e => e.tool).join(" → ");
+  } else if (result) {
+    if (result.id !== lastResult) {
+      lastResult = result.id;
+      if (comparing && result.action === "compare" && result.error) comparisonError(result.error, result.field);
+      if (result.action === "evidence" && result.evidence && pending && !changed) evidence(result.evidence);
+    }
+    if (result.error && result.action !== "compare") status.append(element("span", result.error, "error"));
+  }
+  if (!running) clearReviewRequest();
+  $("#reviewReady").hidden = !report.hidden || !current?.report || running || !!status.textContent;
 }
 
 export function reviewControls(data, busy) {
   locked = busy || Boolean(data.active);
-  for (const el of document.querySelectorAll("#switch button, #review input, .evidenceLink")) el.disabled = locked;
-  $("#stopReview").hidden = !actions.includes(data.active?.action);
-  $("#stopReview").disabled = busy || !data.active?.cancellable || data.active.stopping;
-  $("#runReview").hidden = !$("#stopReview").hidden;
+  for (const el of document.querySelectorAll("#switch button, #review input, .evidenceLink, #findingNav button")) el.disabled = locked;
+  const stop = $("#stopReview");
+  stop.hidden = !actions.includes(data.active?.action);
+  stop.disabled = busy || !data.active?.cancellable || data.active.stopping;
+  stop.textContent = data.active?.action === "evidence" ? "Cancel loading" : "Stop";
+  $("#runReview").hidden = !stop.hidden;
   matchPair();
 }

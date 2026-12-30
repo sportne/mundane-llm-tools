@@ -1,9 +1,9 @@
 import { updateTools } from "./tools.js";
 import { updateConversation } from "./conversation.js";
-import { reviewPage, reviewControls } from "./review.js";
+import { clearReviewRequest, reviewPage, reviewControls } from "./review.js";
 import { portPage, portControls } from "./port.js";
 import { element, format } from "./format.js";
-import { setupSessions, updateSessions, sessionControls } from "./sessions.js";
+import { setupSessions, updateSessions, sessionControls, confirmDraft } from "./sessions.js";
 import { permissions, approvalControls, showProposal, writeReceipts } from "./approval.js";
 
 const $ = selector => document.querySelector(selector);
@@ -85,6 +85,12 @@ function draft(text) {
   prompt.focus();
 }
 
+function offerDraft(text) {
+  if (prompt.disabled) return;
+  if (prompt.value.trim() && prompt.value !== text) confirmDraft(() => draft(text));
+  else draft(text);
+}
+
 function configure(data) {
   document.title = data.name + " · Mundane";
   $("#workspace").textContent = data.name;
@@ -112,7 +118,7 @@ function configure(data) {
     $(".suggestions button:nth-child(3) use").setAttribute("href", "#file");
   }
   document.querySelectorAll(".suggestions button").forEach((button, i) => {
-    button.onclick = () => draft(suggestions[i]);
+    button.onclick = () => offerDraft(suggestions[i]);
   });
 }
 
@@ -142,6 +148,7 @@ function composerControls() {
 function resize() {
   prompt.style.height = "auto";
   prompt.style.height = prompt.scrollHeight + "px";
+  $("#draftScope").hidden = !prompt.value.trim();
   composerControls();
 }
 prompt.oninput = resize;
@@ -176,7 +183,7 @@ function renderTurn(turn, active) {
   } else if (turn.error) {
     answer.append(element("div", turn.error, "error"));
     const retry = element("button", "Edit and retry", "retry");
-    retry.onclick = () => draft(turn.question);
+    retry.onclick = () => offerDraft(turn.question);
     answer.append(retry);
   } else {
     format(answer, turn.answer);
@@ -341,8 +348,11 @@ async function submit(path, body) {
     if (response.ok) {
       if (leaving) discardOnSwitch = originalDraft;
       if (path === "chat" && prompt.value === body.question) draft("");
-    } else if (response.status === 409) notice("The workspace changed. Check the latest state.");
-    else notice("Request rejected. Check your message and try again.");
+    } else {
+      clearReviewRequest();
+      notice(response.status === 409 ? "The workspace changed. Check the latest state." :
+        "Request rejected. Check your message and try again.");
+    }
   } catch {
     notice("Request unconfirmed. Check the current state before resending.");
   }

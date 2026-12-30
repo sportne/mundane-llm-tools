@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from test_browser import BrowserCase, Chat, EDIT, READ
 from mundane.browser.demo import DemoClient, DemoJira, call, repository
+from mundane.browser.reviews import review_details
 from mundane.tools.jira import TOOLS
 from mundane.browser.migrations import Dashboard
 from mundane.config import SSHSettings
@@ -31,7 +32,7 @@ class Workflows(BrowserCase):
             self.assertIn("Simulated Jira issue", answer)
 
     def repo(self):
-        (self.root / "test_stock.py").write_text("assert can_fulfill(5, 5)\n")
+        (self.root / "test_stock.py").write_text("from stock import can_fulfill\n\nassert can_fulfill(5, 5)\n")
         repository(self.root)
 
     def remote(self):
@@ -48,6 +49,9 @@ class Workflows(BrowserCase):
         state = self.action("compare", base="baseline", head="HEAD")
         pair = state["comparison"]
         self.assertEqual(pair["files"], [{"path": "stock.py", "status": "M"}])
+        preview = state["result"]["evidence"]
+        self.assertIn("available > requested", preview["text"])
+        self.assertEqual(pair["findings"], [])
         self.assertEqual(len(self.provider.requests), 1)
         subprocess.run(["git", "branch", "-f", "baseline", "HEAD"], cwd=self.root, check=True,
                        env={k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")})
@@ -57,21 +61,105 @@ class Workflows(BrowserCase):
         self.assertEqual(state["turns"][0]["question"], "Private chat")
         self.assertTrue(state["dirty"])
         self.assertEqual(state["comparison"]["report"], "See head:stock.py:2")
+        self.assertEqual(state["comparison"]["findings"], [])
+        self.assertNotIn("evidence", state["result"])
         self.assertNotIn("Private chat", str(self.provider.requests[-1]))
         self.assertNotIn("DO NOT USE WORKTREE", str(self.provider.requests[-1]))
         self.assertIn(pair["base"], str(self.provider.requests[-1]))
         self.assertNotIn("edit_file", str(self.provider.requests[-1]))
-        for kind in ("files", "references"):
-            state = self.action("evidence", comparison=pair["id"], kind=kind, index=0)
-            self.assertIn("available > requested", state["result"]["evidence"]["text"])
+        args = dict(comparison=pair["id"], index=0)
+        self.assertEqual(self.action("evidence", kind="files", **args)["result"]["evidence"], preview)
+        state = self.action("evidence", kind="references", **args)
+        self.assertIn("available > requested", state["result"]["evidence"]["text"])
+        self.assertEqual(state["result"]["evidence"]["patch"], preview["text"])
         self.assertEqual(state["count"], 1)
+
+    def test_demo_review_distinguishes_primary_line_and_supporting_test(self):
+        self.repo()
+        self.chat.client = DemoClient(self.chat.client.model)
+        pair = self.action("compare", base="baseline", head="HEAD")["comparison"]
+        with patch("mundane.browser.demo.pause"):
+            review = self.action("review", comparison=pair["id"])["comparison"]
+        finding, = review["findings"]
+        self.assertEqual(finding["primary"], 0)
+        self.assertEqual(finding["severity"], "High")
+        self.assertEqual(finding["title"], "Exact-stock orders are rejected")
+        self.assertIn("`head:test_stock.py:3`", finding["body"])
+        self.assertIn("## Coverage", review["report"])
+        self.assertNotIn("## Coverage", finding["body"])
+        self.assertEqual(review["references"], [dict(side="head", path="stock.py", line=2),
+                                                dict(side="head", path="test_stock.py", line=3)])
+        source = self.action("evidence", comparison=pair["id"], kind="references", index=1)["result"]["evidence"]
+        self.assertIn("3: assert can_fulfill", source["text"])
+        self.assertNotIn("patch", source)
+
+    def test_review_anchors_only_explicit_headings_outside_code(self):
+        report = """See `head:order.py:4`.
+
+### Medium · Removed guard — `base:old file.py:2`
+The caller in `head:order.py:4` passes zero.
+
+~~~~md
+### High · Quoted heading — `head:order.py:4`
+~~~
+~~~~
+
+### Low · Outdated hint — `head:order.py:4`
+Fix the hint."""
+        details = review_details(report)
+        self.assertEqual(details["report"], report)
+        self.assertEqual(len(details["references"]), 2)
+        first, second = details["findings"]
+        self.assertEqual(first["primary"], 1)
+        self.assertIn("Quoted heading", first["body"])
+        self.assertEqual(second, dict(severity="Low", title="Outdated hint", primary=0, body="Fix the hint."))
+        for text in ("No regression at head:stock.py:2", "```md\n" + report + "\n```",
+                     "### High · Two sites `base:x:3` — `head:x:4`\nUnclear.",
+                     "### High · Empty — `head:x:4`\n## Coverage\nReviewed."):
+            details = review_details(text)
+            self.assertEqual(details["report"], text)
+            self.assertTrue(details["references"])
+            self.assertEqual(details["findings"], [])
+
+    def test_review_optional_patch_failure_keeps_comparison_and_source(self):
+        self.repo()
+        self.provider.steps.append({"text": "See head:stock.py:2"})
+        with patch("mundane.browser.reviews.patch", side_effect=ValueError("No patch")):
+            state = self.action("compare", base="baseline", head="HEAD")
+            self.assertNotIn("evidence", state["result"])
+            pair = state["comparison"]
+            self.action("review", comparison=pair["id"])
+            state = self.action("evidence", comparison=pair["id"], kind="references", index=0)
+            self.assertIn("available > requested", state["result"]["evidence"]["text"])
+            self.assertNotIn("patch", state["result"]["evidence"])
+            self.assertIn("error", self.action("evidence", comparison=pair["id"], kind="files", index=0)["result"])
+
+    def test_stopped_review_comparison_never_publishes_a_stale_patch(self):
+        self.repo()
+        pair = self.action("compare", base="HEAD", head="HEAD")["comparison"]
+
+        def stop(workspace, path):
+            self.assertTrue(self.chat.cancel(self.chat.sequence))
+            return "Cancelled preview"
+
+        with patch("mundane.browser.reviews.patch", stop):
+            state = self.action("compare", base="baseline", head="HEAD")
+        self.assertEqual(state["comparison"], pair)
+        self.assertIn("Stopped", state["result"]["error"])
+        self.assertNotIn("evidence", state["result"])
 
     def test_bad_refs_stale_actions_and_empty_review(self):
         self.repo()
         self.action("compare", base="", head="HEAD", status=400)
         self.action("port", task="list", status=400)
-        self.assertIn("error", self.action("compare", base="--help", head="HEAD")["result"])
-        pair = self.action("compare", base="HEAD", head="HEAD")["comparison"]
+        for field, ref in (("base", "--help"), ("head", "missing-branch")):
+            result = self.action("compare", **{"base": "HEAD", "head": "HEAD", field: ref})["result"]
+            self.assertEqual(result["field"], field)
+            self.assertIn("local branch", result["error"])
+            self.assertNotIn(ref, result["error"])
+        state = self.action("compare", base="HEAD", head="HEAD")
+        self.assertNotIn("evidence", state["result"])
+        pair = state["comparison"]
         self.action("evidence", kind="files", index=0, comparison=pair["id"], path="a", status=400)
         self.assertIn("error", self.action("review", comparison=0)["result"])
         self.assertIn("No changes", self.action("review", comparison=pair["id"])["comparison"]["report"])
@@ -93,6 +181,7 @@ class Workflows(BrowserCase):
     def test_remote_review(self):
         self.repo()
         self.remote()
+        self.assertEqual(self.action("compare", base="missing", head="HEAD")["result"]["field"], "base")
         pair = self.action("compare", base="baseline", head="HEAD")["comparison"]
         result = self.action("evidence", comparison=pair["id"], kind="files", index=0)["result"]
         self.assertIn("available > requested", result["evidence"]["text"])
@@ -131,9 +220,9 @@ class Workflows(BrowserCase):
             (self.root / name).mkdir()
         return self.action("port", task="create", name="sample", source="legacy", target="target")
 
-    def migrate(self, task, answers):
+    def migrate(self, task, answers, **options):
         self.request("/api/action", dict(action="port", task=task, name="sample",
-                                        revision=self.request()["revision"]), status=202)
+                                        revision=self.request()["revision"], **options), status=202)
         return self.respond(answers)
 
     def test_pause_queued_create_does_not_touch_the_host_or_store(self):
@@ -240,6 +329,50 @@ class Workflows(BrowserCase):
                                         choose("writes", "file"), True, choose("continue", "no")])
         self.assertEqual(state["migration"]["components"][0]["status"], "complete")
         self.assertIsNone(state["migration"]["final"])
+        self.assertEqual(state["result"]["message"], "Paused · before final review")
+
+    def test_port_plan_blocks_invalid_order_but_allows_exclusion_warnings(self):
+        self.dashboard()
+
+        def edit(answer, errors):
+            def respond(state, ids):
+                self.assertEqual(state["approval"]["errors"], errors)
+                self.request("/api/reply", dict(ids, answer=answer), status=202)
+            return respond
+
+        order = ["Move stock before tests."]
+        result = self.migrate("resume", [
+            "Port stock", "extend", edit("order tests stock", []), edit("approve", order),
+            edit("exclude stock", order), edit("exclude tests", []),
+            edit("include stock", ["Include at least one component."]),
+            edit("include tests", []), edit("order stock tests", order), edit("approve", []),
+            "guided", "file", True, "no"])
+        self.assertEqual(result["result"]["message"], "Paused · before tests")
+        self.assertEqual(result["result"]["pausedTask"], "resume")
+
+    def test_port_guided_skips_exclusions_and_paused_dry_run_stays_read_only(self):
+        self.dashboard()
+        paused = self.migrate("plan", ["Port stock", "extend", None])
+        self.assertEqual(paused["result"]["pausedTask"], "plan")
+        self.assertIn("plan editing", paused["result"]["message"])
+        state = self.migrate("resume", ["exclude tests", "approve", "guided", "file", True, "no"])
+        self.assertEqual(state["result"]["message"], "Paused · before final review")
+
+    def test_port_interrupted_assessment_and_repair_distinguish_saved_work(self):
+        from mundane.interaction import Cancelled
+        self.dashboard()
+        self.migrate("resume", ["Port stock", "extend", "approve", "guided", "file", True, "no"])
+        assessment = self.migrate("instruct", [None], text="Revise stock")
+        self.assertEqual(assessment["result"]["pausedTask"], "instruct")
+        self.assertNotIn("Revise stock", assessment["migration"]["report"])
+        self.assertEqual(assessment["migration"]["components"][1]["status"], "pending")
+        with patch("mundane.browser.migrations.Workflow.run", side_effect=Cancelled):
+            early = self.migrate("repair", [], text="Fix stock")
+        self.assertEqual(early["result"]["pausedTask"], "repair")
+        self.assertFalse(early["migration"]["repairPending"])
+        with patch("mundane.browser.migrations.Workflow.change", side_effect=Cancelled):
+            saved = self.migrate("repair", [], text="Fix stock")
+        self.assertTrue(saved["migration"]["repairPending"])
 
     def test_port_plan_pause_resume_and_approve(self):
         self.assertEqual(self.dashboard()["migration"]["name"], "sample")
@@ -252,6 +385,9 @@ class Workflows(BrowserCase):
         self.assertFalse(list((self.root / "target").iterdir()))
         paused = self.migrate("resume", ["approve", "automatic", "file", None])
         self.assertTrue(paused["migration"]["approved"])
+        self.assertEqual(paused["result"]["message"], "Paused · file approval for target/stock.js")
+        self.assertNotIn("export const", str(paused["result"]))
+        self.assertIsNone(paused["approval"])
         self.assertFalse(list((self.root / "target").iterdir()))
         state = self.migrate("resume", [True, True])
         self.assertNotIn("error", state["result"])
@@ -269,10 +405,23 @@ class Workflows(BrowserCase):
         self.assertEqual(original["migration"]["policy"], "destination")
         paused = self.migrate("reapprove", ["unattended", "file", None])
         self.assertIn("Paused", paused["result"]["message"])
+        self.assertEqual(paused["result"]["pausedTask"], "reapprove")
         reopened = self.action("port", task="open", name="sample")
         self.assertEqual(paused["migration"], reopened["migration"])
         self.assertEqual(paused["migration"]["policy"], "destination")
         self.assertEqual(paused["migration"]["mode"], "guided")
+
+    def test_port_pause_after_reapproval_continues_without_repeating_setup(self):
+        self.dashboard()
+        self.migrate("resume", ["Port stock", "extend", "approve", "guided", "file", None])
+        # Even if the selected permissions are unchanged, setup has committed.
+        interrupted = self.migrate("reapprove", ["guided", "file", None])
+        self.assertEqual(interrupted["result"]["pausedTask"], "resume")
+        guided = self.migrate("reapprove", ["guided", "file", True, "no"])
+        self.assertEqual(guided["result"]["pausedTask"], "resume")
+        self.assertEqual(guided["result"]["message"], "Paused · before tests")
+        finished = self.migrate(guided["result"]["pausedTask"], [True, "yes"])
+        self.assertEqual(finished["migration"]["final"], "complete")
 
     def test_failed_save_preserves_error_and_clears_unverified_view(self):
         self.dashboard()
@@ -316,7 +465,7 @@ class Workflows(BrowserCase):
         result = self.migrate("resume", ["Convert stock", "extend", "approve", "guided", "file", confirm])
         self.assertEqual(result["migration"]["checkpoint"], "confirmed")
         self.assertEqual(result["migration"]["checks"][-1]["status"], "cancelled")
-        self.assertIn("Paused", result["result"]["message"])
+        self.assertEqual(result["result"]["message"], "Paused · baseline checks")
 
     def test_check_output_and_approval_scope(self):
         self.dashboard({"test": [sys.executable, "-c", "print('test complete')"]})

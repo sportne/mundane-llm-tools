@@ -1,6 +1,6 @@
 [hidden] { display: none !important }
 #switch { display: flex; align-items: center; gap: 2px; background: var(--side); border-radius: 11px; padding: 3px; margin: 0 12px 0 auto; border: 1px solid var(--line) }
-#switch button, .work button, #evidence button { font-size: 14px; display: flex; align-items: center; justify-content: center; gap: 7px; font-weight: 500; padding: 7px 12px }
+#switch button, .work button { font-size: 14px; display: flex; align-items: center; justify-content: center; gap: 7px; font-weight: 500; padding: 7px 12px }
 #switch button { font-size: 13px; white-space: nowrap }
 #switch svg { width: 16px; height: 16px }
 #switch button[aria-pressed=true] { color: var(--ink); background: var(--surface); box-shadow: var(--shadow) }
@@ -31,20 +31,58 @@
 .bar { margin-bottom: 24px }
 .bar h1, .bar h2 { margin: 0 auto 0 0; font-size: 27px; letter-spacing: -.035em }
 .row { margin: 15px 0 }
-.pair { padding-bottom: 21px; color: var(--muted); border-bottom: 1px solid var(--line) }
-.pair code { padding: 4px 9px; border-radius: 6px; background: var(--soft); color: var(--text) }
+#reviewDesk, #changes, #source { display: flex; flex-direction: column; min-height: 0; min-width: 0 }
+#reviewDesk { padding: 0 clamp(16px, 2.6vw, 44px); overflow: auto }
+#review .reviewBar { margin: 22px 0 12px; gap: 12px }
+#review .reviewBar h1 { margin: 0; font-size: 24px }
+.reviewBar button { margin-left: auto }
+.pair { color: var(--muted); min-width: 0; font-size: 13px }
+.pair code { padding: 4px 9px; border-radius: 6px; background: var(--soft); color: var(--text); max-width: 17vw; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+#compareError, .work input[aria-invalid=true] { color: var(--ink); border-color: var(--accent) }
+#previousReview { background: var(--tint); color: var(--ink); border-radius: 8px; padding: 8px 12px; font-size: 14px }
+#reviewNav, .codeBar, #findingNav { display: flex; align-items: center; gap: 8px; flex-wrap: wrap }
+#reviewNav { border-bottom: 1px solid var(--line); margin-bottom: 18px }
+#reviewNav button { border: 0; border-radius: 0; color: var(--muted); background: none; padding: 10px 12px; border-bottom: 2px solid transparent }
+#reviewNav button:hover, #reviewNav #reviewReady { color: var(--ink) }
+#reviewNav button[aria-pressed=true] { border-color: var(--accent); color: var(--text); font-weight: 600 }
+#reviewStatus, #reviewReady { margin-left: auto; font-size: 13px; color: var(--muted) }
+#reviewStatus:empty { display: none }
+#reviewStatus { max-width: 60%; max-height: 12vh; overflow: auto }
+#files [aria-current=true] { background: var(--tint); color: var(--ink) }
+#files code { font-size: 13px; white-space: pre-wrap }
+#files button span { margin-left: auto; background: var(--surface); border: 1px solid var(--line); min-width: 23px; border-radius: 10px; text-align: center; font-size: 12px }
+#review button[aria-busy=true] { opacity: 1; cursor: progress; border-color: var(--accent) }
 .intro { padding: 8vh 0; max-width: 490px; margin: auto; text-align: center }
 .intro h3 { margin-bottom: 10px; letter-spacing: -.025em; font-size: 22px }
 .intro p { font-size: 15px; line-height: 1.65 }
-#reviewStatus:not(:empty) { margin-bottom: 22px }
+#report { overflow: auto; padding: 0 max(5px, (100% - 840px)/2) 30px }
 #report .answer { margin-bottom: 22px }
+#report .answer > :first-child { margin-top: 2px }
+#report h5 { margin: 1em 0 .5em; font-size: 16px }
 #report .answer + h2 { margin: 8px 0 }
 #report .row:last-child { border-top: 1px solid var(--line); padding-top: 20px }
-#evidence { padding: 0; width: min(900px, 92vw); max-height: 84vh; background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 14px }
-#evidence .bar { padding: 13px 22px; margin: 0; border-bottom: 1px solid var(--line) }
-#evidence h2 { font-size: 17px; overflow-wrap: anywhere }
-#evidence pre { background: var(--paper); margin: 0; padding: 14px 0; max-height: 65vh; overflow: auto; font-size: 14px; outline-offset: -2px }
-#evidence pre div { padding: 1px 22px; width: max-content; min-width: 100% }
+#changes, #source { border: 1px solid var(--line); background: var(--surface); border-radius: 12px; margin-bottom: 20px; overflow: hidden }
+.codeBar { padding: 10px 14px; border-bottom: 1px solid var(--line) }
+.codeBar > strong { margin-right: auto; font: 600 14px ui-monospace, Consolas, monospace; white-space: pre-wrap; max-height: 12vh; overflow: auto }
+#changes .diffModes { margin-left: 4px }
+#findingNav { font-size: 13px; color: var(--muted) }
+#findingNav button { padding: 3px 9px }
+#changes .patch { border: 0 }
+.patchInfo summary { font-size: 12px; color: var(--muted); padding: 6px 18px; border-bottom: 1px solid var(--line) }
+#changes .line.focusLine { box-shadow: inset 3px 0 var(--accent); outline: none }
+.finding { margin: 10px 18px 15px; padding: 12px 16px; background: var(--paper); border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 9px; font: 15px/1.5 "Segoe UI", sans-serif; box-shadow: var(--shadow) }
+.finding summary { cursor: pointer; font-weight: 600 }
+.finding summary small { float: right; font-weight: 400; padding-left: 8px }
+.finding summary span { float: none; font-size: 12px; background: var(--soft); border-radius: 5px; padding: 3px 7px; margin: 0 8px 0 5px }
+.finding .high { background: var(--remove-bg); color: var(--minus) }
+.finding .medium { background: var(--tint); color: var(--ink) }
+.finding .answer { margin: 0; padding: 0; font: inherit; white-space: normal }
+.finding .answer p { padding: 0; color: var(--text) }
+.finding .answer pre { padding: 9px 12px; color: var(--text) }
+.finding .answer code { font-family: ui-monospace, Consolas, monospace }
+#changes .finding > button { color: var(--ink); padding: 3px 0; border: 0; background: none; font-size: 13px }
+#source pre { margin: 0; padding: 14px 0; overflow: auto; font-size: 14px; outline-offset: -2px }
+#source pre div { padding: 1px 22px; width: max-content; min-width: 100% }
 .addition { background: #52b28524; color: var(--ok) }
 .deletion { background: #df524522; color: #c24840 }
 .dark .deletion { color: #ffa498 }
@@ -74,8 +112,9 @@
 #newMigration { border-top: 1px solid var(--line); margin-top: 22px; padding-top: 14px }
 #newMigration summary { font-size: 14px; font-weight: 600 }
 #portActions { border-top: 1px solid var(--line); margin-top: 22px }
-#resume { margin-left: auto }
 #portStatus { color: var(--muted); font-size: 14px }
+.verification { display: flex; flex-wrap: wrap; gap: 10px 24px; margin-top: 10px; font-size: 14px }
+.verification small { display: block }
 .componentGrid { display: grid; grid-template-columns: minmax(155px, 35%) minmax(0,1fr); gap: 16px; margin: 20px 0; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); padding: 16px }
 .componentGrid p { margin: 9px 0 0; font-size: 13px; color: var(--muted) }
 @media (max-width: 890px) {
@@ -89,4 +128,3 @@
 }
 .answer button.evidenceLink { display: inline-flex; vertical-align: baseline; padding: 0 4px }
 .answer .evidenceLink code { background: none; padding: 0 }
-#evidence::backdrop { background: #1117 }

@@ -4,14 +4,29 @@ import { writeLabel } from "./approval.js";
 // Only the visible page is formatted. Exports fetch every public turn on demand.
 const $ = selector => document.querySelector(selector);
 const transcript = $("#transcript");
+const scroll = $("#scroll");
+const latest = $("#latest");
 const menu = $("#exportMenu");
 let state, request, render, notice, start = 0, end = 0, generation = 0, loading = false;
 
+function latestControl() {
+  if (!state) return;
+  const single = state.count <= state.pageSize;
+  latest.hidden = !state.count || (end >= state.count && scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop <= 2);
+  $("#paging").hidden = single && latest.hidden;
+  $("#paging").classList.toggle("single", single);
+}
+
+scroll.addEventListener("scroll", latestControl);
+const resize = new ResizeObserver(latestControl);
+resize.observe(scroll);
+resize.observe(transcript);
+
 function pageControls() {
-  $("#paging").hidden = state.count <= state.pageSize;
+  latestControl();
+  latest.disabled = loading;
   $("#older").disabled = loading || !start;
   $("#newer").disabled = loading || end >= state.count;
-  $("#latest").hidden = end >= state.count;
   $("#range").textContent = loading ? "Loading…" : (start + 1) + "–" + end + " of " + state.count;
 }
 
@@ -33,7 +48,7 @@ async function fetchTurns(data, offset) {
   return result.json();
 }
 
-async function navigate(offset, latest = false) {
+async function navigate(offset, atEnd) {
   const id = ++generation;
   loading = true;
   pageControls();
@@ -43,7 +58,10 @@ async function navigate(offset, latest = false) {
     // Align pages to the newest entry. Only the oldest page can be short.
     const remainder = state.count % state.pageSize;
     show(offset, !offset && remainder ? turns.slice(0, remainder) : turns);
-    $("#scroll").scrollTop = latest ? $("#scroll").scrollHeight : 0;
+    // A live request is pinned after every page, outside its numbered entries.
+    const pending = $("#pending");
+    if (end < state.count && atEnd && pending) pending.previousElementSibling.scrollIntoView({block: "end"});
+    else scroll.scrollTop = atEnd ? scroll.scrollHeight : 0;
     notice();
   } catch {
     if (id === generation) notice("Could not load this page. Check the latest chat and try again.");
@@ -55,9 +73,12 @@ async function navigate(offset, latest = false) {
   }
 }
 
-$("#older").onclick = () => navigate(Math.max(0, start - state.pageSize));
-$("#newer").onclick = () => navigate(end);
-$("#latest").onclick = () => navigate(Math.max(0, state.count - state.pageSize), true);
+$("#older").onclick = () => navigate(Math.max(0, start - state.pageSize), true);
+$("#newer").onclick = () => navigate(end, false);
+latest.onclick = () => {
+  if (end < state.count) navigate(Math.max(0, state.count - state.pageSize), true);
+  else scroll.scrollTop = scroll.scrollHeight;
+};
 
 export function updateConversation(data, get, renderTurn, notify) {
   const reset = !state || data.reset;

@@ -17,7 +17,7 @@ export function permissions(data) {
   $("#writable").textContent = data.writable.join("\n") || "No write access";
   if (automatic) {
     $(".badge").title = "The configured model can write in permitted directories without asking.";
-    $(".hint").textContent = "Automatic writes enabled. Files can change without a preview.";
+    $("#composerHint").textContent = "Automatic writes enabled. Files can change without a preview.";
     $(".hint").classList.add("automatic");
   }
 }

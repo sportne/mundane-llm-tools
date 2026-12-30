@@ -61,8 +61,10 @@ function textAnswer(title, placeholder, label, answer) {
   return row(send);
 }
 
-function plan(migration, dryRun, answer) {
+function plan(migration, item, answer) {
   const parts = migration.components;
+  const dryRun = item.kind === "dryRun";
+  const errors = item.errors || [];
   heading.textContent = dryRun ? "Edit the plan" : "Review the plan";
   const strategy = tests.find(([key]) => key === migration.tests);
   content.append(element("p", (strategy?.[1] || "Tests") + " · Changes to this plan are saved as you go."));
@@ -96,10 +98,12 @@ function plan(migration, dryRun, answer) {
   });
   content.append(list);
   for (const note of migration.recommendations) content.append(element("p", "Proposed decision · " + note));
-  for (const gap of migration.gaps) content.append(element("p", gap, "error"));
+  for (const gap of migration.gaps) {
+    if (!errors.includes(gap)) content.append(element("p", gap, "error"));
+  }
   const back = () => {
     content.replaceChildren();
-    plan(migration, dryRun, answer);
+    plan(migration, item, answer);
     heading.focus();
   };
   const cancel = button("Back to plan", "Return without changing the plan.", back);
@@ -115,14 +119,22 @@ function plan(migration, dryRun, answer) {
       value => answer("revise " + value)).append(cancel);
     content.querySelector("textarea").focus();
   });
-  row(changeTests, revise, dryRun
+  const accept = dryRun
     ? button("Finish planning", "Keep the plan and return without running it.", () => answer("save"), "primary")
     : button("Approve plan", "Accept this plan and choose how to run it. No files are written yet.",
-      () => answer("approve"), "primary"));
+      () => answer("approve"), "primary");
+  if (errors.length) {
+    const reason = element("p", "Approval blocked. " + errors.join(" "), "error");
+    reason.id = "planErrors";
+    reason.setAttribute("role", "alert");
+    content.append(reason);
+    accept.disabled = true;
+    accept.setAttribute("aria-describedby", reason.id);
+  }
+  row(changeTests, revise, accept);
 }
 
 const decisions = {
-  continue: ["Component reviewed", "Continue to the next component or the final review?", "Continue", "Pause here"],
   correction: ["Apply a correction?", "Attempt a fix for the review findings under the current write policy.", "Try correction", "Leave unresolved"],
   failures: ["Baseline checks failed", "Inspect the failures below before deciding whether to continue.", "Continue anyway", "Pause here"],
   destination: ["Allow directory writes?", "", "Allow writes for this migration", "Decline"],
@@ -146,10 +158,17 @@ export function ask(item, migration, submit) {
     case "mode": options("How should the migration run?", modes, answer); break;
     case "writes": options("How should file changes be approved?", writes, answer); break;
     case "plan":
-    case "dryRun": plan(migration, item.kind === "dryRun", answer); break;
+    case "dryRun": plan(migration, item, answer); break;
     case "goal":
-      textAnswer("What would you like to migrate?", "Describe the source, destination and intended behavior…", "Continue", answer);
+      textAnswer("What would you like to migrate?", "Describe the source, destination and intended behavior…", "Choose test strategy", answer);
       break;
+    case "continue": {
+      heading.textContent = "Component reviewed";
+      const label = "Continue to " + (item.next || "final review");
+      row(button("Pause here", "Save this checkpoint.", () => answer("no")),
+        button(label, label, () => answer("yes"), "primary"));
+      break;
+    }
     case "retry":
       textAnswer("How should this component be retried?", "Give the model additional instructions…", "Retry", answer)
         .append(button("Defer component", "Mark it as blocked and continue with other work.", () => answer("defer")));

@@ -28,6 +28,8 @@ export function parsePatch(text) {
 function line(row, side) {
   if (!row) return element("div", undefined, "blank");
   const node = element("div", undefined, "line" + (row.sign === "+" ? " plus" : row.sign === "-" ? " minus" : ""));
+  if (side !== "right" && row.left) node.dataset.base = row.left;
+  if (side !== "left" && row.right) node.dataset.head = row.right;
   if (side !== "right") node.append(element("span", row.left));
   if (side !== "left") node.append(element("span", row.right));
   const code = element("code", row.text);
@@ -42,22 +44,22 @@ function pair(left, right) {
   return node;
 }
 
-export function renderPatch(view, text, labels) {
-  const dialog = view.closest("dialog");
-  const controls = dialog.querySelector(".diffModes");
+export function renderPatch(view, text, labels, afterDraw) {
+  const panel = view.parentElement;
+  const controls = panel.querySelector(".diffModes");
   const large = text.length > 750000 || text.split("\n", 10001).length > 10000;
   controls.replaceChildren();
   controls.hidden = !text || large;
-  dialog.classList.remove("split");
+  panel.classList.remove("split");
   view.replaceChildren();
   if (controls.hidden) {
     if (large) view.append(element("p", "Large patch shown in unified view."), element("pre", text));
-    else view.append(element("p", dialog.id === "approval" ? "Create an empty file." : "No patch available."));
+    else view.append(element("p", panel.id === "approval" ? "Create an empty file." : "No patch available."));
     return;
   }
   const rows = parsePatch(text);
   function draw(split) {
-    dialog.classList.toggle("split", split);
+    panel.classList.toggle("split", split);
     for (const button of controls.children) {
       button.setAttribute("aria-pressed", String(split === (button === controls.lastChild)));
     }
@@ -84,6 +86,7 @@ export function renderPatch(view, text, labels) {
       }
     }
     view.replaceChildren(fragment);
+    afterDraw?.();
   }
   for (const label of ["Unified", "Side by side"]) {
     const button = element("button", label);

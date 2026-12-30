@@ -22,7 +22,10 @@ Use the same session store, scope checks, locks, retention and compaction
 as interactive terminal chat. Start fresh and list compatible scoped
 sessions. Let the user choose the first save name locally. Require explicit
 confirmation before deleting an inactive session or discarding unsaved
-context. A stale selection cannot authorize changes to a different session.
+context. Keep rejected names editable in place. Match spaces and hyphens
+equally in the session filter. Unsent drafts belong to the tab. Ask before
+replacing a draft with a suggestion or retry. A stale selection cannot
+authorize changes to a different session.
 Switch the transcript and context together. Page the displayed transcript
 and export all its pages as Markdown, text or JSON. Include user exchanges,
 final answers, saved summaries, errors and file outcomes. Exclude internal
@@ -55,7 +58,12 @@ independently of the model response, including on cancellation or failure.
 Compare two commits in the configured repository using the existing
 workspace preparation and read-only review tools. Pin both IDs before
 review. Keep chat context, history, write tools and uncommitted files out
-of the review. Present the report, scoped file list and cited lines.
+of the review. Show the scoped file list, persistent changes and narrative
+overview for the same comparison. Place inline findings only at explicit
+primary locations matching the revision side, path and patch line.
+Keep the whole report available when a finding cannot be placed. Link
+supporting evidence to pinned code. Distinguish the previous result from
+edited inputs or a failed comparison, even when opening a citation.
 Copy and download the report locally. Keep the latest comparison in
 server memory across page reloads.
 
@@ -69,8 +77,11 @@ response to a unique pending prompt. Use the workflow's question type
 and eligible IDs to choose controls. Treat model questions as plain text.
 Allow pausing creation until directory checks finish and before writing
 the first checkpoint. Never accept a command definition
-over HTTP. Show components, dependencies, check results, recovery state,
-approvals and reports. Permit setup and inspection without a model.
+over HTTP. Explain blocking plan errors at the approval action. Name the
+next guided step and keep resume actions beside the paused state. Show
+build and test outcomes separately from integration review completion.
+Show components, dependencies, recovery state, approvals and reports.
+Permit setup and inspection without a model.
 
 ### Software migration
 
@@ -137,8 +148,9 @@ must be available in smaller pieces by file or range.
 
 The review prompt asks for regressions introduced by the change. Follow
 changed behavior into callers, dependencies, and tests where relevant.
-Order findings by impact. For each, cite a revision, path, and line,
-describe a concrete failure scenario, and explain the consequence. Report
+Start with an overall assessment. Order findings by impact. For each, give
+a severity and cite a primary revision, path and line in its heading.
+Describe a concrete failure scenario, consequence and suggested fix. Report
 missing evidence or incomplete coverage. Say when no actionable issues
 were found. An empty diff can be reported immediately without a model call.
 For a restricted review, state the permitted scope and qualify any claim

@@ -38,6 +38,7 @@ class Workflow:
         self.ask = ask
         self.retries = retries
         self.reviewer = None
+        self.reapproved = False
 
     def turn(self, prompt, task, *, stage="planning", save=None):
         """Only conversion and repair turns can receive side-effect tools."""
@@ -332,6 +333,8 @@ class Workflow:
                     part.pop("reason", None)
             state.pop("final", None)
             self.record.save()
+            # A pause from here on should not repeat approvals or retry blocked work again.
+            self.reapproved = True
         access = self.record.workspace.access
         if access.write_approval == "disabled" or not access.writable:
             raise ValueError("Destination writes are disabled. Restore access to continue.")

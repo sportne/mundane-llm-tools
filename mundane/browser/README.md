@@ -27,7 +27,9 @@ you use the current chat.
   a link and fenced code. Links open only when clicked. HTML and images
   stay as text. Very large or markup-heavy replies use plain text.
 - Open **long-conversation** for 120 turns. **Older**, **Newer** and
-  **Latest** move through pages of up to 24 entries. **Activity** shows
+  **Latest** move through pages of up to 24 entries. **Older** lands on
+  the last exchange of the preceding page. **Newer** starts at the next
+  exchange. **Latest** returns to the end even within a page. **Activity** shows
   up to 60 events from the current or most recent chat turn. A page reload
   keeps that activity. Opening another session or starting a new chat
   clears it. File outcomes stay with their turns in the live transcript,
@@ -44,17 +46,23 @@ you use the current chat.
   The demo uses an offline Jira fixture for both actions.
 - Switch between **Unified** and **Side by side** in a file approval
   or a commit patch. The tab remembers the choice. Very large patches
-  use a plain unified view to keep the dialog responsive.
+  use a plain unified view to keep the interface responsive.
 
 ## Review two commits
 
 1. Choose **Commit review**. The demo creates a private repository with
    `baseline` and `HEAD`. Select **Compare commits** to pin the two IDs
-   without making a model request. Select **stock.py** to see its patch.
-2. Select **Run review**. Follow tool activity or select **Stop**. The
-   scripted reviewer reads the committed patch, source and test. Click
-   **head:stock.py:2** to see the numbered source and highlighted line.
-3. **Copy report** and **Download .md** include both full commit IDs.
+   without making a model request. **Changes** shows the first available
+   patch in place. Pick a file in the sidebar to inspect another patch.
+2. Select **Run review**. Keep reading the diff while the model works.
+   When the review finishes, an expandable comment appears under the
+   changed comparison in `stock.py`. The sidebar counts findings per file.
+   Use the arrows to step through findings or select **View in overview**.
+3. **Overview** contains the overall assessment, individual findings and
+   coverage. Select **head:stock.py:2** to return to the corresponding
+   line in **Changes**. Select **head:test_stock.py:3** for evidence in an
+   unchanged file. **Back to review** returns to the view you came from.
+4. **Copy report** and **Download .md** include both full commit IDs.
    Return to **Chat** to continue the same conversation. Editing the
    working tree there leaves the committed comparison unchanged.
 
@@ -64,8 +72,13 @@ and `HEAD`. Revision expressions such as `HEAD~1` are unsupported.
 The Git version on the workspace host must support `--attr-source`.
 The comparison is restricted to readable roots. The file summary, patch
 and source previews use the Git tools’ bounded pages. The model can
-request further pages. A citation is a model claim. Opening it reads the
-pinned source so you can check the claim yourself.
+request further pages. A citation is a model claim. Check it against
+the pinned code. Only findings with an explicit primary location appear
+as inline comments. Deletions use the base line number. Other findings
+remain in the report. Citations outside the displayed patch open a
+read-only source panel. Changing either revision or failing to compare
+leaves the previous results labeled until you restore the inputs or
+successfully compare again.
 
 Each review uses the same isolated, read-only workflow as terminal review.
 No chat history goes into the review. All tabs share the latest comparison.
@@ -110,13 +123,16 @@ resuming, especially when it is set to `never`.
   control for more detail.
 - Use the arrows to reorder components, or **Exclude** and **Include**
   to change scope. **Change tests** updates the test strategy. The demo
-  uses a scripted inventory plan. **Skip test creation** omits the test
+  uses a scripted inventory plan. Moving tests ahead of stock disables
+  approval and explains which dependency to fix. **Skip test creation** omits the test
   component. For a dry run, start with **Plan only** and choose
   **Finish planning** after editing.
 - Choose **Approve plan**, **Guided**, then **Review every file**.
   Inspect the diff and choose **Approve and save** or **Reject**.
-  After component review, choose **Continue** or **Pause here**.
-  The demo writes disposable files and runs no configured checks.
+  After component review, continue to the named component or the final
+  review, or choose **Pause here**. The demo writes disposable files
+  and runs no configured checks. Look beside the progress bar for the
+  separate build and test results. A completed review can have unrun checks.
   On real projects, inspect the command and approval scope before
   selecting **Approve command**.
 - The activity list shows the latest 60 events. Expanded checks stay open
@@ -124,10 +140,13 @@ resuming, especially when it is set to `never`.
   or diagnostics separate for each migration until the tab reloads.
 - Use **Pause** to interrupt work. Pausing a queued creation or the initial
   directory checks leaves no new migration. Once Mundane starts creating
-  the checkpoint, it finishes that step. For an existing migration, reopen
-  it and choose **Resume**. The saved checkpoint determines which approvals
+  the checkpoint, it finishes that step. **Resume** replaces **Pause** in
+  the header. For unsaved instructions or repair diagnostics it returns
+  to the draft so you can review and resubmit it. The saved checkpoint determines which approvals
   still apply. **Change approvals** updates those choices and retries
   deferred components. Resolve uncertain operations before continuing.
+  An unattended command with an unknown outcome requires **Change approvals**
+  so you can confirm what happened before work resumes.
 - Paste diagnostics to **Repair from diagnostics**, or use **Assess
   instructions** for plan changes. Expand **Migration report and findings**
   to inspect the current report. Download a Markdown copy to keep it.
@@ -204,7 +223,9 @@ python -m mundane.browser --workspace C:/Projects/example --no-open
 - Tabs opened from the same link share one active chat. Refreshing
   restores the visible conversation, including failed or stopped turns.
   Only successful turns enter model context. A pending draft is local to
-  the page. If a different tab switches chats, **Restore draft** recovers
+  the page. Saving a conversation excludes the unsent draft. Starter
+  suggestions and **Edit and retry** ask before replacing it.
+  If a different tab switches chats, **Restore draft** recovers
   your unsent message in an empty composer. Drafts stay in this tab's
   memory and disappear on reload or close. Closing a tab leaves the server
   running. Press Ctrl+C in the terminal to release the active lock.
@@ -230,13 +251,15 @@ project listing can be public, so its check reports only **API reachable**.
 ## Managing sessions
 
 The left sidebar lists compatible local sessions, newest first. Filter
-by name. Use the refresh button to pick up changes from a separate CLI.
+by name. Spaces and hyphens match interchangeably in this filter.
+Use the refresh button to pick up changes from a separate CLI.
 The chat server always starts with a fresh chat.
 
 - **Save** lets you name a conversation locally, without a naming request
   to the model. Use up to 64 lowercase letters, digits and hyphens, starting
   with a letter or digit. With history off, save again after each change
   you want to keep. The pencil renames the active saved session.
+  If a name is taken, correct it in the same dialog.
 - **New chat** releases the active session. Selecting another session
   first checks its scope and lock. A failed switch leaves the current
   chat intact. Hover over an inactive row or tab to its trash button to
@@ -277,6 +300,13 @@ conversation ID and count so a concurrent switch cannot mix sessions.
 Each turn includes its question, retained instructions, answer, error and
 file outcomes. Progress lives separately from those entries.
 
+[Commit review](reviews.py) keeps the original Markdown for display and
+export. The shared review prompt asks for a heading such as
+``### High · Exact-stock orders fail — `head:stock.py:2` ``
+followed by an explanation. Only one explicit citation in the heading
+anchors the comment. Supporting references in the explanation remain links.
+The diff renderer uses the revision side and hunk line numbers to place it.
+
 [The dashboard](migrations.py) sends a checkpoint only when the tab needs
 it. The [migration workflow](../port/workflow.py) supplies the question
 type and any eligible component IDs. Model clarification questions always
@@ -297,8 +327,8 @@ Run the desktop regression checks with `python -B -m mundane.browser.tests.front
 Open the printed loopback URL in a desktop browser. The page runs against
 scripted state with no model, credentials or workspace. It lists checks
 for draft recovery, paging during a pending approval, diff views, file
-outcomes, exports, retained instructions, formatting, welcome art and
-migration progress. Stop the fixture with Ctrl+C.
+outcomes, exports, retained instructions, formatting, welcome art, inline
+findings, comparison errors and migration progress. Stop the fixture with Ctrl+C.
 
 For a manual check, try each suggestion, switch themes and collapse the
 workspace panel. Refresh during a turn, then stop a follow-up. Confirm

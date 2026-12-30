@@ -239,16 +239,25 @@ class WorkingTree:
         return result.stdout
 
 
+def revision_error(label):
+    return (f"Cannot resolve {label}. Use a local branch, tag or commit ID available in this "
+            "repository. Revision expressions such as HEAD~1 are unsupported.")
+
+
 class Repository(WorkingTree):
     def __init__(self, access, base, head):
         super().__init__(access)
         if self.run("prefix").strip():
             raise ValueError("Use the Git repository root as --workspace.")
-        self.base = self.resolve(base)
-        self.head = self.resolve(head)
+        self.base = self.resolve(base, "Base")
+        self.head = self.resolve(head, "Head")
 
-    def resolve(self, ref):
-        return object_id(self.run("resolve", ref=ref).strip())
+    def resolve(self, ref, label="revision"):
+        try:
+            value = self.run("resolve", ref=ref)
+        except ValueError:
+            raise ValueError(revision_error(label)) from None
+        return object_id(value.strip())
 
     def revision(self, name):
         if name in ("base", self.base):

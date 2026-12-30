@@ -5,11 +5,42 @@ import secrets
 from .. import interaction
 from ..config import credential_values
 from ..diagnostics import redact
-from ..port import checks, report, store
+from ..port import checks, planning, report, store
 from ..port.changes import observe
 from ..port.cli import settings_for_run
 from ..port.workflow import Workflow
 from .operations import ERRORS, Operations
+
+
+PAUSE_STEPS = {
+    "goal": "migration goal", "tests": "test strategy", "text": "clarification",
+    "dryRun": "plan editing", "plan": "plan approval", "mode": "run mode",
+    "writes": "write policy", "destination": "directory approval", "command": "command approval",
+    "failures": "baseline failures", "reconcile": "command reconciliation",
+    "retry": "retry instructions", "correction": "correction approval", "reopen": "component selection",
+}
+
+
+def next_component(state):
+    """Skip components that conversion would defer without a turn."""
+    complete = {part["id"] for part in state["components"] if part["status"] == "complete"}
+    for part in state["components"]:
+        if (not part["excluded"] and part["status"] in ("pending", "converting", "review")
+                and (not part.get("closed") or part["status"] == "review")
+                and complete.issuperset(part["depends"])):
+            return part["id"]
+
+
+def checkpoint_step(state, task):
+    if not state.get("approved"):
+        return "planning"
+    if not state.get("baseline_decision"):
+        return "baseline checks"
+    if task == "instruct":
+        return "instruction assessment"
+    if task == "repair" or "repair" in state:
+        return "repair"
+    return next_component(state) or "final review"
 
 
 def valid_request(data):
@@ -46,6 +77,8 @@ def details(record):
                 tests=state.get("tests"), gaps=state.get("gaps", []), recommendations=state.get("recommendations", []),
                 objective=state.get("objective"), mode=state.get("mode"), policy=state.get("write_policy"),
                 approved=state.get("approved", False), components=parts, checks=results,
+                repairPending="repair" in state,
+                needsReapproval=record.status == "unknown" and "command_pending" in state and state.get("mode") == "unattended",
                 final=state.get("final", {}).get("status"), report=report.render(record))
 
 
@@ -97,11 +130,31 @@ class Dashboard(Operations):
         if prompt.kind == "command" and text != prompt.text:
             raise ValueError("Cannot preview this command without exposing a credential.")
         item = dict(id=secrets.token_urlsafe(24), turn=self.sequence, kind=prompt.kind, prompt=text)
+        if prompt.kind == "plan":
+            # graph also updates gaps. Never write display changes to the checkpoint.
+            item["errors"] = redact(planning.graph(self.record.state.copy()), self.credentials)
+        if prompt.kind == "continue":
+            item["next"] = redact(next_component(self.record.state), self.credentials)
         if prompt.eligible is not None:
             item["eligible"] = redact(prompt.eligible, self.credentials)
         value = self.wait_reply(item).strip()
         if value == "/pause":
             raise interaction.Cancelled
+        return value
+
+    def wait_reply(self, preview):
+        # Retain only the interrupted step, never a decision, diff or approval token.
+        kind = preview.get("kind")
+        if "path" in preview:
+            change = "dependency" if preview.get("dependency") else "file"
+            self.paused_at = f"{change} approval for {preview['path']}"
+        elif kind == "continue":
+            self.paused_at = "before " + (preview["next"] or "final review")
+        else:
+            self.paused_at = PAUSE_STEPS.get(kind, "setup")
+        value = super().wait_reply(preview)
+        if value != "/pause" and not (kind in ("continue", "failures", "reconcile") and value == "no"):
+            self.paused_at = ""
         return value
 
     def migrate(self, task, data):
@@ -120,6 +173,7 @@ class Dashboard(Operations):
                 if not self.client:
                     raise ValueError("Configure a model to run a migration.")
             self.record = record
+            worker = None
             try:
                 if task in ("open", "plan") and record.state.get("files") and record.status in ("idle", "confirmed"):
                     observe(record, self.host)
@@ -131,8 +185,13 @@ class Dashboard(Operations):
                 text = redact(data.get("text"), self.credentials)
                 worker.run(dry_run=task == "plan", instruction=text if task == "instruct" else None,
                            diagnostics=text if task == "repair" else None, reapprove=task == "reapprove")
+            except interaction.Cancelled:
+                self.paused_at = self.paused_at or checkpoint_step(record.state, task)
+                raise
             finally:
                 # A prompt can preview decisions that were never committed.
+                if worker and worker.reapproved:
+                    self.resume_task = "resume"
                 self.record = None
                 saved = None
                 try:
@@ -144,12 +203,14 @@ class Dashboard(Operations):
     def execute(self, data):
         result = dict(action="port", id=self.sequence)
         rows = self.info["migrations"]
+        task = data["task"]
+        self.paused_at = ""
+        self.resume_task = task
         try:
             interaction.check_cancelled()
             if self.remote and self.connection() != "Connected":
                 self.remote.reconnect()
                 interaction.check_cancelled()
-            task = data["task"]
             if task != "list":
                 self.migrate(task, data)
             if task != "create":  # Creation commits after checking the roots.
@@ -157,12 +218,17 @@ class Dashboard(Operations):
             result["message"] = {"list": "Migrations refreshed.", "create": "Migration created.",
                                  "open": "Checkpoint loaded.", "plan": "Plan saved."}.get(task, "Checkpoint saved.")
         except interaction.Cancelled:
-            result["message"] = ("Paused before creating the migration." if data["task"] == "create" else
-                                 "Paused. Reopen the saved checkpoint to continue.")
+            if task in ("create", "open", "list"):
+                result["message"] = "Paused before creating the migration." if task == "create" else "Paused."
+            else:
+                self.paused_at = self.paused_at or "saved checkpoint"
         except ERRORS as exc:
             result["error"] = str(exc)
         except (KeyError, TypeError, IndexError, OverflowError):
             result["error"] = "Invalid migration checkpoint. Check saved data before reopening."
+        if self.paused_at and "error" not in result:
+            result["message"] = f"Paused · {self.paused_at}"
+            result["pausedTask"] = self.resume_task
         if not self.stop.is_set() and (not self.remote or self.connection() == "Connected"):
             try:
                 rows = self.choices()

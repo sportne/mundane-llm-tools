@@ -27,14 +27,17 @@
 #exportMenu [data-format] { width: 100%; justify-items: start; border: 1px solid var(--line); margin-top: 10px; text-align: left; padding: 11px 14px }
 #exportStatus:empty { display: none }
 #paging { display: flex; gap: 8px; align-items: center; justify-content: center; position: sticky; top: 0; z-index: 1; background: var(--paper); color: var(--muted); font-size: 13px; padding: 6px; border-bottom: 1px solid var(--line); width: 100% }
+#paging.single { height: 0; padding: 0; border: 0; align-items: flex-start }
+#paging.single > :not(#latest) { display: none }
+#paging.single #latest { background: var(--surface); box-shadow: var(--shadow); border: 1px solid var(--line); margin-top: 6px }
 #paging ~ #transcript .byline { scroll-margin-top: 48px }
 #transcript article { content-visibility: auto; contain-intrinsic-size: auto 230px }
 #transcript article:last-child { content-visibility: visible }
-#approval.split, #evidence.split { width: min(1440px, 96vw) }
+#approval.split { width: min(1440px, 96vw) }
 .diffModes { display: flex; gap: 2px; margin-left: auto; border-radius: 8px; padding: 3px; background: var(--side); border: 1px solid var(--line) }
-.diffModes button, #evidence .diffModes button { font-size: 12px; padding: 4px 10px; white-space: nowrap }
+.diffModes button, #changes .diffModes button { font-size: 12px; padding: 4px 10px; white-space: nowrap; background: none; border: none }
 .diffModes [aria-pressed=true] { background: var(--surface); color: var(--ink); box-shadow: var(--shadow) }
-#evidence .patch { max-height: 65vh }
+#changes .diffModes [aria-pressed=true] { background: var(--surface); color: var(--ink) }
 .diffPair { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr) }
 .diffPair > :last-child { border-left: 1px solid var(--line) }
 .patch .diffPair .line { grid-template-columns: 3.6em 1.5em minmax(0,1fr) }
@@ -56,6 +59,7 @@
 .answer .language { font-size: 12px; color: var(--muted); margin-top: 10px }
 .answer .language + pre { margin-top: 4px }
 .answer pre, .answer .table { max-height: 60vh }
+#draftScope { color: var(--ink); margin-right: 14px; font-weight: 500 }
 #draftRecovery { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 13px; color: var(--muted) }
 #draftRecovery span { flex: 1 }
 #draftRecovery button { border: 1px solid var(--line); font-size: inherit; padding: 5px 8px }

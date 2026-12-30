@@ -93,8 +93,14 @@ Before reporting a finding, use git_read_file to verify its source line number.
 Do not count patch lines. Cite each finding as head:path:line (base for deletions).
 Earlier conversation summaries can contain evidence from prior tool calls.
 Use recorded patch comparisons and numbered reads. Recheck missing details.
-Report findings in order of impact. Explain the failure and consequence. If there are no
-actionable findings, say so. State any gaps in evidence or incomplete coverage.
+
+Start with a brief overall assessment. If there are no actionable findings,
+say so. Otherwise report findings in order of impact. Give each a short
+title and one primary location in a Markdown heading using this exact format.
+### High · Short title — `head:path:line`
+Use High, Medium or Low. Below the heading explain the failure, consequence
+and suggested fix. Put supporting citations in the explanation, in backticks.
+End with ## Coverage on its own line and describe checks and evidence gaps.
 Do not claim to have run tests."""
 
 SESSION_NAME = """Suggest a short filename describing this conversation in fewer

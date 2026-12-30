@@ -4,7 +4,7 @@ const $ = selector => document.querySelector(selector);
 const dialog = $("#dialog");
 const input = $("#sessionName");
 const confirm = $("#confirm");
-let state, current, sendAction, disabled = true, feedbackTimer;
+let state, current, sendAction, disabled = true, feedbackTimer, finishName;
 const labels = { save: "Saving…", rename: "Renaming…", delete: "Deleting…", refresh: "Refreshing…",
   new: "Starting chat…", load: "Loading session…", compact: "Summarizing context…", models: "Discovering models…" };
 
@@ -16,8 +16,17 @@ function icon(name) {
   return svg;
 }
 
+function nameError(message = "") {
+  input.setCustomValidity(message);
+  $("#nameError").hidden = !message;
+  $("#nameError").textContent = message;
+  if (message) input.focus();
+}
+
 function ask(title, description, action, accept, value, danger = false) {
-  const revision = state.revision;
+  let revision = state.revision;
+  finishName = null;
+  input.readOnly = confirm.disabled = false;
   dialog.classList.toggle("catalog", !action);
   $("#dialogTitle").textContent = title;
   $("#description").textContent = description;
@@ -28,7 +37,7 @@ function ask(title, description, action, accept, value, danger = false) {
   confirm.classList.toggle("danger", danger);
   input.hidden = value === undefined;
   input.value = value ?? "";
-  input.setCustomValidity("");
+  nameError();
   confirm.onclick = () => {
     if (revision !== state.revision) {
       dialog.close();
@@ -38,10 +47,32 @@ function ask(title, description, action, accept, value, danger = false) {
     if (!input.hidden) {
       input.value = input.value.trim();
       if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(input.value)) {
-        input.setCustomValidity("Start with a lowercase letter or digit. Use only lowercase letters, digits and hyphens.");
-        input.reportValidity();
+        nameError("Start with a lowercase letter or digit. Use only lowercase letters, digits and hyphens.");
         return;
       }
+      // A successful POST only queues the save. Wait for its result before closing.
+      const before = state.result?.id;
+      const conversation = state.conversation;
+      const operation = action.toLowerCase();
+      input.readOnly = confirm.disabled = true;
+      confirm.textContent = labels[operation];
+      $("#dismiss").textContent = "Close";
+      finishName = () => {
+        const result = state.result;
+        if (state.conversation !== conversation || !result?.error || result.message ||
+            result.id === before || result.action !== operation) {
+          dialog.close();
+          return;
+        }
+        revision = state.revision;
+        input.readOnly = confirm.disabled = false;
+        confirm.textContent = action;
+        $("#dismiss").textContent = "Cancel";
+        feedback("");
+        nameError(result.error);
+      };
+      accept(input.value);
+      return;
     }
     dialog.close();
     accept(input.value);
@@ -50,7 +81,7 @@ function ask(title, description, action, accept, value, danger = false) {
   if (!input.hidden) input.select();
 }
 
-input.oninput = () => input.setCustomValidity("");
+input.oninput = () => nameError();
 input.onkeydown = event => { if (event.key === "Enter" && !event.isComposing) confirm.click(); };
 $("#dismiss").onclick = () => dialog.close();
 
@@ -68,20 +99,30 @@ function showModels(rows) {
   $("#modelList").append(table);
 }
 
+export function confirmDraft(replace) {
+  ask("Replace your draft?", "Your unsent text will be lost.", "Replace draft", replace, undefined, true);
+}
+
 function leave(item) {
   const go = () => sendAction(item ? "load" : "new", { id: item?.id, discard: state.dirty });
-  if (state.dirty || $("textarea").value.trim()) {
-    ask("Leave this chat?", "Unsaved messages and your draft will be lost. Files already written stay on disk.",
+  const draft = $("textarea").value.trim();
+  if (state.dirty || draft) {
+    const loss = state.dirty ? (draft ? "Unsaved messages and your draft" : "Unsaved messages") : "Your unsent draft";
+    ask("Leave this chat?", loss + " will be lost. Files already written stay on disk.",
         "Discard and continue", go, undefined, true);
   } else go();
 }
 
+function searchKey(name) {
+  return name.toLowerCase().trim().replace(/[\s-]+/g, "-");
+}
+
 function list() {
   const target = $("#sessionList");
-  const query = $("#filter").value.toLowerCase().trim();
+  const query = searchKey($("#filter").value);
   target.replaceChildren();
   for (const item of state.sessions) {
-    if (!item.name.includes(query)) continue;
+    if (!searchKey(item.name).includes(query)) continue;
     const active = item.id === current?.id;
     const row = element("div", undefined, active ? "entry current" : "entry");
     const open = element("button", undefined, "openChat");
@@ -179,6 +220,10 @@ export function updateSessions(data) {
 
 export function sessionControls(busy) {
   if (!state) return;
+  if (!busy && finishName) {
+    if (dialog.open) finishName();
+    finishName = null;
+  }
   const changed = disabled !== busy;
   disabled = busy;
   for (const id of ["newChat", "refreshList", "models", "rename"]) $("#" + id).disabled = busy;

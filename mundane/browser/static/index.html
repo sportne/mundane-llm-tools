@@ -107,7 +107,7 @@
             <button id="send" disabled aria-label="Send message" title="Send message"><svg><use href="#up"/></svg></button>
           </div>
         </form>
-        <div class="hint">Enter to send <span>·</span> Shift + Enter for a new line</div>
+        <div class="hint"><strong id="draftScope" role="status" hidden>Unsent draft · This tab only</strong><span id="composerHint">Enter to send · Shift + Enter for a new line</span></div>
       </footer>
     </main>
     <aside id="inspector" aria-label="Workspace details">
@@ -135,25 +135,44 @@
       <h2><svg><use href="#branch"/></svg>Compare revisions</h2>
       <label>Base<input id="base" placeholder="Branch, tag or SHA" spellcheck="false" maxlength="512"></label>
       <label>Head<input id="head" value="HEAD" spellcheck="false" maxlength="512"></label>
+      <p id="compareError" role="alert" hidden></p>
       <button id="compare">Compare commits</button>
       <p id="scope"></p>
       <div id="files"></div>
     </div>
-    <div class="desk">
-      <div class="bar">
+    <div id="reviewDesk">
+      <div class="bar reviewBar">
         <h1>Commit review</h1>
+        <div class="pair"></div>
         <button id="runReview" class="primary">Run review</button>
         <button id="stopReview" hidden>Stop</button>
       </div>
-      <div id="reviewStatus" role="status"></div>
+      <div id="previousReview" hidden>Showing the previous comparison. Compare again to update the files and report.</div>
+      <div id="reviewNav" hidden>
+        <button id="overviewTab" aria-controls="report">Overview</button>
+        <button id="changesTab" aria-controls="changes">Changes</button>
+        <span id="reviewStatus" role="status"></span>
+        <button id="reviewReady" hidden>Review ready · Open overview →</button>
+      </div>
       <div id="report"></div>
+      <section id="changes" hidden>
+        <div class="codeBar">
+          <strong id="patchName"></strong>
+          <div id="findingNav" hidden>
+            <button id="prevFinding" aria-label="Previous finding" title="Previous finding">↑</button>
+            <span></span>
+            <button id="nextFinding" aria-label="Next finding" title="Next finding">↓</button>
+          </div>
+          <div class="diffModes" role="group" aria-label="Diff view"></div>
+        </div>
+        <div class="patch" tabindex="0" role="region" aria-label="Committed changes"></div>
+      </section>
+      <section id="source" hidden>
+        <div class="codeBar"><strong id="sourceName"></strong><button id="backToReview">← Back to review</button></div>
+        <pre tabindex="0" aria-label="Committed source"></pre>
+      </section>
     </div>
   </section>
-  <dialog id="evidence" aria-labelledby="sourceName">
-    <div class="bar"><h2 id="sourceName"></h2><div class="diffModes" role="group" aria-label="Diff view"></div><button id="closeSource" aria-label="Close evidence"><svg><use href="#close"/></svg></button></div>
-    <pre tabindex="0"></pre>
-    <div class="patch" tabindex="0" role="region" aria-label="Committed changes"></div>
-  </dialog>
   <section class="work" id="port" aria-label="Migration dashboard" hidden>
     <div class="rail">
       <h2><svg><use href="#map"/></svg>Migrations<button id="reloadPorts" aria-label="Refresh migrations"><svg><use href="#refresh"/></svg></button></h2>
@@ -169,8 +188,10 @@
     </div>
     <div class="desk">
       <div class="bar"><h1 id="portTitle">Migration dashboard</h1>
+        <button id="plan" title="Plan without writing files or running checks." hidden>Edit plan only</button>
         <button id="pendingPort" hidden>Review file</button>
         <button id="pausePort" title="Stop the current operation and keep the saved checkpoint." hidden>Pause</button>
+        <button id="resume" class="primary" hidden>Resume</button>
       </div>
       <div id="portStatus" role="status"></div>
       <fieldset id="questionBox" aria-labelledby="portQuestion" hidden>
@@ -185,14 +206,10 @@
         <div id="migrationDownloads"></div>
       </div>
       <div id="portActions" hidden>
-        <div class="row"><button id="plan" title="Plan without writing files or running checks.">Edit plan only</button>
-          <button id="reapprove" title="Choose new approvals and retry deferred components.">Change approvals</button>
-          <button id="resume" class="primary">Resume</button></div>
-        <div id="repairs">
-          <textarea id="instructions" rows="3" placeholder="New instructions or pasted repair diagnostics" aria-label="Instructions or diagnostics"></textarea>
-          <div class="row"><button id="instruct" title="Ask the model how new instructions affect the existing plan.">Assess instructions</button>
-            <button id="repair" title="Use the pasted diagnostic output to attempt a repair under the current approvals.">Repair from diagnostics</button></div>
-        </div>
+        <div class="row"><button id="reapprove" title="Choose new approvals and retry deferred components.">Change approvals</button></div>
+        <textarea id="instructions" rows="3" placeholder="New instructions or pasted repair diagnostics" aria-label="Instructions or diagnostics"></textarea>
+        <div class="row"><button id="instruct" title="Ask the model how new instructions affect the existing plan.">Assess instructions</button>
+          <button id="repair" title="Use the pasted diagnostic output to attempt a repair under the current approvals.">Repair from diagnostics</button></div>
       </div>
       <div id="portLog"></div>
     </div>
@@ -214,7 +231,8 @@
   <dialog id="dialog" aria-labelledby="dialogTitle">
     <h2 id="dialogTitle"></h2>
     <p id="description"></p>
-    <input id="sessionName" aria-label="Session name" maxlength="64" autocomplete="off" spellcheck="false" hidden>
+    <input id="sessionName" aria-label="Session name" aria-describedby="nameError" maxlength="64" autocomplete="off" spellcheck="false" hidden>
+    <p id="nameError" role="alert" hidden></p>
     <div id="modelList"></div>
     <div class="actions">
       <button id="dismiss">Cancel</button>

@@ -146,18 +146,19 @@ def demo_review(messages):
         return call(messages, "git_read_file", revision="head", path="test_stock.py")
     answer = "No actionable findings in the stock comparison."
     if "return available > requested" in results[1]:
-        answer = """## Findings
+        answer = """The stock check now requires a spare unit. Customers can no longer buy the last item, so I recommend fixing this before merging.
 
-1. **High · Exact-stock orders are rejected** — `head:stock.py:2`
+### High · Exact-stock orders are rejected — `head:stock.py:2`
 
-The new strict comparison rejects an order for five units when exactly five are available. The boundary test in `head:test_stock.py:3` expects that order to succeed.
+With five units in stock, `5 > 5` is false. The boundary test in `head:test_stock.py:3` expects that order to succeed.
 
 **Suggested fix** — Restore the inclusive comparison.
 
 ```python
 return available >= requested
 ```"""
-    return dict(role="assistant", content=answer + "\n\n## Coverage\n\nInspected the committed patch and source. Tests were not run."), {}
+    coverage = "\n\n## Coverage\n\nI read the committed patch, stock check and boundary test. I did not run the tests."
+    return dict(role="assistant", content=answer + coverage), {}
 
 
 def demo_migration(prompt, messages):

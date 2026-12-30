@@ -2,6 +2,8 @@
 import { serialize } from "/conversation.js";
 import { portPage } from "/port.js";
 import { format } from "/format.js";
+import { clearReviewRequest, reviewPage, reviewControls } from "/review.js";
+import { permissions } from "/approval.js";
 
 const $ = selector => document.querySelector(selector);
 const results = [];
@@ -34,10 +36,27 @@ async function sessions() {
   window.fetch = async (url, options) => {
     if (finished) return new Promise(() => {}); // Leave the last scheduled poll idle.
     if (url === "/api/action") {
-      if (JSON.parse(options.body).action === "new") {
+      const {action, name, revision} = JSON.parse(options.body);
+      if (action === "new") {
         switchChat();
         // Simulate a response arriving after the next scheduled poll.
         if (state.conversation === 2) await new Promise(resolve => setTimeout(resolve, 1600));
+      } else if (action === "save") {
+        if (revision !== state.revision) return new Response(null, {status: 409});
+        const id = ++state.revision;
+        if (name === "stock-boundary") {
+          state.active = {id, action, events: []};
+          setTimeout(() => {
+            state.revision++;
+            state.active = null;
+            state.result = {id, action, error: "Session name already in use."};
+          }, 50);
+        } else {
+          state.selected = "new";
+          state.dirty = false;
+          state.sessions.push({name, id: state.selected, turns: 24, kept: true, updated: Date.now()});
+          state.result = {id, action, message: "Session saved."};
+        }
       }
       return new Response(null, {status: 202});
     }
@@ -67,10 +86,17 @@ async function sessions() {
   await import("/app.js");
   const input = $("form textarea");
   await until(() => !input.disabled);
+  permissions({...state, writable: ["."], policy: "never"});
+  check($("#draftScope") && $("#composerHint").textContent.includes("Automatic writes"),
+    "Automatic write warnings preserve the unsent draft indicator");
   const scene = () => $("#welcome img").src;
   const scenes = new Set([scene()]);
   input.value = "private draft";
   input.dispatchEvent(new Event("input"));
+  $(".suggestions button").click();
+  check($("#dialog").open && input.value === "private draft", "A starter asks before replacing a draft");
+  $("#dismiss").click();
+  check(!$("#draftScope").hidden && input.value === "private draft", "Cancel keeps the draft and its scope visible");
   switchChat(); // Another tab switched the shared conversation.
   await until(() => !$("#draftRecovery").hidden);
   check(!input.value && $("#send").disabled, "A remote switch cannot send the old draft in the new chat");
@@ -82,17 +108,24 @@ async function sessions() {
   input.dispatchEvent(new Event("input"));
   $("#restoreDraft").click();
   check(input.value === "private draft" && $("#draftRecovery").hidden, "Recover a draft from another conversation");
+  $(".suggestions button").click();
+  $("#confirm").click();
+  check(input.value.startsWith("Give me a tour") && document.activeElement === input, "Confirm replaces the draft without sending");
   for (let i = 0; i < 2; i++) {
     const before = scene();
     $("#newChat").click();
-    if (i === 0) $("#confirm").click();
+    if (i === 0) {
+      check($("#description").textContent.includes("draft") && !$("#description").textContent.includes("messages"),
+        "A draft alone does not warn about losing sent messages");
+      $("#confirm").click();
+    }
     await until(() => scene() !== before && !$("#newChat").disabled);
     scenes.add(scene());
   }
   check(!input.value && $("#draftRecovery").hidden, "An explicit local discard clears the draft");
   check(scenes.size === 4, "Each welcome illustration appears once per cycle");
   switchChat();
-  state.turns.push({retained: ["First", "Second"], question: null, answer: "Recap", writes: []});
+  state.turns.push({retained: ["First", "Second"], question: null, answer: "Recap\n".repeat(150), writes: []});
   for (let i = 1; i <= 24; i++) state.turns.push({question: String(i), answer: "Done", writes: []});
   $("#refreshList").click();
   await until(() => $("#range").textContent === "2–25 of 25");
@@ -102,8 +135,18 @@ async function sessions() {
   check($("#range").textContent === "1–1 of 25" && $("#transcript").textContent.includes("Saved summary") &&
     [...document.querySelectorAll("#transcript .question")].map(n => n.textContent).join() === "First,Second",
     "The short oldest page labels retained instructions separately from the summary");
+  const scroll = $("#scroll");
+  const atEnd = () => scroll.scrollTop > 0 && scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop <= 2;
+  check(atEnd(), "Older lands at the end of the preceding page");
   $("#newer").click();
   await until(() => $("#range").textContent === "2–25 of 25");
+  check(scroll.scrollTop === 0 && !$("#latest").hidden, "Newer lands at the start and offers Latest on the newest page");
+  const first = $("#transcript article");
+  $("#latest").click();
+  await until(() => $("#latest").hidden && atEnd());
+  check(first === $("#transcript article"), "Latest on the current page scrolls without replacing entries");
+  scroll.scrollTop = 0;
+  await until(() => !$("#latest").hidden);
   state.active = {action: "chat", id: 7, question: "Edit", cancellable: true, events: [{text: "Checking file"}],
     writes: [{write: "saved", change: {path: "first.py", added: 1, removed: 0}}]};
   state.approval = {turn: 7, id: "second", path: "second.py", added: 1, removed: 1, diff: "@@ -1 +1 @@\n-old\n+new"};
@@ -128,6 +171,121 @@ async function sessions() {
   await until(() => $("#events").textContent.includes("Sessions refreshed."));
   check($("#events").textContent.includes("Checking file") && $("#transcript").children.length === 24,
     "A poll without new turns retains the last activity and current page");
+
+  state.completed = 24;
+  state.dirty = true;
+  state.sessions = [{id: "existing", name: "stock-boundary", kept: true, turns: 1, updated: Date.now()}];
+  state.revision++;
+  $("#refreshList").click();
+  await until(() => !$("#save").disabled);
+  $("#newChat").click();
+  check($("#description").textContent.includes("messages") && !$("#description").textContent.includes("draft"),
+    "Unsaved messages alone do not trigger a draft warning");
+  $("#dismiss").click();
+  input.value = "another draft";
+  input.dispatchEvent(new Event("input"));
+  $(".retry").click();
+  check($("#dialog").open && input.value === "another draft", "Retry protects the unsent draft");
+  $("#dismiss").click();
+  $("#save").click();
+  const name = $("#sessionName");
+  name.value = "stock-boundary";
+  $("#confirm").click();
+  check($("#dialog").open, "Save keeps the name dialog open while the server checks");
+  await until(() => !$("#nameError").hidden);
+  check($("#dialog").open && document.activeElement === name && name.value === "stock-boundary" &&
+    $("#nameError").textContent.includes("already in use"), "Duplicate name feedback stays inline and focuses the attempted name");
+  name.value = "other";
+  name.dispatchEvent(new Event("input"));
+  $("#confirm").click();
+  await until(() => !$("#dialog").open && $("#chatName").textContent === "other");
+  check($("#savedState").textContent === "Chat saved" && !$("#draftScope").hidden && input.value === "another draft",
+    "Saving under a corrected name keeps the draft separate from saved history");
+  $("#filter").value = " STOCK   Boundary ";
+  $("#filter").dispatchEvent(new Event("input"));
+  check(document.querySelectorAll(".openChat").length === 1 && $(".openChat strong").textContent === "stock-boundary",
+    "A spaced search matches a hyphenated session name");
+
+  switchChat();
+  state.turns = [{question: "Explain", answer: "Long answer\n".repeat(150), writes: []}];
+  $("#refreshList").click();
+  await until(() => $("#range").textContent === "1–1 of 1");
+  scroll.scrollTop = 0;
+  await until(() => !$("#latest").hidden);
+  check(!$("#paging").hidden, "Latest is available for one long answer without paging");
+  $("#latest").click();
+  await until(() => $("#paging").hidden && atEnd());
+}
+
+function reviews() {
+  $("#reviewTab").click();
+  const file = {path: "one.py", status: "M"};
+  const evidence = {...file, text: "diff --git a/one.py b/one.py\n@@ -1 +1 @@\n-before\n+after"};
+  const comparison = {id: 10, base: "a", head: "b", refs: ["base", "HEAD"],
+    files: [file, {path: "two.py", status: "D"}], references: [], findings: []};
+  let requested;
+  function update(result) {
+    const data = {comparison, result};
+    reviewPage(data, (_, args) => { requested = args; });
+    reviewControls(data, false);
+  }
+  update({id: 10, action: "compare", evidence});
+  check(!$("#changes").hidden && $("#changes .plus") && $("#files").children.length === 3,
+    "Comparison opens the first patch in place");
+  comparison.files.pop();
+  comparison.id++;
+  update({id: 11, action: "compare", evidence});
+  check($("#files").children.length === 2 && !$("#changes").hidden, "A smaller comparison replaces the prior file list");
+  const source = {side: "head", path: "test.py", line: 3};
+  comparison.references = [source, {side: "base", path: "one.py", line: 1}, {side: "head", path: "one.py", line: 1}];
+  comparison.findings = ["Outside", "Before", "After"].map((title, primary) =>
+    ({title, primary, severity: "High", body: "Check this line."}));
+  comparison.report = "Overall.\n### High · Before — `base:one.py:1`\nSee `head:test.py:3` and `head:one.py:1`";
+  update({id: 12, action: "review"});
+  $("#changes .diffModes button:first-child").click();
+  check(!$("#changes").hidden && !$("#reviewReady").hidden &&
+    $("#changes .minus + .finding").textContent.includes("Before") &&
+    $("#changes .plus + .finding").textContent.includes("After"), "Comments distinguish deleted and added lines");
+  $("#changes .diffModes button:last-child").click();
+  check(document.querySelectorAll(".diffPair ~ .finding").length === 2, "Split mode keeps both inline comments");
+  check($("#changes .patchInfo .hunk") && $("#changes .patch > .hunk").textContent.startsWith("@@"),
+    "Split mode groups file headers without hiding the hunk");
+  $("#nextFinding").click();
+  check(requested.kind === "references" && requested.index === 0, "An out-of-patch finding requests committed evidence");
+  update({id: 13, action: "evidence", evidence: {...source, text: "test.py\n3: test"}});
+  check(!$("#source").hidden && $("#source .focusLine"), "Supporting source opens in place");
+  $("#backToReview").click();
+  $("#nextFinding").click();
+  check($("#changes .minus.focusLine") && $("#findingNav span").textContent === "2 of 3",
+    "Navigation continues past out-of-patch findings");
+  $("#changes [data-finding='1'] > button").click();
+  check(!$("#report").hidden && document.activeElement.textContent === "base:one.py:1", "Backlink focuses the cited finding");
+  $("#head").value = "unknown";
+  $("#head").dispatchEvent(new Event("input"));
+  $("#compare").click();
+  update({id: 14, action: "compare", error: "Cannot resolve Head.", field: "head"});
+  $("#report [data-reference='0']").click();
+  update({id: 15, action: "evidence", evidence: {...source, path: "unrelated.py", text: "other"}});
+  check(!$("#report").hidden && $("#source").hidden, "An unrelated tab's response cannot open the wrong source");
+  $("#report [data-reference='2']").click();
+  check(!$("#changes").hidden && !$("#previousReview").hidden && $("#runReview").disabled &&
+    $("#head").getAttribute("aria-invalid") === "true" && !$("#compareError").hidden,
+    "Opening a citation preserves comparison errors and the previous review label");
+  $("#head").value = "HEAD";
+  $("#head").dispatchEvent(new Event("input"));
+  $("#compare").click();
+  clearReviewRequest(); // A simultaneous request from another tab won.
+  update({id: 16, action: "compare", error: "Cannot resolve Head.", field: "head"});
+  check($("#compareError").hidden && !$("#runReview").disabled, "A rejected submission ignores another tab's error");
+  comparison.findings.push({...comparison.findings[1], title: "Second `concern`"});
+  comparison.report += "\n### High · Second `concern` — `base:one.py:1`\nA different problem.";
+  update({id: 17, action: "review"});
+  $("#changes [data-finding='3'] > button").click();
+  check(document.activeElement.closest("h5").textContent.includes("Second concern"),
+    "Findings sharing a line return to their own heading even with formatted titles");
+  document.activeElement.click();
+  check(document.activeElement.closest(".finding").dataset.finding === "3", "Repeated anchors navigate both ways");
+  $("#chatTab").click();
 }
 
 function exportsAndFormatting() {
@@ -179,10 +337,64 @@ function migration() {
   portPage({...data, migration: updated, active: {...active, eventStart: 73, events: [{text: "Latest"}]}});
   check($("#instructions").value === "private diagnostics", "Restore the right migration draft");
   check($("#portLog pre").textContent === "Latest" && !log.isConnected, "Catch up after a gap in activity");
+
+  const part = {id: "stock", description: "Convert stock", sources: [], targets: [], depends: [], status: "complete"};
+  const complete = {...first, final: "complete", components: [part], checks: [
+    {name: "build", current: true, status: "failed"}, first.checks[0],
+    {name: "test", baseline: true, status: "passed"}, {name: "test", current: false, status: "passed"}]};
+  portPage({...data, active: null, commands: ["build", "test"], migration: complete});
+  const summary = $("#migrationSummary");
+  check(summary.textContent.includes("Integration review complete") && summary.textContent.includes("Build · passed") &&
+    summary.textContent.includes("Test · not run") && summary.textContent.includes("Earlier result"),
+    "Only the latest current results verify completed work");
+  portPage({...data, migration: {...complete, checks: [
+    {name: "build", current: true, status: "unrun", reason: "Developer declined execution."}]}});
+  check(summary.textContent.includes("Developer declined execution.") && summary.textContent.includes("No configured command."),
+    "Unrun checks explain why next to integration status");
+
+  const plan = {...complete, approved: false, final: null, recommendations: [], gaps: ["Move stock before tests."]};
+  const prompt = {kind: "plan", id: "invalid", prompt: "Plan", errors: plan.gaps};
+  portPage({...data, migration: plan, approval: prompt});
+  check($("#replyChoices .primary").disabled && $("#planErrors").textContent.includes(plan.gaps[0]),
+    "Plan approval is disabled with the blocking reason");
+  portPage({...data, approval: {...prompt, errors: [], id: "warning"}});
+  check(!$("#replyChoices .primary").disabled, "A nonblocking gap permits approval");
+  for (const next of ["tests", null]) {
+    portPage({...data, migration: complete, approval: {kind: "continue", prompt: "Continue", id: String(next), next}});
+    check($("#replyChoices .primary").textContent === "Continue to " + (next || "final review"),
+      "Guided continuation names its destination");
+  }
+  check(!$("#pausePort").hidden && $("#resume").hidden, "An active migration can be paused");
+  let resumed;
+  portPage({...data, migration: plan, active: null, result: {pausedTask: "plan", message: "Paused · plan editing"}},
+    (_, args) => { resumed = args; });
+  check($("#pausePort").hidden && !$("#resume").hidden && $("#resume").parentNode === $("#pausePort").parentNode &&
+    $("#resume").textContent === "Resume" && $("#portStatus").textContent.includes("plan editing"),
+    "Resume replaces Pause beside the paused step");
+  $("#resume").click();
+  check(resumed.task === "plan", "Resume keeps a paused dry run read-only");
+  portPage({...data, migration: {...complete, checkpoint: "unknown", needsReapproval: true}, active: null},
+    (_, args) => { resumed = args; });
+  $("#resume").click();
+  check(resumed.task === "reapprove" && $("#resume").textContent === "Change approvals",
+    "Unattended commands with unknown outcomes need interactive reconciliation");
+  for (const pausedTask of ["instruct", "repair"]) {
+    resumed = null;
+    portPage({...data, migration: complete, active: null, result: {pausedTask}},
+      (_, args) => { resumed = args; });
+    $("#resume").click();
+    check(!resumed && document.activeElement === $("#instructions") && $("#portStatus").textContent.includes("retry"),
+      "Paused " + pausedTask + " returns to the draft without starting conversion");
+  }
+  portPage({...data, migration: {...complete, repairPending: true}, active: null, result: {pausedTask: "repair"}},
+    (_, args) => { resumed = args; });
+  $("#resume").click();
+  check(resumed.task === "resume", "A saved repair continues from its checkpoint");
 }
 
 try {
   await sessions();
+  reviews();
   exportsAndFormatting();
   migration();
   document.title = "Passed " + results.length + " browser checks";

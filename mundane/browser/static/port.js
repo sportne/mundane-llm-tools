@@ -6,7 +6,31 @@ const $ = selector => document.querySelector(selector);
 let migration, selected;
 const drafts = new Map();
 
-function components(parent) {
+function verification(commands) {
+  const row = element("div", undefined, "verification");
+  for (const name of ["build", "test"]) {
+    const results = migration.checks.filter(check => check.name === name);
+    const current = results.findLast(check => check.current);
+    const status = current?.status || "unrun";
+    const label = name === "build" ? "Build" : "Test";
+    const outcome = element("div");
+    outcome.append(element("strong", label + " · " + (status === "unrun" ? "not run" : status.replace("_", " "))));
+    if (!["passed", "unrun"].includes(status)) outcome.className = "error";
+    let reason = current?.reason;
+    if (!current) {
+      const last = results.at(-1);
+      if (!commands.includes(name)) reason = "No configured command.";
+      else if (last?.baseline) reason = last.reason ? "Baseline · " + last.reason : "Only the baseline ran.";
+      else if (last) reason = "Earlier result no longer applies.";
+      else reason = "No result for this revision.";
+    }
+    if (reason) outcome.append(element("small", reason));
+    row.append(outcome);
+  }
+  return row;
+}
+
+function components(parent, commands) {
   const parts = migration.components;
   if (!parts.length) return;
   const included = parts.filter(p => !p.excluded);
@@ -14,7 +38,9 @@ function components(parent) {
   const meter = element("progress");
   meter.value = done / (included.length || 1);
   meter.setAttribute("aria-label", "Components completed");
-  parent.append(element("h2", done + " / " + included.length + " complete · Integration " + (migration.final || "pending")), meter);
+  const review = migration.final === "review" ? "in progress" : migration.final || "pending";
+  parent.append(element("h2", done + " / " + included.length + " components complete · Integration review " + review), meter);
+  if (migration.approved) parent.append(verification(commands));
   const list = element("div", undefined, "componentList");
   const detail = element("div");
   const grid = element("div", undefined, "componentGrid");
@@ -75,7 +101,7 @@ function checks(items) {
   for (const box of old.values()) box.remove();
 }
 
-function draw(planning, changed) {
+function draw(planning, changed, commands) {
   const area = $("#migrationSummary");
   const paths = $("#migrationPaths");
   const report = $("#migrationReport");
@@ -98,9 +124,11 @@ function draw(planning, changed) {
   area.append(element("p", m.objective || "Start a plan to describe the migration and choose a test strategy."));
   if (m.approved) area.append(element("p", "Mode · " + m.mode + "   /   Write approval · " + m.policy));
   if (["pending", "unknown"].includes(m.checkpoint)) {
-    area.append(element("p", "Unconfirmed operation · " + m.operation + ". Resume to reconcile before continuing.", "error"));
+    const hint = m.needsReapproval ? "Use Change approvals to reconcile this unattended command." :
+      "Resume to reconcile before continuing.";
+    area.append(element("p", "Unconfirmed operation · " + m.operation + ". " + hint, "error"));
   }
-  if (!planning) components(area);
+  if (!planning) components(area, commands);
   checks(showReport ? m.checks : []);
   if (!showReport) return;
   const text = report.querySelector("pre");
@@ -155,7 +183,7 @@ export function portPage(data, dispatch, submit) {
   if (next !== migration || planning !== isPlan) {
     migration = next;
     planning = isPlan;
-    draw(planning, changed);
+    draw(planning, changed, data.commands);
   }
   const list = $("#migrationList");
   list.replaceChildren();
@@ -172,28 +200,52 @@ export function portPage(data, dispatch, submit) {
   const status = $("#portStatus");
   const last = data.active || data.result;
   status.hidden = Boolean(data.approval?.prompt);
-  if (data.demo && migration?.name === "Inventory" && !data.active && !last?.error && !migration.approved) {
+  const paused = data.result?.pausedTask;
+  // A plain resume starts conversion if no repair was saved. Unsubmitted text
+  // belongs to the originating tab and must be reviewed before retrying.
+  const draftTask = paused === "instruct" || (paused === "repair" && !migration?.repairPending);
+  if (data.demo && migration?.name === "Inventory" && !data.active && !paused && !last?.error && !migration.approved) {
     status.replaceChildren(element("p", "Scripted demo · " + (migration.components.length ?
       "Review the saved plan to try file approvals." :
       "Start with “Build and review plan” to try file approvals. The demo uses disposable files.")));
   } else status.replaceChildren(element("p", data.active ? data.active.stopping ? "Pausing…" :
-    data.approval ? "Waiting for your response" : last.events.at(-1)?.text.slice(0, 140) || "Loading…" :
+    data.approval?.path ? "Waiting for approval · " + data.approval.path : last.events.at(-1)?.text.slice(0, 140) || "Loading…" :
     last?.error || last?.message || "", data.active ? "status" : last?.error ? "error" : ""));
+  if (draftTask) status.append(element("p", paused === "instruct" ?
+    "Review your instructions and choose Assess instructions to retry." :
+    "Review your diagnostics and choose Repair from diagnostics to retry."));
   ask(data.approval?.prompt ? data.approval : null, migration, submit);
+  $("#pausePort").hidden = !data.active;
   $("#pausePort").onclick = () => submit("cancel", {id: data.active.id});
   $("#pendingPort").hidden = !data.approval?.path;
+  if (data.approval?.path) $("#stopEdit").textContent = "Pause migration";
   $("#pendingPort").onclick = () => $("#reviewEdit").click();
-  $("#portActions").hidden = !migration || !data.model || Boolean(data.active);
-  $("#repairs").hidden = $("#reapprove").hidden = !migration?.approved;
-  $("#plan").hidden = Boolean(migration?.approved);
+  const ready = migration && data.model && !data.active;
+  $("#portActions").hidden = !ready || !migration.approved;
+  $("#plan").hidden = !ready || migration.approved || Boolean(paused);
   const hasPlan = migration?.components.length > 0;
   $("#plan").textContent = hasPlan ? "Edit plan only" : "Plan only";
-  $("#resume").textContent = migration?.approved ? "Resume" : hasPlan ? "Review and start" : "Build and review plan";
-  $("#resume").title = migration?.approved ? "Continue from the saved checkpoint using existing approvals." :
+  const resume = $("#resume");
+  resume.textContent = migration?.approved || paused ? "Resume" : hasPlan ? "Review and start" : "Build and review plan";
+  resume.title = draftTask ? "Return to your draft without running the migration." :
+    paused === "plan" ? "Continue planning without running the migration." :
+    paused === "reapprove" ? "Choose new approvals and retry deferred components." :
+    migration?.approved ? "Continue from the saved checkpoint using existing approvals." :
     "Review the plan, then choose how to run it and approve file changes.";
-  $("#resume").hidden = migration?.final === "complete" &&
-    migration.components.every(p => p.excluded || p.status === "complete");
-  for (const task of ["plan", "resume", "reapprove", "instruct", "repair"]) {
+  resume.hidden = !ready || (!paused && migration.final === "complete" &&
+    migration.components.every(p => p.excluded || p.status === "complete"));
+  resume.onclick = () => {
+    if (draftTask) return $("#instructions").focus();
+    send(["plan", "reapprove"].includes(paused) ? paused : "resume", {name: migration.name});
+  };
+  if (migration?.needsReapproval) {
+    resume.hidden = !ready;
+    resume.textContent = "Change approvals";
+    resume.title = "Review permissions and reconcile the unknown command outcome before continuing.";
+    resume.onclick = () => send("reapprove", {name: migration.name});
+  }
+  $("#reapprove").hidden = Boolean(migration?.needsReapproval);
+  for (const task of ["plan", "reapprove", "instruct", "repair"]) {
     $("#" + task).onclick = () => {
       const args = {name: migration.name};
       if (["instruct", "repair"].includes(task)) args.text = $("#instructions").value.trim();
@@ -204,10 +256,9 @@ export function portPage(data, dispatch, submit) {
 }
 
 export function portControls(data, busy) {
-  for (const button of document.querySelectorAll("#port .rail button, #portActions button")) {
+  for (const button of document.querySelectorAll("#port .rail button, #portActions button, #plan, #resume")) {
     button.disabled = busy || Boolean(data.active);
   }
   $("#questionBox").disabled = busy || !data.approval?.prompt || data.active?.stopping === true;
-  $("#pausePort").hidden = !data.active;
   $("#pausePort").disabled = busy || !data.active?.cancellable || data.active.stopping;
 }

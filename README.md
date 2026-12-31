@@ -1,13 +1,14 @@
 # Mundane LLM Tools
 
-Chat about a working tree, approve edits, review two Git commits or port
+Chat about a working tree, approve edits, review commits,
+[resolve merge conflicts or transfer changes](docs/merge.md), or port
 software into an existing project. Run from source with Python 3.11+ and
 Git. No installation or third-party Python packages are required. For
 commit review, Git on the workspace host must support [`--attr-source`](docs/tools.md).
 
 ## Quick start
 
-For [browser chat, edit approvals, commit review and migrations](mundane/browser/README.md),
+For [browser chat, edit approvals, commit review, Merge and migrations](mundane/browser/README.md),
 run `python -m mundane.browser.demo` for a scripted offline walkthrough
 or `python -m mundane.browser --config config.example.toml --model MODEL_ID`
 with a local model. The example config is read-only. The terminal commands
@@ -62,10 +63,11 @@ Start with [running from a checkout](examples/README.md), then choose a task.
 | --- | --- |
 | Investigate a bug, edit a file and resume later | [Interactive chat](examples/interactive-chat/README.md) |
 | Review a base and head commit and save the report | [Code review](examples/code-review/README.md) |
+| Resolve a Git conflict or carry changes across divergent baselines | [Merge and transfer](docs/merge.md) |
 | Plan a port, convert components and repair failures | [Port walkthrough](examples/port/README.md) · [Migration reference](docs/PORT.md) |
 | Use a reasoning model with a separate tool caller | [Delegated chat](examples/delegated-chat/README.md) |
 | Limit tools to part of another project | [Project overrides](examples/project-overrides/README.md) |
-| Chat or review a project on a Linux or Windows host | [SSH walkthrough](examples/ssh-workspace/README.md) · [Execution and recovery](docs/configuration.md#ssh-workspaces) |
+| Use Chat, Review, Merge or Port on a Linux or Windows host | [SSH walkthrough](examples/ssh-workspace/README.md) · [Execution and recovery](docs/configuration.md#ssh-workspaces) |
 
 By default Mundane reads `~/.mundane/config.toml` and then the launch
 directory's `.mundane/config.toml`. Start in a trusted directory. Either

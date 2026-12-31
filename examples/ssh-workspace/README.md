@@ -1,4 +1,4 @@
-# Chat and review over SSH
+# Chat, review and Merge over SSH
 
 Run these commands from your local Mundane checkout. You need Python 3.11+,
 the system SSH client and a tool-capable model endpoint. The remote computer
@@ -81,6 +81,21 @@ python -m mundane review main HEAD --ssh --config ../remote.toml > ../remote-rev
 
 Progress stays in the terminal. Review uses committed changes and
 ignores edits you made in chat until you commit them.
+
+## Analyze a merge or transfer changes
+
+Start with branches available in the remote repository. Open the plan in
+the browser using the same configuration.
+
+```sh
+python -m mundane merge --ssh --config ../remote.toml --branches main HEAD
+python -m mundane.browser --ssh --config ../remote.toml
+```
+
+Choose **Merge** and select the plan. For a merge already in progress use
+`--active` instead of `--branches main HEAD`. For a [transfer](../../docs/merge.md),
+select **Transfer changes**. Paste a diff or specify files in the remote
+workspace. Saving requires write access and your approval for each file.
 
 See [where operations run](../../docs/configuration.md#where-ssh-operations-run)
 and [how to recover after a disconnect](../../docs/configuration.md#ssh-connection-recovery).

@@ -1,4 +1,4 @@
-# Desktop chat, commit review and migrations
+# Desktop chat, commit review, Merge and migrations
 
 From the checkout, run a desktop walkthrough without a model or credentials.
 
@@ -148,6 +148,50 @@ No chat history goes into the review. All tabs share the latest comparison.
 Download reports you want to keep beyond the current and previous
 versions or after stopping the server.
 
+## Merge
+
+In a fresh demo with Git, select **Merge** → **Transfer changes** and
+choose **Net change between revisions**. Use `HEAD` for **Before revision**
+and `baseline` for **After revision**. Select **Analyze changes**. The
+earlier revision accepts orders for exactly the available stock.
+Compare the source evidence with the destination, ask about the boundary
+case and select **Draft change**. The proposed edit replaces `>` with
+`>=` in `stock.py`. Select **Review and save…** and approve the preview
+to save the file in the disposable workspace.
+
+In local and SSH workspaces, Merge uses the primary chat's model and
+workspace permissions. It runs exclusively in the workspace queue and
+keeps its analysis separate from chat history. Choose a starting point.
+
+- **Help with a Git merge** inspects a merge in progress, compares branches
+  or reviews a completed merge. Private simulation requires a trusted
+  full repository. It approximates the merge of committed snapshots and
+  ignores working changes and configured merge drivers.
+- **Transfer changes** accepts pasted text, a patch, two files, one
+  commit, an inclusive series of consecutive commits or the net change
+  between two snapshots. If the encoded request exceeds 256 KiB, the
+  browser keeps the entire draft. Save a large patch in your workspace
+  and choose **Patch file**. Use **Adjust destination or instructions** to
+  remap a file or request a reimplementation. Describe the behavior to
+  reproduce, what to preserve and how to test it.
+
+Each file save requires its own approval, even with automatic chat writes.
+With writes disabled you can still review and export drafts. You handle
+staging and committing. After skipping or rejecting a change in a series,
+use **Resume analysis** to check dependencies before drafting or saving
+the remaining changes. When another change needs an adaptation, review
+its effect on earlier drafts. Use **Stop** at the file preview to keep
+your draft without approving or rejecting it. **Replan…** discards pending proposals and
+refreshes analysis against current files. Saved files stay on disk.
+
+**Stop** interrupts the current job. Open a checkpoint under **Saved plans**
+to continue. Plans and exported JSON can contain plaintext project code.
+With `--with-port`, configured nonwriting commands appear under **Workspace
+checks**. Approving a run executes trusted project code outside file
+permission controls. Check history records the command and files saved at
+the time. Run a fresh check after editing. See the [Merge guide](../../docs/merge.md)
+for scope, limitations and terminal workflows.
+
 ## SSH workspaces
 
 ```sh
@@ -158,6 +202,10 @@ Configure [SSH](../../docs/configuration.md) as for the CLI. The SSH host
 comes from the trusted configuration. The header shows the host and worker
 connection status. The server and the model client stay local. Workspace
 tools run remotely. The session store and approval decisions stay local.
+Merge shows the host and workspace in its sidebar. File paths, Git operations,
+simulations and approved checks all use that host. Plans stay beside the
+local configuration. Reopen a plan after an interrupted save to verify
+the destination. Use `--ssh --with-port` to enable configured checks.
 A remote review uses a separate worker pinned to the comparison's
 effective base and head commits.
 An idle worker may reconnect during the next tool request. After losing

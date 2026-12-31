@@ -74,6 +74,32 @@ class DemoClient(Client):
 
     def scripted(self, messages):
         prompt = messages[0]["content"]
+        if prompt.startswith("Mundane Merge proposal."):
+            request = json.loads(messages[-1]["content"])
+            item = request["change"]
+            if item.get("target") == "stock.py" and "available > requested" in item.get("current", ""):
+                if item["kind"] == "conflict":
+                    return call(messages, "propose_change", reason="Keep the inclusive comparison.",
+                                resolutions=["    return available >= requested"])
+                if "Reimplement equivalent behavior" in prompt:
+                    return call(messages, "propose_change", reason="Use the local inventory comparison.",
+                                behavior="Accept an order for all remaining units.", dependencies="No additional imports.",
+                                preserve="Reject an order exceeding stock.", test="can_fulfill(5, 5) returns True.",
+                                edits=[dict(old_text="available > requested", new_text="available >= requested")])
+                return call(messages, "propose_change", reason="Allow ordering the last available unit.",
+                            edits=[dict(old_text="available > requested", new_text="available >= requested")])
+            return call(messages, "propose_change", reason="The demo only adapts the sample stock comparison.")
+        if prompt.startswith("Mundane Merge analysis."):
+            with waiting("Inspecting the sample inventory change"):
+                pause(0.5)
+            request = json.loads(messages[-1]["content"])
+            if request["task"] == "ask":
+                answer = "Try an order for all five available units. The inclusive comparison should accept it."
+            elif "stock.py" in str(request["change"]):
+                answer = "Check the exact-stock boundary in `test_stock.py`. An exclusive comparison can refuse the last unit."
+            else:
+                answer = "This scripted demo cannot assess this change. Compare the supplied evidence with the destination."
+            return dict(role="assistant", content=answer), {}
         if prompt.startswith(REVIEW):
             return demo_review(messages)
         for stage in (PORT_PLAN, PORT_CHANGE, PORT_REVIEW):

@@ -60,7 +60,7 @@ export function liveControls(state, busy, change, close) {
   if (other) {
     const text = other.name + " needs your attention";
     if ($("#otherChat span").textContent !== text) $("#otherChat span").textContent = text;
-    $("#otherChat button").onclick = () => change(other.id, other.action === "port" ? "port" : "chat");
+    $("#otherChat button").onclick = () => change(other.id, ["port", "merge"].includes(other.action) ? other.action : "chat");
     $("#otherChat button").disabled = busy;
   }
   // Keep keyboard focus and scroll position as activity events arrive.

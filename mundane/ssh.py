@@ -53,15 +53,17 @@ def approve_proposal(name, proposal, approve=None):
 
 
 class Worker:
-    def __init__(self, settings, model, base, head, *, approve=None, merge_base=False):
+    def __init__(self, settings, model, base, head, *, approve=None, merge_base=False, merge_commands=None):
         self.approve = approve
         self.settings = settings
         self.model = model
-        self.payload = archive()
+        self.payload = archive(merge=merge_commands is not None)
         self.command = ssh_command(settings, model.connect_timeout_seconds)
         self.request = {"workspace": settings.workspace, "access": settings.access,
                         "interactive": approve is not None or (sys.stdin.isatty() and sys.stderr.isatty()),
                         "base": base, "head": head, "merge_base": merge_base}
+        if merge_commands is not None:
+            self.request["merge_commands"] = merge_commands
         self.channel = None
         self.identity = None
         self.uncertain = None

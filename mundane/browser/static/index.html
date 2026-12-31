@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="/sessions.css">
   <link rel="stylesheet" href="/approval.css">
   <link rel="stylesheet" href="/work.css">
+  <link rel="stylesheet" href="/merge.css">
   <link rel="stylesheet" href="/chat.css">
   <!-- The browser waits for the HTML to be parsed before running this module. Start in
        app.js to follow the imports, button handlers and first request for state. -->
@@ -45,6 +46,7 @@
     <symbol id="arrow" viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11"/></symbol>
     <symbol id="map" viewBox="0 0 24 24"><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3zm6-3v15m6-12v15"/></symbol>
     <symbol id="branch" viewBox="0 0 24 24"><circle cx="6" cy="18" r="3"/><circle cx="18" cy="6" r="3"/><path d="M6 15V3m0 12c0-6 12 0 12-6"/></symbol>
+    <symbol id="join" viewBox="0 0 24 24"><circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="19" r="2.5"/><circle cx="12" cy="5" r="2.5"/><path d="M5 16.5c0-5 7-3 7-9m7 9c0-5-7-3-7-9"/></symbol>
     <symbol id="code" viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></symbol>
     <symbol id="pulse" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></symbol>
     <symbol id="image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8" cy="8" r="1.5"/><path d="m4 18 5-5 3 3 4-6 5 7"/></symbol>
@@ -63,6 +65,7 @@
     <div id="switch" hidden>
       <button id="chatTab"><svg><use href="#chat"/></svg>Chat</button>
       <button id="reviewTab"><svg><use href="#branch"/></svg>Commit review</button>
+      <button id="mergeTab" hidden><svg><use href="#join"/></svg>Merge</button>
       <button id="portTab" hidden><svg><use href="#map"/></svg>Migration</button>
     </div>
     <span id="remote" hidden></span>
@@ -281,6 +284,109 @@
       <div id="portLog"></div>
     </div>
   </section>
+  <section id="merge" class="work" aria-label="Merge" hidden>
+    <div class="rail">
+      <button id="newMerge"><svg><use href="#plus"/></svg>New plan</button>
+      <section id="mergeChangeList" hidden>
+        <h2 id="mergeCount">Changes</h2>
+        <div id="mergeItems"></div>
+      </section>
+      <h2>Saved plans<button id="refreshMerge" aria-label="Refresh saved plans"><svg><use href="#refresh"/></svg></button></h2>
+      <div id="mergePlans"></div>
+      <p id="mergeScope"></p>
+    </div>
+    <div class="desk">
+      <div class="bar">
+        <h1 id="mergeTitle" tabindex="-1">Merge</h1>
+        <button id="mergeExport" hidden>Export plan</button>
+        <button id="mergeReplan" hidden aria-haspopup="dialog">Replan…</button>
+        <button id="resumeMerge" hidden>Resume analysis</button>
+      </div>
+      <div id="mergeProgress">
+        <span id="mergeStatus" role="status"></span>
+        <button id="reopenMerge" hidden>Reopen plan</button>
+        <span id="mergeTime"></span>
+        <button id="mergePending" hidden>Review file</button>
+        <button id="stopMerge" hidden>Stop</button>
+      </div>
+      <p id="mergeSizeError" class="error" role="alert" hidden></p>
+      <details id="mergeActivity" hidden><summary>Activity</summary><ol></ol></details>
+      <fieldset id="mergeConfirm" tabindex="-1" hidden>
+        <legend>Run this configured command?</legend>
+        <pre></pre>
+        <p>Project code can access files outside the workspace grants. Run only in a trusted project.</p>
+        <div class="row"><button id="declineMergeCheck">Decline</button>
+          <button class="primary" id="allowMergeCheck">Run once</button></div>
+      </fieldset>
+      <section id="mergeStart">
+        <h2>What would you like to do?</h2>
+        <div class="mergeGrid">
+          <button id="mergeGit"><svg><use href="#join"/></svg>Help with a Git merge
+            <small>Inspect conflicts, compare or simulate branches, or review a completed merge.</small></button>
+          <button id="mergeTransfer"><svg><use href="#arrow"/></svg>Transfer changes
+            <small>Bring a change from a patch, files or commits into this workspace.</small></button>
+        </div>
+        <form id="mergeForm" hidden>
+          <label>Starting point<select id="mergeMode" aria-describedby="mergeHelp"></select></label>
+          <p id="mergeHelp"></p>
+          <label id="mergeTrust" hidden><input type="checkbox"> I trust this repository and allow full-repository analysis.</label>
+          <div id="mergeFields" class="mergeGrid"></div>
+          <label>Instructions (optional)<textarea id="mergeInstructions" rows="2" placeholder="What behavior should be preserved?"></textarea></label>
+          <button type="submit" class="primary" id="startMerge">Analyze changes</button>
+        </form>
+        <p>Analysis leaves Git and project files unchanged. Mundane saves plans and evidence as plaintext on this device.</p>
+      </section>
+      <section id="mergeDetail" hidden>
+        <p id="mergeDependencies" hidden></p>
+        <details id="mergeIdentity"><summary>Plan details</summary><p></p></details>
+        <h2 id="mergePath"></h2>
+        <div id="mergeSummary"></div>
+        <p id="mergeHistory" hidden></p>
+        <div id="mergeEvidence" class="mergeGrid"></div>
+        <div id="mergeAdvice" class="answer"></div>
+        <section id="mergeProposal" hidden>
+          <div class="row">
+            <h3>File changes</h3>
+            <div class="diffModes" role="group" aria-label="Diff view"></div>
+          </div>
+          <div class="patch" role="region" tabindex="0" aria-label="Proposed changes"></div>
+        </section>
+        <section id="mergeEdit" hidden>
+          <p id="mergePolicy"></p>
+          <details id="mergeOptions"><summary>Adjust destination or instructions</summary>
+            <label id="mergeTargetLabel">Target file in workspace<input id="mergeTarget" spellcheck="false"></label>
+            <label id="mergeStrategy"><input type="checkbox"> Reimplement the behavior for this destination</label>
+            <small id="mergeGuidance" hidden>Describe the intended behavior, a local behavior to preserve and a test that distinguishes the two versions.</small>
+            <label>Draft instructions<textarea id="mergeNotes" rows="2"></textarea></label>
+          </details>
+          <p id="mergeSkipWarning" hidden>Skipping discards other unsaved drafts in this series. Resume analysis to continue.</p>
+          <div class="row">
+            <button id="mergeDraft">Draft change</button>
+            <button id="mergeSkip">Skip change</button>
+            <button id="mergeApply" class="primary">Review and save…</button>
+          </div>
+        </section>
+        <div id="mergeResponse"></div>
+        <div id="mergeAskBox">
+          <label>Ask about this change<textarea id="mergeQuestion" rows="2" placeholder="What could break if we take this change?"></textarea></label>
+          <button id="askMerge">Ask model</button>
+        </div>
+        <section id="mergeChecks">
+          <h3>Workspace checks</h3>
+          <div id="mergeRuns"></div>
+          <div class="row" id="mergeCommands"></div>
+        </section>
+      </section>
+    </div>
+  </section>
+  <dialog class="chatDialog" id="mergeReplanDialog" aria-labelledby="mergeReplanTitle">
+    <h2 id="mergeReplanTitle">Refresh this plan?</h2>
+    <p>Replanning discards unapplied proposals and analyzes the remaining changes against the current files. Files already saved stay on disk.</p>
+    <div class="actions">
+      <button id="cancelReplan" autofocus>Cancel</button>
+      <button id="doReplan">Discard proposals and replan</button>
+    </div>
+  </dialog>
   <p id="aiNotice">AI can make mistakes. Review its work.</p>
   <dialog id="previousReport" class="chatDialog" aria-labelledby="previousTitle">
     <div class="bar">
@@ -350,15 +456,16 @@
       <button id="confirm">Save</button>
     </div>
   </dialog>
-  <!-- Chat and migration share this file preview. Minimizing it leaves the decision
+  <!-- Chat, Merge and migration share this file preview. Minimizing it leaves the decision
        pending. approval.js connects the buttons to the specific proposal from Python. -->
-  <dialog id="approval" aria-labelledby="approvalTitle" aria-describedby="approvalInfo">
+  <dialog id="approval" aria-labelledby="approvalTitle" aria-describedby="editWorkspace editPath approvalInfo">
     <div class="reviewHeading">
       <h2 id="approvalTitle">Review file change</h2>
       <div class="diffModes" role="group" aria-label="Diff view"></div>
       <button id="hideEdit" aria-label="Minimize preview" title="Minimize preview (Esc)"><svg><use href="#close"/></svg></button>
     </div>
     <div class="reviewFile">
+        <div id="editWorkspace" hidden></div>
       <svg><use href="#file"/></svg>
       <strong id="editPath"></strong>
       <small id="editType"></small>

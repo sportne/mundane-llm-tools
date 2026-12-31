@@ -197,7 +197,7 @@ def load(args):
         raise ValueError("access.write_approval must be always, never or disabled.")
     if args.command == "doctor":
         return model, None, {}
-    if args.command not in ("chat", "review", "port"):
+    if args.command not in ("chat", "review", "port", "merge"):
         raise ValueError(f"Unsupported command: {args.command}")
     days = history_days(data.get("history", {})) if args.command == "chat" else 0
     if getattr(args, "ssh", False):
@@ -210,6 +210,11 @@ def load(args):
                              roots(access, "writable_dirs", base),
                              config, write_approval=approval, default_configs=defaults,
                              history_days=days)
+    if args.command == "merge" and getattr(args, "check", None):
+        port = data.get("port", {})
+        if not isinstance(port, dict):
+            raise ValueError("Invalid [port] settings.")
+        return model, permissions, dict(commands=port.get("commands", {}), credentials=credential_names(data))
     if args.command == "port":
         return model, permissions, dict(data.get("port", {}), credentials=credential_names(data))
     return model, permissions, data.get("services", {}) if args.command == "chat" else {}

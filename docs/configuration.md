@@ -141,8 +141,10 @@ Doctor always runs locally.
 | Load TOML, look up credentials and launch SSH | Local CLI |
 | Send requests to models and services such as Jira | Local CLI, using the configured endpoints |
 | Store sessions and search chat history | Local disk beside the active config |
+| Store Merge plans, diffs and check history | Local disk beside the active config |
+| Read Merge inputs, inspect Git, simulate and save approved edits | Remote worker |
 | Store migration progress, report and approvals | Local disk beside the active config |
-| Execute approved named port commands | Remote worker in the destination directory |
+| Execute approved named Port and Merge commands | Remote worker in the selected project directory |
 | Resolve grants, read `AGENTS.md`, search files and run Git | Remote worker |
 | Prepare the proposed text, check permissions and apply the edit | Remote worker |
 | Generate and display the diff and ask for approval | Local CLI |
@@ -160,10 +162,14 @@ closed connection between calls, it reconnects before the next request. A fresh
 worker must report the same workspace, grants, tools and pinned review
 commits. Mundane never switches to local execution.
 
+- **Interrupted Merge operation.** Reopen the [plan](merge.md#use-an-ssh-workspace)
+  with `merge --ssh --open ID` or in the browser. Mundane checks interrupted
+  saves against the destination before continuing. Check the project yourself
+  before rerunning an interrupted command.
 - **Interrupted port operation.** Check the destination and any running
   commands before using `port --ssh --resume NAME` with the same settings.
   The migration uses its saved checkpoint to reconcile uncertain operations.
-- **Interrupted chat or review read.** The CLI shows the reason and retry count. It uses
+- **Interrupted chat, review or Merge read.** The CLI shows the reason and retry count. It uses
   the primary model's `retries` setting (default 2). If retries run out,
   the turn ends and interactive chat accepts another question.
 - **Interrupted chat write.** Mundane never replays a write. If the outcome is
@@ -173,7 +179,10 @@ commits. Mundane never switches to local execution.
 
 The primary model's `connect_timeout_seconds` (default 10) limits SSH
 connection setup. `timeout_seconds` (default 180) limits each worker
-exchange, excluding time spent deciding on an edit.
+exchange, excluding time spent deciding on an edit. Merge allows at
+least 300 seconds to collect evidence for a plan. A timed-out collection
+ends without an automatic retry. Approved checks allow time for the
+configured command timeout and its result.
 
 Each connection gets a private temporary worker. On normal exit, the
 remote launcher removes its archive and directory. A replacement worker

@@ -68,7 +68,8 @@ class Registry:
                                  count=len(getattr(owner, "turns", ())), conversation=getattr(owner, "switched", 0)))
             mode = "parallel" if self.parallel else "queue" if self.limit > 1 else "serial"
             return dict(primary=self.primary, chats=rows, limit=self.limit, mode=mode,
-                        parallelLimit=self.parallel_limit, withPort=self.root.info.get("withPort", False))
+                        parallelLimit=self.parallel_limit, withPort=self.root.info.get("withPort", False),
+                        withMerge=self.root.info.get("withMerge", False))
 
     def change(self, owner, data):
         action = data.get("action")

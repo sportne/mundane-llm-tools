@@ -40,6 +40,8 @@ export function approvalControls(online, busy) {
   for (const button of buttons) button.disabled = !pending || !available || sending;
   $("#approvalInfo").textContent = !online ? "Connection lost. Waiting for the current proposal…" :
     sending ? "Waiting for confirmation…" : pending?.dependency ? "Dependency request · " + pending.dependency :
+      pending?.affectsSeries ? "Rejecting discards other unsaved drafts in this series and requires fresh analysis. Stop to keep the drafts." :
+      pending?.mergeWorkspace ? "Approval saves only this file. Stop to keep the draft for later." :
       "Approval applies only to this change. Reject skips it and lets work continue.";
 }
 
@@ -50,6 +52,8 @@ export function showProposal(change, submit, visible = true) {
   modal.close();
   pending = change;
   review.hidden = !pending;
+  $("#editWorkspace").hidden = !change?.mergeWorkspace;
+  $("#editWorkspace").textContent = change?.mergeWorkspace || "";
   if (!pending) {
     $("#diff").replaceChildren();
     modal.querySelector(".diffModes").replaceChildren();

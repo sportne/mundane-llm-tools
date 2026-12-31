@@ -1,0 +1,73 @@
+/* Keep the primary chat, review and migration tabs reachable with the fourth tab. */
+@media (max-width: 1060px) {
+  header:has(#mergeTab:not([hidden])) { gap: 5px; padding-inline: 12px }
+  header:has(#mergeTab:not([hidden])) :is(strong,.slash,#switch svg) { display: none }
+}
+@media (max-width: 820px) {
+  header:has(#mergeTab:not([hidden])) { flex-wrap: wrap; padding-block: 6px }
+  #switch:has(#mergeTab:not([hidden])) { order: 1; margin: 0 auto; flex-basis: 100%; justify-content: center }
+}
+#merge .desk { padding-top: 0; padding-inline: max(4%, (100% - 1100px)/2) }
+#merge .bar { padding-top: 30px; margin-bottom: 10px }
+#merge .rail h2 { margin: 20px 0 10px; padding-top: 18px; border-top: 1px solid var(--line) }
+#newMerge { margin-top: 0 }
+#refreshMerge, #mergeTime { margin-left: auto }
+#mergeItems button, #mergePlans button {
+  align-items: start; flex-direction: column; text-align: left; width: 100%; padding: 9px 10px;
+  background: none; border-color: transparent; gap: 2px;
+}
+#mergeItems button:hover, #mergePlans button:hover { background: var(--soft) }
+#mergeItems button[aria-current=true], #mergeStart button[aria-pressed=true] { background: var(--tint); color: var(--ink) }
+#mergeStart button[aria-pressed=true] { border-color: var(--accent) }
+#mergeStart h2 { margin: 24px 0 16px; font-size: 19px }
+.mergeGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 255px), 1fr)); gap: 12px }
+#mergeStart .mergeGrid button {
+  display: flex; align-items: start; justify-content: start; flex-direction: column;
+  padding: 20px; text-align: left; font-weight: 600; font-size: 16px; border-radius: 13px;
+}
+#mergeStart .mergeGrid svg { color: var(--ink); width: 23px; height: 23px }
+#mergeStart small { font-weight: 400; font-size: 14px }
+#mergeStart p, #mergeProgress, #mergeSummary, #mergeActivity { color: var(--muted); font-size: 14px }
+#mergeProgress { display: flex; align-items: center; gap: 10px }
+#mergeProgress:has(#stopMerge:not([hidden])) {
+  position: sticky; top: 0; z-index: 1; padding: 6px 10px;
+  background: var(--tint); color: var(--ink); border-radius: 8px;
+}
+#mergeProgress:has(#stopMerge:not([hidden])) #mergeStatus {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+#mergeProgress button { flex-shrink: 0 }
+#mergeEdit:has(#mergeSkip[hidden]) #mergeSkipWarning { display: none }
+#merge .desk:has(#stopMerge:not([hidden])) { scroll-padding-top: 58px }
+#editWorkspace { flex-basis: 100%; overflow-wrap: anywhere; white-space: pre-wrap; max-height: 12vh; overflow: auto }
+#reopenMerge { flex-shrink: 0 }
+#mergeActivity { margin: 8px 0 16px }
+#mergeActivity ol { max-height: 20vh; overflow: auto; padding-left: 23px }
+#mergeTime { white-space: nowrap }
+#merge .error { color: var(--ink) }
+#mergeForm { display: flow-root; margin-top: 18px; padding: 0; border: none; background: none; box-shadow: none }
+#mergeFields .wide { grid-column: 1 / -1 }
+#mergeFields label { margin: 0 }
+#mergeHelp { margin-top: -5px }
+#mergePath { font-size: 19px; margin: 20px 0 4px }
+#mergeSummary { white-space: pre-line }
+#merge h3 { margin: 18px 0 6px; font-size: 15px }
+#mergeEvidence > section { min-width: 0 }
+#mergeEvidence pre {
+  background: var(--side); padding: 14px; margin: 0; white-space: pre-wrap; overflow: auto;
+  font-size: 13px; max-height: max(160px, 32vh); border-radius: 10px; border: 1px solid var(--line);
+}
+#mergeAskBox { margin-top: 20px; border-top: 1px solid var(--line) }
+#mergeConfirm { border-radius: 12px; border: 1px solid var(--line); min-width: 0; background: var(--surface) }
+#mergeRuns pre, #mergeConfirm pre, #mergeIdentity p { white-space: pre-wrap; font-size: 13px; max-height: 26vh; overflow: auto }
+#mergeEdit, #mergeChecks { margin-top: 18px; border-top: 1px solid var(--line); font-size: 14px }
+#mergePolicy, #mergeIdentity, #mergeRuns small { color: var(--muted); font-size: 13px }
+#mergeProposal .patch { max-height: max(180px, 40vh); border: 1px solid var(--line); border-radius: 8px }
+#mergeProposal h3 { margin: 0 }
+#mergeProposal .diffModes button { padding: 4px 9px; font-size: 13px; background: none; border: 0 }
+#mergeProposal .diffModes button[aria-pressed=true] { background: var(--surface); color: var(--ink) }
+#mergeResponse { margin-top: 14px }
+#merge label:has(input[type=checkbox]) { display: flex; align-items: center; gap: 8px }
+#merge input[type=checkbox] { margin: 0; width: auto; accent-color: var(--accent) }
+#mergeDependencies, #mergeHistory, #mergeSkipWarning { padding: 10px 12px; font-size: 14px; background: var(--tint); border-radius: 8px; color: var(--ink) }
+#doReplan { background: var(--ink); color: var(--surface) }

@@ -10,6 +10,7 @@ from ..agent import system_message
 from ..chat import chat_turn, prepare_chat, set_delegation, valid_tool_names
 from ..context import compact, history_budget
 from ..diagnostics import Diagnostics, redact
+from ..merge.host import Files, checks
 from ..message_times import timestamp
 from ..models import advertised, endpoint, model_state, remember_catalog, select_model, valid_name
 from ..sessions import Session
@@ -20,6 +21,7 @@ from ..workspace import prepare
 from .services import register
 from .operations import ERRORS, Operations
 from .migrations import MigrationActions
+from . import merges
 from .reviews import REVIEW_ACTIONS, run_review
 from .conversations import catalog, public_turn, transcript
 
@@ -75,6 +77,7 @@ class Chat(MigrationActions, Operations):
         if not isinstance(services, dict):
             raise ValueError("Invalid [services] configuration.")
         self.settings = access
+        self.merge_files = None
         self.service_settings = deepcopy(services)
         # register() binds a connection to the owning chat. Keep pristine demo tools.
         extra_tools = tuple(extra_tools)
@@ -85,14 +88,26 @@ class Chat(MigrationActions, Operations):
             if isinstance(access, Access):
                 access = replace(access, approve=self.approve)
                 workspace = prepare(access)
+                if not secondary:
+                    self.merge_files = Files(access)
             else:
                 from ..ssh import Worker
-                self.remote = Worker(access, client.model, None, None, approve=self.approve)
+                from ..merge.remote import RemoteFiles
+                commands = checks(migrations[0].commands if migrations else {}) if not secondary else None
+                self.remote = Worker(access, client.model, None, None, approve=self.approve, merge_commands=commands)
                 workspace = self.remote.start()
+                if not secondary:
+                    self.merge_files = RemoteFiles(self.remote, workspace)
                 access = workspace.access
             self._configure(workspace, access, services, extra_tools, secondary)
             if migrations is not None:
                 self.configure_migrations(*migrations)
+            if not secondary:
+                self.info["withMerge"] = True
+                try:
+                    self.info["mergePlans"] = merges.saved(self)
+                except ERRORS:
+                    self.info["mergePlans"] = []
         except BaseException:
             if self.remote:
                 self.remote.close()
@@ -100,6 +115,9 @@ class Chat(MigrationActions, Operations):
 
     def configure_migrations(self, host, options):
         super().configure_migrations(host, options)
+        if not self.remote:
+            self.merge_files = Files(self.context, host.commands, host.credentials)
+        self.info["mergeCommands"] = list(self.merge_files.commands)
         # Account for any additional reviewer credentials when displaying startup labels.
         self.info.update(model_state(self.client))
         self.info["sessions"] = [dict(row, name=redact(self.items[row["id"]].name, self.credentials))
@@ -171,6 +189,8 @@ class Chat(MigrationActions, Operations):
             state = super().snapshot(after, seen)
             if state is None:
                 return None
+            if after >= state.get("mergeRevision", 0):
+                state.pop("merge", None)
             # A stale tab's seen count belongs to the previous conversation.
             reset = self.switched > 0 and after < self.switched
             start = max(0 if reset else seen, len(self.turns) - PAGE_SIZE)
@@ -321,6 +341,9 @@ class Chat(MigrationActions, Operations):
                 result["pausedTask"] = previous["pausedTask"]
             self.finish(dict(result, error=error, events=[], eventStart=0))
             self.info["portResult"] = self.result
+        elif data["action"] == "merge":
+            self.finish(dict(result, task=data["request"]["action"], error=error))
+            self.info["mergeResult"] = self.result
         else:
             self.finish(dict(result, error=error))
 
@@ -330,6 +353,8 @@ class Chat(MigrationActions, Operations):
         action = data["action"]
         if action == "port" and self.host:
             return self.execute_port(data)
+        if action == "merge":
+            return merges.execute_merge(self, data["request"])
         if action in REVIEW_ACTIONS:
             return run_review(self, data)
         result = dict(action=action, id=self.sequence)

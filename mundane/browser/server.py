@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.parse import parse_qs
 
 from .. import images
-from . import chat, migrations, reviews
+from . import chat, merges, migrations, reviews
 from .registry import Registry
 
 STATIC = Path(__file__).with_name("static")
@@ -23,6 +23,8 @@ ASSETS = {
     "/approval.js": ("approval.js", "text/javascript"),
     "/approval.css": ("approval.css", "text/css"),
     "/work.css": ("work.css", "text/css"),
+    "/merge.css": ("merge.css", "text/css"),
+    "/merge.js": ("merge.js", "text/javascript"),
     "/review.js": ("review.js", "text/javascript"),
     "/port-prompts.js": ("port-prompts.js", "text/javascript"),
     "/port.js": ("port.js", "text/javascript"),
@@ -168,6 +170,8 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return self.reply(400)
         state = owner.snapshot(after, seen)
+        if state and state.get("withMerge"):
+            state["maxActionBytes"] = MAX_BODY
         return self.reply(204) if state is None else self.reply(200, state)
 
     def do_POST(self):
@@ -244,6 +248,9 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError
                 if action == "port":
                     valid = owner.host is not None and migrations.valid_request(data)
+                elif action == "merge":
+                    valid = (owner is self.server.chat and owner.info.get("withMerge")
+                             and merges.valid_request(data, owner.info.get("mergeCommands", [])))
                 elif owner.port:
                     valid = False
                 elif action in reviews.REVIEW_ACTIONS:

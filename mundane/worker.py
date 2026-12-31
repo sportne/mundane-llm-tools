@@ -50,8 +50,7 @@ def workspace_access(request):
                   approve=approve if request["interactive"] else None)
 
 
-def setup(request):
-    access = workspace_access(request)
+def setup(request, access):
     workspace = prepare(access, request["base"], request["head"], merge_base=request.get("merge_base", False))
     send(ready={"workspace": str(access.workspace), "windows": os.name == "nt",
                 "readable": access.relative_roots(access.readable),
@@ -77,7 +76,12 @@ def serve(request):
                     send(error=tool_error(error))
                 else:
                     send(result=result)
-        workspace = setup(request)
+        access = workspace_access(request)
+        merger = None
+        if "merge_commands" in request and request["base"] is None:
+            from .merge.host import Files
+            merger = Files(access, request["merge_commands"], remote=True)
+        workspace = setup(request, access)
     except (OSError, RuntimeError, ValueError) as error:
         send(error=str(error))
         return
@@ -85,12 +89,24 @@ def serve(request):
     while True:
         request = receive()
         try:
+            if "merge" in request:
+                if merger is None or request.keys() != {"merge", "arguments"}:
+                    raise ValueError("Merge unavailable for this command.")
+                result = merger.dispatch(request["merge"], request["arguments"])
+                # Send bounded UTF-8 rather than inflating non-ASCII snapshots
+                # sixfold through JSON escapes on the way to the controller.
+                data = json.dumps(dict(result=result), ensure_ascii=False).encode("utf-8") + b"\n"
+                if len(data) > 63_000_000:
+                    raise ValueError("Remote result is too large. Narrow the readable scope.")
+                sys.stdout.buffer.write(data)
+                sys.stdout.buffer.flush()
+                continue
             tool = workspace.tools.get(request["tool"])
             if tool is None:
                 raise ValueError("Tool unavailable for this command.")
             args = tool.validate(request["arguments"])
             result = tool.execute(workspace.context, args)
-        except (OSError, ValueError, RuntimeError) as error:
+        except (OSError, ValueError, RuntimeError, TypeError, KeyError) as error:
             send(error=tool_error(error))
         else:
             send(result=result)

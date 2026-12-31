@@ -1,9 +1,10 @@
 // Run the production modules and markup in a real browser without a model or workspace.
 import { serialize } from "/conversation.js";
 import { portControls, portPage } from "/port.js";
+import { mergeApproval, mergeControls, mergePage } from "/merge.js";
 import { format } from "/format.js";
 import { clearReviewRequest, reviewPage, reviewControls, reviewText } from "/review.js";
-import { permissions } from "/approval.js";
+import { approvalControls, permissions, showProposal } from "/approval.js";
 
 const $ = selector => document.querySelector(selector);
 const results = [];
@@ -40,7 +41,7 @@ async function sessions() {
     tools: ["read_file", "edit_file"], availableTools: ["read_file", "edit_file"], writeTools: ["edit_file"],
     descriptions: {read_file: "Read a file", edit_file: "Edit a file"}, configuredPolicy: "never",
     services: {}, sessions: [], model: "Offline", defaultModel: "Offline", primaryRevision: 0,
-    withPort: true, commands: ["build"], migrations: [], execution: "always",
+    withPort: true, withMerge: true, commands: ["build"], migrations: [], execution: "always",
     translator: "Helper", defaultTranslator: "Helper", delegated: true, canDelegate: true, window: 1000, used: 0,
     revision: 0, conversation: 0, turns: [], pageSize: 24, activity: null
   };
@@ -445,6 +446,9 @@ async function sessions() {
   $("#transcript .retry").click();
   check(!$("#thumbnails img") && $("#notice").textContent.includes("again"), "A removed retry attachment stays removed");
   input.value = "Chat";
+  $("#mergeTab").click();
+  check(!$("#merge").hidden && $("#layout").hidden, "Local Merge opens without clearing the chat draft");
+  checkNotice("#merge", "Merge");
   $("#portTab").click();
   check(!$("#port").hidden && $("#layout").hidden && $("#review").hidden &&
     $("#portScope").textContent.includes("build"), "Integrated migration shows configured commands");
@@ -914,11 +918,186 @@ function migration() {
     "An accepted revision clears the submitted draft");
 }
 
+function merge() {
+  let request, answer, accept = true;
+  const state = {workspace: ".", model: "Demo", configuredPolicy: "always", mergePlans: [], mergeCommands: ["test"],
+    revision: 43, maxActionBytes: 256 * 1024};
+  function update() {
+    mergePage(state, (path, body, accepted) => {
+      if (path === "action") request = body.request;
+      else answer = body;
+      if (accept) accepted?.();
+    });
+    mergeControls(state, false);
+  }
+  update();
+  $("#mergeTransfer").click();
+  $("#mergeFields textarea").value = "Use the inclusive comparison.\n";
+  $("#mergeForm").requestSubmit();
+  check(request.action === "plan" && request.options.mode === "text" && request.options.text.endsWith("\n"),
+    "Merge preserves pasted text including the last newline");
+  const paste = $("#mergeFields textarea");
+  const sample = 'é"\n'.repeat(40000);
+  const body = {action: "merge", request: {action: "plan", options: {mode: "text", text: sample}}, revision: state.revision};
+  paste.value = sample + "x".repeat(state.maxActionBytes - new Blob([JSON.stringify(body)]).size);
+  $("#mergeForm").requestSubmit();
+  check(paste.maxLength === -1 && request.options.text === paste.value && paste.value.length > 60000,
+    "Pasting more than 60,000 characters preserves every character up to the exact JSON byte limit");
+  const oversized = paste.value + "x";
+  paste.value = oversized;
+  request = undefined;
+  $("#mergeForm").requestSubmit();
+  check(!request && !$("#mergeSizeError").hidden && $("#mergeSizeError").textContent.includes("Patch file") &&
+    $("#mergeSizeError").textContent.includes(String(state.maxActionBytes + 1)) && paste.value === oversized,
+    "One byte over the limit retains the draft and explains how to submit a patch file");
+  $("#mergeMode").value = "patch";
+  $("#mergeMode").dispatchEvent(new Event("change"));
+  $("#mergeFields [name=patch]").value = "large.patch";
+  $("#mergeForm").requestSubmit();
+  check(request.options.patch === "large.patch" && !request.options.text && $("#mergeSizeError").hidden,
+    "Patch file sends just the path after an oversized paste");
+  $("#mergeTransfer").click();
+  check($("#mergeFields textarea").value === oversized, "Switching back restores the complete oversized paste");
+  $("#mergeGit").click();
+  $("#mergeMode").value = "simulate";
+  $("#mergeMode").dispatchEvent(new Event("change"));
+  $("#mergeFields [name=base]").value = "main";
+  $("#mergeFields [name=head]").value = "release";
+  check(!$("#mergeForm").checkValidity(), "Simulation first requires explicit repository trust");
+  $("#mergeTrust input").click();
+  $("#mergeInstructions").value = "Keep the incoming deadline.";
+  $("#mergeForm").requestSubmit();
+  check(request.options.mode === "simulate" && request.options.head === "release",
+    "Simulation identifies the incoming branch");
+  $("#mergeFields [name=head]").value = "next";
+  state.mergeResult = {id: 1, task: "plan", startedAt: 1000, finishedAt: 2100};
+  update();
+  check(!$("#mergeInstructions").value && !$("#mergeFields [name=base]").value &&
+    $("#mergeFields [name=head]").value === "next" && paste.value === oversized,
+    "A completed plan clears submitted fields while keeping later edits and other drafts");
+  accept = false;
+  $("#mergeTransfer").click();
+  paste.value = "Keep this draft.";
+  $("#mergeInstructions").value = "Local notes";
+  $("#mergeForm").requestSubmit();
+  state.mergeResult = {id: 2, task: "plan"};
+  update();
+  check(paste.value === "Keep this draft." && $("#mergeInstructions").value === "Local notes",
+    "Another tab's completed plan cannot discard this tab's rejected request");
+  const item = {path: "a", target: "a", kind: "transfer", evidence: "<img src=x>", analysis: "<script>", status: "planned"};
+  state.mergeRevision = 2;
+  state.merge = {id: "a".repeat(32), title: "Example", updated: 2, items: [item, {...item, path: "b"}]};
+  update();
+  check(!$("#mergeEvidence img") && !$("#mergeAdvice script") && $("#mergeEvidence").textContent.includes("<img"),
+    "Untrusted merge evidence and analysis remain text");
+  $("#mergeQuestion").value = "Why?";
+  $("#mergeQuestion").dispatchEvent(new Event("input"));
+  $("#mergeItems button:last-child").click();
+  check(!$("#mergeQuestion").value, "Merge questions stay with the selected change");
+  $("#mergeTarget").value = " ";
+  $("#mergeTarget").dispatchEvent(new Event("input"));
+  check($("#mergeDraft").disabled && $("#mergePolicy").textContent.includes("target file"),
+    "Clearing the target prevents silently reusing the old destination");
+  $("#mergeTarget").value = "destination";
+  $("#mergeTarget").dispatchEvent(new Event("input"));
+  $("#mergeDraft").click();
+  check(request.action === "draft" && request.index === 1 && request.updated === 2, "Draft pins the saved plan version and index");
+  state.mergeResult = {id: 3, task: "draft"};
+  update();
+  check($("#mergeTarget").value === "destination", "A rejected draft keeps its target after another draft completes");
+  accept = true;
+  $("#mergeItems button").click();
+  $("#mergeStrategy input").click();
+  check($("#mergeDraft").disabled && !$("#mergeGuidance").hidden, "Reimplementation requires instructions");
+  $("#mergeNotes").value = "Accept exact stock.";
+  $("#mergeNotes").dispatchEvent(new Event("input"));
+  $("#mergeDraft").click();
+  check(request.strategy === "reimplement" && request.instructions === "Accept exact stock.",
+    "The reimplementation request includes the selected guidance");
+  $("#askMerge").click();
+  check(request.question === "Why?" && request.index === 0, "Returning to a change restores its draft question");
+  state.active = {id: 3, action: "merge", startedAt: Date.now(), cancellable: true, events: []};
+  state.approval = {id: "once", kind: "mergeCheck", turn: 3, prompt: "Run a configured command?"};
+  update();
+  check(!$("#mergeConfirm").hidden && $("#mergeDraft").disabled && !$("#mergeItems button").disabled,
+    "Merge inspection stays available while a command waits for approval");
+  $("#declineMergeCheck").click();
+  check(answer.id === "once" && answer.turn === 3 && answer.answer === "no", "Check approval replies to the matching prompt");
+  state.active = state.approval = null;
+  state.mergeRevision++;
+  state.merge = {...state.merge, mode: "series", updated: 4,
+    items: [{...item, status: "rejected"}, {...item, path: "b", status: "pending", reason: "Review again."}],
+    checks: [{name: "test", status: "ok", started: "2026-01-01T12:00:00Z", command: "<img src=x>", stale: true}]};
+  update();
+  check(!$("#resumeMerge").hidden && !$("#mergeDependencies").hidden && $("#mergeDraft").disabled,
+    "Series dependencies require fresh analysis after a rejected change");
+  check($("#mergeRuns").textContent.includes("2026-01-01") && $("#mergeRuns").textContent.includes("<img") &&
+    !$("#mergeRuns img"), "Historical checks show the time and command as text");
+  $("#mergeItems button:last-child").click();
+  check($("#mergeSummary").textContent.includes("Review again."), "Pending changes explain why analysis is needed");
+  $("#mergeReplan").click();
+  check($("#mergeReplanDialog").open && request.action !== "replan", "Replanning requires confirmation before discarding drafts");
+  $("#doReplan").click();
+  check(request.action === "replan" && request.updated === 4, "Replanning pins the revision shown at confirmation");
+
+  $("#layout").hidden = $("#review").hidden = $("#port").hidden = true;
+  $("#merge").hidden = false;
+  state.mergeRevision++;
+  state.merge = {...state.merge, items: [{...item, status: "proposed"}, {...item, path: "b", target: "b"}]};
+  state.active = {id: 8, action: "merge", startedAt: Date.now(), cancellable: true, events: [{text: "Waiting for model"}]};
+  update();
+  const desk = $("#merge .desk");
+  desk.style.maxHeight = "360px";
+  desk.scrollTop = desk.scrollHeight;
+  const stop = $("#stopMerge").getBoundingClientRect();
+  check(desk.scrollTop > 0 && $("#mergeStatus").textContent.includes("Waiting for model") &&
+    document.elementFromPoint(stop.x + stop.width / 2, stop.y + stop.height / 2) === $("#stopMerge"),
+    "Merge status and Stop stay in reach at the bottom of a long change");
+  desk.style.maxHeight = "";
+  state.workspace = "/home/developer/source";
+  state.approval = {id: "file", turn: 8, path: "a", added: 1, removed: 1, diff: "@@ -1 +1 @@\n-old\n+new"};
+  update();
+  check(mergeApproval(state).mergeWorkspace === "Local · " + state.workspace && !$("#mergeSkipWarning").hidden,
+    "Series skip warns of discarded drafts and local approvals identify the workspace");
+  state.host = "build-host";
+  showProposal(mergeApproval({...state, merge: undefined}), () => {});
+  approvalControls(true, false);
+  check($("#editWorkspace").textContent === "SSH · build-host · " + state.workspace &&
+    $("#editPath").textContent === "a" && $("#approvalInfo").textContent.includes("Rejecting discards"),
+    "Remote approval identifies its file, host, workspace and series consequences on an incremental poll");
+  $("#hideEdit").click();
+  $("#mergeItems button:last-child").click();
+  $("#mergePending").click();
+  check($("#approval").open && $("#editPath").textContent === "a",
+    "A minimized approval stays bound to its own file while browsing other changes");
+  showProposal(null);
+  state.active = state.approval = null;
+  state.mergeRevision++;
+  const rail = $("#merge .rail");
+  rail.style.maxHeight = "120px";
+  rail.scrollTop = rail.scrollHeight;
+  check(rail.scrollTop > 0, "Saved plan list can scroll");
+  state.merge = {id: "active", title: "Active merge", instructions: "Keep <b>these</b> notes.", mode: "active", items: [{...item, status: "saved",
+    kind: "conflict", working: "<<<<<<< HEAD", current: "resolved", changedSinceSave: true}]};
+  update();
+  check(rail.scrollTop === 0 && $("#mergeIdentity p").textContent.includes(state.merge.instructions) && !$("#mergeIdentity b"),
+    "Opening another plan reveals its first change and displays original instructions as text");
+  rail.style.maxHeight = "";
+  state.mergeResult = {id: 9, task: "open", error: "Plan unavailable."};
+  update();
+  check($("#reopenMerge").hidden, "A failed open never offers to reopen the previous plan");
+  check($("#mergeEvidence").textContent.includes("Working file at analysis") &&
+    $("#mergeEvidence").textContent.includes("Last destination excerpt") &&
+    $("#mergeEvidence").textContent.includes("resolved") && $("#mergeSummary").textContent.includes("Changed since save"),
+    "Saved conflicts distinguish earlier markers and the latest snapshot without claiming live Git status");
+}
+
 try {
   await sessions();
   await reviews();
   exportsAndFormatting();
   migration();
+  merge();
   document.title = "Passed " + results.length + " browser checks";
 } catch (error) {
   document.title = "Browser checks failed";

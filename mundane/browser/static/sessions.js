@@ -349,7 +349,7 @@ export function updateSessions(data) {
   $("#savedState").textContent = data.dirty ? "Unsaved chat" : !current ? "" :
     current.kept ? "Chat saved" : data.days ? "Auto-saved" : "Keep to autosave";
   $("#save span").textContent = current && !current.kept ? "Keep" : "Save";
-  if (data.chatId !== previous?.chatId || ["review", "compare", "evidence", "check", "port"].includes((data.active || data.result)?.action)) {
+  if (data.chatId !== previous?.chatId || ["review", "compare", "evidence", "check", "port", "merge"].includes((data.active || data.result)?.action)) {
     feedback("");
   } else if (data.active) {
     feedback(labels[data.active.action]);

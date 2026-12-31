@@ -1,4 +1,4 @@
-"""Start chat, commit review, migration or an endpoint check.
+"""Start chat, review, merge assistance, migration or an endpoint check.
 
 This is where trusted configuration, repository guidance and command-specific
 tools come together. Chat owns its conversation across turns. Review builds
@@ -20,6 +20,7 @@ from .diagnostics import Diagnostics, open_trace
 from .sessions import Session
 from .models import show_models
 from .port import cli as port
+from .merge import cli as merge
 from .review import review
 from .terminal import banner, fixed_layout, progress, read_question, show_answer, track_context
 from .chat import chat_turn, prepare_chat
@@ -40,6 +41,7 @@ def parse_args(argv):
     chat = commands.add_parser("chat", help="Chat about the working tree")
     chat.add_argument("--resume", action="store_true", help="Continue the most recent compatible chat")
     migration = port.register(commands)
+    merging = merge.register(commands)
     for command in (review, chat):
         command.add_argument("--ssh", action="store_true", help="Use the [ssh] workspace from local config")
         command.add_argument("--workspace",
@@ -49,7 +51,7 @@ def parse_args(argv):
                              help="Use the fixed layout on supported terminals (default). "
                                   "Use --no-fixed for line-by-line output.")
         command.add_argument("--trace", metavar="PATH", help="New JSONL file inside a writable local workspace directory (local mode only)")
-    for command in (review, doctor, chat, migration):
+    for command in (review, doctor, chat, migration, merging):
         command.add_argument("--config", type=Path,
                              help="Use only this TOML file. Default: ~/.mundane/config.toml "
                                   "with overrides from ./.mundane/config.toml.")
@@ -151,6 +153,8 @@ def chat(model, workspace, diagnostics, services, session, resume):
 def main(argv=None):
     args = parse_args(argv)
     try:
+        if args.command == "merge":
+            request = merge.validate(args)
         model, access, options = load(args)
         if args.command == "port":
             port.run(args, access, model, options)
@@ -162,6 +166,14 @@ def main(argv=None):
                 access = replace(access, trace=Path(trace.name))
             stack.enter_context(fixed_layout(args.command if getattr(args, "fixed", False) else None))
             diagnostics = Diagnostics(args.verbose, trace)
+            if args.command == "merge":
+                if args.ssh:
+                    from .merge.remote import connect as connect_merge
+                    files = stack.enter_context(connect_merge(access, model, options.get("commands", {})))
+                else:
+                    from .merge.host import Files
+                    files = Files(access, **options)
+                return merge.run(args, Client(model, diagnostics), files, request)
             if args.command == "doctor":
                 client = Client(model, diagnostics)
                 if args.list_models or args.probe_all:

@@ -6,6 +6,7 @@ import { setupImages, imageControls, images, setImages, encodeImages, readyToSen
 import { updateConversation, currentPage, restorePage } from "./conversation.js";
 import { clearReviewRequest, reviewPage, reviewControls, reviewing } from "./review.js";
 import { portPage, portControls, hasMigrationDraft } from "./port.js";
+import { mergePage, mergeControls, mergeApproval, hasMergeDraft } from "./merge.js";
 import { activityItem, element, format } from "./format.js";
 import { setupSessions, updateSessions, sessionControls, confirmDraft, closeChat } from "./sessions.js";
 import { openChats, primaryChat, liveControls, queueLabel, isOpen } from "./live.js";
@@ -90,7 +91,7 @@ let discardOnSwitch, lastUpload;
 
 // Chat history lives on the server. These drafts exist only in this tab.
 window.addEventListener("beforeunload", event => {
-  if (prompt.value.trim() || images().length || recovered.length || hasMigrationDraft() ||
+  if (prompt.value.trim() || images().length || recovered.length || hasMigrationDraft() || hasMergeDraft() ||
       [...parked.values()].some(item => item.text.trim() || item.files.length || item.recovered.length)) {
     event.preventDefault();
     event.returnValue = true;
@@ -142,8 +143,9 @@ function offerDraft(text, reminder, upload) {
 
 // Keep drafts, selected files and checkpoints in place when changing screens.
 // The active job owns the workspace while waiting for approvals or cancellation.
-const pages = {chat: "#layout", review: "#review", port: "#port"};
-const jobPage = data => data.active?.action === "port" ? "port" : reviewing(data) ? "review" : "chat";
+const pages = {chat: "#layout", review: "#review", merge: "#merge", port: "#port"};
+const jobPage = data => ["port", "merge"].includes(data.active?.action) ? data.active.action :
+  reviewing(data) ? "review" : "chat";
 let followChat = true, background, previousChat;
 
 // Other screens can show existing data and accept local drafts. Keep the
@@ -175,7 +177,7 @@ function backgroundJob(data) {
     showPage(owner, data);
     $("#" + owner + "Tab").focus();
     if (approval?.path) $("#reviewEdit").click();
-    else if (approval?.prompt) $("#portQuestion").focus();
+    else if (approval?.prompt) $(owner === "merge" ? "#mergeConfirm" : "#portQuestion").focus();
   };
   const stop = $("#stopJob");
   $("#dismissJob").hidden = !failure;
@@ -229,8 +231,9 @@ function configure(data) {
   $("#path").textContent = data.workspace;
   if (data.port) return;
   $("#reviewTab").hidden = data.demoGit === false;
+  $("#mergeTab").hidden = !data.withMerge;
   $("#portTab").hidden = !data.withPort;
-  $("#switch").hidden = $("#reviewTab").hidden && $("#portTab").hidden;
+  $("#switch").hidden = $("#reviewTab").hidden && $("#portTab").hidden && $("#mergeTab").hidden;
   for (const name of Object.keys(pages)) $("#" + name + "Tab").onclick = () => {
     if (name !== "chat" && state.primaryChat === false) {
       previousChat = state.chatId;
@@ -284,6 +287,7 @@ function controls() {
     for (const button of document.querySelectorAll("#switch button")) button.disabled = submitting;
     backgroundJob(state);
     if (state.withPort) portControls(state, locked);
+    if (state.withMerge) mergeControls(state, locked);
     reviewControls(state, locked);
     updateTools(state, locked, action, submit);
   }
@@ -458,17 +462,20 @@ function update(data) {
   const starting = chat && !state?.active;
   if (!state) configure(data);
   const migrating = data.active?.action === "port";
+  const merging = data.active?.action === "merge";
   connection(data);
   $("#uncertain").hidden = !data.uncertain;
   if (data.uncertain) $("#uncertain").textContent =
     "Remote write outcome unknown. Ask to read " + data.uncertain + " before editing again.";
-  $("#stopEdit").textContent = migrating ? "Pause migration" : "Stop turn";
+  $("#stopEdit").textContent = migrating ? "Pause migration" : merging ? "Stop merge task" : "Stop turn";
   const closingPreview = $("#approval").open && !data.approval;
-  showProposal(data.approval?.path ? data.approval : null, submit, data.port || !$(pages[jobPage(data)]).hidden);
-  $("#reviewEdit").hidden = migrating || !data.approval?.path;
+  const preview = data.approval?.path ? data.approval : null;
+  showProposal(preview && merging ? mergeApproval(data) : preview, submit, data.port || !$(pages[jobPage(data)]).hidden);
+  $("#reviewEdit").hidden = migrating || merging || !data.approval?.path;
   // Closing the preview can restore focus to a button that is about to disappear.
   if (closingPreview && [document.body, $("#reviewEdit"), $("#pendingPort")].includes(document.activeElement)) {
-    if (!$("#port").hidden) $("#portTitle").focus();
+    if (!$("#merge").hidden) $("#mergeTitle").focus();
+    else if (!$("#port").hidden) $("#portTitle").focus();
     else if (!$("#layout").hidden) prompt.focus();
   }
   if (data.port) {
@@ -499,6 +506,7 @@ function update(data) {
     if (!data.tools.length) $("#toolsList").textContent = "All chat tools are off.";
   }
   if (data.primaryChat !== false) reviewPage(data, action, submit, request);
+  if (data.withMerge) mergePage(data, submit);
   if (data.reset) {
     closeFloatingPanels();
     if ((prompt.value.trim() || images().length) &&
@@ -514,8 +522,8 @@ function update(data) {
   if (welcome && (!state || data.reset || state.chatId !== data.chatId)) welcomeScene();
   updateConversation(data, request, renderTurn, notice);
   if (chat) transcript.append(renderTurn({...chat, review: Boolean(data.approval)}, true));
-  if (!migrating && !reviewing(data)) {
-    const result = ["port", "compare", "review", "evidence"].includes(data.result?.action) ? null : data.result;
+  if (!migrating && !merging && !reviewing(data)) {
+    const result = ["port", "merge", "compare", "review", "evidence"].includes(data.result?.action) ? null : data.result;
     updateActivity({...data, result});
   }
   const percent = Math.round(100 * data.used / data.window);
@@ -658,7 +666,8 @@ async function poll() {
     }
     if (list) {
       $("#portTab").hidden = !list.withPort;
-      $("#switch").hidden = $("#reviewTab").hidden && !list.withPort;
+      $("#mergeTab").hidden = !list.withMerge;
+      $("#switch").hidden = $("#reviewTab").hidden && !list.withPort && !list.withMerge;
       for (const [key, saved] of parked) {
         if (list.chats.some(row => row.id === key)) continue;
         // A peer closed the owner. Require explicit recovery and reconfirm

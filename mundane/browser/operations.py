@@ -15,7 +15,7 @@ from .approvals import proposal
 
 EVENT_LIMIT = 60
 ERRORS = (RuntimeError, ValueError, OSError, WorkspaceError)
-CANCELLABLE = {"chat", "compact", "models", "check", "compare", "review", "evidence", "port"}
+CANCELLABLE = {"chat", "compact", "models", "check", "compare", "review", "evidence", "port", "merge"}
 
 
 # HTTP handlers hand work to the main thread or a local read-only worker.
@@ -165,7 +165,7 @@ class Operations:
             self.active["writes"].append(dict(write=write, text=text, change=change, at=at))
         events = self.active["events"]
         events.append(dict(text=text, tool=tool, at=at))
-        if action in ("chat", "port") and len(events) > EVENT_LIMIT:
+        if action in ("chat", "port", "merge") and len(events) > EVENT_LIMIT:
             events.pop(0)
             self.active["eventStart"] = self.active.get("eventStart", 0) + 1
         self.revision += 1

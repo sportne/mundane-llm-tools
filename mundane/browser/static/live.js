@@ -22,9 +22,13 @@ export function ownerOf(session) {
   return directory?.chats.find(row => row.selected === session)?.id;
 }
 
+export function sessionPath(state, id) {
+  return state.sessionRoot + (id || "");
+}
+
 export function sessionLocation(state, id) {
   const label = id ? "Local session folder" : "Not saved yet. Local sessions folder";
-  return label + "\n" + state.sessionRoot + (id || "");
+  return label + "\n" + sessionPath(state, id);
 }
 
 export function openChats(data) {

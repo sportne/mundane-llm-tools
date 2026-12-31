@@ -29,6 +29,7 @@
     <symbol id="refresh" viewBox="0 0 24 24"><path d="M21 4v6h-6m6 0a9 9 0 1 0 0 5"/></symbol>
     <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
     <symbol id="pencil" viewBox="0 0 24 24"><path d="m3 21 1-5L17 3l4 4L8 20Zm11-15 4 4"/></symbol>
+    <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h1"/></symbol>
     <symbol id="trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15m-9 3v9m4-9v9"/></symbol>
     <symbol id="disk" viewBox="0 0 24 24"><path d="M4 3h12l5 5v13H3V3Zm3 0v6h9V3M7 21v-8h10v8"/></symbol>
     <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
@@ -104,6 +105,7 @@
       <div id="chatbar">
         <strong id="chatName">New chat</strong>
         <button id="rename" title="Rename session" aria-label="Rename session" hidden><svg><use href="#pencil"/></svg></button>
+        <button id="copyFolder" hidden><svg><use href="#copy"/></svg></button>
         <span id="savedState"></span>
         <button id="exportChat" disabled title="Download the conversation" aria-haspopup="dialog"><svg><use href="#download"/></svg>Export</button>
         <button id="save" title="Save conversation"><svg><use href="#disk"/></svg><span>Save</span></button>

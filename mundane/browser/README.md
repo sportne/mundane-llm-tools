@@ -422,8 +422,9 @@ Use the refresh button to pick up changes from a separate CLI.
 The chat server always starts with a fresh chat.
 
 Hover over the chat title or a name in the sidebar to see the local
-session folder. Before the first save, the tooltip shows where new
-sessions go. Sessions stay on the machine running Mundane even when
+session folder. Click the copy icon beside the chat title to copy the
+path. Before the first save, the tooltip and copy button use the parent
+folder for new sessions. Sessions stay on the machine running Mundane even when
 the workspace is on an SSH host.
 
 - **Save** lets you name a conversation locally, without a naming request

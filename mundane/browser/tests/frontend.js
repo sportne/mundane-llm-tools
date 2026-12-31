@@ -35,6 +35,34 @@ async function until(predicate) {
   }
 }
 
+// Test the copy button without touching the user's clipboard.
+async function copyFolder(expected, denied = false) {
+  const button = $("#copyFolder");
+  const prompt = window.prompt;
+  let written, manual;
+  Object.defineProperty(navigator, "clipboard", {configurable: true, value: {
+    async writeText(text) {
+      if (denied) throw new DOMException("Blocked", "NotAllowedError");
+      written = text;
+    }
+  }});
+  window.prompt = (_, path) => { manual = path; };
+  try {
+    button.click();
+    await until(() => manual || written);
+    if (denied) {
+      check(manual === expected && button.querySelector("use").getAttribute("href") === "#copy",
+        "Denied clipboard access offers the exact folder path for manual copying");
+    } else {
+      check(!button.hidden && written === expected && button.title === "Folder path copied",
+        "Copy the folder path without the tooltip label and confirm success");
+    }
+  } finally {
+    delete navigator.clipboard;
+    window.prompt = prompt;
+  }
+}
+
 async function sessions() {
   const state = {
     name: "Fixture", workspace: ".", roots: ["."], writable: [], policy: "disabled",
@@ -268,6 +296,8 @@ async function sessions() {
   await until(() => !$("#save").disabled);
   check($("#chatName").title.includes("Not saved yet") && $("#chatName").title.endsWith(state.sessionRoot),
     "Unsaved chat shows the parent folder");
+  check($("#copyFolder").title.includes("parent folder"), "Unsaved chat identifies the parent folder before copying");
+  await copyFolder(state.sessionRoot);
   check($("#sessionList .openChat").title.endsWith(state.sessionRoot + "existing"),
     "Saved sidebar entry shows its own folder");
   $("#newChat").click();
@@ -294,6 +324,10 @@ async function sessions() {
   check($("#chatName").title.endsWith(state.sessionRoot + state.selected) &&
     $("#sessionList .current .openChat").title.endsWith(state.sessionRoot + state.selected),
     "Saving updates the chat title and sidebar with the session folder");
+  check($("#copyFolder").getAttribute("aria-label") === "Copy session folder path",
+    "Saving changes the copy action to the session folder");
+  await copyFolder(state.sessionRoot + state.selected);
+  await copyFolder(state.sessionRoot + state.selected, true);
   check($("#savedState").textContent === "Chat saved" && !$("#draftScope").hidden && input.value === "another draft",
     "Saving under a corrected name keeps the draft separate from saved history");
   state.sessions.at(-1).kept = false;

@@ -1,5 +1,5 @@
 import { element } from "./format.js";
-import { ownerOf, sessionLocation } from "./live.js";
+import { ownerOf, sessionLocation, sessionPath } from "./live.js";
 
 const $ = selector => document.querySelector(selector);
 const dialog = $("#dialog");
@@ -258,6 +258,18 @@ function feedback(message, error = false) {
   if (!error && !state.active) feedbackTimer = setTimeout(() => { bar.hidden = true; }, 4800);
 }
 
+let copyTimer;
+function updateFolderButton(copied = false) {
+  clearTimeout(copyTimer);
+  const button = $("#copyFolder");
+  button.hidden = !state.sessionRoot;
+  button.title = copied ? "Folder path copied" :
+    state.selected ? "Copy session folder path" : "Copy parent folder path for new sessions";
+  button.setAttribute("aria-label", button.title);
+  button.querySelector("use").setAttribute("href", copied ? "#tick" : "#copy");
+  if (copied) copyTimer = setTimeout(updateFolderButton, 1800);
+}
+
 // app.js calls this once to attach handlers. action sends the chosen operation to Python,
 // where the session files are managed.
 export function setupSessions(data, action, change) {
@@ -296,6 +308,19 @@ export function setupSessions(data, action, change) {
     "Compact", () => action("compact"));
   $("#rename").onclick = () => ask("Rename session", "Use lowercase letters, digits and hyphens.",
     "Rename", name => action("rename", { name }), current.name);
+  $("#copyFolder").onclick = async () => {
+    const path = sessionPath(state, state.selected);
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(path);
+      copied = true;
+    } catch {
+      // The browser may deny clipboard access or omit the API altogether.
+    }
+    if (path !== sessionPath(state, state.selected)) return;
+    updateFolderButton(copied);
+    if (!copied) window.prompt("Clipboard unavailable. Copy the folder path manually.", path);
+  };
   $("#save").onclick = () => {
     if (current?.kept) return action("save", { name: current.name });
     const words = state.first?.toLowerCase().match(/[a-z0-9]+/g) || [];
@@ -346,6 +371,8 @@ export function updateSessions(data) {
   if (data.reset || data.chatId !== previous?.chatId) $("#filter").value = "";
   $("#chatName").textContent = current?.name || (data.completed ? "Untitled chat" : "New chat");
   $("#chatName").title = sessionLocation(data, data.selected);
+  if (data.sessionRoot !== previous?.sessionRoot || data.selected !== previous?.selected ||
+      data.chatId !== previous?.chatId) updateFolderButton();
   $("#rename").hidden = !current;
   $("#savedState").textContent = data.dirty ? "Unsaved chat" : !current ? "" :
     current.kept ? "Chat saved" : data.days ? "Auto-saved" : "Keep to autosave";

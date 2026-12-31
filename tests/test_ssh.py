@@ -208,21 +208,44 @@ class WorkerTests(unittest.TestCase):
                 self.assertNotIn("edit_file", [t["function"]["name"] for t in request.get("tools", [])])
         self.assertIn("SSH workspace on example-host", self.err.getvalue())
 
-    def test_search_context_in_native_and_delegated_chat(self):
+    def test_search_views_in_native_and_delegated_chat(self):
         search = {"call": "search_text", "args": {"query": "return", "path": "stock.py", "context": 1}}
+        files = {"call": "search_text", "args": {"query": "return", "path": "stock.py", "view": "files"}}
         for delegated in (False, True):
-            steps = [search, {"text": "OK"}]
+            steps = [search, files, {"text": "OK"}]
             if delegated:
-                steps = [{"text": "Search around return"}, search, {"text": "ANSWER: OK"}, {"text": "ANSWER"}]
+                steps = [{"text": "Search around return"}, search, {"text": "Count matching lines"}, files,
+                         {"text": "ANSWER: OK"}, {"text": "ANSWER"}]
             local = self.chat(steps, "Inspect\n", delegated=delegated, ssh=False, interactive=False)
             remote = self.chat(steps, "Inspect\n", delegated=delegated, interactive=False)
             self.assertEqual(remote, local)
             request = remote[1 if delegated else 0]
             schema = next(t["function"] for t in request["tools"] if t["function"]["name"] == "search_text")
             self.assertIn("context", schema["parameters"]["properties"])
+            self.assertIn("view", schema["parameters"]["properties"])
             result = remote[2 if delegated else 1]["messages"][-1]["content"]
             self.assertIn("stock.py\n  1: def can_fulfill", result)
             self.assertIn("> 2:     return available > requested", result)
+            summary = remote[4 if delegated else 2]["messages"][-1]["content"]
+            self.assertIn("stock.py | 1 matching line | 2", summary)
+            self.assertNotIn("return available", summary)
+
+    def test_ambiguous_edit_feedback_in_native_and_delegated_chat(self):
+        original = (STOCK + "\n" + STOCK.replace("can_fulfill", "can_reserve")).encode()
+        self.stock.write_bytes(original)
+        for delegated in (False, True):
+            steps = [EDIT, {"text": "OK"}]
+            if delegated:
+                steps = [{"text": "Edit stock"}, EDIT, {"text": "ANSWER: OK"}, {"text": "ANSWER"}]
+            with self.subTest(delegated=delegated):
+                local = self.chat(steps, "Fix\n", delegated=delegated, ssh=False)
+                remote = self.chat(steps, "Fix\n", delegated=delegated)
+                self.assertEqual(remote, local)
+                result = remote[2 if delegated else 1]["messages"][-1]["content"]
+                self.assertIn("lines 2 and 5", result)
+                self.assertIn("unique", result)
+                self.assertNotIn("Proposed change", self.err.getvalue())
+                self.assertEqual(self.stock.read_bytes(), original)
 
     def test_remote_waits_stop_for_approval(self):
         events = []
@@ -477,12 +500,15 @@ class GitWorkspaceTests(GitFixture):
         (folder / "visible").write_bytes(b"public change\n")
         (folder / "hidden").write_bytes(b"private marker\n")
         (self.root / "private").hardlink_to(folder / "hidden")
+        (folder / ".gitignore").write_text("ignored\n")
+        (folder / "ignored").write_text("private marker\n")
         steps = [
             {"call": "git_status", "args": {"path": "src/work"}},
             {"call": "list_directory", "args": {"path": "src/work"}},
             {"call": "find_files", "args": {"pattern": "hidden"}},
             {"call": "git_diff", "args": {"path": "src/work"}},
             {"call": "search_text", "args": {"query": "marker", "path": "src/work"}},
+            {"call": "search_text", "args": {"query": "marker", "path": "src/work", "view": "files"}},
             {"call": "read_file", "args": {"path": "src/work/hidden"}},
         ]
         for flags in ([], ["--ssh"]):
@@ -494,7 +520,7 @@ class GitWorkspaceTests(GitFixture):
                 args = ["chat", "--config", str(config), "--workspace", str(self.root), *flags]
                 self.assertEqual(main(args), 0)
                 replies = [m["content"] for m in provider.requests[-1]["messages"] if m["role"] == "tool"]
-                status, listing, found, diff, search, read = replies
+                status, listing, found, diff, search, files, read = replies
                 self.assertIn("src/work/visible", status)
                 self.assertIn("src/work/hidden", status)
                 self.assertIn("hidden", listing)
@@ -502,6 +528,7 @@ class GitWorkspaceTests(GitFixture):
                 self.assertIn("+public change", diff)
                 self.assertNotIn("hidden", diff)
                 self.assertNotIn("hidden", search)
+                self.assertTrue(files.endswith("(no files)"))
                 self.assertIn("Directory access denied", read)
                 self.assertNotIn("private marker", str(replies))
 

@@ -224,6 +224,31 @@ do not constrain those processes. Explain this when requesting execution
 approval. Keep the [existing tool restrictions](SPEC.md#tools-and-commands)
 for chat and review. Only port exposes these operations.
 
+### Reading a saved check
+
+When resuming a migration, ask the model to inspect the saved check
+before considering a rerun. For example, “Find the first compiler
+error in the last failed build. Use the saved output and do not rerun
+the build.”
+
+Conversion and repair can use `read_check_output(result_id, start)`.
+Copy the result ID from a verification summary or a `run_check` reply.
+The summary covers the baseline and up to four recent checks. It shows
+only the last 1,000 characters of each captured result. The reader can
+retrieve earlier retained text. It works within the open migration,
+accepts no file paths or command arguments and never executes a command.
+
+Start at character 1 of the redacted output and use the returned
+`next_start` for later pages. A truncated capture may have lost its
+middle when the command ran. Paging cannot recover discarded text.
+If a command definition or the destination changes, treat older output
+as historical evidence. A baseline describes the original destination.
+Reading it cannot mark the current revision as verified.
+
+Planning and review cannot call the reader. Review continues to
+receive the limited verification summaries. Retained diagnostics can
+contain project data even after credential masking.
+
 ## Review and correction
 
 - **D06 — Two review stages.** Review each component immediately after

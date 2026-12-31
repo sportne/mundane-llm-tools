@@ -187,10 +187,15 @@ the next model request fails. If writing or closing an opened file fails,
 warn the user and the model to check that file for partial changes.
 
 For a small change, prefer `edit_file(path, old_text, new_text)`. Require
-one exact match for a nonempty `old_text`. If the match is missing or
-ambiguous, ask the model for more context. If the file changes while
-approval is pending, reject the stale edit and tell the model to reread the
-file. Require a new proposal and fresh approval. The reread is guidance,
+one exact match for a nonempty `old_text`. For empty `old_text`, request
+an existing anchor if the file has content, otherwise explain that
+an exact edit is unavailable. For a missing match, request a fresh read. For
+ambiguous text, report the first two starting lines, or columns on the
+same line, including overlaps. Require a unique block before proposing
+any change. Port uses the same checks on existing files.
+If the file changes while approval is pending, reject the stale edit and
+tell the model to reread the file. Require a new proposal and fresh
+approval. The reread is guidance,
 with no separate tool-call requirement for stale proposals.
 
 For a diff that keeps uniform Windows line endings, label the preview
@@ -683,9 +688,12 @@ Review uses tracked content from the selected commits.
 Count LF boundaries for file reads and searches, as Git does. Treat CRLF
 as one line ending. For chat `search_text`, accept optional integer
 `context` from 0 to 5 lines on each side. Preserve match-only output
-at zero or when omitted. Mark hits and merge overlapping windows per
-page. Count matches for `start`, excluding context lines. Keep the
-migration and review schemas unchanged.
+at zero or when omitted in the default `view="lines"`. Mark hits and
+merge overlapping windows per page. Count matches for `start`, excluding
+context lines. In `view="files"`, count matching lines per readable file,
+show up to five sample line numbers, label omissions and page by matching
+file. Reject nonzero context in this view. Keep the migration and review
+schemas unchanged.
 When a Git patch contains carriage returns, show
 them as `\r` and double backslashes to distinguish literal escapes.
 Explain this formatting on each page without counting the note as a patch line.

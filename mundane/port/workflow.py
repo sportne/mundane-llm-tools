@@ -51,10 +51,16 @@ class Workflow:
             if not self.reviewer:
                 self.reviewer = Client(self.review_model, client.diagnostics, budget=client.budget)
             client = self.reviewer
+        secrets = client.diagnostics.secrets
         if save:
             tools[save.name] = save
             if self.host.commands:
-                tools["run_check"] = RunCheck(record, self.host, self.ask)
+                tools["run_check"] = RunCheck(record, self.host, self.ask, secrets=secrets)
+        # With no configured commands, baseline can contain only unrun placeholders.
+        if stage in ("conversion", "repair") and (
+                self.host.commands or state.get("checks") or
+                any(r["status"] != "unrun" or r["output"] for r in state.get("baseline", {}).values())):
+            tools["read_check_output"] = checks.ReadCheckOutput(record, self.host, secrets)
         if stage == "planning":
             submission = SubmitPlan(record)
         elif stage == "review":
@@ -71,11 +77,8 @@ class Workflow:
                          tests=planning.STRATEGIES[state["tests"]], gaps=state["gaps"],
                          revision=state["revision"], recent_changes=state.get("changes", [])[-10:],
                          external_edits=list(state.get("manual", {}).items())[-4:],
-                         verification=[dict(name=r["name"], status=r["status"], baseline=r["baseline"],
-                                            current=checks.current(record, r),
-                                            revision=r["revision"], comparison=r["comparison"],
-                                            output_tail=r["output"][-1000:])
-                                       for r in [*state["baseline"].values(), *state.get("checks", [])[-4:]]])
+                         verification=checks.verification(record, self.host, secrets,
+                                                          include_ids="read_check_output" in tools))
         messages = [system_message(client.model, prompt, tools),
                     {"role": "user", "content": json.dumps(scope, ensure_ascii=False) + "\n" + task}]
         return run_turn(client, messages, tools, workspace.context, base_prompt=prompt, submission=submission)
@@ -347,7 +350,7 @@ class Workflow:
             progress("Command outcome unknown. Verify it, then use --resume NAME --reapprove.")
             return
         recover(self.record, self.host)
-        if not checks.baseline(self.record, self.host, self.ask):
+        if not checks.baseline(self.record, self.host, self.ask, secrets=self.client.diagnostics.secrets):
             return
         observe(self.record, self.host)
         pending = state.get("repair")

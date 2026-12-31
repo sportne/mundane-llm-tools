@@ -70,6 +70,13 @@ class Migration:
     def report(self):
         return self._path.with_name("report.md")
 
+    def check_id(self, slot):
+        """Identify a baseline name or append-only check index without changing the checkpoint."""
+        if self._lock.closed:
+            raise ValueError("Resume the migration before reading check output.")
+        key = json.dumps([str(self._path), slot]).encode()
+        return hashlib.sha256(key).hexdigest()[:20]
+
     def refresh(self):
         text = report.render(self).encode()
         if self.report.exists():

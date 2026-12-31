@@ -122,12 +122,49 @@ class EditTests(unittest.TestCase):
                 self.assertIn("-a\\" + literal + "\n+a" + literal + "\n", self.diff.getvalue())
                 self.assertNotIn(control, self.diff.getvalue())
 
-    def test_ambiguous_missing_forbidden(self):
-        self.path.write_text("aaa")
+    def test_failed_edits_explain_how_to_retry_before_approval(self):
+        for source, target, hint in (
+            ("abc", "", "empty.*nonempty.*anchor"),
+            ("", "", "file is empty.*full-file write.*report"),
+            ("  abc\n", " abc \n", "No exact match.*unchanged.*Read.*without line numbers"),
+            ("aaa", "aa", "line 1 at columns 1 and 2"),
+            ("head\r\n🙂\u2028é + é\r\n", "é", "line 2 at columns 3 and 7"),
+            ("x\ry\nx\n\nx", "x", "lines 1 and 2.*may be more.*unique"),
+        ):
+            with self.subTest(source=source, target=target), patch("builtins.input") as ask:
+                self.path.write_bytes(source.encode())
+                with self.assertRaisesRegex(ValueError, hint):
+                    EditFile().execute(self.access, Edit("src/a.txt", target, "changed"))
+                ask.assert_not_called()
+                self.assertEqual(self.diff.getvalue(), "")
+                self.assertEqual(self.path.read_bytes(), source.encode())
+
+    def test_unique_retry_edits_only_the_second_method_and_preserves_crlf(self):
+        body = "    n = 1\n    return n\n"
+        first = "def first():\n" + body
+        second = "def second():\n" + body
+        original = (first + second).replace("\n", "\r\n").encode()
+        self.path.write_bytes(original)
+        with patch("builtins.input", return_value="yes") as ask:
+            with self.assertRaisesRegex(ValueError, "lines 2 and 5"):
+                EditFile().execute(self.access, Edit("src/a.txt", body, "    return 2\n"))
+            ask.assert_not_called()
+            self.assertEqual(self.path.read_bytes(), original)
+            updated = "def second():\n    return 2\n"
+            EditFile().execute(self.access, Edit("src/a.txt", second, updated))
+            ask.assert_called_once()
+        self.assertEqual(self.path.read_bytes(), (first + updated).replace("\n", "\r\n").encode())
+
+    def test_forbidden_edits_do_not_expose_matches(self):
+        hidden = self.out / "private"
+        hidden.write_bytes(b"secret marker\nsecret marker\n")
         with patch("builtins.input") as ask:
-            for target in ("aa", "", "absent"):
-                with self.assertRaises(ValueError):
-                    EditFile().execute(self.access, Edit("src/a.txt", target, "x"))
+            with self.assertRaises(PermissionError) as denied:
+                EditFile().execute(self.access, Edit("out/private", "marker", "x"))
+            self.assertNotIn("secret", str(denied.exception))
+            self.assertNotIn("lines", str(denied.exception))
+            self.assertEqual(self.diff.getvalue(), "")
+            self.assertEqual(hidden.read_bytes(), b"secret marker\nsecret marker\n")
             with self.assertRaises(PermissionError):
                 WriteFile().execute(self.access, Write("elsewhere", "x"))
             ask.assert_not_called()
@@ -138,7 +175,7 @@ class EditTests(unittest.TestCase):
             return "yes"
 
         with patch("builtins.input", side_effect=race):
-            with self.assertRaisesRegex(ValueError, "Stale"):
+            with self.assertRaisesRegex(ValueError, "Stale.*new preview"):
                 EditFile().execute(self.access, Edit("src/a.txt", "one", "new"))
         self.assertEqual(self.path.read_text(), "newer")
 

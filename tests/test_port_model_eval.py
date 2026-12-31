@@ -6,7 +6,7 @@ import sys
 from mundane.context import split_history
 from mundane.prompts import PORT_PLAN, PORT_REVIEW
 from port_case import (NEW, RESUME, PortCase, blocked, component, done,
-                       fix, passed, plan, read, save, say, tools)
+                       fix, passed, plan, python, read, save, say, tools)
 
 
 APPROVE = "Port the feature\n\napprove\nunattended\ndestination\nyes\n"
@@ -24,6 +24,51 @@ def delegated(steps):
 
 
 class PortModelEvaluation(PortCase):
+    def test_check_output_survives_resume_without_replaying_or_expanding_review(self):
+        def verification(request):
+            return json.loads(request["messages"][1]["content"].split("\n", 1)[0])["verification"]
+
+        command = python("from pathlib import Path\n"
+                         "with open('runs', 'a') as f: f.write('x')\n"
+                         "print('check head' if Path('a').exists() else 'baseline head')\n"
+                         "print('x' * 1500 + ' visible tail')")
+        with self.config.open("a", encoding="utf-8") as config:
+            config.write('[port.commands]\ntest=' + json.dumps(command))
+        first = self.invoke(NEW, APPROVE + "yes\n", [
+            plan(component("a")), save("dst/a", "code"), {"call": "run_check", "args": {"name": "test"}},
+            {"status": 400}], code=1)
+        self.assertNotIn("read_check_output", tools(first[0]))
+        baseline = next(v for v in verification(first[1]) if v["name"] == "test")
+        self.assertTrue(baseline["baseline"])
+        self.assertNotIn("baseline head", str(first[1]))
+        result = json.loads(first[-1]["messages"][-1]["content"])
+        self.assertNotEqual(result["result_id"], baseline["result_id"])
+        read_result = {"call": "read_check_output", "args": {"result_id": result["result_id"]}}
+
+        resumed = self.invoke(RESUME, "", [read_result, done("saved"), passed("checked"), passed("integrated")])
+        self.assertIn("read_check_output", tools(resumed[0]))
+        self.assertEqual(verification(resumed[0])[-1]["result_id"], result["result_id"])
+        self.assertIn("visible tail", str(resumed[0]))
+        self.assertNotIn("check head", str(resumed[0]))
+        page = json.loads(resumed[1]["messages"][-1]["content"])
+        self.assertTrue(page["current"])
+        self.assertIn("check head", page["output"])
+        for review in resumed[2:]:
+            self.assertNotIn("read_check_output", tools(review))
+            self.assertNotIn("check head", str(review))
+            self.assertNotIn("result_id", str(verification(review)))
+
+        # Historical evidence remains readable after the command is removed.
+        self.provider.write_config(self.root, delegated=True, access=self.access)
+        repair = self.invoke([*RESUME, "--repair", "-"], "Investigate\n.\n", delegated([
+            {"call": "read_check_output", "args": {"result_id": baseline["result_id"]}},
+            done("checked"), passed("reviewed")]))
+        self.assertIn("read_check_output", tools(repair[1]))
+        self.assertNotIn("run_check", tools(repair[1]))
+        self.assertIn("baseline head", repair[2]["messages"][-1]["content"])
+        self.assertNotIn("read_check_output", tools(repair[-1]))
+        self.assertEqual((self.destination / "runs").read_text(), "xx")
+
     def test_stage_schemas_and_validation_feedback(self):
         wrong = component("a")
         wrong["sources"] = ["dst/context"]
@@ -37,6 +82,7 @@ class PortModelEvaluation(PortCase):
                                   + ["submit_review"] * 3, strict=True):
             self.assertEqual({name for name in tools(turn) if name.startswith("submit_")}, {expected})
         self.assertIn("Keep IDs? Yes", turns[1]["messages"][1]["content"])
+        self.assertTrue(all("read_check_output" not in tools(turn) for turn in turns))
         self.assertIn("Invalid sources path", turns[2]["messages"][-1]["content"])
         self.assertIn("done or blocked", turns[5]["messages"][-1]["content"])
         self.assertIn("findings", turns[7]["messages"][-1]["content"])
@@ -85,15 +131,26 @@ class PortModelEvaluation(PortCase):
         self.assertNotIn("approved", self.state())
 
     def test_failed_edit_survives_restart_until_the_target_is_fixed(self):
-        self.target.write_text("original")
-        self.invoke(NEW, "Port\n\napprove\nautomatic\ndestination\nyes\n\n", [
-            plan(component("a")), save("dst/a", "new", old_text="missing"), done("claimed")])
+        original = b"first: old\r\nsecond: old\r\n"
+        self.target.write_bytes(original)
+        turns = self.invoke(NEW, "Port\n\napprove\nautomatic\ndestination\nyes\n\n", [
+            plan(component("a")), save("dst/a", "new"), save("dst/a", "new", old_text="missing"),
+            save("dst/a", "new", old_text="old"), done("claimed")])
+        self.assertIn("anchor", turns[2]["messages"][-1]["content"])
+        self.assertIn("No exact match", turns[3]["messages"][-1]["content"])
+        self.assertIn("lines 1 and 2", turns[4]["messages"][-1]["content"])
         self.invoke(RESUME, "\n", [done("claimed again")])
-        self.assertEqual(self.state()["components"][0]["status"], "converting")
-        self.invoke(RESUME, "", [save("dst/a", "new", old_text="original"), done("updated"),
-                                 passed("checked"), passed("integrated")])
-        self.assertEqual(self.state()["components"][0]["status"], "complete")
-        self.assertEqual(self.target.read_text(), "new")
+        part = self.state()["components"][0]
+        self.assertEqual(part["status"], "converting")
+        self.assertIn("lines 1 and 2", part["failed_edits"]["dst/a"])
+        self.assertEqual(self.target.read_bytes(), original)
+        self.invoke(RESUME, "", [
+            save("dst/a", "second: new\n", old_text="second: old\n"), done("updated"),
+            passed("checked"), passed("integrated")])
+        part = self.state()["components"][0]
+        self.assertEqual(part["status"], "complete")
+        self.assertFalse(part.get("failed_edits"))
+        self.assertEqual(self.target.read_bytes(), b"first: old\r\nsecond: new\r\n")
 
     def test_invalid_json_cannot_bypass_failed_edit_detection(self):
         self.target.write_text("original")

@@ -146,12 +146,30 @@ class Edit:
 
 def replace_block(original, old, new):
     """Require a unique match and preserve uniform Windows line endings."""
+    if not old:
+        if not original:
+            raise ValueError("The file is empty. Exact edits require existing content. "
+                             "Use a full-file write if available or report the empty file.")
+        raise ValueError("old_text is empty. Use a nonempty block of existing text "
+                         "as an anchor for an insertion.")
     if "\r\n" in original and "\n" not in original.replace("\r\n", ""):
         old = old.replace("\r\n", "\n").replace("\n", "\r\n")
         new = new.replace("\r\n", "\n").replace("\n", "\r\n")
-    index = original.find(old)
-    if not old or index < 0 or original.find(old, index + 1) >= 0:
-        raise ValueError("Expected exactly one match. Read the file and include more context.")
+    first = original.find(old)
+    if first < 0:
+        raise ValueError("No exact match for old_text. File unchanged. Read the file again and "
+                         "copy the exact text, including whitespace, without line numbers.")
+    second = original.find(old, first + 1)  # Include overlapping matches.
+    if second >= 0:
+        line = original.count("\n", 0, first) + 1
+        next_line = line + original.count("\n", first, second)
+        if line == next_line:
+            previous_lf = original.rfind("\n", 0, first)
+            where = f"line {line} at columns {first - previous_lf} and {second - previous_lf}"
+        else:
+            where = f"lines {line} and {next_line}"
+        raise ValueError(f"Expected exactly one match for old_text. The first two matches start on {where}. "
+                         "There may be more. Extend old_text to a unique block.")
     return original.replace(old, new, 1)
 
 

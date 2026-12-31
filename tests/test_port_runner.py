@@ -101,6 +101,143 @@ class CheckTests(unittest.TestCase):
     def resume(self):
         return store.resume(self.host, "new")
 
+    def test_saved_output_is_masked_before_tail_and_page_slicing(self):
+        self.host.credentials = ("TEST_TOKEN",)
+        secrets = ["configured-longer-value", "session-only"]
+        with self.create() as record, patch.dict(os.environ, TEST_TOKEN="configured"):
+            checks.baseline(record, self.host, lambda _: "yes")
+            self.host.stage("conversion")
+            # Older checkpoints may contain credentials learned only on resume.
+            result = record.state["baseline"]["build"]
+            prefix = "configured-longer-value\nAuthorization: Bearer hidden\n" + '🙂\t"' * 6_000
+            result["output"] = prefix + "session-only" + "z" * 994
+            expected = "[redacted]\n[redacted]\n" + '🙂\t"' * 6_000 + "[redacted]" + "z" * 994
+            summary = checks.verification(record, self.host, secrets, include_ids=True)[0]
+            self.assertEqual(summary["output_tail"], expected[-1000:])
+            tool = checks.ReadCheckOutput(record, self.host, secrets)
+            args = {"result_id": summary["result_id"]}
+            text = ""
+            while True:
+                raw = tool.execute(None, tool.validate(args))
+                self.assertLessEqual(len(raw), 12_000)
+                page = json.loads(raw)
+                self.assertEqual(page["start"], len(text) + 1)
+                self.assertTrue(page["baseline"])
+                self.assertNotIn("definition", page)
+                self.assertTrue(page["output"])
+                text += page["output"]
+                if page["next_start"] is None:
+                    break
+                self.assertEqual(page["next_start"], len(text) + 1)
+                args["start"] = page["next_start"]
+            self.assertEqual(text, expected)
+            args["start"] = 5
+            self.assertTrue(json.loads(tool.execute(None, tool.validate(args)))["output"].startswith("acted]"))
+
+    def test_saved_output_rejects_foreign_ids_paths_commands_and_invalid_cursors(self):
+        with self.create() as record:
+            checks.baseline(record, self.host, lambda _: "yes")
+            foreign = checks.verification(record, self.host, include_ids=True)[0]["result_id"]
+        with store.create(self.host, "other", self.source, self.target) as record:
+            checks.baseline(record, self.host, lambda _: "yes")
+            key = checks.verification(record, self.host, include_ids=True)[0]["result_id"]
+            self.assertNotEqual(foreign, key)
+            tool = checks.ReadCheckOutput(record, self.host)
+            params = tool.schema()["function"]["parameters"]
+            self.assertEqual(set(params["properties"]), {"result_id", "start"})
+            self.assertEqual(params["required"], ["result_id"])
+            self.assertFalse(tool.writes)
+            for stage in ("baseline", "planning", "review"):
+                self.host.stage(stage)
+                with self.subTest(stage=stage), self.assertRaises((ValueError, PermissionError)):
+                    tool.execute(None, tool.validate({"result_id": key}))
+            self.host.stage("repair")
+            with (patch.object(self.host, "command", side_effect=AssertionError),
+                  patch.object(self.host, "read", side_effect=AssertionError),
+                  patch.object(self.host, "log", side_effect=AssertionError)):
+                self.assertIn("pre-existing", tool.execute(None, tool.validate({"result_id": key})))
+                for values in ({"result_id": foreign}, {"result_id": "../legacy"}, {"result_id": ""},
+                               {"path": "project/output"}, {"command": "test"}, {"start": True},
+                               {"start": 0}, {"start": 100_000}):
+                    with self.subTest(values=values), self.assertRaises(ValueError):
+                        tool.execute(None, tool.validate({"result_id": key, **values}))
+        with self.assertRaises((ValueError, PermissionError)):
+            tool.execute(None, tool.validate({"result_id": key}))
+
+    def test_saved_output_reports_capture_gaps_and_stale_commands(self):
+        with self.create() as record:
+            checks.baseline(record, self.host, lambda _: "yes")
+            self.host.stage("conversion")
+            record.state["execution_approval"] = "never"
+            self.host.commands["test"]["argv"] = python("print('HEAD'+'x'*200+'LOST'+'y'*200+'TAIL')")
+            tool = checks.ReadCheckOutput(record, self.host)
+            for limit in (80, 10):
+                self.host.commands["test"]["output_limit"] = limit
+                result = json.loads(checks.run(record, self.host, "test", self.fail))
+                args = tool.validate({"result_id": result["result_id"]})
+                page = json.loads(tool.execute(None, args))
+                self.assertTrue(page["truncated"])
+                self.assertIn("unavailable", page["capture"])
+                self.assertTrue(page["current"])
+                self.assertNotIn("LOST", page["output"])
+                self.assertIn("HEAD", page["output"])
+                if limit == 80:
+                    self.assertIn("[output omitted]", page["output"])
+                    self.assertIn("TAIL", page["output"])
+            record.state["revision"] = 1
+            page = json.loads(tool.execute(None, args))
+            self.assertFalse(page["current"])
+            self.assertTrue(page["stale"])
+            self.assertEqual(page["revision"], 0)
+            record.state["revision"] = 0
+            self.host.commands["test"]["argv"] = python("pass")
+            for status in ("changed", "removed"):
+                page = json.loads(tool.execute(None, args))
+                self.assertFalse(page["current"])
+                self.assertEqual(page["command"], status)
+                self.host.commands.pop("test", None)
+
+    def test_no_output_distinguishes_skipped_from_quiet_checks(self):
+        del self.host.commands["build"]
+        with self.create() as record:
+            checks.baseline(record, self.host, lambda _: "no")
+            self.host.stage("conversion")
+            reader = checks.ReadCheckOutput(record, self.host)
+            build = checks.verification(record, self.host, include_ids=True)[0]
+            args = reader.validate({"result_id": build["result_id"]})
+            self.assertEqual(json.loads(reader.execute(None, args))["command"], "unconfigured")
+            for approval, capture in (("no", "unavailable"), ("yes", "empty")):
+                result = json.loads(checks.run(record, self.host, "test", lambda _: approval))
+                args = reader.validate({"result_id": result["result_id"]})
+                page = json.loads(reader.execute(None, args))
+                self.assertEqual((page["capture"], page["output"], page["next_start"]), (capture, "", None))
+
+    def test_legacy_output_remains_addressable_past_recent_summaries(self):
+        with self.create() as record:
+            checks.baseline(record, self.host, lambda _: "yes")
+            # Older checkpoints have no stored ID and may lack revision tracking.
+            old = dict(record.state["baseline"]["build"], baseline=False, output="early error")
+            old.pop("tracked", None)
+            old.pop("definition", None)
+            old.pop("result_id", None)
+            record.state["checks"] = [old]
+            record.save()
+        with self.resume() as record:
+            key = checks.verification(record, self.host, include_ids=True)[-1]["result_id"]
+            record.state["checks"].extend(dict(old, output=f"later {i}") for i in range(5))
+            record.save()
+        with self.resume() as record:
+            self.host.stage("conversion")
+            summaries = checks.verification(record, self.host, include_ids=True)
+            self.assertEqual([v["output_tail"] for v in summaries if not v["baseline"]],
+                             ["later 1", "later 2", "later 3", "later 4"])
+            self.assertNotIn(key, [v["result_id"] for v in summaries])
+            tool = checks.ReadCheckOutput(record, self.host)
+            page = json.loads(tool.execute(None, tool.validate({"result_id": key})))
+            self.assertEqual(page["output"], "early error")
+            self.assertEqual(page["command"], "unknown")
+            self.assertFalse(page["current"])
+
     def test_baseline_separate_from_model_checks_and_resume(self):
         prompts = []
 

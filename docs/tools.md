@@ -27,7 +27,9 @@ migration have separate tool lists.
 [Port](../examples/port/README.md) uses the five filesystem readers across
 the source and destination, including Git-ignored files within the grants.
 Keep credentials outside both trees. Only conversion and repair can use
-`save_target` on planned destinations or `run_check` for configured commands.
+`save_target` on planned destinations, `run_check` for configured commands
+or [`read_check_output`](PORT.md#reading-a-saved-check) for retained
+diagnostics from this migration.
 Each stage ends with a [submission tool](PORT.md#how-a-model-finishes-a-stage).
 Port has no Git, chat history or service tools.
 
@@ -48,6 +50,12 @@ Git may inspect working files internally to detect changes. Mundane
 checks each path before returning contents in reads, searches or
 unstaged patches. Status can therefore show a change with no corresponding
 patch. Seeing a name never grants permission to edit the file.
+
+If an exact edit fails, the tool asks for an existing block of text to
+anchor an insertion or a fresh read if the text is missing. An empty
+file has no anchor. For repeated text the tool reports the first two
+locations so the model can include enough surrounding text to identify
+the right copy. Only a unique match can proceed to approval.
 
 For large projects, give `git_status` or `git_diff` a narrower `path` when
 you know the relevant directory or Git's argument list is too long.
@@ -81,8 +89,19 @@ can use `search_text` with
   budget, the tool drops surrounding lines before shortening the match
   and labels omissions.
 
-This option also works over SSH. Migration searches, commit review
-and history searches keep their own arguments.
+For a broad search, ask “Which files mention approval, and how many
+lines match in each?” The model can use
+`{"query":"approval","path":"mundane","view":"files"}`. Each file
+appears once with its matching line count and up to five line numbers.
+Several occurrences on one line count once. A sample can omit later
+matches. Use `read_file` or search the file in the default `"lines"`
+view to check the actual text.
+
+In `"files"` view, `start` counts matching files, beginning at 1.
+Keep the query, path and view when continuing. Files can shift between
+pages if the working tree changes. Omit `context` or set
+it to zero. Both views work over SSH. Migration searches, commit
+review and history searches keep their own arguments.
 
 `search_history` searches the current session for literal text, ignoring
 case. For example, `{"query":"migration_ticket","role":"tool","start":1}`

@@ -209,8 +209,9 @@ class RunCheck(Tool):
     name = "run_check"
     input_model = Operation
 
-    def __init__(self, record, host, ask):
+    def __init__(self, record, host, ask, *, secrets=()):
         self.record, self.host, self.ask = record, host, ask
+        self.secrets = secrets
         self.description = "Run one approved destination operation by name: " + ", ".join(host.commands)
 
     def execute(self, context, args):
@@ -221,6 +222,6 @@ class RunCheck(Tool):
         paths = dict.fromkeys(path for item in self.record.state["components"] if not item["excluded"]
                               for path in item["targets"])
         observe(self.record, self.host, paths)
-        result = checks.run(self.record, self.host, args.name, self.ask)
+        result = checks.run(self.record, self.host, args.name, self.ask, secrets=self.secrets)
         observe(self.record, self.host)
         return result

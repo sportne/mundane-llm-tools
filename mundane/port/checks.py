@@ -2,11 +2,14 @@
 
 import hashlib
 import json
+import re
+from dataclasses import dataclass
 
 from ..access import within
 from ..config import credential_values
 from ..diagnostics import redact
 from ..interaction import NotDispatched, progress, timed
+from ..tools import PAGE_LIMIT, Tool
 from ..workspace import WorkspaceError
 from .questions import Prompt
 from . import store
@@ -24,7 +27,7 @@ def current(record, result):
     return (record.status in ("idle", "confirmed") and not result["baseline"] and result.get("tracked", False)
             and result["revision"] == record.state.get("revision", 0)
             and name in record.commands
-            and result["definition"] == signature(record, name, record.commands[name]))
+            and result.get("definition") == signature(record, name, record.commands[name]))
 
 
 def denial(record, name, command, ask):
@@ -72,7 +75,7 @@ def compare(result, before):
         return "Passed."
     if result["status"] != "failed":
         return "No conclusive comparison."
-    if before and result["definition"] == before["definition"]:
+    if before and result["definition"] == before.get("definition"):
         if before["status"] == "passed":
             return "New failure since the baseline."
         if (before["status"] == "failed" and result["output"].strip()
@@ -120,7 +123,13 @@ def reconcile(record, ask):
     return True
 
 
-def perform(record, host, name, ask, *, before):
+def masked_output(result, host, secrets):
+    """Mask full captures before taking excerpts, including on a later resume."""
+    values = set(credential_values(host.credentials)).union(secrets)
+    return redact(result["output"], sorted(values - {""}, key=len, reverse=True))
+
+
+def perform(record, host, name, ask, *, before, secrets=()):
     state = record.state
     command = host.commands.get(name)
     if state.get("command_pending") or record.status in ("pending", "unknown"):
@@ -151,12 +160,12 @@ def perform(record, host, name, ask, *, before):
             except (ValueError, RuntimeError, OSError) as error:
                 raise WorkspaceError(f"Check the outcome of {name} before continuing. {error}") from error
         result.update(response)
-        result["output"] = redact(result["output"], credential_values(host.credentials))
+        result["output"] = masked_output(result, host, secrets)
     finish(record, result)
     return result
 
 
-def baseline(record, host, ask):
+def baseline(record, host, ask, *, secrets=()):
     """Run configured build and test once before edits, retaining each outcome."""
     state = record.state
     if state.get("baseline_decision"):
@@ -165,11 +174,11 @@ def baseline(record, host, ask):
     original = state.setdefault("baseline", {})
     for name in ("build", "test"):
         if name not in original:
-            perform(record, host, name, ask, before=True)
+            perform(record, host, name, ask, before=True, secrets=secrets)
     failures = [r for r in original.values() if r["status"] not in ("passed", "unrun")]
     if failures and state.get("mode") != "unattended":
         for result in failures:
-            progress(f"Baseline {result['name']} {result['status']}: {result['output']!r}")
+            progress(f"Baseline {result['name']} {result['status']}: {masked_output(result, host, secrets)!r}")
         if ask(Prompt("failures", "Continue with these baseline failures?")).strip().lower() != "yes":
             return False
     state["baseline_decision"] = True
@@ -177,12 +186,108 @@ def baseline(record, host, ask):
     return True
 
 
-def run(record, host, name, ask):
+def run(record, host, name, ask, *, secrets=()):
     """The model can select a configured operation by name, with no options."""
     if name not in host.commands:
         raise ValueError("Unknown port command.")
     if not record.state.get("baseline_decision"):
         raise ValueError("Complete baseline checks before running commands.")
-    result = perform(record, host, name, ask, before=False)
+    result = perform(record, host, name, ask, before=False, secrets=secrets)
     # Digests are for approval and baseline identity, not diagnostic evidence.
-    return json.dumps({k: v for k, v in result.items() if k != "definition"}, ensure_ascii=False)
+    reply = {k: result[k] for k in ("name", "component", "revision", "writes", "status", "seconds",
+                                    "returncode", "comparison", "baseline", "truncated", "reason", "tracked")}
+    reply["result_id"] = record.check_id(len(record.state["checks"]) - 1)
+    reply["output"] = masked_output(result, host, secrets)
+    return json.dumps(reply, ensure_ascii=False)
+
+
+def saved_results(record, *, recent=False):
+    """Use distinct string (baseline) and integer (subsequent check) slots."""
+    yield from record.state.get("baseline", {}).items()
+    checks = record.state.get("checks", [])
+    for index in range(max(0, len(checks) - 4) if recent else 0, len(checks)):
+        yield index, checks[index]
+
+
+def verification(record, host, secrets=(), *, include_ids=False):
+    summaries = []
+    for slot, result in saved_results(record, recent=True):
+        summary = dict(name=result["name"], status=result["status"], baseline=result["baseline"],
+                       current=current(record, result), revision=result["revision"],
+                       comparison=result["comparison"], output_tail=masked_output(result, host, secrets)[-1000:])
+        if include_ids:
+            summary["result_id"] = record.check_id(slot)
+        summaries.append(summary)
+    return summaries
+
+
+@dataclass
+class CheckOutput:
+    result_id: str
+    start: int = 1
+
+    def __post_init__(self):
+        if self.start < 1:
+            raise ValueError("start must be a positive character number.")
+
+
+class ReadCheckOutput(Tool):
+    name = "read_check_output"
+    description = ("Read saved output by result_id from verification or run_check without rerunning. "
+                   "Start at character 1 or the previous next_start.")
+    input_model = CheckOutput
+
+    def __init__(self, record, host, secrets=()):
+        self.record, self.host, self.secrets = record, host, secrets
+
+    def execute(self, context, args):
+        if self.host.current not in ("conversion", "repair"):
+            raise ValueError("Check output is available only during conversion or repair.")
+        for slot, result in saved_results(self.record):
+            if self.record.check_id(slot) == args.result_id:
+                return self.page(result, args)
+        raise ValueError("Unknown result_id. Use a result_id from verification or run_check.")
+
+    def page(self, result, args):
+        record = self.record
+        name, revision = result["name"], result["revision"]
+        if (not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", name)
+                or type(revision) is not int or not 0 <= revision < 2**63
+                or result["status"] not in ("passed", "failed", "timeout", "cancelled", "launch_error",
+                                            "unknown", "unrun")
+                or type(result["baseline"]) is not bool or type(result["truncated"]) is not bool
+                or not isinstance(result["output"], str)):
+            raise ValueError("Invalid saved check result.")
+        definition = result.get("definition")
+        if not definition:
+            command = "unknown"
+        elif name not in record.commands:
+            command = "unconfigured" if definition == signature(record, name, None) else "removed"
+        elif definition != signature(record, name, record.commands[name]):
+            command = "changed"
+        else:
+            command = "unchanged"
+        output = masked_output(result, self.host, self.secrets)
+        offset = args.start - 1
+        if offset and offset >= len(output):
+            raise ValueError("start is beyond the saved output. Use character 1 or next_start.")
+        capture = "saved" if output else "empty"
+        if result["truncated"]:
+            capture = "truncated (omitted output unavailable)"
+        elif not output and result["status"] not in ("passed", "failed"):
+            capture = "unavailable"
+        valid = current(record, result)
+        page = dict(result_id=args.result_id, name=name, status=result["status"], revision=revision,
+                    baseline=result["baseline"], current=valid, stale=not result["baseline"] and not valid,
+                    command=command, truncated=result["truncated"], capture=capture, start=args.start)
+        # Control characters can expand to six characters in JSON. Count the
+        # complete serialized reply, and advance through a single long line too.
+        end = min(offset + PAGE_LIMIT, len(output))
+        while True:
+            page.update(output=output[offset:end], next_start=end + 1 if end < len(output) else None)
+            text = json.dumps(page, ensure_ascii=False)
+            if len(text) <= PAGE_LIMIT:
+                return text
+            if end <= offset + 1:
+                raise ValueError("Check metadata exceeds the page limit.")
+            end -= min(len(text) - PAGE_LIMIT, (end - offset) // 2)

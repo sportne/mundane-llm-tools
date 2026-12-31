@@ -178,9 +178,19 @@ class PortHostTests(unittest.TestCase):
             self.assertEqual(len(prompts), 1)
             self.assertEqual(record.state["baseline"]["build"]["status"], "passed")
             host.stage("repair")
+            with patch.object(host.channel, "exchange", side_effect=AssertionError):
+                reader = checks.ReadCheckOutput(record, host)
+                result = checks.verification(record, host, include_ids=True)[0]
+                page = reader.execute(None, reader.validate({"result_id": result["result_id"]}))
+                self.assertEqual(Path(json.loads(page)["output"].strip()), self.target)
             save = changes.SaveTarget(record, host, self.fail, [path])
             args = save.validate({"path": path, "old_text": "before", "content": "after"})
-            with patch("mundane.port.changes.confirm", return_value=False):
+            with patch("mundane.port.changes.confirm", return_value=False) as confirm:
+                for target in ("", "absent", "e"):
+                    with self.subTest(target=target), self.assertRaises(ValueError):
+                        save.execute(None, replace(args, old_text=target))
+                confirm.assert_not_called()
+                self.assertEqual(host.read(path), "before")
                 save.execute(None, args)
             self.assertEqual(host.read(path), "before")
             exchange = host.channel.exchange

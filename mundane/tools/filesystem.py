@@ -127,8 +127,16 @@ class Search:
 @dataclass
 class ChatSearch(Search):
     context: int = 0
+    view: str = "lines"
 
     def __post_init__(self):
+        if self.view not in ("lines", "files"):
+            raise ValueError("view must be 'lines' or 'files'.")
+        if self.view == "files":
+            if self.context:
+                raise ValueError("context must be 0 for view='files'. Use view='lines' for context.")
+            if self.start < 1:
+                raise ValueError("start must be a positive file number.")
         if not 0 <= self.context <= 5:
             raise ValueError("context must be between 0 and 5.")
 
@@ -204,7 +212,7 @@ class SearchText(TreeTool):
     description = "Find literal text in non-ignored UTF-8 files up to 4 MB. Start at match 1."
     input_model = Search
 
-    def matches(self, access, args):
+    def files(self, access, args):
         if not args.query:
             raise ValueError("Specify a nonempty search query.")
         for name in discover(access, args.path, self.git):
@@ -213,6 +221,10 @@ class SearchText(TreeTool):
                 lines = source_lines(text_file(access.check_read(name)))
             except (OSError, ValueError):
                 continue
+            yield name, lines
+
+    def matches(self, access, args):
+        for name, lines in self.files(access, args):
             for index, line in enumerate(lines):
                 if args.query in line:
                     yield name, lines, index
@@ -223,11 +235,15 @@ class SearchText(TreeTool):
 
 
 class ChatSearchText(SearchText):
-    description = ("Find literal text in non-ignored UTF-8 files up to 4 MB. Start at match 1. "
-                   "Use context (0-5, default 0) for lines before and after each match.")
+    description = ("Find literal text in non-ignored UTF-8 files up to 4 MB. Default view='lines' "
+                   "shows matches with 0-5 context lines on each side. For broad searches use "
+                   "view='files' for counts and sample line numbers (context=0). "
+                   "Start at match 1 or matching file 1.")
     input_model = ChatSearch
 
     def execute(self, access, args):
+        if args.view == "files":
+            return file_page(self.files(access, args), args)
         if not args.context:
             return super().execute(access, args)
         if args.start < 1:
@@ -265,6 +281,44 @@ class ChatSearchText(SearchText):
             remaining -= len(path) + len(window)
             previous, end = name, rows.stop
         return "".join(parts) if previous is not None else "working tree\n(no lines)"
+
+
+def file_page(files, args):
+    header = "working tree (start counts matching files, keep query, path and view=files)"
+    parts = [header]
+    remaining = PAGE_LIMIT - len(header)
+    number = 0
+    for name, lines in files:
+        count = 0
+        sample = []
+        for i, line in enumerate(lines, 1):
+            if i % 4096 == 0:
+                check_cancelled()
+            if args.query in line:
+                count += 1
+                if number + 1 < args.start:
+                    break  # Earlier pages only need a single hit to count the file.
+                if count <= 5:
+                    sample.append(str(i))
+        if not count:
+            continue
+        number += 1
+        if number < args.start:
+            continue
+        unit = "line" if count == 1 else "lines"
+        label = "first 5: " if count > 5 else ""
+        summary = f" | {count} matching {unit} | {label}{','.join(sample)}"
+        # Reserve the next cursor even for the first row, which must always advance.
+        space = remaining - len(more_matches(number + 1))
+        if 1 + len(name) + len(summary) > space:
+            if number > args.start:
+                parts.append(more_matches(number))
+                break
+            name = "[Path omitted because it exceeds the page budget]"
+        row = f"\n{name}{summary}"
+        parts.append(row)
+        remaining -= len(row)
+    return "".join(parts) if number >= args.start else header + "\n(no files)"
 
 
 def match_window(lines, index, args, end):

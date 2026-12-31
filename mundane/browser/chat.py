@@ -1,5 +1,6 @@
 """Execute browser turns on the main thread or a read-only worker and publish snapshots."""
 
+import os
 import time
 from copy import copy, deepcopy
 from dataclasses import replace
@@ -195,6 +196,7 @@ class Chat(MigrationActions, Operations):
             reset = self.switched > 0 and after < self.switched
             start = max(0 if reset else seen, len(self.turns) - PAGE_SIZE)
             state.update(start=start, pageSize=PAGE_SIZE, used=self.used, count=len(self.turns),
+                         sessionRoot=redact(str(self.session.root) + os.sep, self.credentials, session=True),
                          turns=self.turns[start:], reset=reset, conversation=self.switched)
             return state
 

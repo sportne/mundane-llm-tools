@@ -1,5 +1,5 @@
 import { element } from "./format.js";
-import { ownerOf } from "./live.js";
+import { ownerOf, sessionLocation } from "./live.js";
 
 const $ = selector => document.querySelector(selector);
 const dialog = $("#dialog");
@@ -226,7 +226,7 @@ function list() {
     const count = item.turns + (item.turns === 1 ? " turn" : " turns");
     text.append(element("strong", item.name), element("small", stamp + " · " + count + (item.kept ? "" : " · Auto")));
     open.append(icon("chat"), text);
-    open.title = item.name + " · " + date.toLocaleString();
+    open.title = item.name + " · " + date.toLocaleString() + "\n" + sessionLocation(state, item.id);
     open.setAttribute("aria-current", String(active));
     open.disabled = disabled || active;
     open.onclick = () => leave(item);
@@ -345,6 +345,7 @@ export function updateSessions(data) {
   current = data.sessions.find(item => item.id === data.selected);
   if (data.reset || data.chatId !== previous?.chatId) $("#filter").value = "";
   $("#chatName").textContent = current?.name || (data.completed ? "Untitled chat" : "New chat");
+  $("#chatName").title = sessionLocation(data, data.selected);
   $("#rename").hidden = !current;
   $("#savedState").textContent = data.dirty ? "Unsaved chat" : !current ? "" :
     current.kept ? "Chat saved" : data.days ? "Auto-saved" : "Keep to autosave";

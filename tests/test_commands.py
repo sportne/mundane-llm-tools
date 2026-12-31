@@ -99,7 +99,7 @@ class MenuTests(unittest.TestCase):
             lines = menu.menu_lines("/", options, 7, rows, width)
             self.assertEqual(len(lines), rows + 1)
             self.assertTrue(lines[-2].startswith("> /models"))
-            self.assertIn("8/16", lines[-1])
+            self.assertIn(f"8/{len(commands.COMMANDS)}", lines[-1])
             self.assertIn("Esc", lines[-1])
             self.assertLess(len(lines[-1]), width)
 
@@ -112,7 +112,7 @@ class MenuTests(unittest.TestCase):
                          "/load " + name + "-1")
 
     def test_picker_and_dispatch_agree_on_spaces(self):
-        for command in ("/exit", "/clearctx", "/save"):
+        for command in ("/exit", "/clearctx", "/save", "/where"):
             text = "  " + command + " "
             submitted, screen = self.submit(text + "\r")
             self.assertEqual(submitted, commands.normalize(text))

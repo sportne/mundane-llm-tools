@@ -38,6 +38,7 @@ async function until(predicate) {
 async function sessions() {
   const state = {
     name: "Fixture", workspace: ".", roots: ["."], writable: [], policy: "disabled",
+    sessionRoot: "C:\\Chat data\\sessions\\",
     tools: ["read_file", "edit_file"], availableTools: ["read_file", "edit_file"], writeTools: ["edit_file"],
     descriptions: {read_file: "Read a file", edit_file: "Edit a file"}, configuredPolicy: "never",
     services: {}, sessions: [], model: "Offline", defaultModel: "Offline", primaryRevision: 0,
@@ -265,6 +266,10 @@ async function sessions() {
   state.revision++;
   $("#refreshList").click();
   await until(() => !$("#save").disabled);
+  check($("#chatName").title.includes("Not saved yet") && $("#chatName").title.endsWith(state.sessionRoot),
+    "Unsaved chat shows the parent folder");
+  check($("#sessionList .openChat").title.endsWith(state.sessionRoot + "existing"),
+    "Saved sidebar entry shows its own folder");
   $("#newChat").click();
   check($("#description").textContent.includes("messages") && !$("#description").textContent.includes("draft"),
     "Unsaved messages alone do not trigger a draft warning");
@@ -286,6 +291,9 @@ async function sessions() {
   name.dispatchEvent(new Event("input"));
   $("#confirm").click();
   await until(() => !$("#dialog").open && $("#chatName").textContent === "other");
+  check($("#chatName").title.endsWith(state.sessionRoot + state.selected) &&
+    $("#sessionList .current .openChat").title.endsWith(state.sessionRoot + state.selected),
+    "Saving updates the chat title and sidebar with the session folder");
   check($("#savedState").textContent === "Chat saved" && !$("#draftScope").hidden && input.value === "another draft",
     "Saving under a corrected name keeps the draft separate from saved history");
   state.sessions.at(-1).kept = false;
@@ -532,7 +540,7 @@ async function liveChats(main, input, pasteImage) {
         return Response.json({id: other.chatId});
       }
       return Response.json({primary: main.chatId, limit: 3, withPort: true, mode, parallelLimit,
-        chats: chats.map(item => ({id: item.chatId, name: item.chatId, count: item.turns.length,
+        chats: chats.map(item => ({id: item.chatId, name: item.chatId, selected: item.selected, count: item.turns.length,
           readonly: item === other, status: item.active?.queued ? "queued" : item.active ? "running" : "idle",
           position: item.active?.position}))});
     }
@@ -557,11 +565,17 @@ async function liveChats(main, input, pasteImage) {
   input.value = "Chat draft";
   input.dispatchEvent(new Event("input"));
   const pending = {action: "chat", id: 42, question: "Still working", writes: [], events: [], cancellable: true};
+  main.selected = "autosaved";
   main.active = pending;
   main.revision++;
   await until(() => $("#pending"));
   $("#newChat").click();
   await until(() => $("#chatName").textContent === "second" && !$("#newChat").disabled);
+  check($("#chatName").title.endsWith(main.sessionRoot) &&
+    $("#liveList [data-chat=second]").title.endsWith(main.sessionRoot) &&
+    $("#liveList [data-chat=first]").title.endsWith(main.sessionRoot + main.selected),
+    "Switching to an unsaved chat keeps the saved folder on the first chat only");
+  main.selected = null;
   check(!input.value && !$("#pending") && $("#model").textContent.includes("Other model") &&
     $("#transcript").textContent.includes("Another answer"), "New chat opens independently while the first chat runs");
   other.active = {...pending, id: 43, question: "Waiting my turn", queued: true, position: 1};

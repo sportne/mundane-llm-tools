@@ -1,6 +1,7 @@
 """Check manual save, automatic updates and interrupted turns over loopback."""
 
 from dataclasses import replace
+from pathlib import Path
 from unittest.mock import patch
 
 from mundane.session_store import metadata, publish
@@ -10,8 +11,11 @@ from test_browser import BrowserCase, Chat
 class BrowserAutosaveTests(BrowserCase):
     def test_save_once_then_switch_and_compact(self):
         self.turn("First", "One")
+        root = self.request()["sessionRoot"]
+        self.assertEqual(Path(root), self.chat.session.root)
         self.assertFalse(self.chat.context.session_dir.exists())
         selected = self.action("save", name="notes")["selected"]
+        self.assertTrue((Path(root + selected) / "metadata.json").is_file())
         self.turn("Second", "Long answer. " * 100)
         state = self.request()
         self.assertFalse(state["dirty"])

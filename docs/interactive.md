@@ -82,6 +82,7 @@ to cancel. The counter shows your position among the matches. For example,
 | `/compact` | Ask the primary model to summarize the conversation. Compare estimated use before and after. |
 | `/clearctx` | Start fresh. Keep stored chats, project instructions, tools and terminal scrollback. |
 | `/save` | Name and keep this conversation indefinitely. Future messages save automatically. |
+| `/where` | Show the local session folder, even over SSH. Before the first save, show where new sessions go. |
 | `/load` | Pick a compatible session, most recent first. `[kept]` marks sessions exempt from expiration. |
 | `/rename NAME` | Change the current stored name. This leaves retention unchanged. |
 | `/delete NAME` | Delete an inactive session and its history. Type `yes` to confirm at the terminal. |

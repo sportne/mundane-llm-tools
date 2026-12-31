@@ -421,6 +421,11 @@ by name. Spaces and hyphens match interchangeably in this filter.
 Use the refresh button to pick up changes from a separate CLI.
 The chat server always starts with a fresh chat.
 
+Hover over the chat title or a name in the sidebar to see the local
+session folder. Before the first save, the tooltip shows where new
+sessions go. Sessions stay on the machine running Mundane even when
+the workspace is on an SSH host.
+
 - **Save** lets you name a conversation locally, without a naming request
   to the model. Use up to 64 lowercase letters, digits and hyphens, starting
   with a letter or digit. Save once and new messages and manual compactions

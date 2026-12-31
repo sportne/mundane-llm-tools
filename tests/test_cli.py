@@ -83,6 +83,16 @@ class CliTests(unittest.TestCase):
         result, = [m["content"] for m in messages if m["role"] == "tool"]
         self.assertIn("return available > requested", result)
 
+    def test_where_reports_the_local_folder_without_sending_a_turn(self):
+        result, requests = session(self.root, [{"text": "Hi"}, {"text": "greeting"}],
+                                   questions="/where\nHello\n/save\n/where\n/clearctx\n/where\n/exit\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        _, context = self.saved()
+        self.assertEqual(result.stderr.count(f"Not saved yet. Local sessions folder\n{context.parent.parent}"), 2)
+        self.assertIn(f"Local session folder\n{context.parent}", result.stderr)
+        self.assertEqual(len(requests), 2)
+        self.assertNotIn("/where", str(requests))
+
     def test_scripted_rate_limit_example(self):
         result, requests = session(self.root, example_steps("retry"), questions="Read stock.py\n")
         self.assertEqual(result.returncode, 0, result.stderr)

@@ -22,6 +22,11 @@ export function ownerOf(session) {
   return directory?.chats.find(row => row.selected === session)?.id;
 }
 
+export function sessionLocation(state, id) {
+  const label = id ? "Local session folder" : "Not saved yet. Local sessions folder";
+  return label + "\n" + state.sessionRoot + (id || "");
+}
+
 export function openChats(data) {
   directory = data;
   for (const id of seen.keys()) {
@@ -65,7 +70,8 @@ export function liveControls(state, busy, change, close) {
   }
   // Keep keyboard focus and scroll position as activity events arrive.
   const list = $("#liveList");
-  const key = JSON.stringify([selected, chats.map(row => [row.id, row.name, row.status, row.readonly, label(row)])]);
+  const key = JSON.stringify([selected, chats.map(row =>
+    [row.id, row.selected, row.name, row.status, row.readonly, label(row)])]);
   if (key !== signature) {
     signature = key;
     const focus = list.contains(document.activeElement) ? document.activeElement.dataset.chat : null;
@@ -79,7 +85,7 @@ export function liveControls(state, busy, change, close) {
       const title = element("span");
       const detail = label(row);
       const role = row.id === primary ? "Primary · " : mode === "parallel" && row.readonly ? "Read only · " : "";
-      button.title = row.name + " · " + role + detail;
+      button.title = row.name + " · " + role + detail + "\n" + sessionLocation(state, row.selected);
       title.append(element("strong", row.name), element("small",
         role + detail, row.status !== "idle" || detail === "New reply" ? "liveStatus" : ""));
       button.append(title);

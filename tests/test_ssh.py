@@ -449,11 +449,12 @@ class WorkerTests(unittest.TestCase):
             self.chat([READ, {"text": "Checked"}, jira, {"text": "No issues"}], "Read\nIssues\n", extra=extra)
             fetch.assert_called_once()
         self.stock.unlink()
-        requests = self.chat([lookup, {"text": "Done"}], "Recover\n", resume=True)
+        requests = self.chat([lookup, {"text": "Done"}], "/where\nRecover\n", resume=True)
         self.assertIn("available > requested", requests[-1]["messages"][-1]["content"])
         self.assertFalse((self.remote / ".mundane-llm-tools").exists())
         folder, = (self.root / ".mundane-llm-tools/sessions").glob("*/metadata.json")
         self.assertEqual(metadata(folder.parent).ssh_host, "example-host")
+        self.assertIn(f"Local session folder\n{folder.parent}", self.err.getvalue())
         self.chat([], "", host="other", resume=True, expected=1)
         self.chat([], "", ssh=False, resume=True, expected=1)
 

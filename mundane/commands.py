@@ -31,6 +31,7 @@ COMMANDS = {
     "/model": "Show or select the primary model (NAME or --reset)",
     "/translator": "Show or change translator (NAME, --on, --off or --reset)",
     "/save": "Keep this chat and autosave future messages",
+    "/where": "Show this chat's local save location",
     "/load": "Continue a conversation",
     "/rename": "Rename this stored session (/rename NAME)",
     "/delete": "Delete an inactive session (/delete NAME)",
@@ -252,6 +253,15 @@ def run(question, client, messages, tools, session, *, draft=None):
             progress("Nothing to save yet.")
         else:
             draft.save(session, client, messages)
+    elif command == "/where":
+        if session.info:
+            label, path = "Local session folder", session.root / session.info.id
+        elif session.legacy:
+            label, path = "Local snapshot", session.base / (session.legacy + ".json")
+        else:
+            label, path = "Not saved yet. Local sessions folder", session.root
+        location = redact(str(path), session.credentials, session=True)
+        progress(f"{label}\n{location if location.isprintable() else repr(location)}")
     elif command in ("/context", "/compact"):
         model = client.model
         schemas = primary_schemas(model, tools)

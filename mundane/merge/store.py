@@ -89,15 +89,14 @@ def load(access, key, *, summary=False):
     if not isinstance(key, str) or not re.fullmatch("[a-f0-9]{32}", key):
         raise ValueError("Invalid merge plan ID.")
     path = folder(access) / key / "plan.json"
-    storage.check_file(path)
-    if path.stat().st_size > 32_000_000:
-        raise ValueError("Oversize merge plan.")
-    with path.open("rb") as stream:
-        first = stream.readline(128_000) if summary else b""
-        if first.endswith(b",\n"):
-            record = json.loads(first[:-2] + b"}")
-        else:
-            record = json.loads(first + stream.read())
+    with storage.catalog_lock:
+        storage.check_file(path)
+        if path.stat().st_size > 32_000_000:
+            raise ValueError("Oversize merge plan.")
+        with path.open("rb") as stream:
+            first = stream.readline(128_000) if summary else b""
+            data = first[:-2] + b"}" if first.endswith(b",\n") else first + stream.read()
+    record = json.loads(data)
     if (not isinstance(record, dict) or type(record.get("version")) is not int or record["version"] != 1
             or record.get("id") != key or record.get("scope") != scope(access)
             or not isinstance(record.get("title"), str) or not isinstance(record.get("receipts", []), list)

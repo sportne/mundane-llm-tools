@@ -28,6 +28,25 @@ class PortStoreTests(unittest.TestCase):
     def resume(self):
         return store.resume(LocalHost(self.access, {}), "java")
 
+    def test_catalog_protects_the_initial_read_of_a_busy_migration(self):
+        host = LocalHost(self.access, {})
+        check_file, decode = session_store.check_file, json.loads
+
+        def validate(path):
+            if path.name == "migration.json":
+                self.assertTrue(session_store.catalog_lock.locked())
+            check_file(path)
+
+        def parse(text):
+            self.assertFalse(session_store.catalog_lock.locked())
+            return decode(text)
+
+        with (self.create() as item, patch.object(session_store, "check_file", side_effect=validate) as checked,
+              patch.object(json, "loads", parse)):
+            self.assertEqual(store.choices(host), [])
+            checked.assert_any_call(item._path)
+        self.assertEqual(store.choices(host)[0][1], "java")
+
     def test_named_migrations_have_independent_state_and_locks(self):
         other = self.root / "qt"
         other.mkdir()

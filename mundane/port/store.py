@@ -252,9 +252,7 @@ def choices(host):
     rows = []
     for folder in root.iterdir():
         try:
-            path = folder / "migration.json"
-            session_store.check_file(path)
-            name = json.loads(path.read_text(encoding="utf-8"))["name"]
+            name = session_store.read_catalog_json(folder / "migration.json")["name"]
             if location(access, name) != folder:
                 continue
             with resume(host, name, refresh=False) as item:

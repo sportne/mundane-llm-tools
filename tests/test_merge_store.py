@@ -11,6 +11,30 @@ from scratch import scratch_workspace
 
 
 class PlanCatalogTests(unittest.TestCase):
+    def test_catalog_guards_validation_and_releases_before_decoding(self):
+        root = self.enterContext(scratch_workspace())
+        access = Access(root, (root,), (), root / "config.toml")
+        check_file, decode = store.storage.check_file, json.loads
+
+        def validate(path):
+            self.assertTrue(store.storage.catalog_lock.locked())
+            check_file(path)
+
+        def decode_during_save(data):
+            self.assertFalse(store.storage.catalog_lock.locked())
+            save()  # The stream must already be closed for replacement on Windows.
+            return decode(data)
+
+        with store.locked(access) as (record, save):
+            record.update(title="Original", items=[])
+            save()
+            record["title"] = "Updated"
+            with (patch.object(store.storage, "check_file", side_effect=validate) as checked,
+                  patch.object(json, "loads", decode_during_save)):
+                self.assertEqual(store.saved(access)[0]["title"], "Original")
+                checked.assert_called_once()
+            self.assertEqual(store.saved(access)[0]["title"], "Updated")
+
     def test_bounded_summary_and_single_document(self):
         root = self.enterContext(scratch_workspace())
         access = Access(root, (root,), (), root / "config.toml")

@@ -12,13 +12,74 @@ import unittest
 from contextlib import redirect_stderr
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import DEFAULT, Mock, patch
 
-from mundane import commands
+from mundane import commands, session_store
 from mundane.access import Access
 from mundane.sessions import Session
 from mundane.session_store import acquire, metadata, publish
 from scratch import scratch_workspace
+
+
+class AtomicWriteTests(unittest.TestCase):
+    def setUp(self):
+        self.path = self.enterContext(scratch_workspace()) / "metadata.json"
+        self.temp = self.path.with_suffix(".tmp")
+        self.path.write_bytes(b"old")
+        # Simulate the Windows errors on any platform without changing pathlib.
+        self.os = self.enterContext(patch.object(session_store, "os", wraps=os))
+        self.os.name = "nt"
+        self.sleep = self.enterContext(patch.object(session_store, "time")).sleep
+
+    def denied(self, code):
+        error = PermissionError("replace denied")
+        error.winerror = code
+        return error
+
+    def test_only_retries_replacement_with_the_original_temp(self):
+        def waiting(delay):
+            self.assertFalse(session_store.catalog_lock.locked())
+            self.assertEqual(self.path.read_bytes(), b"old")
+            self.assertEqual(self.temp.read_bytes(), b"new")
+
+        self.os.replace.side_effect = [self.denied(5), self.denied(32), DEFAULT]
+        self.sleep.side_effect = waiting
+        session_store.atomic_write(self.path, b"new")
+        self.assertEqual(self.os.open.call_count, 1)
+        self.assertEqual(self.sleep.call_count, 2)
+        self.assertEqual(self.path.read_bytes(), b"new")
+        self.assertFalse(self.temp.exists())
+
+    def test_persistent_denial_is_bounded_and_other_errors_fail_immediately(self):
+        for platform, error, delays in (("nt", self.denied(5), [0.01, 0.02, 0.04, 0.08]),
+                                        ("nt", self.denied(19), []), ("nt", PermissionError(), []),
+                                        ("posix", self.denied(5), []), ("nt", OSError("disk full"), [])):
+            with self.subTest(platform=platform, error=error):
+                self.os.name = platform
+                self.os.replace.reset_mock()
+                self.sleep.reset_mock()
+                self.os.replace.side_effect = [error] * (len(delays) + 1)
+                with self.assertRaises(OSError) as caught:
+                    session_store.atomic_write(self.path, b"new")
+                self.assertIs(caught.exception, error)
+                self.assertEqual(self.os.replace.call_count, len(delays) + 1)
+                self.assertEqual([c.args[0] for c in self.sleep.call_args_list], delays)
+                self.assertEqual(self.path.read_bytes(), b"old")
+                self.assertFalse(self.temp.exists())
+
+    def test_blocked_cleanup_preserves_replace_error_and_next_save_recovers(self):
+        error = self.denied(32)
+        self.os.replace.side_effect = [error] * 5
+        with (patch.object(Path, "unlink", side_effect=PermissionError("temp busy")),
+              self.assertRaises(OSError) as caught):
+            session_store.atomic_write(self.path, b"failed")
+        self.assertIs(caught.exception, error)
+        self.assertEqual(self.path.read_bytes(), b"old")
+        self.assertEqual(self.temp.read_bytes(), b"failed")
+        self.os.replace.side_effect = None
+        session_store.atomic_write(self.path, b"latest")
+        self.assertEqual(self.path.read_bytes(), b"latest")
+        self.assertFalse(self.temp.exists())
 
 
 class SessionTests(unittest.TestCase):
@@ -94,7 +155,11 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(list(self.session.history.searchable())[-1]["turn"], 2)
 
     def test_failed_initial_publish_leaves_no_private_data(self):
-        with patch("mundane.session_store.publish", side_effect=OSError("Disk full")), self.assertRaises(OSError):
+        def fail_publish(directory, info):
+            (directory / "metadata.tmp").write_bytes(b"unpublished")
+            raise OSError("Disk full")
+
+        with patch.object(session_store, "publish", fail_publish), self.assertRaises(OSError):
             self.turn()
         self.assertFalse(list(self.session.root.glob("*/*")))
         self.assertEqual(self.session.choices(), [])

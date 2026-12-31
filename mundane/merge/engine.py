@@ -181,8 +181,14 @@ def run(client, files, request, emit=None, *, confirm=None):
         if not key:
             raise ValueError("Select a saved merge plan.")
     with store.locked(access, key) as (record, save):
-        def publish():
-            save()
+        def publish(*, file_saved=False):
+            try:
+                save()
+            except OSError as error:
+                if not file_saved:
+                    raise
+                raise RuntimeError("The file was saved, but the plan update failed. "
+                                   f"Reopen the plan before continuing. {error}") from error
             if emit is not None:
                 emit(view(record, client))
 
@@ -231,7 +237,7 @@ def run(client, files, request, emit=None, *, confirm=None):
                 changes.apply(record, item, client, files, save)
             else:
                 changes.set_aside(record, item, "skipped")
-            publish()
+            publish(file_saved=action == "apply" and item["status"] == "saved")
         elif action != "open":
             raise ValueError("Unknown merge action.")
         return view(record, client)

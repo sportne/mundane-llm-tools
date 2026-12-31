@@ -775,7 +775,7 @@ class ConcurrentChats(BrowserCase):
         earlier = metadata(folder)
         later = replace(earlier, updated=earlier.updated + 1)
         opened, contended, release = threading.Event(), threading.Event(), threading.Event()
-        read_text, lock = Path.read_text, session_store._metadata_lock
+        read_text, lock = Path.read_text, session_store.catalog_lock
 
         def read_slowly(file, *args, **kwargs):
             if file != path:
@@ -792,7 +792,7 @@ class ConcurrentChats(BrowserCase):
                 contended.set()
             return lock.__enter__()
 
-        with (patch.object(Path, "read_text", read_slowly), patch.object(session_store, "_metadata_lock") as guard,
+        with (patch.object(Path, "read_text", read_slowly), patch.object(session_store, "catalog_lock") as guard,
               ThreadPoolExecutor(2) as pool):
             guard.__enter__.side_effect = acquire
             guard.__exit__.side_effect = lock.__exit__

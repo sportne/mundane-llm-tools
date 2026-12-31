@@ -10,7 +10,7 @@ import os
 import re
 import stat
 import time
-from contextlib import nullcontext
+from contextlib import suppress
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -27,9 +27,9 @@ SESSION_ID = re.compile("[0-9a-f]{32}")
 LABEL = re.compile("[a-z0-9][a-z0-9-]{0,63}")
 LOG_NAME = re.compile(r"chat-[0-9a-f]{32}\.jsonl")
 CONTEXTS = ("context.json", "context-2.json")
-# On Windows, an open metadata reader can block os.replace in another
-# chat. Synchronize only the file access, never the scan or a whole save.
-_metadata_lock = Lock()
+# On Windows, even resolving a file during a catalog scan can block
+# replacement. Guard validation through close, never a whole scan or save.
+catalog_lock = Lock()
 
 
 def remove_expired_logs(directory, days):
@@ -120,14 +120,17 @@ def valid_scope(info):
     return True
 
 
+def read_catalog_json(path):
+    with catalog_lock:
+        check_file(path)
+        text = path.read_text(encoding="utf-8")
+    return json.loads(text)
+
+
 def metadata(directory):
     check_directory(directory)
-    path = directory / "metadata.json"
     try:
-        with _metadata_lock:
-            check_file(path)
-            text = path.read_text(encoding="utf-8")
-        data = json.loads(text)
+        data = read_catalog_json(directory / "metadata.json")
         if isinstance(data, dict):
             data.setdefault("ssh_host", "")  # Sessions created before SSH are local.
             data.setdefault("pending", "")  # Older sessions only stored completed turns.
@@ -208,6 +211,20 @@ def open_session(directory):
         return acquire(directory)
 
 
+def _replace(temp, path):
+    # Readers in other processes can still block a rename. Retry only
+    # the replacement of the closed file, releasing the lock between tries.
+    for delay in (0.01, 0.02, 0.04, 0.08, None):
+        try:
+            with catalog_lock:
+                os.replace(temp, path)
+            return
+        except PermissionError as error:
+            if delay is None or os.name != "nt" or getattr(error, "winerror", None) not in (5, 32):
+                raise
+            time.sleep(delay)
+
+
 def atomic_write(path, data):
     check_directory(path.parent)
     temp = path.with_suffix(".tmp")
@@ -218,10 +235,11 @@ def atomic_write(path, data):
     try:
         with file:
             file.write(data)
-        with _metadata_lock if path.name == "metadata.json" else nullcontext():
-            os.replace(temp, path)
+        _replace(temp, path)
     except BaseException:
-        temp.unlink(missing_ok=True)
+        # A locked temp can also resist cleanup. Preserve the save error.
+        with suppress(OSError):
+            temp.unlink()
         raise
 
 
@@ -260,7 +278,8 @@ def discard_unpublished(directory):
     try:
         check_directory(directory)
         if not (directory / "metadata.json").exists():
-            for name in ("context.json", "history.jsonl", ".lock"):
+            # A reader may have released a temp since atomic_write tried to remove it.
+            for name in ("context.json", "history.jsonl", ".lock", "context.tmp", "metadata.tmp"):
                 (directory / name).unlink(missing_ok=True)
             directory.rmdir()
     except OSError as error:

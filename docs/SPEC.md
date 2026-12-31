@@ -521,6 +521,15 @@ metadata to commit the new context and log together. Remove the previous
 context after success. Ignore any uncommitted log tail and replace it on
 the next append. Manual compaction leaves the original exchanges intact.
 
+Coordinate catalog reads with file replacement in the same process.
+On Windows, another process can briefly prevent replacement of a session,
+Merge plan or Port checkpoint or report. For Windows errors 5 and 32,
+retry only the replacement of the prepared file after 10, 20, 40 and
+80 milliseconds. Release the in-process catalog lock between attempts.
+If replacement still fails, report the error. If Merge already saved the
+file, tell the user to reopen the plan to reconcile it. Never repeat an
+edit, command or model request to retry a save.
+
 Keep old named JSON snapshots available for explicit `/load`. Warn that
 they lack scope metadata and require a trusted selection. Validate before
 loading. On the next automatic or explicit save, import the snapshot as

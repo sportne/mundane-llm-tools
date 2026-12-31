@@ -5,12 +5,13 @@ import json
 import os
 import subprocess
 import sys
+import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from mundane import session_store
 from mundane.__main__ import main
@@ -406,6 +407,55 @@ class MergeFlowTests(unittest.TestCase):
         with self.assertRaises((PermissionError, ValueError)):
             self.request("apply", id=key, index=0, access=replace(self.access, approve=redirect))
         self.assertEqual(self.target.read_bytes(), b"timeout_ms = 2000\r\n")
+
+    @unittest.skipUnless(os.name == "nt", "Windows blocks replacement while readers hold a file")
+    def test_reader_blocks_final_checkpoint_without_repeating_approved_edit(self):
+        key = self.exact()
+        approve = Mock(return_value=True)
+        files = Files(replace(self.access, approve=approve))
+        path = store.folder(self.access) / key / "plan.json"
+        apply = files.apply
+        reader = None
+
+        def edit_and_open(*args):
+            nonlocal reader
+            apply(*args)
+            reader = self.enterContext(path.open("rb"))
+
+        def release_reader(delay):
+            if reader and not reader.closed:
+                reader.close()
+            else:
+                time.sleep(delay)
+
+        with (patch.object(files, "apply", side_effect=edit_and_open) as edit,
+              patch.object(session_store, "time", wraps=time) as clock):
+            clock.sleep.side_effect = release_reader
+            engine.run(self.client, files, dict(action="apply", id=key, index=0))
+        approve.assert_called_once()
+        edit.assert_called_once()
+        self.complete.assert_called_once()
+        self.assertTrue(reader.closed)
+        self.assertEqual(self.target.read_bytes(), b"timeout_ms = 5000\r\n")
+        self.assertEqual(store.load(self.access, key)["items"][0]["status"], "saved")
+
+    def test_failed_checkpoint_after_edit_reports_recovery(self):
+        key = self.exact()
+        checkpoint = session_store.atomic_write
+        denied = PermissionError("plan busy")
+
+        def save(path, data):
+            if json.loads(data)["items"][0]["status"] == "saved":
+                raise denied
+            checkpoint(path, data)
+
+        access = replace(self.access, approve=lambda *args: True)
+        with patch.object(session_store, "atomic_write", save):
+            with self.assertRaisesRegex(RuntimeError, "file was saved.*Reopen the plan.*plan busy") as caught:
+                self.request("apply", id=key, index=0, access=access)
+        self.assertIs(caught.exception.__cause__, denied)
+        self.assertEqual(self.target.read_bytes(), b"timeout_ms = 5000\r\n")
+        self.assertEqual(self.request("open", id=key)["items"][0]["status"], "saved")
 
     def test_interrupted_save_reconciles_disk_contents_without_retrying(self):
         checkpoint = session_store.atomic_write

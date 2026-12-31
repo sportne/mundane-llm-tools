@@ -193,6 +193,14 @@ an exact edit is unavailable. For a missing match, request a fresh read. For
 ambiguous text, report the first two starting lines, or columns on the
 same line, including overlaps. Require a unique block before proposing
 any change. Port uses the same checks on existing files.
+
+Chat also accepts `edit_file(path, edits)` with 1–32 pairs of `old_text`
+and `new_text`. Reject mixed forms. Match every pair against the same
+original file, in any order. Reject the whole batch on a failed match
+or overlapping blocks, identifying the affected entries by their
+one-based positions. Adjacent blocks are valid. Apply the existing size,
+approval and write checks to the combined proposal once.
+
 If the file changes while approval is pending, reject the stale edit and
 tell the model to reread the file. Require a new proposal and fresh
 approval. The reread is guidance,
@@ -677,8 +685,8 @@ Register [tools](tools.md) explicitly per command. Reject duplicate names,
 including across workspace and service tools. Enforce the allowlist at
 execution. Keep trusted workspace and service objects separate from model
 arguments. Use the same fields for schema generation and validation.
-[Port submissions](PORT.md#how-a-model-finishes-a-stage) validate their
-nested arguments before the workflow receives a result.
+Validate nested arguments for batch edits and
+[Port submissions](PORT.md#how-a-model-finishes-a-stage) before execution.
 
 Label source excerpts and search matches with a workspace-relative path,
 line numbers, and the commit ID or working-tree label. Preserve these

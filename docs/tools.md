@@ -51,6 +51,26 @@ checks each path before returning contents in reads, searches or
 unstaged patches. Status can therefore show a change with no corresponding
 patch. Seeing a name never grants permission to edit the file.
 
+Chat can propose several changes to one file in a single `edit_file` call.
+For example, ask it to “Update both limits in one proposal.” The model
+can send these arguments for one combined diff and approval decision.
+
+```json
+{
+  "path": "limits.ini",
+  "edits": [
+    {"old_text": "min_jobs = 2", "new_text": "min_jobs = 3"},
+    {"old_text": "max_jobs = 8", "new_text": "max_jobs = 12"}
+  ]
+}
+```
+
+Use either one top-level `old_text` and `new_text` pair or an `edits`
+array of 1–32 pairs. Each block must match exactly once in the original
+file. Blocks may touch but cannot overlap. A replacement cannot supply
+the text for a later match. If any match fails, the entire proposal
+stops before approval and the file stays unchanged.
+
 If an exact edit fails, the tool asks for an existing block of text to
 anchor an insertion or a fresh read if the text is missing. An empty
 file has no anchor. For repeated text the tool reports the first two

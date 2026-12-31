@@ -313,6 +313,9 @@ prompt when space allows. Wide characters in a filename can make the
 prompt wrap. Queued keystrokes are discarded. Type `yes` at the
 prompt to apply an edit, or press Enter to decline. If you decline, chat
 confirms that the file is unchanged. You can request the edit again later.
+If the model groups several edits to one file in a single proposal,
+your decision covers the entire diff. Separate proposals still prompt
+individually.
 
 Use `python -m mundane chat --no-fixed` or add `--no-fixed` to a review
 for line-by-line output. Mundane uses that layout automatically when

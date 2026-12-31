@@ -247,6 +247,58 @@ class WorkerTests(unittest.TestCase):
                 self.assertNotIn("Proposed change", self.err.getvalue())
                 self.assertEqual(self.stock.read_bytes(), original)
 
+    def test_batch_edit_in_native_and_delegated_chat(self):
+        args = {"path": "stock.py", "edits": [
+            {"old_text": "available > requested", "new_text": "available >= requested"},
+            {"old_text": "can_fulfill", "new_text": "can_reserve"}]}
+        edit = {"call": "edit_file", "args": args}
+        expected = STOCK.replace("can_fulfill", "can_reserve").replace(" > ", " >= ")
+        for delegated in (False, True):
+            steps = [edit, {"text": "OK"}]
+            if delegated:
+                steps = [{"text": "REQUEST: edit_file " + json.dumps(args)}, edit,
+                         {"text": "ANSWER: OK"}, {"text": "ANSWER"}]
+            runs = []
+            for ssh in (False, True):
+                with self.subTest(ssh=ssh, delegated=delegated), patch("mundane.terminal.discard_pending_input"):
+                    self.stock.write_text(STOCK)
+                    before = self.err.tell()
+                    turns = self.chat(steps, "Edit\nyes\n", delegated=delegated, ssh=ssh)
+                    runs.append(turns)
+                    self.assertEqual(self.err.getvalue()[before:].count("Proposed change"), 1)
+                    self.assertIn("Saved stock.py.", turns[2 if delegated else 1]["messages"][-1]["content"])
+                    self.assertEqual(self.stock.read_text(), expected)
+            self.assertEqual(*runs)
+            request = runs[1][1 if delegated else 0]
+            schema = next(t["function"] for t in request["tools"] if t["function"]["name"] == "edit_file")
+            self.assertIn("edits", schema["parameters"]["properties"])
+
+    def test_worker_validates_nested_edits_even_if_client_validation_is_bypassed(self):
+        config = settings(self.remote)
+        config.access["write_approval"] = "never"
+        pair = dict(old_text="can_fulfill", new_text="can_reserve")
+        with connect(config, MODEL) as ws:
+            channel = ws.tools["edit_file"].worker.channel
+            for values in (dict(edits=[]), dict(edits=[pair] * 33), dict(edits=[pair], **pair),
+                           dict(edits=[pair, None]), dict(edits=[dict(pair, new_text=False)]),
+                           dict(edits=[dict(pair, path="other")]), dict(edits=[pair, pair])):
+                with self.subTest(values=values):
+                    reply = channel.exchange({"tool": "edit_file", "arguments": dict(path="stock.py", **values)})
+                    self.assertIn("error", reply)
+                    self.assertEqual(self.stock.read_text(), STOCK)
+            self.assertIn("Saved", execute(ws, "edit_file", path="stock.py", edits=[pair]))
+            self.assertEqual(self.stock.read_text(), STOCK.replace("can_fulfill", "can_reserve"))
+
+    def test_duplicate_keys_in_nested_edits_are_rejected_before_approval(self):
+        invalid = call("edit_file", {})
+        invalid["function"]["arguments"] = (
+            '{"path":"stock.py","edits":[{"old_text":"can_fulfill","new_text":"x","new_text":"y"}]}')
+        batch = {"role": "assistant", "content": None, "tool_calls": [invalid]}
+        with patch("mundane.ssh.confirm", side_effect=AssertionError):
+            turns = self.chat([{"message": batch}, {"text": "OK"}], "Edit\n")
+        self.assertIn("Duplicate tool argument", turns[1]["messages"][-1]["content"])
+        self.assertEqual(self.stock.read_text(), STOCK)
+
     def test_remote_waits_stop_for_approval(self):
         events = []
 

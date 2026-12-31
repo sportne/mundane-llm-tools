@@ -1,6 +1,6 @@
 """Prepare and apply individual working-tree changes under the chat write policy.
 
-An edit replaces one exact match. A write creates a file or explicitly
+An edit replaces one or more unique blocks. A write creates a file or explicitly
 replaces its contents. Both prepare the new text in memory and recheck the
 target after any approval delay so a stale preview cannot authorize a
 different change.
@@ -15,6 +15,9 @@ from dataclasses import dataclass
 from . import Tool, text_file
 from ..interaction import check_cancelled
 from ..terminal import progress, read_approval
+
+
+MAX_FILE_BYTES = 4_000_000
 
 
 def writes_enabled(access):
@@ -124,7 +127,7 @@ def apply_change(access, name, path, original, proposed):
     """
     if original == proposed:
         return "No change needed."
-    if "\0" in proposed or len(proposed.encode("utf-8")) > 4_000_000:
+    if "\0" in proposed or len(proposed.encode("utf-8")) > MAX_FILE_BYTES:
         raise ValueError("Expected UTF-8 text up to 4 MB.")
     approve = access.approve or confirm
     if access.write_approval == "always" and not approve(name, original, proposed):
@@ -144,15 +147,31 @@ class Edit:
     new_text: str
 
 
-def replace_block(original, old, new):
-    """Require a unique match and preserve uniform Windows line endings."""
+@dataclass
+class Replacement:
+    old_text: str
+    new_text: str
+
+
+@dataclass
+class BatchEdit:
+    path: str
+    edits: list[Replacement]
+
+
+def uses_crlf(original):
+    return "\r\n" in original and "\n" not in original.replace("\r\n", "")
+
+
+def match_block(original, old, new, crlf):
+    """Locate one unique block in the original and preserve uniform Windows line endings."""
     if not old:
         if not original:
             raise ValueError("The file is empty. Exact edits require existing content. "
                              "Use a full-file write if available or report the empty file.")
         raise ValueError("old_text is empty. Use a nonempty block of existing text "
                          "as an anchor for an insertion.")
-    if "\r\n" in original and "\n" not in original.replace("\r\n", ""):
+    if crlf:
         old = old.replace("\r\n", "\n").replace("\n", "\r\n")
         new = new.replace("\r\n", "\n").replace("\n", "\r\n")
     first = original.find(old)
@@ -170,19 +189,93 @@ def replace_block(original, old, new):
             where = f"lines {line} and {next_line}"
         raise ValueError(f"Expected exactly one match for old_text. The first two matches start on {where}. "
                          "There may be more. Extend old_text to a unique block.")
-    return original.replace(old, new, 1)
+    return first, first + len(old), new
+
+
+def replace_block(original, old, new):
+    start, end, new = match_block(original, old, new, uses_crlf(original))
+    return original[:start] + new + original[end:]
+
+
+def replace_blocks(original, edits):
+    """Locate every edit before applying any of them, including no-op spans."""
+    crlf = uses_crlf(original)
+    spans = []
+    replacement_bytes = 0
+    for index, edit in enumerate(edits, 1):
+        check_cancelled()
+        try:
+            start, end, new = match_block(original, edit.old_text, edit.new_text, crlf)
+        except ValueError as error:
+            raise ValueError(f"Edit {index}: {error}") from error
+        if "\0" in new:
+            raise ValueError(f"Edit {index}: new_text cannot contain NUL.")
+        try:
+            replacement_bytes += len(new.encode("utf-8"))
+        except UnicodeEncodeError:
+            raise ValueError(f"Edit {index}: new_text must be valid UTF-8.") from None
+        if replacement_bytes > MAX_FILE_BYTES:
+            raise ValueError("Expected UTF-8 text up to 4 MB.")
+        spans.append((start, end, index, new))
+
+    parts = []
+    cursor = previous = 0
+    for start, end, index, new in sorted(spans):
+        if start < cursor:
+            first, second = sorted((previous, index))
+            raise ValueError(f"Edits {first} and {second} overlap. Combine them into one exact edit.")
+        parts.extend((original[cursor:start], new))
+        cursor, previous = end, index
+    parts.append(original[cursor:])
+    return "".join(parts)
 
 
 class EditFile(Tool):
     name = "edit_file"
-    description = "Replace one unique exact block of text. Omit line numbers."
+    description = ("Supply path and either old_text with new_text or edits (1-32 pairs), never both. "
+                   "Match each exact block once in the original file. Omit line numbers and avoid overlaps.")
     input_model = Edit
     writes = True
+
+    def schema(self):
+        schema = super().schema()
+        params = schema["function"]["parameters"]
+        params["required"] = ["path"]
+        params["properties"]["edits"] = {
+            "type": "array", "minItems": 1, "maxItems": 32,
+            "items": {"type": "object", "required": ["old_text", "new_text"],
+                      "properties": {"old_text": {"type": "string"}, "new_text": {"type": "string"}},
+                      "additionalProperties": False}}
+        return schema
+
+    def validate(self, values):
+        if not isinstance(values, dict) or "edits" not in values:
+            return super().validate(values)
+        if values.keys() != {"path", "edits"} or type(values["path"]) is not str:
+            raise ValueError("For a batch supply only a string path and edits.")
+        items = values["edits"]
+        if not isinstance(items, list) or not 1 <= len(items) <= 32:
+            raise ValueError("edits must be an array of 1 to 32 replacements.")
+        edits = []
+        for index, item in enumerate(items, 1):
+            if (not isinstance(item, dict) or item.keys() != {"old_text", "new_text"}
+                    or type(item["old_text"]) is not str or type(item["new_text"]) is not str):
+                raise ValueError(f"Edit {index}: supply only old_text and new_text strings.")
+            edits.append(Replacement(**item))
+        # Disjoint blocks must fit in the original and in the final 4 MB file.
+        if (sum(len(e.old_text) for e in edits) > MAX_FILE_BYTES
+                or sum(len(e.new_text) for e in edits) > MAX_FILE_BYTES):
+            raise ValueError("Expected UTF-8 text up to 4 MB.")
+        return BatchEdit(values["path"], edits)
 
     def execute(self, access, args):
         path = write_target(access, args.path)
         original = read_original(access, args.path, path)
-        proposed = replace_block(original, args.old_text, args.new_text)
+        if isinstance(args, BatchEdit):
+            proposed = replace_blocks(original, args.edits)
+            check_cancelled()
+        else:
+            proposed = replace_block(original, args.old_text, args.new_text)
         return apply_change(access, args.path, path, original, proposed)
 
 

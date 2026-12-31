@@ -252,6 +252,9 @@ writes are disabled. **Ask before writing** is the default with a grant.
 **Automatic writes** means `write_approval = "never"` and permits the
 model to change files without asking.
 
+When chat groups several edits to one file, the preview shows them
+together. Accept or reject the whole proposal in one step.
+
 The preview compares raw text. It labels uniform Windows line endings
 as CRLF and makes control characters, literal backslashes and missing
 final newlines visible. A preview containing a known configured credential

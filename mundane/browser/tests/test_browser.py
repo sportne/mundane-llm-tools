@@ -519,6 +519,37 @@ class ApprovalTests(BrowserCase):
         self.assertEqual(self.file.read_text(), STOCK.replace(" > ", " >= "))
         self.assertIn("available >= requested", self.run_edit(READ)["answer"])
 
+    def test_batch_has_one_preview_decision_and_receipt(self):
+        middle = b"# unchanged\r\n" * 10
+        original = b"low = 1\r\n" + middle + b"high = 9\r\n"
+        self.file.write_bytes(original)
+        step = {"call": "edit_file", "args": {"path": "stock.py", "edits": [
+            {"old_text": "high = 9", "new_text": "high = 12"},
+            {"old_text": "low = 1", "new_text": "low = 2"},
+        ]}}
+
+        def decide(change):
+            self.assertEqual(self.file.read_bytes(), original)
+            self.assertEqual((change["added"], change["removed"]), (2, 2))
+            for line in ("-low = 1", "+low = 2", "-high = 9", "+high = 12"):
+                self.assertIn(line, change["diff"])
+            self.decision(change, approve)
+
+        for approve, receipt in ((False, "rejected"), (True, "saved")):
+            turn = self.run_edit(step, decide)
+            self.assertEqual([e["write"] for e in turn["writes"]], [receipt])
+            expected = b"low = 2\r\n" + middle + b"high = 12\r\n" if approve else original
+            self.assertEqual(self.file.read_bytes(), expected)
+
+    def test_conflict_in_later_edit_skips_approval_and_preserves_file(self):
+        step = {"call": "edit_file", "args": {"path": "stock.py", "edits": [
+            {"old_text": "available > requested", "new_text": "available >= requested"},
+            {"old_text": "missing block", "new_text": "changed"},
+        ]}}
+        turn = self.run_edit(step)
+        self.assertIn("Edit 2", turn["answer"])
+        self.assertEqual(self.file.read_text(), STOCK)
+
     def test_two_proposals_in_one_turn_require_separate_decisions(self):
         create = {"call": "write_file", "args": {"path": "new.txt", "content": "ok"}}
         self.provider.steps.extend([EDIT, create, {"text": "Done"}])

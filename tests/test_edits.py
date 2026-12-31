@@ -13,7 +13,7 @@ from dataclasses import replace
 from unittest.mock import patch
 
 from mundane.access import Access
-from mundane.tools.edits import EditFile, Edit, WriteFile, Write
+from mundane.tools.edits import EditFile, Edit, WriteFile, Write, write_change
 from mundane.tools.filesystem import chat_tools
 from mundane.tools.review import review_tools
 from scratch import scratch_workspace
@@ -35,6 +35,118 @@ class EditTests(unittest.TestCase):
         self.enterContext(patch("sys.stdin.isatty", return_value=True))
         self.enterContext(patch("sys.stderr.isatty", return_value=True))
         self.discard = self.enterContext(patch("mundane.terminal.discard_pending_input"))
+
+    def batch(self, *pairs, path="src/a.txt"):
+        edits = [dict(old_text=old, new_text=new) for old, new in pairs]
+        return EditFile().validate({"path": path, "edits": edits})
+
+    def test_batch_schema_and_validation_preserve_single_replacements(self):
+        tool = EditFile()
+        params = tool.schema()["function"]["parameters"]
+        self.assertFalse(params["additionalProperties"])
+        self.assertEqual(params["required"], ["path"])
+        edits = params["properties"]["edits"]
+        self.assertEqual((edits["type"], edits["minItems"], edits["maxItems"]), ("array", 1, 32))
+        item = edits["items"]
+        self.assertFalse(item["additionalProperties"])
+        self.assertEqual(set(item["required"]), {"old_text", "new_text"})
+        self.assertEqual(item["properties"], {k: {"type": "string"} for k in item["required"]})
+        pair = dict(old_text="one", new_text="")
+        path = "src/a.txt"
+        self.assertEqual(tool.validate(dict(path=path, **pair)), Edit(path, "one", ""))
+        for values in ({}, {"old_text": "one"}, {"new_text": ""}, dict(pair, edits=None),
+                       dict(pair, edits=[pair]), dict(edits=[pair], old_text=None),
+                       dict(edits=[pair], new_text=""), dict(edits=[pair], extra=True),
+                       dict(pair, old_text=None), dict(pair, new_text=False)):
+            with self.subTest(values=values), self.assertRaises(ValueError):
+                tool.validate(dict(path=path, **values))
+        for invalid in (None, [], pair, "[]", [pair] * 33, [None], [pair, []], [{"new_text": ""}],
+                        [{"old_text": "one"}], [dict(pair, path="other")], [dict(pair, new_text=None)],
+                        [dict(pair, old_text=1)], [dict(pair, new_text=True)]):
+            with self.subTest(edits=invalid), self.assertRaises(ValueError):
+                tool.validate(dict(path=path, edits=invalid))
+        for values in ({"edits": [pair]}, dict(path=None, edits=[pair])):
+            with self.assertRaises(ValueError):
+                tool.validate(values)
+
+    def test_batch_swaps_adjacent_original_blocks_in_one_preview_and_save(self):
+        original = "α\r\nβ\r\nend".encode()
+        self.path.write_bytes(original)
+        args = self.batch(("β\n", "α\r\n"), ("end", ""), ("α\n", "β\n"))
+        with (patch("builtins.input", return_value="yes") as ask,
+              patch("mundane.tools.edits.write_change", wraps=write_change) as save):
+            self.assertEqual(EditFile().execute(self.access, args), "Saved src/a.txt.")
+            ask.assert_called_once()
+            save.assert_called_once()
+        self.assertEqual(self.diff.getvalue().count("Proposed change"), 1)
+        self.assertIn("-end", self.diff.getvalue())
+        self.assertEqual(self.path.read_bytes(), "β\r\nα\r\n".encode())
+
+    def test_batch_size_boundaries_and_no_op(self):
+        source = "".join(f"[{n}]" for n in range(32))
+        self.path.write_bytes(source.encode())
+        with patch("builtins.input", return_value="yes") as ask:
+            self.assertEqual(EditFile().execute(self.access, self.batch((source, source))), "No change needed.")
+            ask.assert_not_called()
+            args = self.batch(*[(f"[{n}]", str(n)) for n in reversed(range(32))])
+            EditFile().execute(self.access, args)
+            ask.assert_called_once()
+        self.assertEqual(self.path.read_text(), "".join(map(str, range(32))))
+
+    def test_batch_conflicts_use_request_indices_and_do_not_offer_partial_edits(self):
+        original = b"one\r\ntwo\r\naaa\r\n"
+        self.path.write_bytes(original)
+        for targets, hint in (
+            (("one", "introduced"), "Edit 2:.*No exact match"),
+            (("one", ""), "Edit 2:.*empty"),
+            (("two", "aa"), "Edit 2:.*line 3 at columns 1 and 2"),
+            (("two", "two"), "Edits 1 and 2 overlap"),
+            (("two", "aaa", "one\nt"), "Edits 1 and 3 overlap"),
+            (("one\n", "one\r\n"), "Edits 1 and 2 overlap"),
+        ):
+            with self.subTest(targets=targets), patch("builtins.input") as ask:
+                args = self.batch(*[(target, "introduced") for target in targets])
+                with self.assertRaisesRegex(ValueError, hint):
+                    EditFile().execute(self.access, args)
+                ask.assert_not_called()
+                self.assertEqual(self.path.read_bytes(), original)
+        with patch("builtins.input", side_effect=AssertionError), self.assertRaisesRegex(ValueError, "overlap"):
+            EditFile().execute(self.access, self.batch(("one", "one"), ("ne", "x")))
+        self.assertEqual(self.diff.getvalue(), "")
+
+    def test_batch_checks_final_utf8_size_and_permissions_before_approval(self):
+        hidden = self.out / "private"
+        hidden.write_bytes(b"secret\n")
+        with patch("builtins.input") as ask:
+            for new, error in (("\0", "NUL"), ("\ud800", "UTF-8")):
+                args = self.batch(("one", "changed"), ("two", new))
+                with self.assertRaisesRegex(ValueError, f"Edit 2:.*{error}"):
+                    EditFile().execute(self.access, args)
+            # The two replacements alone fit. Retaining both CRLFs exceeds the byte limit.
+            args = self.batch(("one", "a" * 2_000_000), ("two", "🙂" * 500_000))
+            with self.assertRaisesRegex(ValueError, "4 MB"):
+                EditFile().execute(self.access, args)
+            with self.assertRaises(PermissionError):
+                EditFile().execute(self.access, self.batch(("one", ""), ("two", ""), path="out/private"))
+            ask.assert_not_called()
+        self.assertEqual(self.diff.getvalue(), "")
+        self.assertEqual(hidden.read_bytes(), b"secret\n")
+        self.assertEqual(self.path.read_bytes(), b"one\r\ntwo\r\n")
+
+    def test_batch_refusal_and_stale_approval_keep_all_changes_off_disk(self):
+        args = self.batch(("one", "A"), ("two", "B"))
+        with patch("builtins.input", return_value="no"):
+            self.assertIn("declined", EditFile().execute(self.access, args))
+        self.assertEqual(self.path.read_bytes(), b"one\r\ntwo\r\n")
+
+        def race(name, original, proposed):
+            self.assertEqual(proposed, "A\r\nB\r\n")
+            self.path.write_bytes(b"newer")
+            return True
+
+        with self.assertRaisesRegex(ValueError, "Stale"):
+            EditFile().execute(replace(self.access, approve=race), args)
+        self.assertEqual(self.path.read_bytes(), b"newer")
 
     def test_disabled_or_noninteractive_denies_even_direct_calls(self):
         for mode, stdin, stderr in (("disabled", True, True), ("always", False, True),

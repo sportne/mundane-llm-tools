@@ -22,11 +22,18 @@ from .workspace import Workspace, WorkspaceError
 
 class WorkspaceTool(Tool):
     def __init__(self, definition, worker):
+        self.definition = definition
         self.name = definition.name
         self.description = definition.description
         self.input_model = definition.input_model
         self.writes = definition.writes
         self.worker = worker
+
+    def schema(self):
+        return self.definition.schema()
+
+    def validate(self, values):
+        return self.definition.validate(values)
 
     def execute(self, context, args):
         return self.worker.execute(self, asdict(args))

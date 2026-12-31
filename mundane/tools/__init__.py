@@ -1,8 +1,8 @@
 """Define the common contract between a model call and a Python tool.
 
 By default, a single dataclass supplies the schema and runtime checks.
-Port submissions override both methods for nested arguments in
-mundane.port.submissions. Shared readers and paging helpers keep long
+Batch edits and Port submissions override both methods for nested
+arguments. Shared readers and paging helpers keep long
 results within a predictable size and tell the model how to continue.
 """
 

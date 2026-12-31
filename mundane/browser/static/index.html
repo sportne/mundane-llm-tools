@@ -135,6 +135,15 @@
         <section id="transcript" aria-label="Conversation" role="log"></section>
       </div>
       <footer>
+        <div id="pendingInput" hidden>
+          <div>
+            <strong id="inputStatus" role="status"></strong>
+            <div id="inputPreview" tabindex="0"></div>
+            <small id="inputReason"></small>
+          </div>
+          <button id="sendHeld" type="button" hidden>Send now</button>
+          <button id="removeInput" type="button">Remove</button>
+        </div>
         <div id="draftRecovery" hidden>
           <span role="status"></span>
           <button type="button" id="restoreDraft">Restore draft</button>
@@ -156,6 +165,7 @@
             <button id="models" type="button" title="Choose models" aria-label="Choose models" aria-haspopup="dialog"><svg><use href="#chip"/></svg><span id="model">Connecting…</span><svg><use href="#down"/></svg></button>
             <button type="button" id="tools" disabled aria-haspopup="dialog" title="Chat tools and connection status"><svg><use href="#wrench"/></svg>Tools <span id="toolBadge"></span></button>
             <button type="button" id="attach" disabled title="Attach or paste images · PNG, JPEG or WebP · Up to 4 images and 6 MiB total" aria-label="Attach images"><svg><use href="#image"/></svg><span>Images</span></button>
+            <button id="stopChat" type="button" hidden><svg><use href="#stop"/></svg>Stop</button>
             <button id="send" disabled aria-label="Send message" title="Send message"><svg><use href="#up"/></svg></button>
           </div>
         </form>
@@ -420,6 +430,22 @@
       <button id="cancelWriters" autofocus>Cancel</button>
       <button id="allowWriters">Enable automatic writes</button>
     </div>
+  </dialog>
+  <dialog class="chatDialog" id="inputChoice" aria-labelledby="inputTitle">
+    <div class="bar">
+      <h2 id="inputTitle">How should Mundane use this message?</h2>
+      <button id="cancelInput" autofocus>Cancel</button>
+    </div>
+    <div id="inputText" tabindex="0"></div>
+    <button id="queueInput">
+      <strong>Queue next</strong>
+      <span>Ask a separate question after this answer. It can start even if you close this tab.</span>
+    </button>
+    <button id="steerInput">
+      <strong>Steer</strong>
+      <span id="steerHint"></span>
+    </button>
+    <p>Steering cannot undo edits or change permissions. Use Stop to interrupt work.</p>
   </dialog>
   <dialog class="chatDialog" id="exportMenu" aria-labelledby="exportTitle">
     <div class="bar"><h2 id="exportTitle">Export conversation</h2><button id="closeExport" aria-label="Close export"><svg><use href="#close"/></svg></button></div>

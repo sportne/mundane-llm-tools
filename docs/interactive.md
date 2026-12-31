@@ -303,8 +303,34 @@ The top banner shows the command, latest tool and estimated context use.
 primary model's configured context window. Instructions and tools count
 from the start. The percentage can drop after compaction.
 
-Chat places the prompt below a status line at the bottom of the terminal. Wait for
-`Ready` to ask a question. While a request is running, input is paused.
+Chat places the prompt below a status line at the bottom of the terminal.
+At `Ready`, ask a question or run a command. While fixed chat displays
+`Enter queues`, you can submit one text message.
+
+- Press Enter to queue the next question. Chat sends it after displaying
+  the current answer and completing any automatic save.
+- When `/steer TEXT` is visible, type it with your direction and press
+  Enter to change the current request. Chat finishes the model call,
+  discards its proposed answer or tools and asks again. This uses a
+  round. The `answer only` label means the next round has no tools.
+  Earlier tool results and completed edits remain in place.
+- Use `/unqueue` to remove the pending message before chat acts on it.
+  Use `//` to queue a literal leading slash. Other commands, including
+  attachment commands, wait until the idle prompt.
+
+One slot covers both actions. Further submissions are blocked until
+the message is used or removed. An unfinished line stays editable across
+waits and returns at the next prompt. Ctrl+U clears that line. The limit
+is 256 KiB of UTF-8 text, including the revised question for steering.
+Line-by-line and piped input keep their usual sequential behavior.
+
+If the turn stops or fails, review the held message. Use `/send` to
+send a held question or `/unqueue` to remove it. If an automatic save
+failed, run `/save` first. For an uncertain SSH write, remove the
+question and verify the file with `read_file`. A direction that could
+not be applied stays held for copying and removal. It never starts a new
+turn. Held messages stay in memory only and disappear on exit.
+
 Press Ctrl+C during a turn or command to cancel it and return to chat.
 Earlier turns stay in context. Chat reports each confirmed save on stderr.
 Edits already applied remain on disk even if a later request fails.
@@ -313,14 +339,16 @@ If you press Ctrl+C during a local file write, Mundane finishes the write
 and reports the saved path before returning to chat.
 Cancellation still stops the turn. If an SSH write is interrupted, the remote file may
 have changed. Check it with `read_file` before requesting another edit.
-At the idle prompt, Ctrl+C or end of input requests an exit with the same
-unsaved-change check. If input ends again during that check, Mundane warns
+At the idle prompt, Ctrl+C keeps a held message for review. Otherwise,
+Ctrl+C or end of input requests an exit with the same unsaved-change check.
+If input ends again during that check, Mundane warns
 and exits without saving. A provider may continue processing an interrupted
 request.
 
 Both layouts show the diff and repeat the file path in the approval
 prompt when space allows. Wide characters in a filename can make the
-prompt wrap. Queued keystrokes are discarded. Type `yes` at the
+prompt wrap. The approval prompt clears unread keystrokes. It never
+uses a queued question or an unfinished line. Type `yes` at the
 prompt to apply an edit, or press Enter to decline. If you decline, chat
 confirms that the file is unchanged. You can request the edit again later.
 If the model groups several edits to one file in a single proposal,

@@ -95,7 +95,8 @@ def finish_turn(client, messages, schemas, base_prompt, review):
     return content
 
 
-def run_turn(client, messages, tools, context, *, base_prompt, review=False, history=None, submission=None):
+def run_turn(client, messages, tools, context, *, base_prompt, review=False, history=None, submission=None,
+             steering=None):
     """Advance the caller's working history by one user request.
 
     A reasoning response, its optional translation and all resulting calls
@@ -120,11 +121,19 @@ def run_turn(client, messages, tools, context, *, base_prompt, review=False, his
             schemas = tool_schemas(tools)
             messages.append({"role": "user", "name": "tool_result",
                              "content": f"Last round. Call only {submission.name} now."})
+        if steering:
+            steering.open_round(step, step + 1 == limit)
         message = next_message(client, messages, schemas, review=review)
+        # A superseded decision still costs a round. Check before translation
+        # and again before accepting *any* part of the answer or tool batch.
+        if steering and steering.revise(translating=bool(client.translator)):
+            continue
         calls = message.get("tool_calls") or []
         content = message.get("content")
         if client.translator:
             decision, value = translate(client.translator, message, schemas)
+            if steering and steering.revise():
+                continue
             if decision == "answer":
                 content = value
             elif decision == "clarify":

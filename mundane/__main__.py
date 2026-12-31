@@ -22,8 +22,9 @@ from .models import show_models
 from .port import cli as port
 from .merge import cli as merge
 from .review import review
-from .terminal import banner, fixed_layout, progress, read_question, show_answer, track_context
-from .chat import chat_turn, prepare_chat
+from .terminal import banner, chat_input, fixed_layout, progress, read_question, show_answer, track_context
+from .chat import chat_turn, prepare_chat, turn_question
+from .live_input import LiveInput
 
 
 def parse_args(argv):
@@ -87,39 +88,73 @@ def chat(model, workspace, diagnostics, services, session, resume):
         commands.restore(session, client, messages, tools=tools)
     draft = commands.Draft()
     pending_images = draft.images
+    live = LiveInput(diagnostics.secrets)
+    worker = workspace.remote
+    advance = False
     first = True
     while True:
         track_context(client.model, messages, tools)
         eof = False
+        queued, advance = advance, False
         try:
-            hint = commands.image_hint(client, pending_images)
-            question = commands.normalize(read_question(session.choices, first=first, image_hint=hint,
-                                                        status=draft.status(session)))
-            first = False
+            if not queued:
+                hint = commands.image_hint(client, pending_images)
+                if live.pending:
+                    blocker = live.send_blocker(worker, draft.dirty and session.autosave)
+                    hint = blocker or "Held   /send or /unqueue"
+                question = commands.normalize(read_question(session.choices, first=first, image_hint=hint,
+                                                            status=draft.status(session), editor=live))
+                live.line = ("", 0)
+                first = False
+                if live.pending:
+                    if question == "/unqueue":
+                        live.pending = None
+                        progress("Removed.")
+                        continue
+                    if question == "/send":
+                        if blocker:
+                            progress(blocker)
+                            continue
+                        queued = True
+                    elif question not in ("/save", "/help", "/context", "/where"):
+                        if not question.startswith("/") or question.startswith("//"):
+                            live.line = (question, len(question))
+                        live.hold()
+                        continue
+            if queued:
+                question = live.send()
         except EOFError:
+            if live.pending:
+                progress("Input ended. Discarding held question.")
+                live.pending = None
             if not sys.stdin.isatty() or not (draft.dirty or pending_images):
                 break
             eof = True
             question = "/exit"
         except KeyboardInterrupt:
+            if live.pending:
+                live.hold()
+                continue
             if not sys.stdin.isatty() or not (draft.dirty or pending_images):
                 raise
             question = "/exit"
         if not question:
             continue
-        command = question.startswith("/") and not question.startswith("//")
+        command = not queued and question.startswith("/") and not question.startswith("//")
         try:
             if command:
                 if not commands.run(question, client, messages, tools, session, draft=draft):
                     break
                 continue
-            if question.startswith("//"):
+            if not queued and question.startswith("//"):
                 question = question[1:]
             with diagnostics.timed("action", "chat"):
                 question += images.marker(pending_images)
+                live.start(question)
                 try:
-                    turn, answer = chat_turn(client, messages, tools, workspace.context, question,
-                                             session=session, images=pending_images)
+                    with chat_input(live) as steering:
+                        turn, answer = chat_turn(client, messages, tools, workspace.context, question,
+                                                 session=session, images=pending_images, steering=steering)
                 except (KeyboardInterrupt, RuntimeError, ValueError, OSError, WorkspaceError):
                     if pending_images:
                         progress("Images cleared. Reattach with /attach before retrying.")
@@ -130,8 +165,10 @@ def chat(model, workspace, diagnostics, services, session, resume):
                 messages = turn
                 draft.dirty = True
                 try:
-                    session.completed(question, answer, messages)
+                    session.completed(turn_question(turn), answer, messages)
                     draft.dirty = not session.autosave
+                    if live.pending and not live.send_blocker(worker, False):
+                        advance = True
                 except (OSError, ValueError, RuntimeError) as error:
                     progress(f"Could not record this turn. Use /save before sending another message or leaving. {error}")
         except EOFError:
@@ -140,6 +177,7 @@ def chat(model, workspace, diagnostics, services, session, resume):
                 break
             progress("Cancelled. Back to chat.")
         except KeyboardInterrupt:
+            advance = False
             if not sys.stdin.isatty():
                 raise
             progress("Cancelled. Back to chat.")
@@ -148,6 +186,9 @@ def chat(model, workspace, diagnostics, services, session, resume):
                 raise
             action = "Command" if command else "Turn"
             progress(f"{action} failed: {error}")
+        finally:
+            if not command and not advance:
+                live.hold()
 
 
 def main(argv=None):

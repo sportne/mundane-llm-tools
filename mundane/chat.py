@@ -6,6 +6,8 @@ from dataclasses import replace
 from types import MappingProxyType
 
 from .agent import run_turn, system_message
+from .context import user_request
+from .images import count_marker
 from .interaction import check_cancelled, progress
 from .message_times import TimedMessage, now_ms
 from .models import endpoint
@@ -112,7 +114,45 @@ def set_delegation(client, enabled, messages, tools):
     client.model, client.translator = model, translator
 
 
-def chat_turn(client, messages, tools, context, question, *, session, sent_at=None, images=()):
+def turn_question(turn):
+    """Find the current question even after compaction or delegated tool results."""
+    return next(m["content"] for m in reversed(turn) if user_request(m))
+
+
+def amend_question(question, direction, image_count=0):
+    marker = count_marker(image_count)
+    return (question.removesuffix(marker) + "\n\nUpdated user request (overrides conflicting parts above)\n"
+            + direction + marker)
+
+
+class Steering:
+    """Only the turn owner can revise the pinned question, between model calls."""
+
+    def __init__(self, controller, session, current):
+        self.controller = controller
+        self.session = session
+        self.current = current
+
+    def open_round(self, step, final_next):
+        self.controller.open_round(step, final_next)
+
+    def revise(self, *, translating=False):
+        check_cancelled()
+        direction = self.controller.take_steer(translating=translating)
+        if direction is None:
+            return False
+        current = self.current
+        count = len(current.images)
+        question = amend_question(current["content"], direction, count)
+        self.session.sent(question, current.timestamp, image_count=count, revised=True)
+        current["content"] = question
+        if self.session.history:
+            self.session.history.revise_question(question)
+        self.controller.steered(question)
+        return True
+
+
+def chat_turn(client, messages, tools, context, question, *, session, sent_at=None, images=(), steering=None):
     """The caller publishes the answer before adopting the new history."""
     sent_at = session.sent(question, sent_at, image_count=len(images))
     turn = messages.copy()
@@ -126,7 +166,9 @@ def chat_turn(client, messages, tools, context, question, *, session, sent_at=No
         client = copy(client)
         client.translator = None
     try:
-        answer = run_turn(client, turn, tools, context, base_prompt=tools.instructions, history=history)
+        updates = Steering(steering, session, current) if steering is not None else None
+        answer = run_turn(client, turn, tools, context, base_prompt=tools.instructions, history=history,
+                          steering=updates)
     finally:
         current.images = ()
     turn[-1] = TimedMessage(turn[-1], now_ms())

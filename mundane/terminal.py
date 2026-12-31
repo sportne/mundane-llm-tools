@@ -17,6 +17,18 @@ from .tools import primary_schemas
 _fixed = None
 _tool = None
 _context = None
+_typing = None
+
+
+@contextmanager
+def chat_input(editor):
+    """Only fixed chat turns own a live editor. Commands use normal waits."""
+    global _typing
+    try:
+        _typing = editor if _fixed == "chat" else None
+        yield _typing
+    finally:
+        _typing = None
 
 
 def terminal_size():
@@ -145,10 +157,10 @@ def show_answer(text):
     print(text, flush=True)
 
 
-def read_question(session_choices, *, first=False, image_hint="", status=""):
-    if banner(status=status):
+def read_question(session_choices, *, first=False, image_hint="", status="", editor=None):
+    if banner(status=status) or (editor and _fixed == "chat"):
         from .menu import read_line
-        return read_line(session_choices, image_hint=image_hint, status=status)
+        return read_line(session_choices, image_hint=image_hint, status=status, editor=editor)
     output = sys.stdout if sys.stdout.isatty() and not sys.stderr.isatty() else sys.stderr
     if first:
         if sys.stdin.isatty():
@@ -169,6 +181,8 @@ def read_question(session_choices, *, first=False, image_hint="", status=""):
 
 def discard_pending_input():
     """Do not let a reply typed during a wait authorize an unseen edit."""
+    if _typing:
+        _typing.partial.clear()
     if os.name == "nt":
         import ctypes
         import msvcrt
@@ -233,6 +247,12 @@ def read_approval(name):
 @contextmanager
 def waiting(label, *, keep=False):
     """Animate only while the main thread is blocked and no other output runs."""
+    if _typing:
+        with _typing.wait(label):
+            yield
+        if keep:
+            progress(label + "...")
+        return
     stream = sys.stderr
     width, height = terminal_size()
     if width < 3:

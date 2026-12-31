@@ -38,13 +38,17 @@ export function openChats(data) {
   }
 }
 
-function label(row) {
+function status(row) {
   if (row.status === "queued") return queueLabel(row);
   if (row.status === "waiting") return "Needs your attention";
   if (row.status === "stopping") return "Stopping…";
   if (row.status === "running") return "Working…";
   if (seen.has(row.id) && seen.get(row.id) < row.count) return "New reply";
   return row.dirty ? "Unsaved" : row.count + (row.count === 1 ? " turn" : " turns");
+}
+
+function label(row) {
+  return status(row) + (row.pendingInput ? " · Pending input" : "");
 }
 
 export function liveControls(state, busy, change, close) {
@@ -107,6 +111,6 @@ export function liveControls(state, busy, change, close) {
     if (focus) [...list.querySelectorAll("[data-chat]")].find(button => button.dataset.chat === focus)?.focus({preventScroll: true});
   }
   for (const button of list.querySelectorAll("button")) {
-    button.disabled = busy || button.dataset.chat === selected || (!button.dataset.chat && Boolean(state.active));
+    button.disabled = busy || button.dataset.chat === selected || (!button.dataset.chat && Boolean(state.active || state.pendingInput));
   }
 }

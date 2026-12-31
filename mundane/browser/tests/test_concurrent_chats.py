@@ -552,6 +552,49 @@ class ConcurrentChats(BrowserCase):
         self.chat.run_next()
         self.assertEqual(self.idle(b)["turns"][-1]["answer"], "Second")
 
+    def test_reader_followup_joins_behind_waiting_writer(self):
+        writer = self.parallel(writes=True)
+        reader = self.open_chat()
+        (started, release), = self.hold_replies("First answer")
+        self.provider.steps.extend([{"text": "First answer"}, {"text": "Writer"}, {"text": "Second answer"}])
+        job = self.submit_to(reader, "First")
+        self.chat.run_next()
+        try:
+            self.assertTrue(started.wait(5))
+            self.on(reader, "/api/input", dict(action="queue", conversation=0, id="next",
+                                               turn=job["id"], text="Second"), status=202)
+            self.assertEqual(self.submit_to(writer, "Write")["position"], 1)
+            self.assertIsNone(self.on(writer)["pendingInput"])
+        finally:
+            release.set()
+        registry = self.server.registry
+        with registry.lock:
+            self.assertTrue(registry.lock.wait_for(lambda: not registry.readers, 5))
+        next_job = self.on(reader)["active"]
+        self.assertNotEqual(next_job["id"], job["id"])
+        self.assertEqual(next_job["position"], 2)
+        self.chat.run_next()
+        self.chat.run_next()
+        self.assertEqual(self.idle(reader)["turns"][-1]["answer"], "Second answer")
+        self.assertEqual([r["messages"][-1]["content"] for r in self.provider.requests],
+                         ["First", "Write", "Second"])
+
+    def test_cancel_queued_turn_holds_its_followup_and_blocks_close(self):
+        other = self.open_chat()
+        self.submit("First")
+        job = self.submit_to(other, "Waiting")
+        self.assertTrue(job["queued"])
+        self.on(other, "/api/input", dict(action="queue", conversation=0, id="next",
+                                          turn=job["id"], text="Not sent"), status=202)
+        self.on(other, "/api/cancel", dict(id=job["id"]), status=202)
+        state = self.on(other)
+        self.assertTrue(state["pendingInput"]["held"])
+        self.assertIsNone(state["active"])
+        self.on(other, "/api/chats", dict(action="close", revision=state["revision"], discard=True), status=409)
+        self.on(other, "/api/input", dict(action="remove", id="next", conversation=0), status=202)
+        self.on(other, "/api/chats", dict(action="close", revision=self.on(other)["revision"]))
+        self.assertFalse(self.provider.requests)
+
     def test_read_only_chat_still_distrusts_git_in_original_writable_directories(self):
         self.parallel(writes=True)
         other = self.open_chat()

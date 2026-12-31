@@ -11,16 +11,28 @@ import sys
 from contextlib import contextmanager
 
 
-def windows_key():
+def windows_keys(polling, partial=None):
     import msvcrt
 
-    key = msvcrt.getwch()
-    if key in ("\0", "\xe0"):
-        return {"H": "up", "P": "down", "K": "left", "M": "right",
-                "G": "home", "O": "end", "S": "delete"}.get(msvcrt.getwch(), "")
-    if "\ud800" <= key <= "\udbff":
-        key = (key + msvcrt.getwch()).encode("utf-16", "surrogatepass").decode("utf-16", "replace")
-    return key
+    if partial is None:
+        partial = {}
+    while True:
+        # A special key or a surrogate pair can straddle polls. Never
+        # wait for its second half while a model response could arrive.
+        if polling and not msvcrt.kbhit():
+            yield None
+            continue
+        key = msvcrt.getwch()
+        prefix = partial.pop("prefix", "")
+        if prefix in ("\0", "\xe0"):
+            key = {"H": "up", "P": "down", "K": "left", "M": "right",
+                   "G": "home", "O": "end", "S": "delete"}.get(key, "")
+        elif prefix:
+            key = (prefix + key).encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+        elif key in ("\0", "\xe0") or "\ud800" <= key <= "\udbff":
+            partial["prefix"] = key
+            continue
+        yield key
 
 
 def read_byte(fd):
@@ -30,16 +42,23 @@ def read_byte(fd):
     return value
 
 
-def unix_keys():
+def unix_keys(polling=False, partial=None):
     import select
 
     fd = sys.stdin.fileno()
     navigation = {b"[A": "up", b"[B": "down", b"[C": "right", b"[D": "left",
                   b"[H": "home", b"[F": "end", b"[3~": "delete"}
-    decoder = codecs.getincrementaldecoder(sys.stdin.encoding)(errors="replace")
+    if partial is None:
+        partial = {}
+    if "decoder" not in partial:
+        partial["decoder"] = codecs.getincrementaldecoder(sys.stdin.encoding)(errors="replace")
+    decoder = partial["decoder"]
     pending = b""
     while True:
         if not pending:
+            if polling and not select.select([fd], [], [], 0)[0]:
+                yield None
+                continue
             pending = read_byte(fd)
         key, pending = pending[:1], pending[1:]
         if key != b"\x1b":
@@ -60,9 +79,10 @@ def unix_keys():
 
 
 @contextmanager
-def keyboard():
+def keyboard(*, polling=False, partial=None):
+    """Carry a split key across model waits and the next idle prompt."""
     if os.name == "nt":
-        yield iter(windows_key, None)
+        yield windows_keys(polling, partial)
     else:
         import termios
         import tty
@@ -71,6 +91,6 @@ def keyboard():
         previous = termios.tcgetattr(fd)
         try:
             tty.setcbreak(fd, termios.TCSANOW)
-            yield unix_keys()
+            yield unix_keys(polling, partial)
         finally:
             termios.tcsetattr(fd, termios.TCSADRAIN, previous)

@@ -354,9 +354,9 @@ python -m mundane.browser --workspace C:/Projects/example --no-open
   within granted directories and manage compatible stored conversations.
   The tab retains the launch token in session storage for reloads. Keep
   the server local and use a trusted checkout and browser.
-- Use Enter to send, Shift+Enter for a newline, and the square button to
-  stop. Activity updates while the model works. Answers appear in full.
-  Cancel stops network and retry waits. A local file or Git operation
+- Use Enter to send, Shift+Enter for a newline and **Stop** to interrupt
+  work. Activity updates while the model works. Answers appear in full.
+  **Stop** cancels network and retry waits. A local file or Git operation
   already running may finish before cancellation takes effect.
 - Tabs opened from the same link share a list of open chats. Each tab
   can select a different one. Tabs viewing the same chat see the same
@@ -373,6 +373,41 @@ python -m mundane.browser --workspace C:/Projects/example --no-open
   the server. In an interactive terminal, Ctrl+C while idle with unsaved
   messages gives you a chance to save. Pressing it again without further
   work exits and discards those changes.
+
+### Sending a message while Chat is working
+
+Type a message and press Enter or click Send. While a chat turn is
+running, a dialog lets you choose what happens. Cancel keeps your draft.
+
+- **Queue next** asks a separate question after the current answer
+  succeeds, including any required autosave. It can start even if you
+  close the tab. Other chats already waiting keep their place.
+- **Steer** adds a direction to the current question. Mundane waits for
+  the current model request to finish, discards its unused reply and
+  asks again within the remaining round budget. An earlier tool result
+  or edit stays in effect. Steering is unavailable before a model round
+  opens, during tool calls or approvals and during the final answer-only
+  round. If only that final round remains, the dialog warns you that
+  steering cannot request more tools.
+
+Both options take text only. Send new attachments when the chat is idle.
+To reject a proposed edit, use **Reject**. To interrupt work, use **Stop**.
+Queueing a message leaves any pending approval for you to decide.
+
+Each live chat can have **one pending message** across all tabs.
+You can draft another while you wait. Submission stays blocked until
+the pending message is included, starts as the next question or is
+removed. **Remove** is available until the server starts applying it.
+If another tab wins the slot or the turn changes, check the latest
+chat before trying again. The browser keeps your unaccepted draft.
+
+After a stop or failure, check the pending message above the composer.
+For a held question, use **Send now** after reviewing the previous turn
+or **Remove** to discard it. Save first if autosave failed. If an SSH
+write is uncertain, remove the pending message and verify the file.
+An unapplied direction never becomes a new question by itself. Copy it
+before removing it to reuse the text. The preview can hide credentials.
+Pending messages survive page reloads but disappear when the server exits.
 
 ## Checking service connections
 
@@ -483,6 +518,10 @@ request. [The registry](registry.py) scopes requests by the
 matches Stop to the active turn and decisions to individual prompts. The
 executor checks for cancellation before starting work and publishes
 the outcome under the same lock used for state snapshots.
+[Chat inputs](inputs.py) tracks the single pending message and records
+receipts by ID. [The chooser](static/chat-input.js) binds each submission
+to its turn and each direction to an open model round. If the connection
+drops, the page checks receipts without repeating the submission.
 
 [Chat](chat.py) returns at most 24 completed entries per `/api/state`
 poll. The tab sends the revision (`after`) and number of entries it has
@@ -519,7 +558,7 @@ python -B -m unittest discover -s mundane/browser/tests -v
 Run the desktop regression checks with `python -B -m mundane.browser.tests.frontend`.
 Open the printed loopback URL in a desktop browser. The page runs against
 scripted state with no model, credentials or workspace. It lists checks
-for draft recovery, paging during a pending approval, diff views, file
+for steering, queueing, draft recovery, paging during a pending approval, diff views, file
 outcomes, exports, retained instructions, formatting, welcome art, inline
 findings, comparison errors and migration progress. Stop the fixture with Ctrl+C.
 

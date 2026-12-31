@@ -367,7 +367,8 @@ If the write also fails, warn that the file may be incomplete and honor
 cancellation before any further model request or tool call. Treat an
 interrupted remote write as [uncertain](#ssh-workspaces) if its result
 has not arrived.
-At the idle prompt, Ctrl+C requests an exit. Keep exit status 130 for
+At the idle prompt, Ctrl+C keeps a held message for review. Otherwise
+it requests an exit. Keep exit status 130 for
 interrupted noninteractive runs, review and doctor.
 
 ### Chat commands and sessions
@@ -406,6 +407,23 @@ native mode and use the primary endpoint with its startup model ID as the
 translator default. Remember the selection while disabled. Rebuild system
 instructions and tool schemas on each switch. Convert past native calls
 and results to text on entry to delegated mode and never replay them.
+
+Support [steering and queueing](chat-steering.md) in browser chat and
+supported interactive terminals. Accept only one pending text input per
+live chat. During a browser turn, submission opens a choice between
+queueing a follow-up and steering the current question. Block additional
+submissions while either is pending. Keep Stop separate.
+
+Accept steering only during ordinary model decisions. On revised input,
+discard the unused decision before any proposed calls execute. Preserve
+completed calls, the original timestamp, attachments and round limits.
+Update the pending question before sending it again. Record one question
+and one answer. Never treat steering as permission to write.
+
+Start the queued question as a new turn only after the preceding answer
+and any required save succeed. Keep the existing workspace scheduling
+order. Hold pending input on interruption or failure. Never automatically
+replay it on load or interpret queued text as a CLI command.
 
 Allow individual chat tools, a filtered selection or all chat tools to be
 disabled and restored between turns. Accept only tools registered at

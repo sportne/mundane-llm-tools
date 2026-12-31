@@ -11,6 +11,26 @@
 .chatDialog .bar { margin: 0 0 14px }
 .chatDialog h2 { font-size: 21px }
 .chatDialog p { font-size: 13px; color: var(--muted); margin: 14px 0 0 }
+#inputChoice { max-width: 490px }
+#inputChoice h2 { font-size: 18px; flex: 1 }
+#inputChoice > button {
+  display: grid; justify-items: start; gap: 4px; text-align: left; width: 100%;
+  margin-top: 12px; padding: 12px 15px; border: 1px solid var(--line); border-radius: 11px;
+}
+#inputChoice > button:enabled:hover { border-color: var(--accent) }
+#inputChoice > button:disabled { color: var(--muted); background: var(--side) }
+#inputChoice button span { color: var(--muted); font-size: 14px }
+#inputText, #inputPreview { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 6em }
+#inputText { font-size: 15px; background: var(--soft); padding: 9px 12px; border-radius: 9px }
+#pendingInput { display: flex; align-items: center; gap: 8px; margin-bottom: 11px; padding: 9px 12px; border-left: 3px solid var(--accent); background: var(--side); border-radius: 6px; font-size: 13px }
+#pendingInput > div { flex: 1; min-width: 0; overflow-wrap: anywhere }
+#inputPreview { max-height: 3.5em }
+#inputReason { font-size: 13px; color: var(--ink) }
+#pendingInput button, #stopChat { border: 1px solid var(--line); background: var(--surface); white-space: nowrap }
+#pendingInput button:enabled:hover, #stopChat:enabled:hover { border-color: var(--accent) }
+#stopChat { display: flex; gap: 6px; align-items: center; margin-left: auto; color: var(--text); font-size: 13px; height: 35px }
+#stopChat:not([hidden]) + #send { margin-left: 0 }
+#stopChat svg { width: 14px; height: 14px }
 #toolMenu[open] { display: flex; flex-direction: column }
 #writerDialog { max-width: 440px }
 #allowWriters { border: 1px solid var(--ink); color: var(--ink) }

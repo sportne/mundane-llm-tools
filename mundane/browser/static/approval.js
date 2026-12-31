@@ -18,10 +18,18 @@ export function permissions(data) {
   $("#writeCount").textContent = data.writable.length;
   $("#writable").textContent = data.writable.join("\n") || "No write access";
   $(".badge").title = automatic ? "The configured model can write in permitted directories without asking." : "";
-  $("#composerHint").textContent = automatic ? "Automatic writes enabled. Files can change without a preview." :
-    data.active ? "Draft only while work is in progress" :
-    "Enter to send · Shift + Enter for a new line";
+  composerHint(data);
   $(".hint").classList.toggle("automatic", automatic);
+}
+
+export function composerHint({active, pendingInput, policy}, attachments) {
+  const running = active?.action === "chat";
+  const hint = pendingInput ? "Resolve the pending message before sending another." :
+    running && attachments ? "Send attachments after this turn finishes." :
+    running && active.cancellable && !active.stopping ? "Enter to choose Queue next or Steer · Shift + Enter for a new line" :
+    active ? "Draft only while work is in progress" : "Enter to send · Shift + Enter for a new line";
+  const warning = policy === "never" ? "Automatic writes enabled. Files can change without a preview. " : "";
+  $("#composerHint").textContent = warning + hint;
 }
 
 function show() {

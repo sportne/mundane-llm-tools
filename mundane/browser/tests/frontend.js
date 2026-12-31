@@ -265,6 +265,14 @@ async function sessions() {
   check(!$("#layout").hidden && $("#backgroundJob").hidden && !$("#reviewEdit").hidden && !decision,
     "Returning to Chat keeps the same edit pending without approving it");
   if ($("#approval").open) $("#hideEdit").click();
+  input.value = "Review this later";
+  input.dispatchEvent(new Event("input"));
+  $("#send").click();
+  check($("#inputChoice").open && $("#steerInput").disabled && !$("#queueInput").disabled && !decision,
+    "A minimized approval allows queueing without releasing the pending edit");
+  $("#cancelInput").click();
+  input.value = "";
+  input.dispatchEvent(new Event("input"));
   $("#tools").click();
   state.active.events.push({text: "Waiting"});
   state.revision++;
@@ -576,7 +584,7 @@ async function liveChats(main, input, pasteImage) {
       return Response.json({primary: main.chatId, limit: 3, withPort: true, mode, parallelLimit,
         chats: chats.map(item => ({id: item.chatId, name: item.chatId, selected: item.selected, count: item.turns.length,
           readonly: item === other, status: item.active?.queued ? "queued" : item.active ? "running" : "idle",
-          position: item.active?.position}))});
+          position: item.active?.position, pendingInput: Boolean(item.pendingInput)}))});
     }
     if (url === "/api/cancel") {
       stopped = id;
@@ -616,7 +624,7 @@ async function liveChats(main, input, pasteImage) {
   other.revision++;
   await until(() => $("#pending") && !$("#backgroundJob").hidden);
   check($("#pending").textContent.includes("Queued") && $("#jobStatus").textContent.includes("position 1") &&
-    $("#send").title.includes("Cancel queued"), "A waiting chat shows its place and cancellation action");
+    $("#stopChat").title.includes("Cancel queued"), "A waiting chat shows its place and cancellation action");
   $("#stopJob").click();
   await until(() => stopped === "second" && !$("#pending") && !$("#newChat").disabled);
   check(main.active === pending, "Cancelling the queue entry leaves the running chat alone");
@@ -630,7 +638,7 @@ async function liveChats(main, input, pasteImage) {
   $("#transcript .retry").click();
   check(!$("#thumbnails img") && $("#notice").textContent.includes("again"),
     "Switching chats releases a failed upload even when returning to the original model");
-  $("#send").click();
+  $("#stopChat").click();
   await until(() => stopped && !$("#pending") && !$("#newChat").disabled);
   check(stopped === "first", "Stop carries the selected live chat ID");
   $("#liveList [data-chat=second]").click();
@@ -661,6 +669,163 @@ async function liveChats(main, input, pasteImage) {
   check($("#chatMode").textContent.includes("token limit"), "The list explains serialized token budgeting");
   check($(".suggestions").textContent.includes("Fix the comparison") && $(".suggestions").textContent.includes("Create a file"),
     "Returning to the writable demo restores editing suggestions");
+  await chatInputs(main, input, pasteImage);
+}
+
+async function chatInputs(state, input, pasteImage) {
+  const original = window.fetch;
+  const posts = [];
+  let respond;
+  window.fetch = async (url, options) => {
+    if (url !== "/api/input") return original(url, options);
+    const body = JSON.parse(options.body);
+    posts.push({...body, chat: options.headers["X-Mundane-Chat"]});
+    return respond(body);
+  };
+  const type = text => {
+    input.value = text;
+    input.dispatchEvent(new Event("input"));
+  };
+  const enter = options => input.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", ...options}));
+  const chooser = $("#inputChoice");
+  const active = {action: "chat", id: 52, question: "Question A", writes: [], events: [], cancellable: true};
+  state.active = active;
+  state.revision++;
+  await until(() => $("#pending .question")?.textContent === active.question);
+  type("Use <b>plain text</b>");
+  pasteImage();
+  enter();
+  check($("#send").disabled && !chooser.open && $("#thumbnails img"), "Queue and Steer leave attached drafts intact");
+  $("#thumbnails button").click();
+  enter({shiftKey: true});
+  enter({isComposing: true});
+  check(!chooser.open, "Newlines and composition never submit directions");
+  enter();
+  check(chooser.open && document.activeElement === $("#cancelInput") && !$("#inputText b") &&
+    $("#steerInput").disabled && !$("#queueInput").disabled, "Enter offers Queue next and Steer with no default submission");
+  check(chooser.scrollWidth <= chooser.clientWidth && $("#stopChat").getBoundingClientRect().right <=
+    $("#send").getBoundingClientRect().left && $("#send").getBoundingClientRect().right <= innerWidth,
+    "The chooser fits the window and Stop stays separate from Send");
+  state.approval = {turn: 52, id: "late", path: "new.py", added: 1, removed: 1, diff: "@@ -1 +1 @@\n-old\n+new"};
+  state.revision++;
+  await until(() => $("#approval").open);
+  check(chooser.open && $("#approval").contains(document.activeElement) && $("#steerInput").disabled,
+    "A new approval takes focus over the chooser without accepting a decision");
+  $("#hideEdit").click();
+  check(chooser.open && !$("#queueInput").disabled && $("#steerInput").disabled && !posts.length,
+    "Minimizing a new proposal returns to the original choice");
+  state.approval = null;
+  active.steerRound = 1;
+  state.revision++;
+  await until(() => !$("#steerInput").disabled);
+  check(chooser.open, "A chooser opened during tools can steer the first available round");
+  active.steerRound++;
+  state.revision++;
+  await until(() => $("#steerInput").disabled);
+  check(chooser.open && !$("#queueInput").disabled, "Steer cannot silently target a new model round");
+  $("#cancelInput").click();
+  $("#send").click();
+  respond = body => {
+    state.pendingInput = {kind: "steer", id: body.id, text: "[redacted]", removable: true};
+    state.inputReceipts = [{id: body.id, status: "waiting", job: active.id}];
+    state.revision++;
+    throw Error("Lost acknowledgement");
+  };
+  $("#steerInput").click();
+  await until(() => !$("#pendingInput").hidden && !input.value && !$("#removeInput").disabled);
+  check(posts.length === 1 && posts[0].action === "steer" && posts[0].turn === active.id && posts[0].round === 2 &&
+    posts[0].chat === state.chatId && posts[0].conversation === state.conversation && $("#inputPreview").textContent === "[redacted]",
+    "Lost steer acknowledgement reconciles by ID and displays only the server preview");
+  type("Question B");
+  enter();
+  $("#send").click();
+  check(!chooser.open && $("#send").disabled && !$("#stopChat").disabled && posts.length === 1,
+    "A pending direction blocks another submission while preserving Stop");
+  respond = () => {
+    state.pendingInput = null;
+    state.revision++;
+    return new Response(null, {status: 202});
+  };
+  $("#removeInput").click();
+  await until(() => !$("#send").disabled);
+  check(posts[1].action === "remove" && posts[1].id === posts[0].id && input.value === "Question B",
+    "Remove targets only the pending item and preserves a newer draft");
+  respond = () => {
+    state.pendingInput = {kind: "queue", id: "peer", text: "Other tab", removable: true};
+    state.revision++;
+    return new Response(null, {status: 409});
+  };
+  enter();
+  $("#queueInput").click();
+  await until(() => $("#inputPreview").textContent === "Other tab" && !$("#removeInput").disabled);
+  check($("#send").disabled && input.value === "Question B", "A peer winning the shared slot cannot erase this tab's draft");
+  state.pendingInput = null;
+  state.revision++;
+  await until(() => !$("#send").disabled);
+  enter();
+  respond = body => {
+    $("#stopChat").dispatchEvent(new PointerEvent("pointerdown"));
+    state.turns.push({question: active.question, answer: "Answer A",
+      writes: [{write: "saved", change: {path: "a.py", added: 1, removed: 0}}]});
+    state.active = {...active, id: 53, question: body.text};
+    state.inputReceipts = [{id: body.id, status: "sent", job: 53}];
+    state.revision++;
+    throw Error("Lost acknowledgement");
+  };
+  $("#queueInput").click();
+  await until(() => $("#pending .question")?.textContent === "Question B" && !input.value && !$("#stopChat").disabled);
+  $("#stopChat").dispatchEvent(new MouseEvent("click", {detail: 1}));
+  check(posts.length === 4 && posts[3].action === "queue" && !("round" in posts[3]) &&
+    state.active?.id === 53 && $("#transcript").textContent.includes("Answer A") && $("#transcript .receipt.saved code")?.textContent === "a.py",
+    "Direct handoff to a queued question preserves the answer and write receipt without resending");
+  type("Separate draft");
+  respond = () => { throw Error("No receipt"); };
+  enter();
+  $("#queueInput").click();
+  await until(() => !$("#send").disabled && $("#notice").textContent.includes("unconfirmed"));
+  check(input.value === "Separate draft" && posts.length === 5,
+    "An unconfirmed submission without a matching receipt stays in the composer");
+  $("#send").dispatchEvent(new PointerEvent("pointerdown"));
+  state.active = null;
+  state.revision++;
+  await until(() => $("#send").getAttribute("aria-haspopup") === "false");
+  const click = new MouseEvent("click", {detail: 1, cancelable: true});
+  $("#send").dispatchEvent(click);
+  check(click.defaultPrevented && posts.length === 5 && input.value === "Separate draft",
+    "Releasing Send after a turn ends cannot send the draft as a separate question");
+  state.active = {...active, id: 54};
+  state.revision++;
+  await until(() => $("#send").getAttribute("aria-haspopup") === "dialog");
+  enter();
+  state.active = null;
+  state.dirty = true;
+  state.completed = 1;
+  state.pendingInput = {kind: "queue", id: "held", text: "Review this", removable: true, held: true,
+    reason: "Save the previous answer first.", sendable: false};
+  state.revision++;
+  await until(() => !chooser.open && !$("#sendHeld").hidden);
+  check($("#sendHeld").disabled && !$("#save").disabled && $("#send").disabled && $("#models").disabled,
+    "A held queue after failed autosave leaves Save available");
+  check($("#pendingInput").scrollWidth <= $("#pendingInput").clientWidth &&
+    $("#removeInput").getBoundingClientRect().right <= innerWidth, "Held message controls fit beside the preview");
+  $("#portTab").click();
+  check(!$("#backgroundJob").hidden && $("#jobStatus").textContent.includes("pending message") && $("#plan").disabled,
+    "A held message explains why migration is blocked and provides a way back");
+  $("#returnJob").click();
+  state.pendingInput.sendable = true;
+  state.revision++;
+  await until(() => !$("#sendHeld").disabled);
+  const revision = state.revision;
+  respond = () => {
+    state.pendingInput = null;
+    state.revision++;
+    return new Response(null, {status: 202});
+  };
+  $("#sendHeld").click();
+  await until(() => !$("#send").disabled);
+  check(posts[5].action === "send" && posts[5].id === "held" && posts[5].revision === revision && input.value === "Separate draft",
+    "Sending a held question checks the revision and preserves the composer");
+  window.fetch = original;
 }
 
 // Feed successive snapshots directly to the review screen. Capture what its buttons would

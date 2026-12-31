@@ -32,6 +32,7 @@ ASSETS = {
     "/tools.js": ("tools.js", "text/javascript"),
     "/diff.js": ("diff.js", "text/javascript"),
     "/chat.css": ("chat.css", "text/css"),
+    "/chat-input.js": ("chat-input.js", "text/javascript"),
     "/app.js": ("app.js", "text/javascript"),
     "/live.js": ("live.js", "text/javascript"),
     "/images.js": ("images.js", "text/javascript"),
@@ -194,7 +195,7 @@ class Handler(BaseHTTPRequestHandler):
         if not owner:
             return
         if self.path not in ("/api/chat", "/api/cancel", "/api/action", "/api/approval", "/api/reply",
-                             "/api/evidence", "/api/chats"):
+                             "/api/evidence", "/api/chats", "/api/input"):
             return self.reply(404)
         if self.headers.get_content_type() != "application/json":
             return self.reply(415)
@@ -210,6 +211,10 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError
             if self.path == "/api/chats":
                 return self.reply(*self.server.registry.change(owner, data))
+            if self.path == "/api/input":
+                if owner.port or not self.headers.get("X-Mundane-Chat"):
+                    raise ValueError
+                return self.reply(owner.inputs.request(data, MAX_BODY))
             if self.path == "/api/evidence":
                 if owner.port or owner is not self.server.chat:
                     raise ValueError

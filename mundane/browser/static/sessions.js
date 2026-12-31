@@ -394,6 +394,8 @@ export function sessionControls(busy) {
     if (dialog.open) finishName();
     finishName = null;
   }
+  $("#save").disabled = busy || !state.completed || (current?.kept && !state.dirty);
+  busy = busy || Boolean(state.pendingInput);
   const changed = disabled !== busy;
   disabled = busy;
   modelControls();
@@ -405,7 +407,6 @@ export function sessionControls(busy) {
   }
   for (const id of ["newChat", "refreshList", "models", "rename"]) $("#" + id).disabled = busy;
   $("#compact").disabled = busy || !state.completed;
-  $("#save").disabled = busy || !state.completed || (current?.kept && !state.dirty);
   if (!changed) return;
   for (const button of document.querySelectorAll("#sessionList button")) {
     button.disabled = busy || button.getAttribute("aria-current") === "true";

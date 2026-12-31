@@ -8,7 +8,7 @@ from threading import BoundedSemaphore
 
 from .. import interaction
 from ..agent import system_message
-from ..chat import chat_turn, prepare_chat, set_delegation, valid_tool_names
+from ..chat import chat_turn, prepare_chat, set_delegation, turn_question, valid_tool_names
 from ..context import compact, history_budget
 from ..diagnostics import Diagnostics, redact
 from ..merge.host import Files, checks
@@ -21,6 +21,7 @@ from ..access import Access
 from ..workspace import prepare
 from .services import register
 from .operations import ERRORS, Operations
+from .inputs import ChatInputs
 from .migrations import MigrationActions
 from . import merges
 from .reviews import REVIEW_ACTIONS, run_review
@@ -78,6 +79,7 @@ class Chat(MigrationActions, Operations):
         if not isinstance(services, dict):
             raise ValueError("Invalid [services] configuration.")
         self.settings = access
+        self.inputs = ChatInputs(self)
         self.merge_files = None
         self.service_settings = deepcopy(services)
         # register() binds a connection to the owning chat. Keep pristine demo tools.
@@ -185,6 +187,12 @@ class Chat(MigrationActions, Operations):
         self.info.update(tools=list(self.tools), writable=self.info["configuredWritable"] if enabled else [],
                          policy=self.info["configuredPolicy"] if enabled else "disabled")
 
+    def enqueue(self, data):
+        with self.lock:
+            if self.inputs.pending and data["action"] != "save":
+                return False
+            return super().enqueue(data)
+
     def snapshot(self, after=-1, seen=0):
         with self.lock:
             state = super().snapshot(after, seen)
@@ -197,6 +205,7 @@ class Chat(MigrationActions, Operations):
             start = max(0 if reset else seen, len(self.turns) - PAGE_SIZE)
             state.update(start=start, pageSize=PAGE_SIZE, used=self.used, count=len(self.turns),
                          sessionRoot=redact(str(self.session.root) + os.sep, self.credentials, session=True),
+                         pendingInput=self.inputs.preview(), inputReceipts=list(self.inputs.receipts.values()),
                          turns=self.turns[start:], reset=reset, conversation=self.switched)
             return state
 
@@ -217,13 +226,17 @@ class Chat(MigrationActions, Operations):
             self.revision += 1
 
     def ask(self, question, result, images=()):
-        turn, answer = chat_turn(self.client, self.messages, self.tools, self.context, question,
-                                 session=self.session, sent_at=self.active["sentAt"], images=images)
+        try:
+            turn, answer = chat_turn(self.client, self.messages, self.tools, self.context, question,
+                                     session=self.session, sent_at=self.active["sentAt"], images=images,
+                                     steering=self.inputs)
+        finally:
+            self.inputs.close_round()
         self.commit()
         self.messages = turn
         self.dirty = True
         try:
-            self.session.completed(question, answer, turn)
+            self.session.completed(turn_question(turn), answer, turn)
             self.dirty = not self.session.autosave
         except ERRORS as error:
             result["error"] = f"Automatic save failed. Save manually before sending another message or leaving. {error}"
@@ -321,12 +334,16 @@ class Chat(MigrationActions, Operations):
             result["message"] = "Sessions refreshed."
 
     def append_turn(self, data, answer, error):
-        turn = public_turn(data["question"], answer, error=error, writes=self.active["writes"],
+        turn = public_turn(self.active["question"], answer, error=error, writes=self.active["writes"],
                            sent_at=self.active["sentAt"],
                            received_at=timestamp(self.messages[-1]) if answer is not None else None)
         if error and data.get("images"):
             turn["imageCount"] = len(data["images"])
         self.turns.append(redact(turn, self.credentials, session=True))
+
+    def finish_chat(self, result, error, answer=None):
+        self.finish(result, activity_key="activity", activity_error=error)
+        self.inputs.after_turn(answer is not None and not error and "error" not in result)
 
     def cancel_waiting(self, data):
         result = dict(action=data["action"], id=self.sequence)
@@ -335,7 +352,7 @@ class Chat(MigrationActions, Operations):
             self.append_turn(data, None, error)
             if not self.info.get("first"):
                 self.info["first"] = self.turns[-1]["question"][:160]
-            self.finish(result, activity_key="activity", activity_error=error)
+            self.finish_chat(result, error)
         elif data["action"] == "port":
             # Cancelling a queued task has not touched the prior checkpoint.
             previous = self.info.get("portResult") or {}
@@ -412,7 +429,7 @@ class Chat(MigrationActions, Operations):
             self.info.update(selected=self.session.info.id if self.session.info else None,
                              dirty=self.dirty, completed=self.session.turns)
             if action == "chat":
-                self.finish(result, activity_key="activity", activity_error=failure)
+                self.finish_chat(result, failure, answer)
             else:
                 self.finish(result)
             if replacement is not None:

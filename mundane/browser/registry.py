@@ -62,6 +62,7 @@ class Registry:
                     else:
                         status = "stopping" if owner.stop.is_set() else "waiting" if owner.pending else "running"
                 rows.append(dict(id=key, name=name, selected=selected, dirty=owner.info.get("dirty", False),
+                                 pendingInput=not owner.port and owner.inputs.pending is not None,
                                  readonly=owner.info.get("policy", "disabled") == "disabled",
                                  revision=owner.revision, status=status, action=owner.active and owner.active["action"],
                                  position=owner.active and owner.active["position"],
@@ -80,7 +81,8 @@ class Registry:
                 if (data.keys() - {"discard"} != {"action", "revision"} or type(data["revision"]) is not int
                         or type(data.get("discard", False)) is not bool):
                     raise ValueError
-                if (owner is self.root or owner.active or owner in self.readers or data["revision"] != owner.revision
+                if (owner is self.root or owner.active or owner in self.readers or owner.inputs.pending
+                        or data["revision"] != owner.revision
                         or (owner.info["dirty"] and not data.get("discard"))):
                     return 409, {}
                 key = owner.info["chatId"]
@@ -194,6 +196,9 @@ class Registry:
             publish = owner.run_job(queued, data)
         finally:
             with self.lock:
+                # Publish and admit a possible follow-up under this same lock.
+                # Admission must see that this reader has released its slot.
+                self.readers.discard(owner)
                 try:
                     if publish:
                         publish()
@@ -203,9 +208,8 @@ class Registry:
                         error = "Chat stopped unexpectedly. Check the conversation before retrying."
                         owner.append_turn(data, None, error)
                         owner.info["dirty"] = owner.dirty
-                        owner.finish(dict(action="chat", id=owner.sequence), activity_key="activity", activity_error=error)
+                        owner.finish_chat(dict(action="chat", id=owner.sequence), error)
                 finally:
-                    self.readers.discard(owner)
                     self.lock.notify_all()
 
     def run_next(self, timeout):

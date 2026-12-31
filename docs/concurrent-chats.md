@@ -5,6 +5,10 @@ while the first answer is pending. The **Open chats** list shows up to
 eight conversations. Each tab selects its own chat. A second tab can
 watch the same answer, or work in a different conversation.
 
+For a follow-up in the same conversation, see [steering and queueing](chat-steering.md).
+A pending follow-up joins the workspace queue only after its predecessor
+finishes successfully. Other chats already waiting keep their places.
+
 | Launch | How jobs run | File edits |
 | --- | --- | --- |
 | `python -m mundane.browser` | One job at a time in submission order | Each chat starts with the configured grants. |

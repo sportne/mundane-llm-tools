@@ -169,7 +169,7 @@ class Session:
         roots = self.access.relative_roots(self.access.readable)
         return [str(self.access.workspace / p) for p in roots]
 
-    def sent(self, question, sent_at=None, *, image_count=0):
+    def sent(self, question, sent_at=None, *, image_count=0, revised=False):
         """Keep one unanswered prompt outside model context and searchable history."""
         if sent_at is None:
             sent_at = now_ms()
@@ -184,6 +184,8 @@ class Session:
                            pending=pending, pending_at=sent_at, pending_images=image_count)
             store.publish(directory, info)
         except (ValueError, RuntimeError, OSError) as error:
+            if revised:
+                raise ValueError(f"Could not save the revised question. The earlier reply was discarded. {error}") from error
             raise ValueError(f"Could not save the message. Nothing was sent. {error}") from error
         self.info = info
         self.pending = info.pending

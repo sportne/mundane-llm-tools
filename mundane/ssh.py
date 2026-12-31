@@ -119,7 +119,7 @@ class Worker:
                 raise WorkspaceError("Unexpected write tool in workspace response.")
             tools.append(WorkspaceTool(definition, self))
         return Workspace(access, tool_map(tools), None, ready["guidance"], ready["base"],
-                         ready["head"], ready["changed"])
+                         ready["head"], ready["changed"], remote=self)
 
     def execute(self, tool, arguments):
         if tool.writes and self.uncertain is not None:

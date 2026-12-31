@@ -104,7 +104,7 @@ def menu_lines(query, options, selected, rows, width):
 
 def draw(text, cursor, lines, width, height):
     visible, offset = visible_input(text, cursor, width - 4)
-    footer = "".join(line[:width-1] + "\r\n" for line in lines)
+    footer = "".join(visible_input(line, 0, width - 1)[0] + "\r\n" for line in lines)
     row = max(1, height - len(lines))
     write(f"\x1b[{row};1H\x1b[J{footer}> {visible}\x1b[{offset+3}G")
 
@@ -113,23 +113,24 @@ def menu_rows(width, height):
     return min(5, height - 4) if width >= 40 and height >= 6 else 0
 
 
-def read_line(session_choices, *, image_hint="", status=""):
+def read_line(session_choices, *, image_hint="", status="", editor=None):
     width, height = terminal_size()
     rows = menu_rows(width, height)
-    text = ""
-    cursor = selected = 0
+    text, cursor = editor.line if editor else ("", 0)
+    held = editor and editor.pending
+    selected = 0
     menu = False
     names = None
-    with keyboard() as keys:
+    with keyboard(partial=editor.partial if editor else None) as keys:
         while True:
             query = normalize(text)
-            active = rows > 0 and query.startswith("/") and not query.startswith("//")
+            active = not held and rows > 0 and query.startswith("/") and not query.startswith("//")
             if active and not menu:
                 open_menu(width, height, rows, status)
             elif menu and not active:
                 close_menu(height, rows)
             menu = active
-            if query.startswith("/load ") and names is None:
+            if active and query.startswith("/load ") and names is None:
                 try:
                     names = session_choices()
                 except (OSError, ValueError, RuntimeError):

@@ -65,10 +65,14 @@ def attach(access, name, pending):
 
 
 def marker(images):
-    if not images:
+    return count_marker(len(images))
+
+
+def count_marker(count):
+    if not count:
         return ""
-    noun = "image" if len(images) == 1 else "images"
-    return f"\n\n[{len(images)} {noun} attached, omitted from saved chat]"
+    noun = "image" if count == 1 else "images"
+    return f"\n\n[{count} {noun} attached, omitted from saved chat]"
 
 
 def wire_body(body):

@@ -10,7 +10,8 @@ import { mergePage, mergeControls, mergeApproval, hasMergeDraft } from "./merge.
 import { activityItem, element, format } from "./format.js";
 import { setupSessions, updateSessions, sessionControls, confirmDraft, closeChat } from "./sessions.js";
 import { openChats, primaryChat, liveControls, queueLabel, isOpen } from "./live.js";
-import { permissions, approvalControls, showProposal, writeReceipts } from "./approval.js";
+import { permissions, composerHint, approvalControls, showProposal, writeReceipts } from "./approval.js";
+import { chooseInput, inputControls, guardAction } from "./chat-input.js";
 
 // The browser turns HTML into a tree of objects called the DOM. Our $ shortcut finds the
 // first element matching a CSS selector. For example, $("#send") finds the button with
@@ -18,6 +19,7 @@ import { permissions, approvalControls, showProposal, writeReceipts } from "./ap
 const $ = selector => document.querySelector(selector);
 const prompt = $("textarea");
 const send = $("#send");
+const stop = $("#stopChat");
 const transcript = $("#transcript");
 const scroll = $("#scroll");
 
@@ -87,7 +89,7 @@ const suggestions = [
 // a specific draft may clear it when a session switch succeeds.
 let recovered = [];
 const parked = new Map();
-let discardOnSwitch, lastUpload;
+let discardOnSwitch, lastUpload, unconfirmedInput;
 
 // Chat history lives on the server. These drafts exist only in this tab.
 window.addEventListener("beforeunload", event => {
@@ -153,12 +155,14 @@ let followChat = true, background, previousChat;
 function backgroundJob(data) {
   const {active, approval} = data;
   const bar = $("#backgroundJob");
+  const held = !active && data.pendingInput?.held;
   if (active) background = {id: active.id, owner: jobPage(data)};
+  if (held) background = {id: null, owner: "chat"};
   // Only announce failures observed while reading another screen. Never
   // resurrect old errors on reload, or offer to stop a finished job.
-  const failure = !active && background && data.result?.id === background.id &&
+  const failure = !active && !held && background && data.result?.id === background.id &&
     (data.result.error || (data.result.action === "chat" && data.activity?.error));
-  if (!background || (!active && !failure) || (!active?.queued && !$(pages[background.owner]).hidden)) {
+  if (!background || (!active && !failure && !held) || (!active?.queued && !$(pages[background.owner]).hidden)) {
     bar.hidden = true;
     background = null;
     return;
@@ -166,7 +170,8 @@ function backgroundJob(data) {
   bar.hidden = false;
   const {owner} = background;
   const name = $("#" + owner + "Tab").textContent.trim();
-  const detail = failure ? failure : active.queued ? queueLabel(active) : active.stopping ? "Stopping…" : approval?.path ? "Waiting for approval" :
+  const detail = held ? "Resolve the pending message before starting new work." :
+    failure ? failure : active.queued ? queueLabel(active) : active.stopping ? "Stopping…" : approval?.path ? "Waiting for approval" :
     approval ? "Waiting for your answer" : active.events.at(-1)?.text || "Working…";
   const status = $("#jobStatus");
   const text = name + " · " + detail;
@@ -189,10 +194,10 @@ function backgroundJob(data) {
   stop.textContent = active?.queued ? "Cancel queued job" : owner === "port" ? "Pause" : "Stop";
   stop.hidden = !active?.cancellable;
   stop.disabled = !active || !online || submitting || Boolean(active.stopping);
-  stop.onclick = active ? async () => {
+  if (active) guardAction(stop, active.id, async () => {
     await submit("cancel", {id: active.id});
     if (document.activeElement === document.body) $("#switch [aria-pressed=true]").focus();
-  } : null;
+  });
 }
 
 function showPage(page, data) {
@@ -286,20 +291,22 @@ function controls() {
   if (state) {
     for (const button of document.querySelectorAll("#switch button")) button.disabled = submitting;
     backgroundJob(state);
-    if (state.withPort) portControls(state, locked);
-    if (state.withMerge) mergeControls(state, locked);
-    reviewControls(state, locked);
-    updateTools(state, locked, action, submit);
+    const busy = locked || Boolean(state.pendingInput?.held);
+    if (state.withPort) portControls(state, busy);
+    if (state.withMerge) mergeControls(state, busy);
+    reviewControls(state, busy);
+    updateTools(state, busy, action, submit);
+    inputControls(state, locked, submit, notice);
   }
   prompt.disabled = !state || ["new", "load"].includes(active?.action);
   sessionControls(locked || Boolean(active));
   if (state) liveControls(state, locked, changeChat, primary =>
     closeChat(primary, prompt.value.trim() || images().length || recovered.length, () => changeChat(primaryChat(), "chat", true)));
-  const canStop = active?.cancellable && jobPage(state) === "chat";
-  send.title = active?.queued && canStop ? "Cancel queued job" :
-    canStop ? (active.action === "chat" ? "Stop response" : "Stop operation") : "Send message";
-  send.setAttribute("aria-label", send.title);
-  $("#send use").setAttribute("href", canStop ? "#stop" : "#up");
+  stop.hidden = !active?.cancellable || jobPage(state) !== "chat";
+  stop.disabled = locked || Boolean(active?.stopping);
+  stop.title = active?.queued ? "Cancel queued job" : active?.action === "chat" ? "Stop response" : "Stop operation";
+  stop.setAttribute("aria-label", stop.title);
+  if (active) guardAction(stop, active.id, () => submit("cancel", {id: active.id}));
   composerControls();
 }
 
@@ -307,8 +314,15 @@ function composerControls() {
   const active = state?.active;
   recoveryControls();
   imageControls(prompt.disabled || submitting);
-  const valid = (prompt.value.trim() || images().length) && readyToSend();
-  send.disabled = !online || submitting || (active ? jobPage(state) !== "chat" || active.stopping || !active.cancellable : !valid);
+  const running = active?.action === "chat";
+  const valid = running ? prompt.value.trim() && !images().length && active.cancellable && !active.stopping :
+    !active && (prompt.value.trim() || images().length) && readyToSend();
+  send.disabled = !online || submitting || Boolean(state?.pendingInput) || !valid;
+  guardAction(send, [state?.chatId, state?.conversation, active?.id].join("/"));
+  send.title = running ? "Choose Queue next or Steer" : "Send message";
+  send.setAttribute("aria-label", send.title);
+  send.setAttribute("aria-haspopup", running ? "dialog" : "false");
+  if (state) composerHint(state, images().length);
 }
 
 // Let the message box shrink first, then measure the height its text needs. Typing only
@@ -338,7 +352,7 @@ prompt.oninput = resize;
 prompt.onkeydown = e => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
-    if (!state?.active && !send.disabled) $("form").requestSubmit();
+    if (!send.disabled && !e.repeat) $("form").requestSubmit();
   }
 };
 
@@ -459,7 +473,7 @@ function updateActivity({active, activity, approval, result, count}) {
 function update(data) {
   const pinned = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80;
   const chat = data.active?.action === "chat" ? data.active : null;
-  const starting = chat && !state?.active;
+  const starting = chat && chat.id !== state?.active?.id;
   if (!state) configure(data);
   const migrating = data.active?.action === "port";
   const merging = data.active?.action === "merge";
@@ -683,6 +697,19 @@ async function poll() {
     }
     if (!online) notice();
     online = true;
+    if (unconfirmedInput) {
+      // A turn can finish and its successor start before the first poll.
+      // A matching receipt proves acceptance even if no preview was seen.
+      const {body, chatId} = unconfirmedInput;
+      unconfirmedInput = undefined;
+      const receipt = state.inputReceipts?.find(entry => entry.id === body.id);
+      const confirmed = body.action === "send" ? receipt?.status === "sent" :
+        body.action === "remove" ? receipt?.status === "removed" : Boolean(receipt);
+      if (confirmed && chatId === state.chatId && body.conversation === state.conversation) {
+        clearInputDraft(body);
+        notice();
+      } else notice("Request unconfirmed. Check the chat before trying again.");
+    }
   } catch {
     if (current !== generation) return;
     online = false;
@@ -690,6 +717,10 @@ async function poll() {
   }
   controls();
   timer = setTimeout(poll, !online ? 2200 : state.active ? 300 : 1400);
+}
+
+function clearInputDraft(body) {
+  if (body.text === prompt.value && !images().length) draft("");
 }
 
 // Wait for acknowledgement, then read the latest state. If contact is lost, Python may
@@ -712,6 +743,7 @@ async function submit(path, body, accepted) {
     const response = await request(path, body);
     if (response.ok) {
       accepted?.(path === "action" ? (await response.json()).id : undefined);
+      if (path === "input") clearInputDraft(body);
       if (leaving) discardOnSwitch = originalDraft;
       if (path === "chat") {
         lastUpload = originalDraft.files.length ? {files: originalDraft.files, recipient: originalDraft.recipient,
@@ -720,12 +752,14 @@ async function submit(path, body, accepted) {
       }
     } else {
       clearReviewRequest();
-      notice(response.status === 409 ? "The workspace changed. Check the latest state." :
+      notice(path === "input" && response.status === 409 ? "The turn or pending message changed. Check the latest chat before trying again." :
+        response.status === 409 ? "The workspace changed. Check the latest state." :
         response.status === 413 ? "Message too large. Reduce the text or image size." :
         response.status === 400 && body.images ? "Check your images. Choose valid PNG, JPEG or WebP files." :
         "Request rejected. Check your message and try again.");
     }
   } catch {
+    if (path === "input") unconfirmedInput = {body, chatId: state.chatId};
     notice(path === "chat" && originalDraft.files.length && !body.images ?
       "Cannot read an attachment. Remove it and choose the file again." :
       "Request unconfirmed. Check the current state before resending.");
@@ -735,12 +769,11 @@ async function submit(path, body, accepted) {
   controls();
 }
 
-// The default form action would navigate away. Keep the page open and send the question or
-// stop request through the shared API instead.
+// Submitting while a chat is running opens a choice. Only Stop cancels a turn.
 $("form").onsubmit = e => {
   e.preventDefault();
   if (send.disabled) return;
-  if (state.active) submit("cancel", { id: state.active.id });
+  if (state.active) chooseInput(state, prompt.value, submit);
   else submit("chat", { question: prompt.value, revision: state.revision });
 };
 // Start the first read now that the page handlers are in place. Each poll schedules the

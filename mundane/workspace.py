@@ -33,6 +33,7 @@ class Workspace:
     base: str = ""
     head: str = ""
     changed: str = ""
+    remote: object = None
 
 
 def prepare(access, base=None, head=None, *, merge_base=False):

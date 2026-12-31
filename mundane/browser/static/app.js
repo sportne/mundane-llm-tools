@@ -233,6 +233,10 @@ function configure(data) {
   document.title = data.name + " · Mundane";
   $("#workspace").textContent = data.name;
   $("#path").textContent = data.workspace;
+  if (data.setupWarnings?.length) {
+    $("#setupWarnings ul").replaceChildren(...data.setupWarnings.map(text => element("li", text)));
+    $("#setupWarnings").hidden = false;
+  }
   if (data.port) return;
   $("#reviewTab").hidden = data.demoGit === false;
   $("#mergeTab").hidden = !data.withMerge;

@@ -1,4 +1,5 @@
 import { element } from "./format.js";
+import { guardAction, queueLabel } from "./live.js";
 
 const $ = selector => document.querySelector(selector);
 const menu = $("#toolMenu");
@@ -19,6 +20,7 @@ let state, action, submit, previous, checking, restoreFocus;
 function draw() {
   const groups = $("#toolGroups");
   const query = $("#toolSearch").value.trim().toLowerCase();
+  if (document.activeElement.dataset.check) restoreFocus = document.activeElement;
   groups.replaceChildren();
   const services = Object.entries(state.services);
   const available = state.availableTools || state.tools;
@@ -32,27 +34,33 @@ function draw() {
     const heading = element("h3", label);
     section.append(heading);
     if (service) {
-      const status = checking === key ? "Checking…" : labels[service.status] || service.status;
+      const status = checking !== key ? labels[service.status] || service.status :
+        state.active.queued ? queueLabel(state.active) : "Checking…";
       const color = checking === key || service.status === "unchecked" ? "" :
         good.includes(service.status) ? "ok" : "issue";
       const badge = element("span", status, color);
+      badge.id = key + "-status";
       badge.setAttribute("role", "status");
       heading.append(badge);
+      const hint = checking !== key && (service.hint || (service.status === "missing" &&
+        "Save your chat. Set the environment variable named by services." + key + ".token_env and restart Mundane."));
       if (service.status !== "missing") {
         const button = element("button", checking === key ? "Stop" : "Check");
+        button.setAttribute("aria-label", checking === key ? "Stop " + label + " check" : "Check " + label);
+        button.setAttribute("aria-describedby", badge.id + (hint ? " " + key + "-hint" : ""));
         button.title = checking === key ? "Cancel the check" : "Test the configured service from Python";
         // The button remembers which service it belongs to. Python runs the check with the
         // configured credentials. The page sends just the service name with the action.
         button.dataset.check = key;
-        button.onclick = () => {
-          if (checking === key) submit("cancel", {id: state.active.id});
-          else action("check", {service: key});
-        };
         heading.append(button);
-      } else section.append(element("small", "Save your chat first. Set the token in the launch environment and restart Mundane."));
+      }
       if (service.checked) {
-        section.append(element("small", "Last result · " + new Date(service.checked).toLocaleString() +
-          (service.status === "reachable" ? " · Access to private projects is unverified." : "")));
+        section.append(element("small", "Last result · " + new Date(service.checked).toLocaleString()));
+      }
+      if (hint) {
+        const note = element("small", hint, color === "issue" ? "serviceHint" : "");
+        note.id = key + "-hint";
+        section.append(note);
       }
     }
     for (const name of matches) {
@@ -126,9 +134,17 @@ function lockButtons() {
     box.checked = state.tools.includes(box.dataset.tool);
   }
   for (const button of menu.querySelectorAll("[data-check]")) {
-    button.disabled = locked || Boolean(state.active && (checking !== button.dataset.check || state.active.stopping));
+    const service = button.dataset.check;
+    const stop = checking === service;
+    guardAction(button, stop ? state.active.id : service, id =>
+      stop ? submit("cancel", {id}) : action("check", {service}));
+    const disable = locked || Boolean(state.active && (!stop || state.active.stopping || !state.active.cancellable));
+    // Disabling a focused button blurs it before the next snapshot can
+    // replace Check with Stop (or vice versa). Follow the same service.
+    if ((disable && document.activeElement === button) || restoreFocus?.dataset.check === service) restoreFocus = button;
+    button.disabled = disable;
   }
-  if (!busy && restoreFocus) {
+  if (restoreFocus && (!busy || (restoreFocus.dataset.check && !restoreFocus.disabled))) {
     if (document.activeElement === document.body || document.activeElement === menu) {
       const target = restoreFocus.disabled || !restoreFocus.isConnected ? $("#toolSearch") : restoreFocus;
       target.focus({preventScroll: true});
@@ -144,6 +160,7 @@ $("#tools").onclick = () => {
   $("#toolGroups").scrollTop = 0;
 };
 $("#closeTools").onclick = () => menu.close();
+menu.onclose = () => { restoreFocus = null; };
 $("#enableTools").onclick = event => change(visibleTools(), true, event.currentTarget);
 $("#disableTools").onclick = event => change(visibleTools(), false, event.currentTarget);
 $("#toolSearch").oninput = draw;
@@ -161,7 +178,7 @@ export function updateTools(data, busy, dispatch, send) {
   // Compare the values inside the latest service data. Each JSON response creates new
   // objects even if the contents are identical. Avoid rebuilding an open menu on every
   // poll.
-  const key = JSON.stringify([checking, data.services]);
+  const key = JSON.stringify([checking, checking && data.active.queued && data.active.position, data.services]);
   if (key !== previous) {
     previous = key;
     const states = Object.values(data.services);

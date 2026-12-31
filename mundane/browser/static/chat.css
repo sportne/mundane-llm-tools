@@ -70,6 +70,7 @@
 #toolGroups section > div { display: grid; grid-template-columns: minmax(150px, 37%) 1fr; gap: 15px; margin-top: 12px; overflow-wrap: anywhere; font-size: 13px; color: var(--muted) }
 #toolGroups code { color: var(--text); font-size: 12px }
 #toolGroups small, #exportMenu small { display: block; margin-top: 5px; color: var(--muted); font-size: 13px }
+#toolGroups .serviceHint { color: var(--ink); overflow-wrap: anywhere }
 #exportMenu { width: min(460px, 92vw) }
 #exportMenu [data-format] { width: 100%; justify-items: start; border: 1px solid var(--line); margin-top: 10px; text-align: left; padding: 11px 14px }
 #exportStatus:empty { display: none }

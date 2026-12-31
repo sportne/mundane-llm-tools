@@ -2,7 +2,7 @@
 
 This is where trusted configuration, repository guidance and command-specific
 tools come together. Chat owns its conversation across turns. Review builds
-one task from committed revisions. Doctor needs no workspace access.
+one task from committed revisions. Doctor probes only the selected targets.
 """
 
 import argparse
@@ -14,7 +14,7 @@ from pathlib import Path
 from . import commands, images
 from .agent import system_message
 from .client import Client, doctor
-from .config import load
+from .config import diagnostic_text, load, warn_permissions
 from .workspace import WorkspaceError, prepare
 from .diagnostics import Diagnostics, open_trace
 from .sessions import Session
@@ -33,12 +33,22 @@ def parse_args(argv):
     review = commands.add_parser("review", help="Review two Git commits")
     review.add_argument("base")
     review.add_argument("head")
-    doctor = commands.add_parser("doctor", help="Check model connectivity and tool calling")
+    doctor = commands.add_parser("doctor", help="Check the model, workspace or chat services",
+                                 description="By default, check model connectivity and tool calling.",
+                                 epilog="Timeout options apply to model and SSH checks. --retries applies only "
+                                        "to model checks. Service checks always use a 10-second connection "
+                                        "timeout, a 30-second response timeout and up to 2 retries.")
     discovery = doctor.add_mutually_exclusive_group()
     discovery.add_argument("--list", dest="list_models", action="store_true",
                            help="List models advertised by the primary endpoint without running them")
     discovery.add_argument("--probe-all", action="store_true",
                            help="Test native tool calling on every listed model (may incur charges)")
+    discovery.add_argument("--all", action="store_true",
+                           help="Check the workspace (SSH if configured), services and model (may incur charges)")
+    discovery.add_argument("--ssh", action="store_true", help="Check only the configured SSH workspace")
+    discovery.add_argument("--services", action="store_true", help="Check only the configured chat services")
+    discovery.add_argument("--service", metavar="NAME", help="Check only this configured chat service")
+    doctor.add_argument("--workspace", help="Override the workspace for --ssh or --all")
     chat = commands.add_parser("chat", help="Chat about the working tree")
     chat.add_argument("--resume", action="store_true", help="Continue the most recent compatible chat")
     migration = port.register(commands)
@@ -71,7 +81,10 @@ def parse_args(argv):
         command.add_argument("--connect-timeout-seconds", type=int, help="Connection timeout (default: 10)")
         command.add_argument("--timeout-seconds", type=int, help="Response inactivity timeout (default: 180)")
         command.add_argument("--retries", type=int, help="Transient retries, 0-5 (default: 2)")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.command == "doctor" and args.workspace is not None and not (args.ssh or args.all):
+        doctor.error("--workspace requires --ssh or --all")
+    return args
 
 
 def chat(model, workspace, diagnostics, services, session, resume):
@@ -193,6 +206,9 @@ def chat(model, workspace, diagnostics, services, session, resume):
 def main(argv=None):
     args = parse_args(argv)
     try:
+        if args.command == "doctor" and (args.all or args.ssh or args.services or args.service is not None):
+            from .checks import run
+            return run(args)
         if args.command == "merge":
             request = merge.validate(args)
         model, access, options = load(args)
@@ -210,6 +226,7 @@ def main(argv=None):
                 if args.ssh:
                     from .merge.remote import connect as connect_merge
                     files = stack.enter_context(connect_merge(access, model, options.get("commands", {})))
+                    warn_permissions(files.access, remote=access)
                 else:
                     from .merge.host import Files
                     files = Files(access, **options)
@@ -228,6 +245,7 @@ def main(argv=None):
             if args.ssh:
                 from .ssh import connect
                 workspace = stack.enter_context(connect(access, model, base, head))
+                warn_permissions(workspace.access, remote=access, read_only=args.command == "review")
                 access = workspace.access
             else:
                 workspace = prepare(access, base, head)
@@ -250,7 +268,7 @@ def main(argv=None):
         progress("Cancelled.")
         return 130
     except (ValueError, RuntimeError, OSError, WorkspaceError) as error:
-        print(f"Error: {error}", file=sys.stderr)
+        print(f"Error: {diagnostic_text(error)}", file=sys.stderr)
         return 1
     return 0
 

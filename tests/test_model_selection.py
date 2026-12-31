@@ -120,14 +120,41 @@ class ModelSelectionTests(unittest.TestCase):
         self.assertEqual(resumed["messages"][-2]["content"], "Delegated.")
         self.assertNotIn("stop", resumed)
 
+    def test_mode_switches_between_turns_without_changing_the_translator(self):
+        root = self.enterContext(scratch_workspace())
+        questions = ("/mode\n/translator helper\n/mode translated\nExplain\n"
+                     "/tools off all\n/mode\n/tools on read_file\n/mode native\nContinue\n/translator\n")
+        result, requests = session(root, [{"text": "ANSWER: First."}, {"text": "ANSWER"}, {"text": "Second."}],
+                                   questions=questions)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Native mode", result.stderr)
+        self.assertIn("Translated mode", result.stderr)
+        self.assertIn("Translator paused: helper", result.stderr)
+        self.assertIn("Translator off: helper", result.stderr)
+        self.assertEqual([r["model"] for r in requests], ["reason", "helper", "reason"])
+        self.assertNotIn("tools", requests[0])
+        self.assertTrue(requests[2]["tools"])
+        self.assertEqual(requests[2]["messages"][-2]["content"], "First.")
+
+    def test_invalid_mode_does_not_send_a_message(self):
+        root = self.enterContext(scratch_workspace())
+        result, requests = session(root, [], questions="/mode translated extra\n")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("/mode native or /mode translated", result.stderr)
+        self.assertFalse(requests)
+
     def test_responses_rejects_delegation_before_contacting_provider(self):
         root = self.enterContext(scratch_workspace())
         provider = self.enterContext(running_provider([]))
         config = root / "config.toml"
         config.write_text(f'[model]\nname="reason"\nbase_url="{provider.url}"\napi="responses"\n', encoding="utf-8")
-        result = run_chat(config, "/translator --on\n")
-        self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertIn("Chat Completions", result.stderr)
+        result = run_chat(config, "/mode\n/mode native\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Responses API supports native mode only", result.stderr)
+        for command in ("/translator --on", "/mode translated"):
+            result = run_chat(config, command + "\n")
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("Chat Completions", result.stderr)
         self.assertFalse(provider.requests)
 
     def test_list_switch_and_reset_each_role_without_changing_config(self):

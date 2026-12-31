@@ -11,6 +11,7 @@ from dataclasses import asdict
 from pathlib import PurePosixPath, PureWindowsPath
 
 from .access import Access
+from .diagnostics import redact
 from .ssh_transport import Channel, Disconnected, archive, ssh_command
 from .interaction import NotDispatched, progress, waiting
 from .tools import Tool, tool_map
@@ -73,15 +74,16 @@ class Worker:
             channel, self.channel = self.channel, None
             channel.close()
 
-    def start(self, retry=""):
+    def start(self, retry="", *, secrets=()):
         try:
-            with waiting(retry or f"Connecting to {self.settings.host}", keep=bool(retry)):
+            with waiting(retry or f"Connecting to {redact(self.settings.host, secrets)}", keep=bool(retry)):
                 self.channel = Channel(self.command, self.model.timeout_seconds, self.settings.credentials)
                 reply = self.channel.exchange(self.request, self.payload)
         except OSError as error:
             raise WorkspaceError(f"Cannot start SSH: {error}") from error
         if "error" in reply:
-            raise WorkspaceError(f"Remote workspace failed: {reply['error']!r}")
+            reason = redact(str(reply["error"]), secrets)
+            raise WorkspaceError(f"Remote workspace failed: {reason!r}")
         ready = reply.get("ready")
         if not isinstance(ready, dict):
             raise Disconnected("Invalid SSH worker startup reply.")
@@ -92,6 +94,10 @@ class Worker:
             if self.identity is not None and identity != self.identity:
                 raise WorkspaceError("Remote workspace changed. Restart before continuing.")
             workspace = self.workspace(ready)
+            version = ready["python"]
+            if not isinstance(version, list) or len(version) != 3 or any(type(n) is not int for n in version):
+                raise ValueError
+            self.python_version = ".".join(map(str, version))
             if self.request["base"] is not None:
                 self.request.update(base=ready["base"], head=ready["head"], merge_base=False)
             self.identity = identity
@@ -168,11 +174,12 @@ class Worker:
 
 
 @contextmanager
-def connect(settings, model, base=None, head=None, *, merge_base=False):
+def connect(settings, model, base=None, head=None, *, merge_base=False, secrets=()):
     worker = Worker(settings, model, base, head, merge_base=merge_base)
     try:
-        workspace = worker.start()
-        progress(f"SSH workspace on {settings.host} at {str(workspace.access.workspace)!r}")
+        workspace = worker.start(secrets=secrets)
+        root = redact(str(workspace.access.workspace), secrets)
+        progress(f"SSH workspace on {redact(settings.host, secrets)} at {root!r}")
         yield workspace
     finally:
         worker.close()

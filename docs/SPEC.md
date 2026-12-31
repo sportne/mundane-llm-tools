@@ -265,9 +265,18 @@ produce a diagnostic on stderr and a nonzero exit status.
 
 ### Endpoint diagnostics
 
-`doctor` checks the configured tool caller with a synthetic request.
+By default, `doctor` checks the configured tool caller with a synthetic request.
 Check the handoff too when a translator is configured. Never send project
 data or run workspace tools. Identify the failing step and exit nonzero.
+
+Use `doctor --ssh` to start the worker and inspect its workspace grants.
+`doctor --services` probes configured chat services with the same read-only
+requests as the browser's **Check** buttons. `doctor --service NAME`
+selects one service. These targeted checks work without a model.
+`doctor --all` validates history settings and checks the workspace,
+configured services and model workflow independently. Use the SSH
+workspace when configured, otherwise the local workspace.
+Continue independent checks after a failure. Exit nonzero if any failed.
 
 [Model discovery](interactive.md#discover-models) uses the primary
 endpoint's `GET /models` without requiring a model name or translator.
@@ -849,12 +858,14 @@ or use `--workspace` to select configuration.
 
 Merge nested tables by field, including each service. Replace lists
 as a unit. An empty list revokes the inherited grant. Apply CLI flags
-last. Reject unknown keys in `[access]` and name them in the error.
+last. Reject unknown keys in `[access]` and identify likely misspellings.
+Report TOML error locations where available without quoting source lines.
+Warn on local workspace commands when `[ssh]` is set and `--ssh` is absent.
 Changing a `base_url` with inherited credentials requires setting the
 corresponding `api_key_env` or `token_env` explicitly in the override.
 Check this before merging, including a separate port review endpoint.
 
-Only chat uses service settings. Keep [the sample config](../config.example.toml)
+Chat and explicit service checks use service settings. Keep [the sample config](../config.example.toml)
 usable for read-only chat. See [configuration](configuration.md) for
 supported options and defaults.
 
@@ -866,9 +877,11 @@ have independent key settings. Use Bearer authentication for keyed models
 and [services](tools.md#optional-services-for-chat) except GitLab, which
 uses `PRIVATE-TOKEN`.
 
-- If a named model key is missing or empty, fail before sending a request
-  and identify the missing variable. For a service with a missing token,
-  warn and disable only its tools. A 401 or 403 should identify the service
+- If a named model key is missing or empty, fail before sending a request.
+  For a service with a missing token, warn and disable only its tools.
+  Identify the credential setting without echoing its contents, since a
+  user might paste a key in place of a variable name.
+  A 401 or 403 should identify the service
   and status without printing request headers or retrying with other keys.
 - Bind credentials to the configured HTTPS endpoint. Refuse HTTP redirects,
   including attachment downloads. An endpoint override must

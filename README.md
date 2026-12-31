@@ -51,9 +51,26 @@ python -m mundane chat --config config.example.toml --model MODEL_ID
 ```
 
 Ask “Read mundane/tools/edits.py. When does chat ask before writing?”
-Try `/tools`, then `/exit`. These commands load only the
+Try `/tools` and `/mode`, then `/exit`. These commands load only the
 [example config](config.example.toml). Chat can read this checkout and
 has no write access. The endpoint receives your prompts and tool results.
+
+## Check your setup
+
+Use the same `--config FILE` you plan to use for chat. Omit it to use
+the default configuration files. Choose a check for the part you need.
+
+| Command | What it checks |
+| --- | --- |
+| `python -m mundane doctor --ssh` | Connect to the configured SSH host and start the workspace worker. |
+| `python -m mundane doctor --service gitlab` | Check one configured service without contacting a model. |
+| `python -m mundane doctor --services` | Check all configured chat services. |
+| `python -m mundane doctor --all` | Check the workspace, configured services and model workflow. This sends a model probe and can incur charges. |
+
+For ordinary workspace commands, including `python -m mundane.browser`,
+add `--ssh` to use the remote workspace. In the browser, open **Tools**
+and select **Check** beside a service to test its connection.
+See [troubleshooting](docs/troubleshooting.md) for common setup problems.
 
 ## Use your own project
 

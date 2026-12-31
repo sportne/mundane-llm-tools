@@ -11,11 +11,13 @@ import re
 import time
 
 from . import interaction
+from .client import EndpointError
 from .context import next_message
 from .delegated import has_tool_request, instructions, translate
 from .diagnostics import redact
 from .interaction import check_cancelled, progress, tool_started, track_context, write_result
 from .tools import ARGUMENTS, tool_error, tool_schemas, unpack_call
+from .tools.remote import service_failure
 
 
 def system_message(model, text, tools):
@@ -99,6 +101,9 @@ def execute_tool(tool, context, raw, call_id, diagnostics, *, rejection=None, li
         result = f"Tool error: {reason}"
         if tool is not None and tool.writes:
             write_result(redact(result, diagnostics.secrets), failed=True)
+        elif isinstance(error, EndpointError):
+            # Print setup advice after the live footer clears, outside model feedback.
+            progress(service_failure(tool.client.name, error)[1])
         elif live:
             detail = "Permission denied." if isinstance(error, PermissionError) else "Check the tool request."
             progress(f"{tool.name if tool else 'Tool'} failed. {detail}")

@@ -7,8 +7,10 @@ bypasses discovery. HTTP clients look up credentials after merging settings.
 
 import os
 import re
+import sys
 import tomllib
 from dataclasses import dataclass, replace
+from difflib import get_close_matches
 from pathlib import Path
 
 from .access import Access, directory, grant_names, roots
@@ -65,18 +67,26 @@ def check_endpoint(previous, override, key):
         raise ValueError(f"Set {key} alongside the new base_url to avoid forwarding credentials.")
 
 
-def check_overrides(settings, data, *, discover, chat):
+def check_overrides(settings, data, *, discover, command, service):
     """Check the endpoints this command uses before merging away their origins."""
-    check_endpoint(settings.get("model"), data.get("model"), "api_key_env")
-    if not discover:
-        check_endpoint(settings.get("translator"), data.get("translator"), "api_key_env")
+    if command not in ("ssh", "services"):
+        check_endpoint(settings.get("model"), data.get("model"), "api_key_env")
+        if not discover:
+            check_endpoint(settings.get("translator"), data.get("translator"), "api_key_env")
     services = settings.get("services")
-    if chat and isinstance(services, dict) and isinstance(data.get("services"), dict):
+    if (command in ("chat", "services", "all") and isinstance(services, dict)
+            and isinstance(data.get("services"), dict)):
         for name, override in data["services"].items():
-            check_endpoint(services.get(name), override, "token_env")
+            if service is None or name == service:
+                check_endpoint(services.get(name), override, "token_env")
 
 
-def read_settings(explicit, *, discover, command):
+def diagnostic_text(value):
+    """Keep a path or error on one line without terminal control sequences."""
+    return "".join(c if c.isprintable() else repr(c)[1:-1] for c in str(value))
+
+
+def read_settings(explicit, *, discover, command, service=None):
     """Read each file once and keep both default write targets, even if absent."""
     launch = Path.cwd()
     home = Path.home() / ".mundane" / "config.toml"
@@ -86,34 +96,48 @@ def read_settings(explicit, *, discover, command):
     settings = {}
     config = None
     for candidate in candidates:
-        if not explicit:
-            try:
-                candidate.lstat()
-            except FileNotFoundError:
-                continue
+        source = diagnostic_text(candidate)
         try:
+            if not explicit:
+                try:
+                    candidate.lstat()
+                except FileNotFoundError:
+                    continue
             path = candidate.resolve(strict=True)
             if config and path.samefile(config):
                 continue
             with path.open("rb") as stream:
                 data = tomllib.load(stream)
+        except tomllib.TOMLDecodeError as error:
+            # The parser can quote keys or values. Show just the location,
+            # including on Python 3.11 where there are no lineno/colno fields.
+            position = re.search(r"\(at (line \d+, column \d+|end of document)\)$", str(error))
+            where = " at " + position[1] if position else ""
+            raise ValueError(f"Invalid TOML in {source}{where}. Check quotes, tables and duplicate keys.") from None
+        except UnicodeDecodeError:
+            raise ValueError(f"Save {source} as UTF-8 TOML.") from None
+        except FileNotFoundError:
+            raise ValueError(f"Configuration file not found: {source}. Check --config.") from None
+        except PermissionError:
+            raise ValueError(f"Cannot read configuration {source}. Check file permissions.") from None
         except (OSError, RuntimeError, ValueError):
-            raise ValueError(f"Cannot read TOML configuration {candidate}. Check --config.") from None
-        if not isinstance(data.get("access", {}), dict):
-            raise ValueError(f"Invalid [access] settings in {candidate}.")
-        if command == "chat" and not isinstance(data.get("services", {}), dict):
-            raise ValueError(f"Invalid [services] settings in {candidate}.")
+            raise ValueError(f"Cannot read TOML configuration {source}. Check --config.") from None
+        if command != "services" and not isinstance(data.get("access", {}), dict):
+            raise ValueError(f"Invalid [access] settings in {source}.")
+        if command in ("chat", "all", "services") and not isinstance(data.get("services", {}), dict):
+            raise ValueError(f"Invalid [services] settings in {source}.")
         if command == "port" and not isinstance(data.get("port", {}), dict):
-            raise ValueError(f"Invalid [port] settings in {candidate}.")
+            raise ValueError(f"Invalid [port] settings in {source}.")
         if config:
-            check_overrides(settings, data, discover=discover, chat=command == "chat")
+            check_overrides(settings, data, discover=discover, command=command, service=service)
             if command == "port":
                 check_endpoint(settings.get("port", {}).get("review_model"),
                                data.get("port", {}).get("review_model"), "api_key_env")
         merge(settings, data)
         config = path
     if not config:
-        raise ValueError(f"No configuration found at {home} or {local}. Check --config.")
+        locations = " or ".join(map(diagnostic_text, defaults))
+        raise ValueError(f"No configuration found at {locations}. Check --config.")
     # Standalone configs keep their existing file-relative paths.
     base = launch
     if explicit and not any(p.exists() and config.samefile(p) for p in defaults):
@@ -181,43 +205,102 @@ def ssh_settings(args, data, access, config, days):
     return SSHSettings(host, python, path, access, config, days, credential_names(data))
 
 
-def load(args):
-    """Return the model, workspace settings and command-specific options.
+def warning(message):
+    print("Warning: " + message, file=sys.stderr)
 
-    Chat gets service definitions. Port gets migration settings and the
-    names of credential variables used to redact diagnostics. Port setup
-    can run without a model, and doctor needs no workspace.
-    """
-    discover = args.command == "doctor" and (args.list_models or args.probe_all)
-    data, config, base, defaults = read_settings(args.config, discover=discover, command=args.command)
-    model = None
-    if args.command != "port" or (not args.setup and ("model" in data or args.name or args.base_url)):
-        model = load_model(data.get("model", {}), "model", args, discover=discover)
-        if not discover and "translator" in data:
-            translator = load_model(data["translator"], "translator")
-            model = replace(model, translator=translator)
-    access = data.get("access", {})
-    unknown = access.keys() - {"readable_dirs", "writable_dirs", "write_approval"}
+
+def suggestion(unknown, allowed, *, name_typo=False):
+    # Keep unknown names out of warnings. In access errors identify only
+    # likely misspellings, never arbitrary keys or control characters.
+    for key in sorted(unknown):
+        matches = get_close_matches(key[:64], sorted(allowed), n=1, cutoff=0.75)
+        if matches:
+            detail = f" Unrecognized {key}." if name_typo and re.fullmatch("[a-z_]{1,32}", key) else ""
+            return detail + f" Did you mean {matches[0]}?"
+    return ""
+
+
+def warn_sections(data, warn):
+    sections = {"model", "translator", "access", "history", "ssh", "services", "port"}
+    unknown = data.keys() - sections
     if unknown:
-        raise ValueError(f"Unknown [access] settings: {', '.join(sorted(unknown))}.")
+        warn("Unrecognized top-level configuration. Check the table names." + suggestion(unknown, sections))
+
+
+def warn_service_url(name, settings, warn):
+    suffixes = {"gitlab": ("/api/v4",), "bitbucket": ("/rest/api/1.0", "/rest/api/latest"),
+                "jira": ("/rest/api", "/rest/api/2", "/rest/api/3"),
+                "confluence": ("/rest/api",), "sonarqube": ("/api",)}
+    url = settings.get("base_url") if isinstance(settings, dict) else None
+    if isinstance(url, str) and url.rstrip("/").lower().endswith(suffixes.get(name, ())):
+        warn(f"Check services.{name}.base_url. Keep the deployment path and omit the API suffix.")
+
+
+def warn_permissions(access, warn=warning, remote=None, *, read_only=False):
+    """Compare requested grants with those effective on the workspace host."""
+    for key, paths in (("readable_dirs", access.readable), ("writable_dirs", access.writable)):
+        if read_only and key == "writable_dirs":
+            continue
+        requested = remote.access.get(key) if remote else paths
+        if requested and not access.relative_roots(paths):
+            warn(f"No access.{key} grants apply here. Check --workspace and the configured directories.")
+    if not read_only and access.writable and access.write_approval == "disabled":
+        warn("Writable directories are configured but access.write_approval disables edits.")
+
+
+def configured_model(args, data, *, discover=False):
+    model = load_model(data.get("model", {}), "model", args, discover=discover)
+    if not discover and "translator" in data:
+        model = replace(model, translator=load_model(data["translator"], "translator"))
+    return model
+
+
+def access_settings(data):
+    access = data.get("access", {})
+    allowed = {"readable_dirs", "writable_dirs", "write_approval"}
+    unknown = access.keys() - allowed
+    if unknown:
+        raise ValueError("Unknown [access] settings." + suggestion(unknown, allowed, name_typo=True))
     approval = access.get("write_approval", "always")
     if approval not in ("always", "never", "disabled"):
         raise ValueError("access.write_approval must be always, never or disabled.")
+    return access
+
+
+def workspace_settings(args, data, config, base, defaults, *, remote):
+    access = access_settings(data)
+    days = history_days(data.get("history", {})) if args.command == "chat" else 0
+    if remote:
+        # Remote paths must reach the worker unchanged, even across OSes.
+        return ssh_settings(args, data, access, config, days)
+    root = Path(args.workspace) if args.workspace is not None else Path.cwd()
+    return Access(directory(root, "--workspace"), roots(access, "readable_dirs", base),
+                  roots(access, "writable_dirs", base), config, default_configs=defaults,
+                  write_approval=access.get("write_approval", "always"), history_days=days)
+
+
+def load(args, *, warn=warning):
+    """Return the model, workspace settings and command-specific options."""
+    discover = args.command == "doctor" and (args.list_models or args.probe_all)
+    data, config, base, defaults = read_settings(args.config, discover=discover, command=args.command)
+    warn_sections(data, warn)
+    remote = getattr(args, "ssh", False)
+    if args.command != "doctor" and "ssh" in data and not remote:
+        warn("Using a local workspace. Add --ssh to use the configured [ssh] workspace.")
+    if args.command == "chat":
+        for name, settings in data.get("services", {}).items():
+            warn_service_url(name, settings, warn)
+    model = None
+    if args.command != "port" or (not args.setup and ("model" in data or args.name or args.base_url)):
+        model = configured_model(args, data, discover=discover)
     if args.command == "doctor":
+        access_settings(data)
         return model, None, {}
     if args.command not in ("chat", "review", "port", "merge"):
         raise ValueError(f"Unsupported command: {args.command}")
-    days = history_days(data.get("history", {})) if args.command == "chat" else 0
-    if getattr(args, "ssh", False):
-        # Remote paths must reach the worker unchanged, even across OSes.
-        permissions = ssh_settings(args, data, access, config, days)
-    else:
-        root = Path(args.workspace) if args.workspace is not None else Path.cwd()
-        permissions = Access(directory(root, "--workspace"),
-                             roots(access, "readable_dirs", base),
-                             roots(access, "writable_dirs", base),
-                             config, write_approval=approval, default_configs=defaults,
-                             history_days=days)
+    permissions = workspace_settings(args, data, config, base, defaults, remote=remote)
+    if not remote:
+        warn_permissions(permissions, warn, read_only=args.command == "review")
     if args.command == "merge" and getattr(args, "check", None):
         port = data.get("port", {})
         if not isinstance(port, dict):
@@ -235,8 +318,12 @@ def load_model(settings, section, args=None, *, discover=False):
         allowed.update(("stream", "display"))
     if args:
         allowed.update(("max_rounds", "tokens_per_minute", "compaction_buffer_percent"))
-    if not isinstance(settings, dict) or settings.keys() - allowed:
-        raise ValueError(f"Invalid [{section}] settings. Use api_key_env for credentials.")
+    if not isinstance(settings, dict):
+        raise ValueError(f"Invalid [{section}] settings. Use a TOML table.")
+    unknown = settings.keys() - allowed
+    if unknown:
+        raise ValueError(f"Invalid [{section}] settings. Use api_key_env for credentials."
+                         + suggestion(unknown, allowed))
     for name in ("name", "base_url", "context_window", "max_rounds", "timeout_seconds",
                  "connect_timeout_seconds", "retries", "tokens_per_minute",
                  "compaction_buffer_percent", "max_output_tokens"):

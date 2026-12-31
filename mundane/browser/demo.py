@@ -27,11 +27,14 @@ class DemoJira:
         with waiting("Checking simulated Jira"):
             pause(0.35)
         if route == "rest/api/2/myself":
-            return {"name": "demo"}
+            return {"key": "demo"}
         issue = {"key": "STOCK-42", "fields": {"summary": "Allow orders for the last item"}}
         if route == "rest/api/2/search":
             return {"total": 1, "issues": [issue]}
         return issue
+
+    # The offline fixture has no private fields to redact.
+    _request = fetch
 
 
 # Choose a scripted reply from the conversation so the normal chat loop, tool calls and

@@ -69,6 +69,7 @@ class TransportTests(unittest.TestCase):
         ready = channel.exchange({"workspace": str(self.root), "access": {}, "interactive": False,
                                   "base": None, "head": None}, data)
         self.assertIn("read_file", ready["ready"]["tools"])
+        self.assertEqual(ready["ready"]["python"], list(sys.version_info[:3]))
         denied = channel.exchange({"tool": "write_file", "arguments": {}})
         self.assertIn("unavailable", denied["error"])
         invalid = channel.exchange({"tool": "read_file", "arguments": {"path": ".", "extra": 1}})
@@ -148,17 +149,65 @@ class TransportTests(unittest.TestCase):
     def test_ssh_failures_report_one_reason(self):
         for diagnostic, startup, expected in [
                 ("Connection timed out during banner exchange", True, "SSH connection timed out"),
-                ("user@timeout-vm: Permission denied (publickey).", True, "Permission denied"),
+                ("Read from remote host vm: Connection timed out", False, "SSH connection timed out"),
+                ("ssh_dispatch_run_fatal: Connection to vm port 22: Connection timed out", True, "SSH connection timed out"),
+                ("agent refused operation\nTimeout, server vm not responding.", True, "SSH connection timed out"),
+                ("Connection to vm port 22 timed out", True, "SSH connection timed out"),
+                ("ssh: connect to host vm port 2222: Operation timed out", True, "SSH connection timed out"),
+                ("Idle sessions are timed out after 15 minutes\nPermission denied", True, "SSH authentication"),
+                ("Notice: connection timed out after idle period", False, "SSH connection lost"),
+                ("Welcome! Operation timed out", True, "BatchMode=yes"),
+                ("Timeout, server sample not responding.", False, "SSH connection timed out"),
+                ("user@timeout-vm: Permission denied (publickey).", True, "Permission denied.*SSH agent"),
+                ("Received disconnect: Too many authentication failures", True, "SSH agent.*IdentitiesOnly"),
+                ("No supported authentication methods available", True, "SSH authentication"),
+                ("sign_and_send_pubkey: signing failed: agent refused operation", True, "SSH agent"),
+                ("Bad owner or permissions on /secret/.ssh/config", True, "permissions.*SSH config"),
+                ("Could not open user config file /secret: Permission denied", True, "permissions.*SSH config"),
+                ("Bad configuration option: xx", True, "Invalid OpenSSH configuration"),
+                ("Host key verification failed.", True, "Verify the host fingerprint"),
+                ("REMOTE HOST IDENTIFICATION HAS CHANGED!\nConnection closed.", True, "Verify the host fingerprint"),
+                ("Could not resolve hostname bad", True, "OpenSSH alias"),
+                ("ssh: connect to host sun port 22: Connection refused", True, "SSH port"),
+                ("Certificate invalid: expired", True, "SSH certificate.*validity"),
+                ("unexpected banner", True, "BatchMode=yes"),
                 ("Connection closed by remote host.", False, "SSH connection lost")]:
             with self.subTest(diagnostic=diagnostic), redirect_stderr(io.StringIO()) as err:
-                script = f"import sys; print({diagnostic!r}, file=sys.stderr); sys.exit(255)"
+                script = f"import sys; print('private-host\\n' + {diagnostic!r}, file=sys.stderr); sys.exit(255)"
                 channel = Channel([sys.executable, "-c", script], 10)
                 try:
-                    with self.assertRaisesRegex(Disconnected, expected):
+                    with self.assertRaisesRegex(Disconnected, expected) as raised:
                         channel.exchange({}, b"payload" if startup else None)
+                    self.assertNotIn("private-host", str(raised.exception))
                 finally:
                     channel.close()
                 self.assertEqual(err.getvalue(), "")
+
+    def test_unexpected_stdout_hints_at_shell_banners_only_on_startup(self):
+        script = "import sys; print('private banner'); sys.stdin.buffer.readline()"
+        for payload in (b"payload", None):
+            channel = Channel([sys.executable, "-u", "-c", script], 10)
+            try:
+                with self.assertRaisesRegex(Disconnected, "Invalid SSH worker reply") as raised:
+                    channel.exchange({}, payload)
+                message = str(raised.exception)
+                self.assertNotIn("private banner", message)
+                self.assertEqual("shell startup" in message, payload is not None)
+            finally:
+                channel.close()
+
+    def test_remote_startup_errors_after_successful_ssh_login(self):
+        for detail, expected in [
+                ("PermissionError: Permission denied: worker.pyz", "temporary directory"),
+                ("OSError: [Errno 110] Connection timed out", "ssh.python"),
+                ("Load key: invalid format\nsh: python3: command not found", "Remote Python unavailable")]:
+            script = f"import sys; print({detail!r}, file=sys.stderr); sys.exit(1)"
+            channel = Channel([sys.executable, "-c", script], 10)
+            try:
+                with self.assertRaisesRegex(Disconnected, expected):
+                    channel.exchange({}, b"payload")
+            finally:
+                channel.close()
 
     def test_unexpected_shutdown_still_warns_about_cleanup(self):
         script = "import sys; sys.stdin.read(); sys.exit(1)"
@@ -230,6 +279,17 @@ class WorkerTests(unittest.TestCase):
     def test_attach_is_local_only(self):
         self.assertEqual(self.chat([], "/attach photo.png\n", interactive=False, expected=1), [])
         self.assertIn("unavailable in SSH", self.err.getvalue())
+
+    def test_chat_warns_when_remote_grant_is_outside_workspace(self):
+        (self.root / "other").mkdir()
+        config = self.root / "config.toml"
+        config.write_text('[model]\nbase_url="http://localhost"\nname="test"\n'
+                          '[access]\nreadable_dirs=["../other"]\nwritable_dirs=["."]\n'
+                          '[ssh]\nhost="example-host"\nworkspace=' + json.dumps(str(self.remote)))
+        with patch("sys.stdin", io.StringIO("/exit\n")):
+            self.assertEqual(main(["chat", "--no-fixed", "--ssh", "--config", str(config)]), 0)
+        self.assertIn("No access.readable_dirs grants apply", self.err.getvalue())
+        self.assertNotIn("No access.writable_dirs grants apply", self.err.getvalue())
 
     def test_identical_model_requests_for_local_and_ssh_in_both_modes(self):
         for delegated in (False, True):

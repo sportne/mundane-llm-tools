@@ -1,5 +1,5 @@
 import { element } from "./format.js";
-import { jobPage, ownerOf, sessionLocation, sessionPath } from "./live.js";
+import { jobPage, ownerOf, queueLabel, sessionLocation, sessionPath } from "./live.js";
 
 const $ = selector => document.querySelector(selector);
 const dialog = $("#dialog");
@@ -102,21 +102,19 @@ $("#dismiss").onclick = () => dialog.close();
 // Discovery is optional. Some endpoints accept a model ID but do not offer a catalog.
 let role, restoreFocus;
 const modelName = $("#modelName");
-function selectedModel() {
-  return role === "primary" ? state.model : state.translator;
+function selectedModel(data = state) {
+  return role === "primary" ? data.model : data.translator;
 }
 
-function chooseRole(next, focus = true) {
+function chooseRole(next) {
   role = next;
   for (const button of document.querySelectorAll("#modelRoles [data-role]")) {
     button.setAttribute("aria-pressed", String(button.dataset.role === role));
   }
   $("#modelList").replaceChildren();
   modelName.value = selectedModel() || "";
-  if (focus) {
-    modelName.focus();
-    modelName.select();
-  }
+  modelName.focus();
+  modelName.select();
   modelStatus();
   modelControls();
 }
@@ -130,13 +128,15 @@ function modelControls() {
   if (!dialog.open || $("#modelPicker").hidden) return;
   for (const button of document.querySelectorAll("#modelPicker button")) button.disabled = disabled;
   $("#modelRoles").hidden = !state.canDelegate;
-  $("#delegation").checked = Boolean(state.delegated);
+  $("#nativeMode").checked = !state.delegated;
+  $("#translatedMode").checked = Boolean(state.delegated);
   const pending = role === "translator" && modelName.value.trim() !== selectedModel();
-  $("#delegation").disabled = disabled || !state.canDelegate || pending;
+  $("#nativeMode").disabled = $("#translatedMode").disabled = disabled || !state.canDelegate || pending;
   const translator = state.translatorConfigured ? "the configured translator endpoint" : "the primary endpoint";
-  $("#modeInfo").textContent = !state.canDelegate ? "Responses uses native tool calling." :
+  $("#modeInfo").textContent = !state.canDelegate ? "The Responses API supports native mode only." :
     state.delegated ? "Primary replies and tool definitions go to " + state.translator + " on " + translator + "." :
-    "Native tool calling. Translation would send primary replies and tool definitions to " + state.translator + " on " + translator + ".";
+    "Translation sends primary replies and tool definitions to " + state.translator + " on " + translator +
+      ". Earlier tool calls stay as text even if you switch back.";
   if (state.delegated && !state.tools.length) {
     $("#modeInfo").textContent = "Translation paused in chat. Enabling a tool resumes translation with " +
       state.translator + " on " + translator + ".";
@@ -284,15 +284,12 @@ export function setupSessions(data, action, change) {
   $("#newChat").onclick = () => leave();
   $("#refreshList").onclick = () => action("refresh");
   $("#models").onclick = () => {
-    ask("Choose models", "Changes apply to this chat across tabs. Review and migration use the primary chat. Your config stays unchanged.", "");
+    ask("Models and tool calling", "Mode changes take effect immediately. Select Use model to apply an ID. " +
+      "Both affect this chat across tabs. Review and migration use the primary chat. Your config stays unchanged.", "");
     $("#modelPicker").hidden = false;
     chooseRole("primary");
   };
-  function modelAction(operation, options) {
-    restoreFocus = document.activeElement;
-    action(operation, options);
-  }
-  $("#delegation").onchange = event => modelAction("delegation", {enabled: event.target.checked});
+  $("#toolMode").onchange = event => action("delegation", {enabled: event.target.value === "translated"});
   for (const button of document.querySelectorAll("#modelRoles [data-role]")) {
     button.onclick = () => chooseRole(button.dataset.role);
   }
@@ -300,9 +297,9 @@ export function setupSessions(data, action, change) {
   modelName.onkeydown = event => {
     if (event.key === "Enter" && !event.isComposing) $("#applyModel").click();
   };
-  $("#discoverModels").onclick = () => modelAction("models", {role});
-  $("#applyModel").onclick = () => modelAction("model", {role, name: modelName.value.trim()});
-  $("#resetModel").onclick = () => modelAction("model", {role, name: null});
+  $("#discoverModels").onclick = () => action("models", {role});
+  $("#applyModel").onclick = () => action("model", {role, name: modelName.value.trim()});
+  $("#resetModel").onclick = () => action("model", {role, name: null});
   $("#compact").onclick = () => ask("Compact context?", "Ask the model to summarize this chat. The visible transcript stays here. " +
     (data.days || current?.kept ? "The summary will be saved automatically." : "After saving, reopening loads the summary and any later messages."),
     "Compact", () => action("compact"));
@@ -343,28 +340,32 @@ export function updateSessions(data) {
   const previous = state;
   state = data;
   const paused = data.delegated && !data.tools.length;
-  $("#model").textContent = paused ? data.model + " · Translator paused" :
-    data.delegated ? data.model + " + " + data.translator : data.model;
-  $("#models").title = "Choose models · " + $("#model").textContent;
+  $("#model").textContent = paused ? "Translation paused · " + data.model :
+    data.delegated ? "Translated · " + data.model + " + " + data.translator : "Native · " + data.model;
+  $("#models").title = "Choose models and tool calling mode · " + $("#model").textContent;
   const configured = data.window.toLocaleString() + " configured tokens";
   const mismatch = data.primaryContext && data.primaryContext !== data.window ?
     " Catalog reports " + data.primaryContext.toLocaleString() + " for " + data.model + "." : "";
   $("#tokens").textContent = data.used.toLocaleString() + " estimated / " + configured + "." + mismatch;
   $("#modelContext").textContent = "Context stays at " + configured + " when you switch." + mismatch;
   if (dialog.open && !$("#modelPicker").hidden) {
-    const result = data.result;
-    if (data.active) $("#modelStatus").textContent = labels[data.active.action] || "Workspace busy…";
-    else if (result && result.id !== previous?.result?.id) {
-      const before = role === "primary" ? previous?.model : previous?.translator;
-      if (result.action === "delegation" && result.error) $("#modelStatus").textContent = result.error;
-      else if (result.role !== role) modelStatus();
-      else if (result.error) $("#modelStatus").textContent = result.error;
-      else if (result.action === "models") showModels(result.models);
-      else if (result.action === "model") {
-        // Another tab can change the active model while an ID is being typed.
-        if ([before, selectedModel()].includes(modelName.value.trim())) chooseRole(role, false);
-        else $("#modelStatus").textContent = "Now using " + selectedModel() + ". Your edit is still here.";
-      }
+    // Another tab may change both the model and the mode between polls. The
+    // latest action alone cannot tell us whether this field needs updating.
+    const before = selectedModel(previous);
+    const changed = before !== selectedModel();
+    if (changed) {
+      $("#modelList").replaceChildren();
+      if (modelName.value.trim() === before) modelName.value = selectedModel();
+    }
+    const {active, result} = data;
+    const status = $("#modelStatus");
+    if (active) status.textContent = active.queued ? queueLabel(active) : labels[active.action] || "Workspace busy…";
+    else if (changed || (result && result.id !== previous?.result?.id)) {
+      if (result?.error && (result.action === "delegation" || result.role === role)) status.textContent = result.error;
+      else if (result?.action === "models" && result.role === role) showModels(result.models);
+      else if (changed && modelName.value.trim() !== selectedModel()) {
+        status.textContent = "Now using " + selectedModel() + ". Your edit is still here.";
+      } else modelStatus();
     }
   }
   current = data.sessions.find(item => item.id === data.selected);
@@ -398,6 +399,8 @@ export function sessionControls(busy) {
   $("#save").disabled = busy || !state.completed || (current?.kept && !state.dirty);
   busy = busy || Boolean(state.pendingInput);
   const changed = disabled !== busy;
+  // Jobs started in another tab can disable the focused control too.
+  if (changed && busy && $("#modelPicker").contains(document.activeElement)) restoreFocus = document.activeElement;
   disabled = busy;
   modelControls();
   if (!busy && restoreFocus) {

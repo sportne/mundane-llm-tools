@@ -47,6 +47,8 @@ class MenuTests(unittest.TestCase):
         self.assertIn("> /compact", screen)
         self.assertEqual(self.submit(["/", "up", "\r"])[0], "/quit")
         self.assertEqual(self.submit(["/", "m", "\t", "\r"])[0], "/models")
+        self.assertEqual(self.submit("/mode\t\r")[0], "/mode")
+        self.assertIn("/mode translated", self.submit("/mode native\r")[1])
         self.assertEqual(self.submit("/model\r")[0], "/model")
         self.assertEqual(self.submit("/model org/name\r")[0], "/model org/name")
         self.assertEqual(self.submit("/attach sample file.png\r")[0], "/attach sample file.png")

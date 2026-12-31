@@ -141,7 +141,7 @@ class Chat(MigrationActions, Operations):
         expected = {name for name, tool in self.tools.available.items() if not (readonly and tool.writes)}
         if other.tools.available.keys() != expected or (readonly and other.info["writeTools"]):
             raise ValueError("The available tools changed. Restart the browser server.")
-        for key in ("demo", "demoGit", "simulated"):
+        for key in ("demo", "demoGit", "simulated", "setupWarnings"):
             if key in self.info:
                 other.info[key] = self.info[key]
         return other
@@ -218,10 +218,10 @@ class Chat(MigrationActions, Operations):
                 return None
             return self.turns.copy() if start is None else self.turns[start:start + PAGE_SIZE]
 
-    def service_result(self, name, status):
+    def service_result(self, name, status, hint):
         with self.lock:
             services = self.info["services"].copy()
-            services[name] = dict(services[name], status=status, checked=int(time.time() * 1000))
+            services[name] = dict(services[name], status=status, hint=hint, checked=int(time.time() * 1000))
             self.info["services"] = services
             self.revision += 1
 
@@ -301,15 +301,12 @@ class Chat(MigrationActions, Operations):
             else:
                 result["message"] = "The summary was longer. Context unchanged."
         elif action == "check":
-            try:
-                self.services[data["service"]].check()
-            except (OSError, ValueError, RuntimeError):
+            if not self.services[data["service"]].check():
                 # The connection already published a safe status. Do not
                 # include transport details in the chat or action result.
                 result["error"] = "Service check failed. See Tools for details."
             self.commit()
         elif action == "models":
-            result["role"] = data.get("role", "primary")
             target = endpoint(self.client, result["role"])
             entries = target.list_models()
             self.commit()
@@ -317,7 +314,6 @@ class Chat(MigrationActions, Operations):
             result["models"] = [[redact(entry["id"], session.credentials), *advertised(entry)]
                                 for entry in entries]
         elif action == "model":
-            result["role"] = data["role"]
             select_model(self.client, data["role"], data["name"], self.messages)
             result["message"] = f"{data['role'].title()} model updated."
         elif action == "delegation":
@@ -347,8 +343,15 @@ class Chat(MigrationActions, Operations):
         self.finish(result, activity_key="activity", activity_error=error)
         self.inputs.after_turn(answer is not None and not error and "error" not in result)
 
-    def cancel_waiting(self, data):
+    def action_result(self, data):
+        # The picker needs the role even when cancellation precedes manage().
         result = dict(action=data["action"], id=self.sequence)
+        if data["action"] in ("models", "model"):
+            result["role"] = data.get("role", "primary")
+        return result
+
+    def cancel_waiting(self, data):
+        result = self.action_result(data)
         error = "Cancelled before starting."
         if data["action"] == "chat":
             self.append_turn(data, None, error)
@@ -378,7 +381,7 @@ class Chat(MigrationActions, Operations):
             return merges.execute_merge(self, data["request"])
         if action in REVIEW_ACTIONS:
             return run_review(self, data)
-        result = dict(action=action, id=self.sequence)
+        result = self.action_result(data)
         previous_model = self.client.model.name
         answer = error = replacement = None
         try:

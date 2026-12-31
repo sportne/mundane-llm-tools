@@ -59,6 +59,29 @@ class ConcurrentChats(BrowserCase):
         self.assertEqual(state["turns"][-1]["answer"], answer)
         return state
 
+    def test_browser_launch_escapes_invalid_grant_path(self):
+        config = self.provider.write_config(self.root, access='writable_dirs=["bad\\u001b[2J\\nOK fake"]')
+        with redirect_stderr(io.StringIO()) as log:
+            self.assertEqual(main(["--config", str(config), "--no-open"]), 1)
+        self.assertIn(r"bad\x1b[2J\nOK fake", log.getvalue())
+        self.assertEqual(len(log.getvalue().splitlines()), 1)
+
+    def test_local_launch_explains_unused_ssh_across_chats_without_contacting_it(self):
+        config = self.provider.write_config(self.root, access='[ssh]\nhost="box"\nworkspace="/remote"')
+        args = ["--config", str(config), "--workspace", str(self.root), "--with-port", "--no-open"]
+        with (redirect_stderr(io.StringIO()) as log, patch("mundane.ssh.Worker") as worker,
+              patch("mundane.browser.__main__.serve") as serve):
+            self.assertEqual(main(args), 0)
+        worker.assert_not_called()
+        self.assertEqual(log.getvalue().count("--ssh"), 1)
+        self.chat = self.server.chat = serve.call_args.args[0]
+        warnings = self.request()["setupWarnings"]
+        self.assertIn("--ssh", " ".join(warnings))
+        self.assertEqual(self.on(self.open_chat())["setupWarnings"], warnings)
+        self.assertFalse(self.provider.requests)
+        self.turn("Hello", "Hi")
+        self.assertNotIn("--ssh", str(self.provider.requests))
+
     def test_registry_authentication_header_validation_and_capacity(self):
         self.request("/api/chats", Authorization="", status=403)
         self.request("/api/chats", {"action": "open"}, Origin="https://other.invalid", status=403)
@@ -279,6 +302,27 @@ class ConcurrentChats(BrowserCase):
         self.assertEqual(self.on(last)["turns"][-1]["answer"], "Third")
         self.assertEqual([r["messages"][-1]["content"] for r in self.provider.requests],
                          ["Take a moment", "Another", "Later"])
+
+    def test_cancel_model_actions_before_execution_preserves_picker_role(self):
+        other = self.open_chat()
+        discovery = dict(action="models", revision=self.request()["revision"])
+        first = self.request("/api/action", discovery, status=202)
+        for request in (dict(action="models"), dict(action="models", role="translator"),
+                        dict(action="model", role="translator", name="unused")):
+            with self.subTest(request=request):
+                body = dict(request, revision=self.on(other)["revision"])
+                self.on(other, "/api/action", body, status=202)
+                waiting = self.on(other)["active"]
+                self.assertTrue(waiting["queued"])
+                self.on(other, "/api/cancel", {"id": waiting["id"]}, status=202)
+                state = self.on(other)
+                self.assertEqual(state["result"]["role"], request.get("role", "primary"))
+                self.assertIn("Cancelled before starting", state["result"]["error"])
+                self.assertEqual(state["translator"], "test")
+        self.request("/api/cancel", {"id": first["id"]}, status=202)
+        self.chat.run_next()
+        self.assertEqual(self.request()["result"]["role"], "primary")
+        self.assertFalse(self.provider.requests)
 
     def test_cancel_waiting_image_turn_skips_provider_disk_and_future_context(self):
         self.configure(history_days=14)

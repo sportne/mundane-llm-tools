@@ -1,33 +1,6 @@
 """Observe the same read-only service clients as chat. Never send their URLs or credentials to the page."""
 
-import re
-
-from ..tools.remote import RemoteTool
-
-
-def check(client):
-    # Fixed, bounded GETs using the same authentication and redirect rules
-    # as the tools. Discard the response rather than returning account data.
-    name = client.name
-    if name == "bitbucket":
-        data = client.fetch("rest/api/1.0/projects", {"limit": 1})
-        if isinstance(data, dict) and isinstance(data.get("values"), list):
-            return "reachable"  # Public projects can also be listed anonymously.
-    else:
-        route = {"jira": "rest/api/2/myself", "gitlab": "api/v4/user",
-                 "confluence": "rest/api/user/current", "sonarqube": "api/authentication/validate"}[name]
-        data = client.fetch(route)
-        if isinstance(data, dict):
-            if name == "sonarqube":
-                if data.get("valid") is False:
-                    return "denied"
-                if data.get("valid") is True:
-                    return "verified"
-            elif name == "confluence" and data.get("type") == "anonymous":
-                return "denied"
-            elif any(data.get(key) for key in ("id", "username", "name", "key", "userKey", "accountId")):
-                return "verified"
-    return "unexpected"
+from ..tools.remote import RemoteTool, check_service, service_failure
 
 
 class Connection:
@@ -38,25 +11,19 @@ class Connection:
         self.name = client.name
         self.publish = publish
 
-    def request(self, operation):
+    def fetch(self, *args, **kwargs):
         try:
-            status, value = operation()
+            value = self.client.fetch(*args, **kwargs)
         except (OSError, ValueError, RuntimeError) as error:
-            code = re.search(r"returned HTTP (\d{3})", str(error))
-            if code:
-                status = "denied" if code[1] in ("401", "403") else "HTTP " + code[1]
-            else:
-                status = "failed"
-            self.publish(self.name, status)
+            self.publish(self.name, *service_failure(self.name, error))
             raise
-        self.publish(self.name, status)
+        self.publish(self.name, "success", "")
         return value
 
-    def fetch(self, *args, **kwargs):
-        return self.request(lambda: ("success", self.client.fetch(*args, **kwargs)))
-
     def check(self):
-        self.request(lambda: (check(self.client), None))
+        status, hint = check_service(self.client)
+        self.publish(self.name, status, hint)
+        return status in ("verified", "reachable")
 
 
 # Several tools can share a service. Publish one status for that group so tools.js can show

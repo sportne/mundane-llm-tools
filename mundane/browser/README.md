@@ -439,7 +439,12 @@ An unapplied direction never becomes a new question by itself. Copy it
 before removing it to reuse the text. The preview can hide credentials.
 Pending messages survive page reloads but disappear when the server exits.
 
-## Checking service connections
+## Checking setup and service connections
+
+Review **Setup warnings** below the header before starting work. For
+example, if you configured SSH and launched without `--ssh`, Mundane
+uses a local workspace. Collapse the warnings to keep them within reach
+as you work. Restart with the corrected settings to apply them.
 
 Chat uses the same optional [services](../../docs/tools.md) as the CLI.
 The local Python process handles service authentication and requests,
@@ -452,6 +457,9 @@ token appears as disabled. Set the configured environment variable and
 restart to enable it. **Not checked** means no request has run yet.
 **Check** sends a fixed read-only request through the configured client.
 Neither launching the app nor opening the menu probes a service.
+When a check or request fails, look under the service name for guidance
+on the endpoint, credentials or connection. An error can have several
+causes, so check the suggested settings before retrying.
 The timestamp reflects the latest check or tool request. A successful
 request cannot confirm access to every project or issue. Bitbucket's
 project listing can be public, so its check reports only **API reachable**.
@@ -528,10 +536,15 @@ the workspace is on an SSH host.
   **Use model** applies it to the current chat across tabs.
   **Use default** restores the startup choice for that role. These changes
   do not edit configuration files or change endpoint credentials.
-- Toggle **Use translator** to switch between native tool calling and a
-  second model that interprets tool requests. With no `[translator]`,
-  select the translator ID on the primary endpoint before enabling it.
-  Responses models use native tool calling only.
+- The model button shows the current tool calling mode. Between turns,
+  open it and select **Native** for direct tool calls or **Translated**
+  to have a translator interpret requests. Selecting a mode applies it
+  immediately across tabs for this chat. The translator receives
+  primary replies and tool definitions. Without `[translator]`, choose
+  its ID on the primary endpoint in **Translator**. The conversation
+  stays open. Earlier tool calls become text when you enable translation
+  and remain text if you switch back. The Responses API supports only
+  **Native**.
 
 To move between interfaces, use the same config, workspace and sufficient
 read access. Save and clear or close the chat before using `/load NAME` in

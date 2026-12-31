@@ -89,10 +89,12 @@ async function copyFolder(expected, denied = false) {
 async function sessions() {
   const state = {
     name: "Fixture", workspace: ".", roots: ["."], writable: [], policy: "disabled",
+    setupWarnings: ["Using the local workspace. Pass --ssh for the remote workspace.", "Check <test>."],
     sessionRoot: "C:\\Chat data\\sessions\\",
     tools: ["read_file", "edit_file"], availableTools: ["read_file", "edit_file"], writeTools: ["edit_file"],
     descriptions: {read_file: "Read a file", edit_file: "Edit a file"}, configuredPolicy: "never",
-    services: {}, sessions: [], model: "Offline", defaultModel: "Offline", primaryRevision: 0,
+    services: {jira: {tools: [], status: "unchecked"}, gitlab: {tools: [], status: "missing"}},
+    sessions: [], model: "Offline", defaultModel: "Offline", primaryRevision: 0,
     withPort: true, withMerge: true, commands: ["build"], migrations: [], execution: "always",
     translator: "Helper", defaultTranslator: "Helper", delegated: true, canDelegate: true, window: 1000, used: 0,
     revision: 0, conversation: 0, turns: [], pageSize: 24, activity: null
@@ -108,8 +110,14 @@ async function sessions() {
   window.fetch = async (url, options) => {
     if (finished) return new Promise(() => {}); // Leave the last scheduled poll idle.
     if (url === "/api/cancel") {
-      cancelled = JSON.parse(options.body);
-      if (cancelled.id !== state.active?.id) return new Response(null, {status: 409});
+      const request = JSON.parse(options.body);
+      if (request.id !== state.active?.id) return new Response(null, {status: 409});
+      if (state.active.action === "check") {
+        state.active.stopping = true;
+        state.revision++;
+        return new Response(null, {status: 202});
+      }
+      cancelled = request;
       state.result = state.portResult = {id: cancelled.id, action: "port", message: "Migrations paused."};
       state.active = null;
       state.revision++;
@@ -124,10 +132,13 @@ async function sessions() {
       return new Response(null, {status: 202});
     }
     if (url === "/api/action") {
-      const {action, name, names, revision, role, enabled} = JSON.parse(options.body);
+      const {action, name, names, revision, role, enabled, service} = JSON.parse(options.body);
       if (action === "port") {
         const id = ++state.revision;
         state.active = {id, action, events: [{text: "Loading migrations"}], cancellable: true};
+      } else if (action === "check") {
+        state.active = {id: ++state.revision, action, service, events: [], cancellable: true};
+        state.result = null;
       } else if (action === "tool") {
         state.tools = state.availableTools.filter(id => (names || [name]).includes(id) ? enabled : state.tools.includes(id));
         state.policy = state.tools.includes("edit_file") ? "never" : "disabled";
@@ -196,6 +207,12 @@ async function sessions() {
   await import("/app.js");
   const input = $("form textarea");
   await until(() => !input.disabled);
+  const warnings = $("#setupWarnings");
+  check(warnings.open && !warnings.hidden && warnings.textContent.includes("--ssh") &&
+    warnings.textContent.includes("<test>") && !warnings.querySelector("test"),
+    "Startup warnings are visible as plain text without blocking chat");
+  warnings.querySelector("summary").click();
+  check(!warnings.open && $("#notice").hidden, "Collapse startup warnings independently of live notices");
   const warnsBeforeLeaving = () => !window.dispatchEvent(new Event("beforeunload", {cancelable: true}));
   check(!warnsBeforeLeaving(), "An empty composer needs no unload warning");
   permissions({...state, writable: ["."], policy: "never"});
@@ -384,15 +401,17 @@ async function sessions() {
   await until(() => $("#paging").hidden && atEnd());
 
   $("#models").click();
+  check($("#translatedMode").checked && !$("#nativeMode").checked && !warnings.open,
+    "The selected mode and collapsed setup warnings survive chat updates");
   $("#modelName").value = "manual-id";
   $("#modelName").dispatchEvent(new Event("input"));
   $("#applyModel").click();
-  await until(() => $("#model").textContent === "manual-id + Helper");
+  await until(() => $("#model").textContent === "Translated · manual-id + Helper");
   check($("#tokens").textContent.includes("configured") && $("#tokens").textContent.includes("Catalog") &&
     $("#modelContext").textContent.includes((2048).toLocaleString()) && state.window === 1000,
     "A known catalog mismatch is visible without changing configured context");
   $("#resetModel").click();
-  await until(() => $("#model").textContent === "Offline + Helper");
+  await until(() => $("#model").textContent === "Translated · Offline + Helper");
   check($("#modelName").value === "Offline", "Change and reset the primary without model discovery");
   $("#modelRoles [data-role=translator]").click();
   $("#discoverModels").focus();
@@ -400,24 +419,102 @@ async function sessions() {
   await until(() => $("#modelList td button"));
   check(document.activeElement === $("#discoverModels"), "Model discovery restores keyboard focus");
   $("#modelList td button").click();
-  check($("#delegation").disabled && $("#modeInfo").textContent.includes("Use model"),
+  check($("#nativeMode").disabled && $("#translatedMode").disabled && $("#modeInfo").textContent.includes("Use model"),
     "Resolve an unapplied translator ID before switching modes");
   check($("#modelName").value === "translator-choice" && state.translator === "Helper",
     "Catalog selection previews the translator before applying");
   $("#applyModel").focus();
   $("#applyModel").click();
-  await until(() => $("#model").textContent === "Offline + translator-choice");
+  await until(() => $("#model").textContent === "Translated · Offline + translator-choice");
   check(document.activeElement === $("#modelName"), "Applying a model returns focus to its ID");
   check(state.model === "Offline", "Translator selection leaves the primary unchanged");
-  $("#delegation").click();
-  await until(() => $("#model").textContent === "Offline");
-  check(!$("#delegation").checked && $("#modeInfo").textContent.includes("primary endpoint"),
+  $("#nativeMode").focus();
+  $("#nativeMode").click();
+  await until(() => $("#model").textContent === "Native · Offline");
+  check($("#nativeMode").checked && document.activeElement === $("#nativeMode") && $("#modeInfo").textContent.includes("primary endpoint"),
     "Native mode makes the translator destination clear before enabling it");
-  $("#delegation").click();
-  await until(() => $("#model").textContent === "Offline + translator-choice");
-  check($("#delegation").checked, "Re-enabling delegation restores the selected translator");
+  state.canDelegate = false;
+  state.revision++;
+  await until(() => $("#modelRoles").hidden);
+  check($("#nativeMode").checked && $("#translatedMode").disabled && $("#modeInfo").textContent.includes("Responses"),
+    "Native-only models explain unavailable translation");
+  state.canDelegate = true;
+  state.revision++;
+  await until(() => !$("#translatedMode").disabled);
+  $("#translatedMode").click();
+  await until(() => $("#model").textContent === "Translated · Offline + translator-choice");
+  check($("#translatedMode").checked, "Re-enabling delegation restores the selected translator");
+  // A poll can skip the model action and see only the subsequent mode change.
+  state.translator = "changed-in-another-tab";
+  state.delegated = false;
+  state.result = {id: ++state.revision, action: "delegation"};
+  await until(() => $("#nativeMode").checked);
+  check($("#modelName").value === state.translator && !$("#translatedMode").disabled && !$("#nativeMode").disabled,
+    "A combined translator and mode change refreshes the ID and keeps both modes available");
+  $("#nativeMode").focus();
+  state.active = {id: ++state.revision, action: "models", events: [], queued: true, position: 2, cancellable: true};
+  await until(() => $("#nativeMode").disabled);
+  state.result = {id: state.active.id, action: "models", role: "translator", error: "Cancelled before starting."};
+  state.active = null;
+  state.revision++;
+  await until(() => !$("#nativeMode").disabled);
+  check(document.activeElement === $("#nativeMode"), "A job from another tab returns focus to the mode control");
+  $("#modelName").value = "my-edit";
+  $("#modelName").dispatchEvent(new Event("input"));
+  state.translator = "translator-choice";
+  state.delegated = true;
+  state.result = {id: ++state.revision, action: "delegation"};
+  await until(() => $("#translatedMode").checked);
+  check($("#modelName").value === "my-edit" && $("#nativeMode").disabled &&
+    $("#modelStatus").textContent.includes(state.translator), "Another tab's changes preserve an edited translator ID");
+  state.active = {id: ++state.revision, action: "model", events: [], queued: true, position: 2, cancellable: true};
+  state.result = null;
+  await until(() => $("#modelStatus").textContent.includes("position 2"));
+  state.result = {id: state.active.id, action: "model", role: "translator", error: "Cancelled before starting."};
+  state.active = null;
+  state.revision++;
+  await until(() => $("#modelStatus").textContent === state.result.error);
+  check($("#modelName").value === "my-edit" && !$("#applyModel").disabled,
+    "A queued model cancellation is visible in the picker and leaves the edit available to retry");
   $("#dismiss").click();
   $("#tools").click();
+  check($("#toolGroups").textContent.includes("services.gitlab.token_env") && !$("[data-check=gitlab]") &&
+    $("#toolGroups").textContent.includes("Not checked"), "Missing tokens offer a setup hint without automatic checks");
+  const jira = () => $("[data-check=jira]");
+  jira().focus();
+  jira().click();
+  await until(() => jira().textContent === "Stop" && !jira().disabled);
+  state.active.queued = true;
+  state.active.position = 2;
+  state.revision++;
+  await until(() => $("#jira-status").textContent.includes("position 2"));
+  state.active.queued = false;
+  state.revision++;
+  await until(() => $("#jira-status").textContent === "Checking…");
+  check(document.activeElement === jira(), "A queued service check keeps focus as it starts");
+  check(document.activeElement === jira() && jira().getAttribute("aria-label") === "Stop Jira check",
+    "Starting a service check keeps keyboard focus on that service's Stop button");
+  check(!jira().dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", repeat: true, cancelable: true})),
+    "Holding Enter on Check cannot activate Stop when focus returns");
+  jira().click();
+  await until(() => state.active.stopping && jira().disabled);
+  state.result = {id: state.active.id, action: "check", error: "Stopped."};
+  state.active = null;
+  state.revision++;
+  await until(() => jira().textContent === "Check" && !jira().disabled);
+  check(document.activeElement === jira() && jira().getAttribute("aria-label") === "Check Jira",
+    "Stopping a check returns keyboard focus after the button was disabled");
+  jira().click();
+  await until(() => jira().textContent === "Stop");
+  $("#toolSearch").focus();
+  state.services.jira = {tools: [], status: "failed", hint: "Check the <certificate>."};
+  state.result = {id: state.active.id, action: "check"};
+  state.active = null;
+  state.revision++;
+  await until(() => $("#toolGroups").textContent.includes("<certificate>"));
+  check(!$("#toolGroups certificate") && $("#tools").classList.contains("issue") &&
+    jira().getAttribute("aria-describedby").split(" ").includes($(".serviceHint").id) && document.activeElement === $("#toolSearch"),
+    "Service failure hints describe the Check button as plain text without stealing focus");
   $("#disableTools").click();
   await until(() => $("#toolBadge").textContent === "0");
   check($("#model").textContent.includes("paused"), "Disabling every chat tool visibly pauses translation");

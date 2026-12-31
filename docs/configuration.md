@@ -39,7 +39,8 @@ between tool rounds in memory. Saved sessions and diagnostic traces
 omit the reasoning payloads.
 
 `doctor` checks the configured API. Model discovery never changes it,
-and `doctor --probe-all` always probes Chat Completions.
+and `doctor --probe-all` always probes Chat Completions. For the workspace
+and chat services, see [setup checks](troubleshooting.md#setup-checks).
 
 ### Streaming in interactive chat
 
@@ -99,7 +100,8 @@ standalone configuration that omits `api_key_env`.
 
 Leaving out a service, translator or model key locally keeps the home
 setting. To run without one of them, use `--config FILE` with a standalone
-config that omits it. Only chat checks service credentials. Model discovery
+config that omits it. Chat and explicit service checks (`doctor --service NAME`,
+`--services` or `--all`) use the configured service credentials. Model discovery
 (`doctor --list` and `doctor --probe-all`) skips the translator.
 
 ## Workspace and directory permissions
@@ -156,6 +158,12 @@ Only enable them for projects you trust to run code on the workspace host.
 
 ## SSH workspaces
 
+Adding `[ssh]` alone leaves chat, review, Merge and Port on your local
+machine. Mundane warns at startup when you omit `--ssh`. Relative local
+grants still apply, including write access. Run `python -m mundane doctor --ssh`
+to check the remote workspace first. The combined `doctor --all` check
+also contacts the remote host whenever `[ssh]` is present.
+
 Start with the [SSH walkthrough](../examples/ssh-workspace/README.md)
 and [read-only TOML](../examples/ssh-workspace/config.toml). Configure
 `ssh.host` as a trusted host name or OpenSSH alias. Keep the user, port
@@ -170,7 +178,7 @@ grants start at the remote workspace, even with `--config`. Overriding
 `--workspace` moves relative grants with it. Absolute grants stay fixed.
 Review inherited grants and approvals before switching hosts. Without
 `--ssh`, chat, review, Merge and Port ignore `[ssh]` and apply `[access]` locally.
-Doctor always runs locally.
+Model and service probes always run locally.
 
 ### Where SSH operations run
 

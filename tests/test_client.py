@@ -351,6 +351,21 @@ class ClientTests(unittest.TestCase):
         self.assertTrue(attempts[0][2])
         self.assertEqual(attempts, [(HTTPSConnection, "/v1/chat/completions", attempts[0][2])] * 3)
 
+    def test_https_proxy_rejection_is_permanent_and_hides_the_reason_phrase(self):
+        with (patch("urllib.request.getproxies", return_value={"https": "http://proxy.invalid:8080"}),
+              patch("urllib.request.proxy_bypass", return_value=False),
+              patch("socket.create_connection") as connect, patch("mundane.client.pause") as pause,
+              redirect_stderr(io.StringIO()) as log):
+            sock = connect.return_value
+            sock.makefile.return_value = io.BytesIO(b"HTTP/1.1 407 private detail\r\n\r\n")
+            client = Client(Model("https://example.invalid/v1", "test"))
+            with self.assertRaisesRegex(RuntimeError, "HTTP 407.*proxy authentication") as error:
+                client.complete([], [])
+            connect.assert_called_once()
+            self.assertTrue(sock.sendall.call_args.args[0].startswith(b"CONNECT example.invalid:443 "))
+            pause.assert_not_called()
+            self.assertNotIn("private", str(error.exception) + log.getvalue())
+
     def test_model_listing_waits_a_minute_on_429_without_retry_after(self):
         replies = [HTTPError("https://example.invalid", 429, "busy", {}, None),
                    io.BytesIO(b'{"data":[]}')]
@@ -410,15 +425,17 @@ class ClientTests(unittest.TestCase):
 
     @patch.dict(os.environ, {"TEST_MODEL_KEY": "secret", "EMPTY_KEY": ""})
     def test_auth(self):
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "api_key_env") as raised:
             Client(Model("https://example.invalid", "one", "EMPTY_KEY"))
+        self.assertNotIn("EMPTY_KEY", str(raised.exception))
         for url in ("http://localhost", "https://user:secret@example.invalid", "https://a/?key=x"):
             with self.assertRaises(ValueError):
                 Client(Model(url, "one", "TEST_MODEL_KEY"))
         client = Client(Model("https://example.invalid/v1", "one", "TEST_MODEL_KEY"))
         with patch.object(client.opener, "open", side_effect=failure(401)) as send:
-            with self.assertRaisesRegex(RuntimeError, "HTTP 401$"):
+            with self.assertRaisesRegex(RuntimeError, "HTTP 401.*credential") as raised:
                 doctor(client)
+            self.assertNotIn("secret", str(raised.exception))
             self.assertEqual(send.call_count, 1)
             request = send.call_args.args[0]
             self.assertEqual(request.get_header("Authorization"), "Bearer secret")

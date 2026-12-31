@@ -9,6 +9,7 @@ import base64
 import io
 import json
 import os
+import re
 import subprocess
 import threading
 import time
@@ -106,6 +107,55 @@ class Disconnected(WorkspaceError):
     """The connection failed before a complete reply arrived."""
 
 
+def ssh_timeout(detail):
+    # OpenSSH prefixes may include the host, port or failing operation.
+    # Match a complete diagnostic after the prefix to ignore login policies.
+    if re.search(r"(?:^|: )(?:(?:connection|operation) timed out(?: during banner exchange)?"
+                 r"|connection to \S+ port \d+ timed out|timeout, server \S+ not responding)\.?$",
+                 detail, re.MULTILINE):
+        return "SSH connection timed out. Check network access, VPN and firewall settings."
+    return ""
+
+
+def ssh_hint(detail, status):
+    """Recognize common OpenSSH startup failures without echoing untrusted stderr."""
+    # OpenSSH returns 255 for its own errors. Other exit codes are from
+    # the remote command, even if login produced warnings about unused keys.
+    if status not in (255, None):
+        if "permission denied" in detail or "access is denied" in detail:
+            return "Remote permission denied. Check Python execution and temporary directory access."
+        if "not found" in detail or "not recognized" in detail or "no such file" in detail:
+            return "Remote Python unavailable. Check ssh.python and Python 3.11+ on the host."
+        return "Check ssh.python, Python 3.11+ and temporary directory access on the host."
+    if timeout := ssh_timeout(detail):
+        return timeout
+    if "certificate invalid" in detail or "certificate expired" in detail:
+        return "Invalid SSH certificate. Check the certificate validity period, principals and system clocks."
+    if "remote host identification has changed" in detail or "host key verification failed" in detail:
+        return ("SSH host key verification failed. Verify the host fingerprint with your administrator "
+                "before trusting a new or changed key in OpenSSH.")
+    if any(reason in detail for reason in ("bad owner or permissions", "unprotected private key file",
+                                           "are too open", "could not open user config file")):
+        return "Check the ownership and permissions of your local SSH config and private key files."
+    if "bad configuration option" in detail:
+        return "Invalid OpenSSH configuration. Check the options in your local SSH config."
+    if "too many authentication failures" in detail:
+        return ("Too many SSH authentication failures. Check which keys your SSH agent offers "
+                "and select the intended key with IdentityFile and IdentitiesOnly for this host.")
+    if any(reason in detail for reason in ("permission denied", "authentication failed", "agent refused operation",
+                                           "no supported authentication methods", "no more authentication methods")):
+        return ("SSH authentication failed. Permission denied. Check the login, private key, SSH agent "
+                "and any required SSH certificate. Mundane requires noninteractive login.")
+    if "could not resolve hostname" in detail:
+        return "SSH hostname lookup failed. Check ssh.host, your OpenSSH alias, DNS and VPN."
+    if "connection refused" in detail:
+        return "SSH connection refused. Check the host, SSH port and whether the SSH server is running."
+    if "no route to host" in detail or "network is unreachable" in detail:
+        return "SSH network unreachable. Check network access, VPN and firewall settings."
+    return ("Check noninteractive login with ssh -T -o BatchMode=yes HOST and verify that "
+            "ssh.python runs Python 3.11+ on that host.")
+
+
 class Channel:
     def __init__(self, command, timeout, credentials=()):
         self.timeout = timeout
@@ -132,22 +182,21 @@ class Channel:
 
     def read_errors(self):
         # Drain SSH output independently so it cannot block a reply or overwrite
-        # the terminal prompt. Keep just one short diagnostic for startup errors.
+        # the terminal prompt. Keep a short tail for multi-line startup errors.
         with self.process.stderr as stream:
             while line := stream.readline(4096):
                 detail = line.decode("utf-8", "replace").strip()
                 if detail:
-                    self.diagnostic = "".join(c for c in detail if c.isprintable())[:240]
+                    self.diagnostic = (self.diagnostic + "\n" + detail.lower())[-4096:]
 
     def connection_error(self, starting):
         self.errors.join(timeout=0.25)
-        detail = self.diagnostic.lower()
-        if "timed out" in detail or detail.startswith("timeout, server "):
-            return Disconnected("SSH connection timed out.")
+        detail = self.diagnostic
         if starting:
-            reason = self.diagnostic or "The worker stopped before replying."
-            return Disconnected(f"Could not start SSH worker: {reason}")
-        return Disconnected("SSH connection lost.")
+            with suppress(subprocess.TimeoutExpired):
+                self.process.wait(timeout=0.25)
+            return Disconnected("Could not start SSH worker. " + ssh_hint(detail, self.process.returncode))
+        return Disconnected(ssh_timeout(detail) or "SSH connection lost.")
 
     def exchange(self, message, payload=None):
         data = encode(message) if payload is None else encode(dict(message, size=len(payload))) + payload
@@ -168,6 +217,8 @@ class Channel:
                 # Allow two 4 MB files in an approval, including JSON escaping.
                 line = self.process.stdout.readline(64_000_000)
                 if not line.endswith(b"\n"):
+                    if line and payload is not None:
+                        raise ValueError("Incomplete startup reply.")
                     raise EOFError
                 reply = ARGUMENTS.decode(line.decode("utf-8"))
                 if not isinstance(reply, dict) or len(reply) != 1:
@@ -176,7 +227,10 @@ class Channel:
             except (OSError, EOFError):
                 pending.set_exception(self.connection_error(payload is not None))
             except (ValueError, RecursionError):
-                pending.set_exception(Disconnected("Invalid SSH worker reply."))
+                reason = "Invalid SSH worker reply."
+                if payload is not None:
+                    reason += " Check for a login banner or shell startup script writing to stdout."
+                pending.set_exception(Disconnected(reason))
             except BaseException as error:
                 pending.set_exception(error)
 

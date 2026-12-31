@@ -29,6 +29,7 @@ COMMANDS = {
     "/tools": "List chat tools or use /tools on|off NAME (or all)",
     "/models": "List primary models or use /models translator",
     "/model": "Show or select the primary model (NAME or --reset)",
+    "/mode": "Show tool calling mode or use /mode native or /mode translated",
     "/translator": "Show or change translator (NAME, --on, --off or --reset)",
     "/save": "Keep this chat and autosave future messages",
     "/where": "Show this chat's local save location",
@@ -41,7 +42,7 @@ COMMANDS = {
 
 
 SESSION_COMMANDS = ("/load", "/rename", "/delete")
-MODEL_COMMANDS = ("/model", "/translator", "/models")
+MODEL_COMMANDS = ("/model", "/translator", "/models", "/mode")
 ARGUMENT_COMMANDS = SESSION_COMMANDS + MODEL_COMMANDS + ("/tools", "/attach")
 
 
@@ -127,6 +128,30 @@ def tools_command(argument, client, messages, tools):
 
 
 def model_command(command, argument, client, messages, tools, pending_images):
+    if command == "/mode":
+        if argument not in ("", "native", "translated"):
+            raise ValueError("Use /mode, /mode native or /mode translated.")
+        if argument == "translated":
+            set_delegation(client, True, messages, tools)
+        elif argument == "native" and client.translator:
+            set_delegation(client, False, messages, tools)
+        state = model_state(client)
+        if state["delegated"]:
+            progress("Translated mode. Use /mode native to return to direct tool calling.")
+            show_translator(state, tools)
+        else:
+            progress("Native mode. The primary model calls tools directly.")
+            if not tools:
+                progress("All chat tools are off.")
+            if state["canDelegate"]:
+                show_translator(state, tools)
+                progress("Translated mode sends replies and tool definitions to the translator. "
+                         "Previous tool calls become text in the conversation.")
+                progress("Use /translator NAME to choose a model and /mode translated to enable it.")
+            else:
+                progress("The Responses API supports native mode only.")
+        return
+
     if command == "/models":
         if argument not in ("", "translator"):
             raise ValueError("Use /models or /models translator.")

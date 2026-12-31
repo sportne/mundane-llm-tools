@@ -4,7 +4,7 @@ import sys
 from datetime import datetime
 
 from ..client import Client
-from ..config import credential_values, load_model
+from ..config import credential_values, load_model, warn_permissions
 from ..diagnostics import Diagnostics, redact
 from ..terminal import show_answer
 from .questions import Prompt
@@ -111,6 +111,8 @@ def run(args, settings, model, options):
     credentials = options["credentials"]
     try:
         with connect(settings, options.get("commands", {}), model=model, credentials=credentials) as host:
+            if args.ssh:
+                warn_permissions(host.access, remote=settings)
             migrate(args, host, model, review, policy, retries)
     except EOFError:
         print("Paused. Reopen the saved migration with --resume NAME.", file=sys.stderr)

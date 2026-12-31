@@ -7,7 +7,8 @@ from dataclasses import replace
 from pathlib import Path
 
 from ..client import Client
-from ..config import load
+from ..config import diagnostic_text, load, warn_permissions
+from ..diagnostics import redact
 from ..workspace import WorkspaceError
 from .chat import Chat
 from .server import serve
@@ -30,11 +31,19 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.parallel_chats and (args.ssh or args.port):
         parser.error("--parallel-chats requires local chat without --ssh or standalone --port")
+    warnings = []
+
+    def warn(message):
+        # Print immediately, even if startup fails before the page can open.
+        if message not in warnings:
+            print(f"Warning: {message}", file=sys.stderr)
+            warnings.append(message)
+
     try:
         # Use the same settings as the terminal command. Here --port selects a code
         # migration. The operating system chooses the network port separately in server.py.
         args.command = "port" if args.port else "chat"
-        model, access, options = load(args)
+        model, access, options = load(args, warn=warn)
         with ExitStack() as stack:
             migrations = None
             if args.port or args.with_port:
@@ -44,7 +53,8 @@ def main(argv=None):
                 if args.with_port:
                     # Apply both commands' credential and endpoint checks. Refuse a
                     # configuration change between reads, before opening either worker.
-                    port_model, port_access, settings = load(argparse.Namespace(**(vars(args) | {"command": "port"})))
+                    port_args = argparse.Namespace(**(vars(args) | {"command": "port"}))
+                    port_model, port_access, settings = load(port_args, warn=warn)
                     if port_model != model or port_access != replace(access, history_days=0):
                         raise ValueError("Chat and migration settings differ. Restart with one configuration.")
                 host = stack.enter_context(connect(port_access, settings.get("commands", {}), model=model,
@@ -54,12 +64,16 @@ def main(argv=None):
                 chat = Dashboard(Client(model) if model else None, *migrations)
             else:
                 chat = Chat(Client(model), access, options, migrations=migrations)
+            if args.ssh:
+                warn_permissions(host.access if args.port else chat.context, warn, access)
+            if warnings:
+                chat.info["setupWarnings"] = redact(warnings, chat.credentials)
             chat.diagnostics.verbose = args.verbose
             serve(chat, launch=not args.no_open, parallel=args.parallel_chats)
     except KeyboardInterrupt:
         return 130
     except (OSError, RuntimeError, ValueError, WorkspaceError) as error:
-        print(f"Error: {error}", file=sys.stderr)
+        print(f"Error: {diagnostic_text(error)}", file=sys.stderr)
         return 1
     return 0
 

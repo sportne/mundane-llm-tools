@@ -205,7 +205,7 @@ class Client:
         if model.api_key_env:
             key = os.environ.get(model.api_key_env, "")
             if not key:
-                raise ValueError(f"Missing model key variable {model.api_key_env}.")
+                raise ValueError(f"Missing {role} model key. Check api_key_env and set the named environment variable.")
             if not key.isascii() or not key.isprintable() or any(c.isspace() for c in key):
                 raise ValueError("Invalid model key.")
             self.headers["Authorization"] = "Bearer " + key
@@ -332,34 +332,75 @@ def retry_delay(attempt, header="", *, rate_limited=False):
     return 60 if rate_limited else delay
 
 
+class EndpointError(RuntimeError):
+    """Keep service setup guidance separate from tool results sent to a model."""
+
+    def __init__(self, reason, hint, code):
+        super().__init__(reason)
+        self.hint = hint
+        self.code = code
+
+
+def http_hint(code):
+    if 300 <= code < 400:
+        return "Redirect blocked. Check the final API base_url and whether a sign-in page or proxy intervened."
+    if code == 401:
+        return "Check the credential, its expiration and the authentication method."
+    if code == 403:
+        return "Check account permissions, token scopes and access policies."
+    if code == 404:
+        return "Check base_url, including any deployment subpath, and access to the requested resource."
+    if code == 407:
+        return "Check proxy authentication."
+    if code == 429:
+        return "Check rate limits and try again later."
+    if code >= 500:
+        return "Check the server and any gateway or proxy."
+    return ""
+
+
+def certificate_hint(error):
+    # The verification message can contain server-supplied text. Never echo it.
+    detail = (getattr(error, "verify_message", None) or "").lower()
+    if "mismatch" in detail or "not valid for" in detail:
+        return "Check that the hostname in base_url matches the TLS certificate."
+    if "expired" in detail or "not yet valid" in detail:
+        return "Check certificate validity dates and the local clock."
+    return "Check the TLS certificate chain and that Python trusts the issuing CA."
+
+
 def failure_reason(source, error):
-    """Give a safe retry reason, or stop on permanent failures."""
+    """Return a safe message, setup suggestion and whether to retry."""
     setup = isinstance(error, SetupError)
     if setup:
         error = error.__cause__
     elif isinstance(error, URLError):
         error = error.reason
     if isinstance(error, ssl.SSLCertVerificationError):
-        raise RuntimeError(f"{source} endpoint certificate verification failed.") from None
+        return f"{source} endpoint certificate verification failed", certificate_hint(error), False
+    if isinstance(error, ssl.SSLError):
+        return f"{source} TLS failure", "Check the HTTPS port and server TLS configuration.", True
     if isinstance(error, socket.gaierror):
-        if error.errno != socket.EAI_AGAIN:
-            raise RuntimeError(f"{source} endpoint DNS lookup failed.") from None
-        return f"{source} temporary DNS failure"
+        temporary = error.errno == socket.EAI_AGAIN
+        reason = "temporary DNS failure" if temporary else "endpoint DNS lookup failed"
+        return f"{source} {reason}", "Check the hostname, DNS and VPN connection.", temporary
     if isinstance(error, ConnectionRefusedError):
-        return f"{source} connection refused"
+        return f"{source} connection refused", "Check the hostname, port and whether the service is running.", True
     if setup:
         if isinstance(error, TimeoutError):
-            return f"{source} connection timed out"
-        return f"{source} connection setup failed"
+            return f"{source} connection timed out", "Check network access, VPN and firewall settings.", True
+        return f"{source} connection setup failed", "Check the host, port and proxy settings.", True
     if isinstance(error, TimeoutError):
-        return f"{source} response timed out"
+        return f"{source} response timed out", "Check the server load and network connection.", True
     if isinstance(error, http.client.IncompleteRead):
-        return f"{source} incomplete response"
+        return f"{source} incomplete response", "Check the connection and proxy.", True
+    if isinstance(error, json.JSONDecodeError) and error.doc[:256].lstrip().lower().startswith(("<!doctype html", "<html")):
+        return f"{source} returned HTML instead of JSON", "Check base_url, SSO sign-in pages and proxies.", True
     if isinstance(error, (json.JSONDecodeError, UnicodeError)):
-        return f"{source} invalid JSON response"
+        return f"{source} invalid JSON response", "Check the API base_url for a web UI or sign-in page.", True
     if isinstance(error, ConnectionResetError):
-        return f"{source} connection reset during request"
-    return f"{source} request interrupted"
+        return f"{source} connection reset during request", "Check the connection and proxy.", True
+    return f"{source} request interrupted", "Check network and server availability.", True
 
 
 def read_response(opener, request, connect_timeout, is_completion, label, stream):
@@ -411,6 +452,7 @@ def send(opener, template, connect_timeout, retries, diagnostics, label, role, *
         if steer:
             interaction.check_steer()
         after = ""
+        code = None
         rate_limited = False
         # urllib rewrites requests in place when connecting via a proxy.
         request = deepcopy(template)
@@ -447,20 +489,36 @@ def send(opener, template, connect_timeout, retries, diagnostics, label, role, *
                 error.max_tokens = outgoing.get(limit_key(outgoing))
             raise
         except HTTPError as error:
-            reason = f"{source} endpoint returned HTTP {error.code}"
-            if error.code not in (408, 429, 500, 502, 503, 504):
-                if stream and error.code in (400, 422):
-                    reason += ". If this endpoint does not support streaming, set stream = false."
-                raise RuntimeError(reason) from None
+            code = error.code
+            reason = f"{source} endpoint returned HTTP {code}"
+            retry = code in (408, 429, 500, 502, 503, 504)
+            hint = http_hint(code)
+            if stream and code in (400, 422):
+                hint = "If this endpoint does not support streaming, set stream = false."
             after = (error.headers or {}).get("Retry-After", "").strip()
-            rate_limited = role != "service" and error.code == 429
+            rate_limited = role != "service" and code == 429
         except (SetupError, OSError, http.client.HTTPException, json.JSONDecodeError, UnicodeError) as error:
-            reason = failure_reason(source, error)
-        if attempt == retries:
-            raise RuntimeError(f"{reason} after {attempt + 1} attempt(s).") from None
+            # http.client reports a rejected HTTPS CONNECT as an OSError. Its
+            # reason phrase is proxy-supplied and must never reach diagnostics.
+            if isinstance(error, SetupError) and str(error.__cause__).startswith("Tunnel connection failed: 407 "):
+                code = 407
+                reason, hint, retry = f"{source} proxy returned HTTP 407", http_hint(code), False
+            else:
+                reason, hint, retry = failure_reason(source, error)
+        if not retry or attempt == retries:
+            if retry:
+                reason += f" after {attempt + 1} attempt(s)."
+            if role == "service":
+                raise EndpointError(reason, hint, code) from None
+            if hint:
+                reason = reason.rstrip(".") + ". " + hint
+            raise RuntimeError(reason) from None
         delay = retry_delay(attempt, after, rate_limited=rate_limited)
         if delay > 3600:
-            raise RuntimeError(reason + ". Retry-After exceeds one hour. Try again later.")
+            reason += ". Retry-After exceeds one hour. Try again later."
+            if role == "service":
+                raise EndpointError(reason, "", code)
+            raise RuntimeError(reason)
         diagnostics.record("retry", label, role=role, reason=reason, delay=delay)
         with waiting(f"{reason}. Retrying in {delay:.2f}s ({attempt + 1}/{retries})", keep=True):
             # A fresh question must still observe Retry-After and HTTP 429.
@@ -487,7 +545,8 @@ def doctor(client, *, model_name=None):
     """Check the configured workflow or probe one discovered model directly."""
     delegated = client.translator and model_name is None
     if model_name is None:
-        print("Checking model and native tool calling...", file=sys.stderr, flush=True)
+        mode = "translated" if delegated else "native"
+        print(f"Checking model and {mode} tool calling...", file=sys.stderr, flush=True)
     probe = Probe()
     schemas = [probe.schema()]
     messages = [{"role": "user", "content": "Call probe once with number 42."}]

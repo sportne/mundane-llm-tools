@@ -77,6 +77,7 @@ to cancel. The counter shows your position among the matches. For example,
 | `/tools` | List chat tools and their status. Use `/tools off NAME` or `/tools on NAME` to change one. |
 | `/models` | List primary models as in `doctor --list`. Use `/models translator` for the translator endpoint. |
 | `/model [NAME]` | Show the primary model or select a model ID. Use `/model --reset` for the startup selection. |
+| `/mode` | Show the current tool calling mode. Switch with `/mode native` or `/mode translated`. |
 | `/translator [NAME]` | Show or select the translator model. Use `--on` or `--off` to switch modes and `--reset` to restore the startup ID. |
 | `/context` | Show estimated token use, the context window and any rate limit. |
 | `/compact` | Ask the primary model to summarize the conversation. Compare estimated use before and after. |
@@ -151,17 +152,24 @@ written to the configuration or session files. Use `/model --reset`
 or `/translator --reset` to return to that role's startup ID. The CLI
 rejects unrecognized options beginning with `--` before making changes.
 
-For [two-model mode](configuration.md#optional-two-model-mode), choose
-a tool-capable model with `/translator NAME`, then run `/translator --on`.
+### Switch tool calling modes
+
+Run `/mode` between turns to check how the current chat uses tools.
+Use `/mode native` for direct tool calls from the primary model. For
+[translated mode](configuration.md#optional-two-model-mode), choose a
+tool-capable model with `/translator NAME`, then run `/mode translated`.
+The translator receives the primary reply and tool definitions.
 With a configured `[translator]`, this mode starts enabled and uses that
 endpoint. Otherwise the translator shares the primary endpoint and starts
-with the primary startup ID. Run `/translator --off` to let the primary
-call tools directly. Switching modes keeps the selected ID and the
+with the primary startup ID. The existing `/translator --on` and
+`/translator --off` commands also select translated and native mode.
+
+Switching modes keeps the selected ID and the
 conversation. Earlier native tool calls and results become text when
 you enable translation. They stay as text if you switch back.
 Turning off all chat tools pauses an enabled translator. The primary
 answers directly until you enable any chat tool, which resumes translation
-automatically. Check the current mode with `/translator` or `/tools`.
+automatically.
 The Responses API supports native mode only.
 
 ### Continue a conversation

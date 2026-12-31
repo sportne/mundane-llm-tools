@@ -176,7 +176,7 @@ class ServiceTestsInBrowser(BrowserCase):
         self.action("check", service="other", status=400)
         self.action("check", service="jira", url="https://other.invalid", status=400)
         cases = [
-            ("jira", "rest/api/2/myself", {"name": "private-person"}, "verified"),
+            ("jira", "rest/api/2/myself", {"key": "private-person"}, "verified"),
             ("confluence", "rest/api/user/current", {"type": "anonymous"}, "denied"),
             ("bitbucket", "rest/api/1.0/projects?limit=1", {"values": []}, "reachable"),
             ("gitlab", "api/v4/user", {"id": 27}, "verified"),
@@ -205,6 +205,8 @@ class ServiceTestsInBrowser(BrowserCase):
         with patch.object(opener, "open", side_effect=denied):
             state = self.action("check", service="jira")
         self.assertEqual(state["services"]["jira"]["status"], "denied")
+        self.assertIn("Bearer authentication", state["services"]["jira"]["hint"])
+        self.assertIn("401", state["services"]["jira"]["hint"])
         self.assertNotIn("private detail", str(state))
         self.provider.steps.extend([{"call": "read_jira_issue", "args": {"issue_key": "PROJ-3"}},
                                     {"text": "Done"}])
@@ -213,7 +215,24 @@ class ServiceTestsInBrowser(BrowserCase):
             self.chat.run_next()
         state = self.request()
         self.assertEqual(state["services"]["jira"]["status"], "success")
+        self.assertEqual(state["services"]["jira"]["hint"], "")
         self.assertEqual(state["turns"][0]["answer"], "Done")
+
+    def test_real_tool_failure_explains_access_without_changing_model_feedback(self):
+        self.configure()
+        self.provider.steps.extend([{"call": "read_jira_issue", "args": {"issue_key": "PROJ-3"}},
+                                    {"text": "Issue not found."}])
+        problem = HTTPError("https://jira.invalid", 404, "private response", {}, payload({}))
+        with patch.object(self.chat.services["jira"].client.opener, "open", side_effect=problem):
+            self.submit()
+            self.chat.run_next()
+        state = self.request()
+        self.assertIn("deployment subpath", state["services"]["jira"]["hint"])
+        self.assertNotIn("private response", str(state))
+        self.assertNotIn("jira.invalid", str(state))
+        feedback = self.provider.requests[-1]["messages"][-1]["content"]
+        self.assertIn("HTTP 404", feedback)
+        self.assertNotIn("deployment", feedback)
 
     def test_missing_credentials(self):
         self.configure(dict(TOKENS, JIRA=""))

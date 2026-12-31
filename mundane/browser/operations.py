@@ -62,6 +62,8 @@ class Operations:
                 # The server converts this snapshot to JSON after releasing the lock. Copy
                 # the growing lists now so later events cannot change the reply mid-send.
                 active = dict(self.active, events=self.active["events"].copy(), stopping=self.stop.is_set())
+                if self.pending:
+                    active.pop("steerRound", None)
                 if "writes" in active:
                     active["writes"] = active["writes"].copy()
             return dict(self.info, revision=self.revision, count=0, active=active,

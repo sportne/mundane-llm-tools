@@ -28,6 +28,10 @@ def validate(data):
         fields.update(("turn", "text"))
         if action == "steer":
             fields.add("round")
+            if "afterTools" in data:
+                if data["afterTools"] is not True:
+                    raise ValueError
+                fields.add("afterTools")
             if type(data.get("round")) is not int:
                 raise ValueError
         if (type(data.get("turn")) is not int or not isinstance(data.get("text"), str)
@@ -108,7 +112,8 @@ class ChatInputs:
                     or active["id"] != data["turn"] or not active["cancellable"] or chat.stop.is_set()):
                 return 409
             if action == "steer":
-                if data["round"] != active.get("steerRound"):
+                if (chat.pending or data["round"] != active.get("steerRound")
+                        or data.get("afterTools") != active.get("steerAfterTools")):
                     return 409
                 # Apply /api/chat's body limit to the revised question, including
                 # escapes added by JSON.stringify when the user retries it.
@@ -125,11 +130,34 @@ class ChatInputs:
             self.chat.active.update(steerRound=step, lastToolRound=final_next)
             self.chat.revision += 1
 
+    def open_tools(self, step, final_next):
+        with self.chat.lock:
+            self.open_round(step, final_next)
+            self.chat.active["steerAfterTools"] = True
+
+    def show_preview(self, text, kind):
+        # Owner only. Replace the preview instead of appending tokens to history.
+        with self.chat.lock:
+            active = self.chat.active
+            if text or kind == "thinking":
+                active["preview"] = dict(text=text, kind=kind)
+            elif not active.pop("preview", None):
+                return
+            self.chat.revision += 1
+
+    def claim_steer(self):
+        with self.chat.lock:
+            if self.pending and self.pending.kind == "steer":
+                self.take_steer()
+                return True
+            return False
+
     def close_round(self):
         with self.chat.lock:
             self.question = None
             if self.chat.active.pop("steerRound", None) is not None:
                 self.chat.active.pop("lastToolRound")
+                self.chat.active.pop("steerAfterTools", None)
                 self.chat.revision += 1
 
     def take_steer(self, *, translating=False):
@@ -139,17 +167,24 @@ class ChatInputs:
             item = self.pending
             if item and item.kind == "steer":
                 self.close_round()
-                item.applying = True
+                if not item.applying:
+                    item.applying = True
+                    self.chat.active.pop("preview", None)
+                    self.chat.add_event("Applying direction...")
                 return item.text
             if not translating:
                 self.close_round()
 
-    def steered(self, question):
+    def steered(self, question, timestamp):
         with self.chat.lock:
-            self.chat.active["question"] = redact(question, self.chat.credentials, session=True)
+            active = self.chat.active
+            active.setdefault("originalQuestion", active["question"])
+            direction = redact(self.pending.text, self.chat.credentials, session=True)
+            active["directions"] = [*active.get("directions", []), dict(text=direction, sentAt=timestamp)]
+            active["question"] = redact(question, self.chat.credentials, session=True)
             self.record(self.pending, "included")
             self.pending = None
-            self.chat.add_event("Included direction in the revised question.")
+            self.chat.add_event("Applied direction.")
 
     def send(self, item):
         # Called under the scheduler lock. Normal admission assigns a fresh

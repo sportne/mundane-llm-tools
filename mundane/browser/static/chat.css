@@ -31,6 +31,19 @@
 #stopChat { display: flex; gap: 6px; align-items: center; margin-left: auto; color: var(--text); font-size: 13px; height: 35px }
 #stopChat:not([hidden]) + #send { margin-left: 0 }
 #stopChat svg { width: 14px; height: 14px }
+.question .direction { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 9px }
+.direction strong { display: block; color: var(--ink); font-size: 12px; margin-bottom: 2px }
+#pending .status::before { flex-shrink: 0 }
+#pending .status time { font-variant-numeric: tabular-nums; font-size: 12px; white-space: nowrap }
+#pending .status time:not(:empty) { border-left: 1px solid var(--line); padding-left: 9px }
+#pending .preview {
+  margin-top: 12px; padding: 1px 12px 1px 17px; border-left: 2px solid var(--accent);
+  overflow-y: auto; max-height: min(32vh, 16em); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+#activityDetails summary { padding: 0 0 12px }
+.writeDetails { color: var(--muted); font-size: 13px; margin: 12px 0 4px }
+.writeDetails summary { width: fit-content }
+.writeDetails[open] summary { margin-bottom: 8px }
 #toolMenu[open] { display: flex; flex-direction: column }
 #writerDialog { max-width: 440px }
 #allowWriters { border: 1px solid var(--ink); color: var(--ink) }

@@ -355,7 +355,7 @@ python -m mundane.browser --workspace C:/Projects/example --no-open
   The tab retains the launch token in session storage for reloads. Keep
   the server local and use a trusted checkout and browser.
 - Use Enter to send, Shift+Enter for a newline and **Stop** to interrupt
-  work. Activity updates while the model works. Answers appear in full.
+  work. Activity updates while the model works.
   **Stop** cancels network and retry waits. A local file or Git operation
   already running may finish before cancellation takes effect.
 - Tabs opened from the same link share a list of open chats. Each tab
@@ -374,6 +374,31 @@ python -m mundane.browser --workspace C:/Projects/example --no-open
   messages gives you a chance to save. Pressing it again without further
   work exits and discards those changes.
 
+### Seeing work in progress
+
+The current turn shows elapsed time, tool activity and any file outcomes.
+To see text as it arrives, set `stream = true` in the existing `[model]`
+section of your configuration. Streaming is off by default. With streaming
+on, `display` controls the temporary preview.
+
+| `display` | What appears while Chat is working |
+| --- | --- |
+| `"activity"` | Activity and elapsed time only |
+| `"live"` (default) | A plain-text preview of the latest part of a draft or public commentary, when available |
+| `"detailed"` | The live preview plus public reasoning summaries when available from the OpenAI Responses API at `https://api.openai.com` |
+
+**Thinking** is a status. The page never displays a model's private
+reasoning fields. Chat waits for full responses to image requests and
+when using a translator. An endpoint can also return a complete answer
+without a preview. All tabs viewing the same chat can see the preview.
+
+A draft can change or disappear before an answer arrives. Only the
+finished answer appears as a reply and can be copied or exported.
+Expand **Activity** to review the last turn or the file operations
+below an answer to check successful writes. A failed or stopped turn
+keeps the error and file outcomes visible. A partial draft never becomes
+a reply, even if you stop after an edit was saved.
+
 ### Sending a message while Chat is working
 
 Type a message and press Enter or click Send. While a chat turn is
@@ -382,13 +407,18 @@ running, a dialog lets you choose what happens. Cancel keeps your draft.
 - **Queue next** asks a separate question after the current answer
   succeeds, including any required autosave. It can start even if you
   close the tab. Other chats already waiting keep their place.
-- **Steer** adds a direction to the current question. Mundane waits for
-  the current model request to finish, discards its unused reply and
-  asks again within the remaining round budget. An earlier tool result
-  or edit stays in effect. Steering is unavailable before a model round
-  opens, during tool calls or approvals and during the final answer-only
-  round. If only that final round remains, the dialog warns you that
-  steering cannot request more tools.
+- **Steer** adds a direction to the current question. Mundane interrupts
+  the current model request and asks again within the remaining round
+  budget. Earlier tool results and edits stay in effect.
+- While tools run, the same choice becomes **Steer after tools**. The
+  current batch finishes, including any approved edits. The next model
+  request receives your direction. If only the final answer remains,
+  the dialog warns that no more tools can run.
+
+Steering is unavailable before a round opens, during an approval and
+once the final answer-only request starts. If the stage changes while
+the dialog is open, reopen it to review how steering will apply.
+The chat groups each added direction with the original question.
 
 Both options take text only. Send new attachments when the chat is idle.
 To reject a proposed edit, use **Reject**. To interrupt work, use **Stop**.

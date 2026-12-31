@@ -40,7 +40,7 @@ class DemoClient(Client):
     def list_models(self):
         return [{"id": self.model.name, "context_window": self.model.context_window, "capabilities": ["tools"]}]
 
-    def _send(self, body):
+    def _send(self, body, *, chat=False):
         messages = body["messages"]
         for message in messages:
             count = len(getattr(message, "images", ()))

@@ -10,6 +10,7 @@ import json
 import re
 import time
 
+from . import interaction
 from .context import next_message
 from .delegated import has_tool_request, instructions, translate
 from .diagnostics import redact
@@ -23,17 +24,53 @@ def system_message(model, text, tools):
     return {"role": "system", "content": text}
 
 
-def tool_activity(name, args, secrets):
+def tool_path(args, secrets):
     path = getattr(args, "path", "")
     if not path or path == ".":
-        return f"Running {name}..."
+        return ""
     path = redact(path, secrets)
     if len(path) > 120:
         path = "..." + path[-117:]
-    return f"Running {name} {path!r}"
+    return f" {path!r}"
 
 
-def execute_tool(tool, context, raw, call_id, diagnostics, *, rejection=None):
+def tool_activity(name, args, secrets):
+    return f"Running {name}" + (tool_path(args, secrets) or "...")
+
+
+def tool_summary(name, args, result, secrets):
+    """Describe completed operations without copying file contents or queries."""
+    path = tool_path(args, secrets)
+    if name == "read_file":
+        lines = re.findall(r"^(\d+): ", result, re.MULTILINE)
+        span = f" (lines {lines[0]}-{lines[-1]})" if lines else ""
+        return "Read" + path + span
+    if name in ("find_files", "list_directory"):
+        rows = result.split("\n")
+        more = rows[-1].startswith("[More available:")
+        count = 0 if result == "(no lines)" else len(rows) - more
+        noun = "entry" if count == 1 and not more else "entries"
+        return f"Listed {count}{'+' if more else ''} {noun} in" + (path or " workspace")
+    if name == "search_text":
+        rows = result.split("\n")[1:]
+        if not rows or rows in (["(no lines)"], ["(no files)"]):
+            return "No matches in" + (path or " workspace")
+        more = rows[-1].startswith("[More available:")
+        if getattr(args, "context", 0):
+            count = sum(row.startswith("> ") for row in rows)
+            if not count:
+                return "Searched" + (path or " workspace")
+        else:
+            count = len(rows) - more
+        plural = count != 1 or more
+        noun = "matches" if plural else "match"
+        if getattr(args, "view", "") == "files":
+            noun = "matching files" if plural else "matching file"
+        return f"Found {count}{'+' if more else ''} {noun} in" + (path or " workspace")
+    return "Completed " + name + path
+
+
+def execute_tool(tool, context, raw, call_id, diagnostics, *, rejection=None, live=False):
     """Run one call and return its repeat-detection key and text result.
 
     The caller unpacks the envelope first so a malformed call stops the
@@ -52,8 +89,9 @@ def execute_tool(tool, context, raw, call_id, diagnostics, *, rejection=None):
             # Keep rejected saves on the same failed-edit path as invalid arguments.
             raise ValueError(rejection)
         args = tool.validate(values)
-        tool_started(tool.name, tool_activity(tool.name, args, diagnostics.secrets))
-        result = tool.execute(context, args) or "(no results)"
+        label = tool_activity(tool.name, args, diagnostics.secrets)
+        with tool_started(tool.name, label, writes=tool.writes):
+            result = tool.execute(context, args) or "(no results)"
     except (OSError, ValueError, RuntimeError) as error:
         reason = tool_error(error)
         if handler := getattr(tool, "on_error", None):
@@ -61,12 +99,17 @@ def execute_tool(tool, context, raw, call_id, diagnostics, *, rejection=None):
         result = f"Tool error: {reason}"
         if tool is not None and tool.writes:
             write_result(redact(result, diagnostics.secrets), failed=True)
+        elif live:
+            detail = "Permission denied." if isinstance(error, PermissionError) else "Check the tool request."
+            progress(f"{tool.name if tool else 'Tool'} failed. {detail}")
         else:
             progress("Tool request failed.")
     else:
         if tool.writes:
             # Local and SSH writes return a short status. A later request can fail.
             write_result(redact(result, diagnostics.secrets))
+        elif live:
+            interaction.activity(tool_summary(tool.name, args, result, diagnostics.secrets), tool.name)
     diagnostics.record("tool", tool.name if tool is not None else "unavailable",
                        seconds=time.monotonic() - started, call_id=call_id,
                        arguments=raw, result=result)
@@ -79,7 +122,7 @@ def finish_turn(client, messages, schemas, base_prompt, review):
     Work on a copy so the next turn keeps its ordinary system prompt.
     Copy back any compaction and the answer after validation succeeds.
     """
-    progress("Final round. Answering from available evidence.")
+    interaction.activity("Final round. Answering from available evidence.")
     history = [{"role": "system", "content": base_prompt}, *messages[1:]]
     message = next_message(client, history, schemas, review=review, final=True)
 
@@ -116,28 +159,36 @@ def run_turn(client, messages, tools, context, *, base_prompt, review=False, his
         client.diagnostics.round = step
         if step == limit:
             if submission is None:
-                return finish_turn(client, messages, schemas, base_prompt, review)
+                with interaction.model_step(steering):
+                    return finish_turn(client, messages, schemas, base_prompt, review)
             tools = {submission.name: submission}
             schemas = tool_schemas(tools)
             messages.append({"role": "user", "name": "tool_result",
                              "content": f"Last round. Call only {submission.name} now."})
         if steering:
             steering.open_round(step, step + 1 == limit)
-        message = next_message(client, messages, schemas, review=review)
-        # A superseded decision still costs a round. Check before translation
-        # and again before accepting *any* part of the answer or tool batch.
-        if steering and steering.revise(translating=bool(client.translator)):
+        try:
+            with interaction.model_step(steering):
+                message = next_message(client, messages, schemas, review=review)
+                # A steer can arrive while the network worker is returning.
+                if steering and steering.revise(translating=bool(client.translator)):
+                    continue
+                if client.translator:
+                    decision, value = translate(client.translator, message, schemas)
+                    if steering and steering.revise():
+                        continue
+        except interaction.Superseded:
+            # The keyboard reader has exited. Only the owner can record the
+            # claimed input. The interrupted attempt still costs a round.
+            steering.revise()
             continue
         calls = message.get("tool_calls") or []
         content = message.get("content")
         if client.translator:
-            decision, value = translate(client.translator, message, schemas)
-            if steering and steering.revise():
-                continue
             if decision == "answer":
                 content = value
             elif decision == "clarify":
-                progress("Requesting clarification from reasoning model...")
+                interaction.activity("Requesting clarification from reasoning model...")
                 messages.append({"role": "assistant", "content": "[Unclear decision discarded]"})
                 messages.append({"role": "user", "name": "tool_result", "content": value})
                 continue
@@ -159,6 +210,8 @@ def run_turn(client, messages, tools, context, *, base_prompt, review=False, his
             messages[-1]["tool_calls"] = calls
         completed = []
         batch = map(unpack_call, calls)
+        if steering:
+            steering.controller.open_tools(step, step + 1 == limit)
         rejection = None
         if submission is not None and len(calls) > 1:
             # Reject a mixed submission before executing any side effects.
@@ -168,7 +221,7 @@ def run_turn(client, messages, tools, context, *, base_prompt, review=False, his
         for call_id, name, raw in batch:
             check_cancelled()
             key, result = execute_tool(tools.get(name), context, raw, call_id, client.diagnostics,
-                                       rejection=rejection)
+                                       rejection=rejection, live=steering is not None)
             current = (name, key, result)
             repeats = repeats + 1 if current == previous else 0
             previous = current
@@ -185,6 +238,9 @@ def run_turn(client, messages, tools, context, *, base_prompt, review=False, his
                 messages.append({"role": "tool", "tool_call_id": call_id, "content": result})
         if history:
             history.record_round(content, completed)
+        if steering:
+            # Never split the batch with a user message.
+            steering.revise()
         if submission is not None and submission.result is not None:
             return submission.result
     raise RuntimeError(f"Model round limit reached without a valid {submission.name} submission.")

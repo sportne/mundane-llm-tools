@@ -29,6 +29,7 @@ def chat_input(editor):
         yield _typing
     finally:
         _typing = None
+        reset_tool()
 
 
 def terminal_size():
@@ -91,7 +92,29 @@ def tool_started(name, message):
     global _tool
     if _fixed:
         _tool = name
-    progress(message)
+    if not _typing:
+        progress(message)
+
+
+@contextmanager
+def reading_tool(label):
+    """Local reads may block too. Writers keep the keyboard free for approval."""
+    if not _typing:
+        yield
+        return
+    with _typing.wait(label):
+        _typing.reading = True
+        try:
+            yield
+        finally:
+            _typing.reading = False
+
+
+def activity(message):
+    if _typing:
+        _typing.report(message)
+    else:
+        progress(message)
 
 
 def track_context(model, messages, tools):
@@ -247,11 +270,15 @@ def read_approval(name):
 @contextmanager
 def waiting(label, *, keep=False):
     """Animate only while the main thread is blocked and no other output runs."""
+    if _typing and _typing.reading:
+        # An SSH or service read may have its own nested network wait.
+        yield
+        return
     if _typing:
         with _typing.wait(label):
             yield
         if keep:
-            progress(label + "...")
+            _typing.report(label + "...")
         return
     stream = sys.stderr
     width, height = terminal_size()

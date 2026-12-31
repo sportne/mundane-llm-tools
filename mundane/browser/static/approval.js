@@ -101,7 +101,13 @@ export function writeLabel(status) {
 
 // An approval grants permission. The tool can still fail, so show the outcome Python
 // recorded for each attempted change.
-export function writeReceipts(answer, writes) {
+export function writeReceipts(answer, writes, collapse = false) {
+  if (collapse && writes.length && writes.every(item => ["saved", "unchanged", "rejected"].includes(item.write))) {
+    const details = element("details", undefined, "writeDetails");
+    details.append(element("summary", writes.length === 1 ? "1 file operation" : writes.length + " file operations"));
+    answer.append(details);
+    answer = details;
+  }
   for (const {write, change, text} of writes) {
     const box = element("div", undefined, "receipt " + write);
     box.append(element("strong", writeLabel(write)));

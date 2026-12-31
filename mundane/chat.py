@@ -6,12 +6,11 @@ from dataclasses import replace
 from types import MappingProxyType
 
 from .agent import run_turn, system_message
-from .context import user_request
-from .images import count_marker
+from .context import combined_question, turn_question
 from .interaction import check_cancelled, progress
 from .message_times import TimedMessage, now_ms
 from .models import endpoint
-from .prompts import CHAT, HISTORY
+from .prompts import CHAT, HISTORY, LIVE_CHAT
 from .snapshots import text_history
 from .tools import tool_map
 from .tools.history import SearchHistory
@@ -114,24 +113,18 @@ def set_delegation(client, enabled, messages, tools):
     client.model, client.translator = model, translator
 
 
-def turn_question(turn):
-    """Find the current question even after compaction or delegated tool results."""
-    return next(m["content"] for m in reversed(turn) if user_request(m))
-
-
 def amend_question(question, direction, image_count=0):
-    marker = count_marker(image_count)
-    return (question.removesuffix(marker) + "\n\nUpdated user request (overrides conflicting parts above)\n"
-            + direction + marker)
+    return combined_question(question, [direction], image_count)
 
 
 class Steering:
-    """Only the turn owner can revise the pinned question, between model calls."""
+    """Only the turn owner can append directions, between complete tool batches."""
 
-    def __init__(self, controller, session, current):
+    def __init__(self, controller, session, turn):
         self.controller = controller
         self.session = session
-        self.current = current
+        self.turn = turn
+        self.original = turn[-1]
 
     def open_round(self, step, final_next):
         self.controller.open_round(step, final_next)
@@ -141,14 +134,14 @@ class Steering:
         direction = self.controller.take_steer(translating=translating)
         if direction is None:
             return False
-        current = self.current
-        count = len(current.images)
-        question = amend_question(current["content"], direction, count)
-        self.session.sent(question, current.timestamp, image_count=count, revised=True)
-        current["content"] = question
+        count = len(self.original.images)
+        question = amend_question(turn_question(self.turn), direction, count)
+        self.session.sent(question, self.original.timestamp, image_count=count, revised=True)
+        applied = now_ms()
+        self.turn.append(TimedMessage({"role": "user", "name": "steer", "content": direction}, applied))
         if self.session.history:
-            self.session.history.revise_question(question)
-        self.controller.steered(question)
+            self.session.history.record("user", direction, name="steer", timestamp=applied)
+        self.controller.steered(question, applied)
         return True
 
 
@@ -156,6 +149,11 @@ def chat_turn(client, messages, tools, context, question, *, session, sent_at=No
     """The caller publishes the answer before adopting the new history."""
     sent_at = session.sent(question, sent_at, image_count=len(images))
     turn = messages.copy()
+    if (steering and tools and not images and not client.translator
+            and client.model.stream and client.model.display != "activity"):
+        # The ordinary answer-only request uses the base prompt. Keep the
+        # optional progress instruction local to this interactive turn.
+        turn[0] = dict(turn[0], content=turn[0]["content"] + "\n" + LIVE_CHAT)
     current = TimedMessage({"role": "user", "content": question}, sent_at, images=images)
     turn.append(current)
     history = session.history
@@ -166,11 +164,12 @@ def chat_turn(client, messages, tools, context, question, *, session, sent_at=No
         client = copy(client)
         client.translator = None
     try:
-        updates = Steering(steering, session, current) if steering is not None else None
+        updates = Steering(steering, session, turn) if steering is not None else None
         answer = run_turn(client, turn, tools, context, base_prompt=tools.instructions, history=history,
                           steering=updates)
     finally:
         current.images = ()
+    turn[0] = messages[0]
     turn[-1] = TimedMessage(turn[-1], now_ms())
     check_cancelled()
     return turn, answer

@@ -15,8 +15,40 @@ class NotDispatched(Cancelled):
     """Stopped before the operation could have reached the host."""
 
 
+class Superseded(Exception):
+    """Only the current decision was interrupted. The enclosing turn continues."""
+
+
 _output = ContextVar("output", default=terminal)
 _stop = ContextVar("stop", default=None)
+_chat = ContextVar("chat", default=None)
+
+
+@contextmanager
+def model_step(steering):
+    """Expose the live editor only during a chat decision, never during tools."""
+    token = _chat.set(steering.controller if steering else None)
+    try:
+        yield
+    finally:
+        _chat.reset(token)
+
+
+def chat_controller():
+    return _chat.get()
+
+
+def check_steer():
+    check_cancelled()
+    controller = chat_controller()
+    if controller and controller.claim_steer():
+        raise Superseded
+
+
+def preview(text, kind="draft"):
+    controller = chat_controller()
+    if controller:
+        controller.show_preview(text, kind)
 
 
 @contextmanager
@@ -61,8 +93,23 @@ def write_result(text, *, failed=False):
         output.write_result(text, failed=failed)
 
 
-def tool_started(name, message):
-    _output.get().tool_started(name, message)
+def tool_started(name, message, *, writes):
+    output = _output.get()
+    output.tool_started(name, message)
+    if output is terminal and not writes:
+        return terminal.reading_tool(message)
+    return nullcontext()
+
+
+def activity(message, tool=None):
+    """Transient status. Keep warnings and write receipts on the durable path."""
+    output = _output.get()
+    if output is terminal:
+        terminal.activity(message)
+    elif tool:
+        output.progress(message, tool)
+    else:
+        output.progress(message)
 
 
 def track_context(model, messages, tools):

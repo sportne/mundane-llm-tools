@@ -8,7 +8,7 @@ from contextlib import contextmanager, nullcontext, redirect_stderr, redirect_st
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from fake_provider import EDIT, STOCK, running_provider
+from fake_provider import EDIT, READ, STOCK, running_provider
 from mundane.__main__ import main
 from mundane.keyboard import unix_keys, windows_keys
 from mundane.live_input import LiveInput
@@ -42,8 +42,11 @@ class FixedChatTests(unittest.TestCase):
 
         @contextmanager
         def scripted_wait(editor, label):
-            editor.poll(iter(next(scripts, "")))
-            yield
+            # Simulate the last input poll as an HTTP request completes.
+            try:
+                yield
+            finally:
+                editor.poll(iter(next(scripts, "")))
 
         with patch.object(LiveInput, "wait", scripted_wait):
             code = main(["chat", "--no-fixed", "--config", str(config), "--workspace", str(self.root)])
@@ -55,11 +58,18 @@ class FixedChatTests(unittest.TestCase):
         initial, revised, follow = self.chat(steps, ["/steer Inspect only\r", "//exit\rpartial"],
                                              idle=("\x15/exit",))
         self.assertEqual(initial[0]["content"], "Edit")
-        self.assertTrue(revised[0]["content"].endswith("Inspect only"))
-        self.assertEqual(follow[0], revised[0])
-        self.assertEqual([m["content"] for m in follow[1:]], ["No changes", "/exit"])
+        self.assertEqual(revised, [initial[0], {"role": "user", "content": "Inspect only"}])
+        self.assertEqual(follow[:2], revised)
+        self.assertEqual([m["content"] for m in follow[2:]], ["No changes", "/exit"])
         self.assertEqual(self.stock.read_text(), STOCK)
         self.assertIn("> partial", self.err.getvalue())
+
+    def test_local_read_accepts_direction_for_next_round(self):
+        initial, follow = self.chat([READ, {"text": "Line 2"}], ["", "/steer Check line 2\r"])
+        self.assertEqual(follow[0], initial[0])
+        self.assertEqual([m["role"] for m in follow], ["user", "assistant", "tool", "user"])
+        self.assertEqual(follow[-1]["content"], "Check line 2")
+        self.assertEqual(self.stock.read_text(), STOCK)
 
     def test_pretyped_yes_is_a_question_and_never_an_approval(self):
         with patch("mundane.terminal.discard_pending_input") as flush:
@@ -128,9 +138,37 @@ class LiveInputTests(unittest.TestCase):
         self.assertEqual(live.line, ("Next", 4))
         self.assertEqual(live.take_steer(), "change")
         self.assertEqual(live.pending, ("steer", "change"))
-        live.poll(iter("\x15/unqueue\rOther\r"))
+        live.poll(iter("\x15/unqueue\r"))
+        self.assertEqual(live.pending, ("steer", "change"))
+        live.steered("New question", 100)
+        live.poll(iter("\x15Other\r"))
         self.assertEqual(live.pending, ("queue", "Other"))
         self.assertIsNone(live.take_steer())
+
+    def test_footer_sanitizes_draft_and_clears_preview(self):
+        live = self.live
+        live.report("Read stock.py")
+        live.show_preview("\x1b[2JHello\nthere \u202e", "draft")
+        rows = live.footer("Waiting for model", "|", 48, 7)
+        self.assertEqual(len(rows), 6)
+        self.assertIn("Read stock.py", rows)
+        self.assertIn("Hello there", "".join(rows))
+        self.assertNotIn("\x1b", "".join(rows))
+        self.assertNotIn("\u202e", "".join(rows))
+        live.show_preview("", "draft")
+        self.assertNotIn("Hello", str(live.footer("Waiting", "|", 48, 7)))
+
+    def test_steering_after_tools_blocks_removal_once_claimed(self):
+        self.live.open_tools(1, True)
+        self.assertIn("after tools", self.live.hint())
+        self.live.poll(iter("/steer change\r"))
+        self.assertTrue(self.live.claim_steer())
+        self.live.poll(iter("/unqueue\r"))
+        self.assertEqual(self.live.take_steer(), "change")
+        self.assertEqual(self.live.line[0], "/unqueue")
+        self.live.hold()
+        self.live.submit()
+        self.assertIsNone(self.live.pending)
 
     def test_amended_question_limit_in_bytes(self):
         self.live.start("é" * (128 * 1024))

@@ -1,15 +1,26 @@
 """Project a validated session into a transcript without exposing tool payloads."""
 
+from ..context import combined_question, starts_turn
 from ..diagnostics import redact
 from ..history import entries
 from ..message_times import timestamp
+from ..snapshots import delegated_request
 
 
 def public_turn(question, answer, *, retained=None, error=None, writes=None,
-                sent_at=None, received_at=None, retained_at=None):
+                sent_at=None, received_at=None, retained_at=None, original_question=None, directions=None):
     """Only these fields belong in transcript pages and downloads."""
-    return dict(question=question, retained=retained or [], answer=answer, error=error, writes=writes or [],
+    turn = dict(question=question, retained=retained or [], answer=answer, error=error, writes=writes or [],
                 sentAt=sent_at, receivedAt=received_at, retainedAt=retained_at or [])
+    if directions:
+        turn.update(originalQuestion=original_question, directions=directions)
+    return turn
+
+
+def answered(question, directions, answer, received_at):
+    text = combined_question(question["content"], [item["text"] for item in directions])
+    return public_turn(text, answer, sent_at=question.get("timestamp", timestamp(question)), received_at=received_at,
+                       original_question=question["content"], directions=directions)
 
 
 def transcript(messages, session):
@@ -27,22 +38,24 @@ def transcript(messages, session):
     pairs = []
     questions = []
     for index, message in enumerate(messages):
-        if message["role"] == "user" and not message.get("name"):
-            questions.append(message)
+        if starts_turn(message):
+            directions = []
+            questions.append((message, directions))
+        elif message.get("name") == "steer" and questions:
+            directions.append(dict(text=message["content"], sentAt=timestamp(message)))
         elif message["role"] == "assistant" and not message.get("tool_calls"):
-            # Delegated instructions precede a named tool result. Skip those too.
-            if index + 1 < len(messages) and messages[index + 1].get("name") == "tool_result":
+            if delegated_request(messages, index):
                 continue
             # Automatic compaction can pin several verbatim instructions
             # before the summary. None of them is a question it answered.
             answer = message["content"]
             if answer.startswith("Earlier conversation summary:\n"):
-                pairs.append(public_turn(None, answer, retained=[q["content"] for q in questions],
-                                         retained_at=[timestamp(q) for q in questions], received_at=timestamp(message)))
+                retained = [combined_question(q["content"], [item["text"] for item in directions])
+                            for q, directions in questions]
+                pairs.append(public_turn(None, answer, retained=retained,
+                                         retained_at=[timestamp(q) for q, _ in questions], received_at=timestamp(message)))
             elif questions:
-                question = questions[-1]
-                pairs.append(public_turn(question["content"], answer, sent_at=timestamp(question),
-                                         received_at=timestamp(message)))
+                pairs.append(answered(*questions[-1], answer, timestamp(message)))
             questions = []
     return pairs
 
@@ -52,10 +65,12 @@ def recorded(log):
     question = None
     for entry in log:
         if entry["role"] == "user":
-            question = entry
+            if question is not None and question["turn"] == entry["turn"]:
+                directions.append(dict(text=entry["content"], sentAt=entry.get("timestamp")))
+            else:
+                question, directions = entry, []
         elif entry["role"] == "assistant" and not entry.get("calls") and question is not None:
-            pairs.append(public_turn(question["content"], entry["content"], sent_at=question.get("timestamp"),
-                                     received_at=entry.get("timestamp")))
+            pairs.append(answered(question, directions, entry["content"], entry.get("timestamp")))
             question = None
     return pairs
 

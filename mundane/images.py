@@ -82,7 +82,13 @@ def wire_body(body):
     copied = None
     for i, message in enumerate(body[key]):
         images = getattr(message, "images", ())
-        if images and message["role"] == "user":
+        if message.get("role") == "user" and message.get("name") == "steer":
+            # Only saved context needs the distinction between a new question
+            # and another user message within the same turn.
+            if copied is None:
+                copied = body[key].copy()
+            copied[i] = dict(role="user", content=message["content"])
+        elif images and message["role"] == "user":
             if copied is None:
                 copied = body[key].copy()
             text = message["content"].removesuffix(marker(images))

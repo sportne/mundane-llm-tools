@@ -310,13 +310,21 @@ At `Ready`, ask a question or run a command. While fixed chat displays
 - Press Enter to queue the next question. Chat sends it after displaying
   the current answer and completing any automatic save.
 - When `/steer TEXT` is visible, type it with your direction and press
-  Enter to change the current request. Chat finishes the model call,
-  discards its proposed answer or tools and asks again. This uses a
-  round. The `answer only` label means the next round has no tools.
-  Earlier tool results and completed edits remain in place.
+  Enter to interrupt the model call and ask again. This uses a round.
+  During a read or remote wait, `after tools` means that all tools
+  in the current batch finish first, including approved edits. Use
+  Ctrl+C to stop the turn. The `answer only` label means the next
+  round has no tools. Earlier results and completed edits stay in place.
 - Use `/unqueue` to remove the pending message before chat acts on it.
   Use `//` to queue a literal leading slash. Other commands, including
   attachment commands, wait until the idle prompt.
+
+For [live previews](chat-steering.md#live-output), add `stream = true`
+to the existing `[model]` section. The fixed footer shows elapsed time,
+recent tool outcomes, and a rolling draft when available. Only the final
+answer goes to stdout. A terminal resize, scrollback or screen capture
+can preserve temporary text. Use `display = "activity"` to suppress
+previews. Streaming is off by default.
 
 One slot covers both actions. Further submissions are blocked until
 the message is used or removed. An unfinished line stays editable across

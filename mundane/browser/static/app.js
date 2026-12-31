@@ -7,11 +7,12 @@ import { updateConversation, currentPage, restorePage } from "./conversation.js"
 import { clearReviewRequest, reviewPage, reviewControls, reviewing } from "./review.js";
 import { portPage, portControls, hasMigrationDraft } from "./port.js";
 import { mergePage, mergeControls, mergeApproval, hasMergeDraft } from "./merge.js";
-import { activityItem, element, format } from "./format.js";
+import { element, format } from "./format.js";
 import { setupSessions, updateSessions, sessionControls, confirmDraft, closeChat } from "./sessions.js";
 import { openChats, primaryChat, liveControls, queueLabel, isOpen } from "./live.js";
 import { permissions, composerHint, approvalControls, showProposal, writeReceipts } from "./approval.js";
 import { chooseInput, inputControls, guardAction } from "./chat-input.js";
+import { setupOutput, updateOutput, updateActivity } from "./chat-output.js";
 
 // The browser turns HTML into a tree of objects called the DOM. Our $ shortcut finds the
 // first element matching a CSS selector. For example, $("#send") finds the button with
@@ -297,6 +298,7 @@ function controls() {
     reviewControls(state, busy);
     updateTools(state, busy, action, submit);
     inputControls(state, locked, submit, notice);
+    updateOutput(state, online);
   }
   prompt.disabled = !state || ["new", "load"].includes(active?.action);
   sessionControls(locked || Boolean(active));
@@ -378,8 +380,14 @@ function renderTurn(turn, active, index) {
     });
   }
   if (turn.question !== null) {
-    const question = element("div", turn.question, "question");
+    const question = element("div", turn.originalQuestion ?? turn.question, "question");
     timestamp(question, "Sent", turn.sentAt);
+    for (const {text, sentAt} of turn.directions || []) {
+      const direction = element("div", undefined, "direction");
+      direction.append(element("strong", "Added direction"), text);
+      timestamp(direction, "Sent", sentAt);
+      question.append(direction);
+    }
     article.append(question);
   } else article.append(element("div", "Saved summary", "summary"));
   const byline = element("div", undefined, "byline");
@@ -393,12 +401,10 @@ function renderTurn(turn, active, index) {
     timestamp(answer, "Received", turn.receivedAt);
   }
   article.append(byline, answer);
-  writeReceipts(answer, turn.writes);
+  if (active || turn.error) writeReceipts(answer, turn.writes);
   if (active) {
     article.id = "pending";
-    const status = turn.queued ? queueLabel(turn) : turn.stopping ? "Stopping…" : turn.review ? "Waiting for your approval" :
-      turn.events.at(-1)?.text || "Starting…";
-    answer.append(element("div", status, "status"));
+    setupOutput(answer);
   } else if (turn.error) {
     answer.append(element("div", turn.error, "error"));
     const retry = element("button", "Edit and retry", "retry");
@@ -413,6 +419,7 @@ function renderTurn(turn, active, index) {
     answer.append(retry);
   } else {
     format(answer, turn.answer);
+    writeReceipts(answer, turn.writes, true);
     const copy = element("button", "Copy response", "copy");
     copy.onclick = async () => {
       try {
@@ -445,26 +452,6 @@ function welcomeScene() {
   remainingScenes = remainingScenes.filter(scene => scene !== next);
   sessionStorage.setItem("welcomeScene", next);
   art.src = next;
-}
-
-function updateActivity({active, activity, approval, result, count}) {
-  const log = $("#events");
-  const latest = active || activity;
-  log.replaceChildren();
-  if (!active) {
-    if (result?.error && result.action !== "chat") log.append(activityItem("Operation failed", result.finishedAt, "failed"));
-    else if (result?.message) log.append(activityItem(result.message, result.finishedAt));
-    if (activity) log.append(activityItem(activity.error ? "Turn ended" : "Response complete",
-      activity.finishedAt, activity.error ? "failed" : ""));
-    else if (!log.childElementCount) log.append(activityItem(count ? "Session loaded" : "Ready for a question",
-      result?.action === "load" ? result.finishedAt : undefined));
-  }
-  if (!latest) return;
-  if (approval) log.append(activityItem("Waiting for approval", approval.waitingAt, "busy"));
-  for (const event of latest.events.slice().reverse()) {
-    log.append(activityItem(event.text, event.at, log.childElementCount ? "" : "busy"));
-  }
-  if (!active || active.action === "chat") log.append(activityItem("Question received", latest.startedAt));
 }
 
 // Apply one snapshot from Python. Measure the distance from the bottom before changing the
@@ -530,12 +517,17 @@ function update(data) {
   }
   if (data.reset || !data.active) discardOnSwitch = undefined;
   updateSessions(data);
-  $("#pending")?.remove();
+  // Reuse the live row across preview updates to preserve scroll and focus.
+  if (!chat || starting || data.reset || data.chatId !== state?.chatId ||
+      chat.question !== state.active.question || chat.writes.length !== state.active.writes.length) {
+    $("#pending")?.remove();
+  }
   const welcome = !data.count && !chat;
   $("#welcome").hidden = !welcome;
   if (welcome && (!state || data.reset || state.chatId !== data.chatId)) welcomeScene();
   updateConversation(data, request, renderTurn, notice);
-  if (chat) transcript.append(renderTurn({...chat, review: Boolean(data.approval)}, true));
+  if (chat && !$("#pending")) transcript.append(renderTurn(chat, true));
+  updateOutput(data, true);
   if (!migrating && !merging && !reviewing(data)) {
     const result = ["port", "merge", "compare", "review", "evidence"].includes(data.result?.action) ? null : data.result;
     updateActivity({...data, result});

@@ -33,10 +33,6 @@ class History:
         self.finished = False
         self.record("user", question, timestamp=timestamp)
 
-    def revise_question(self, question):
-        """Keep this turn's original timestamp and all completed tool rounds."""
-        self.pending[0]["content"] = redact(question, self.credentials, session=True)
-
     def record(self, role, content, **details):
         self.pending.append({
             "id": self.count + len(self.pending) + 1,

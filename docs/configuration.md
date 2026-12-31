@@ -33,13 +33,48 @@ write_approval = "always"
 Keep the version prefix (typically `/v1`) in `base_url`. The default
 `api = "chat"` uses `/chat/completions`. Set `api = "responses"` in
 `[model]` to use `/responses` with native tool calling and no `[translator]`.
-Mundane sends synchronous requests with `store = false`. With
+Mundane sends Responses requests with `store = false`. With
 `reasoning_effort` set, it requests encrypted reasoning and replays it
 between tool rounds in memory. Saved sessions and diagnostic traces
 omit the reasoning payloads.
 
 `doctor` checks the configured API. Model discovery never changes it,
 and `doctor --probe-all` always probes Chat Completions.
+
+### Streaming in interactive chat
+
+By default Mundane waits for a complete JSON response. To opt in to
+server-sent events, add these settings to `[model]`.
+
+```toml
+stream = true
+display = "live"
+```
+
+Streaming applies to native chat in the browser and fixed terminal.
+Image turns, delegated decisions, context summaries and other commands
+still use complete responses. Choose what to show during a stream.
+
+| `display` | What you see |
+| --- | --- |
+| `"activity"` | Status and elapsed time only. |
+| `"live"` (default) | A temporary preview of public assistant text. |
+| `"detailed"` | The live preview plus public reasoning summaries when using `api = "responses"` directly at `https://api.openai.com`. This requests `reasoning.summary = "auto"` and requires model support. |
+
+Previews can change or disappear, including when a model follows its
+text with a tool call. They can be visible in other tabs on the same chat
+and in screen recordings. The display mode affects previews only. The
+provider controls what it puts in the public answer. Mundane never uses
+private reasoning fields or tool arguments as preview text. It waits for
+a complete result before running any tool or saving an answer.
+
+An endpoint may reply with a complete JSON response instead. If it
+explicitly rejects the streaming parameter, Mundane tries once more
+without streaming. Both requests count toward the token budget.
+An interrupted or malformed stream fails the turn without an automatic
+replay. Streams are limited to 32 MiB. If the endpoint uses incompatible
+events, set `stream = false`. [Steering and queueing](chat-steering.md)
+also work with streaming disabled.
 
 ## Local overrides
 

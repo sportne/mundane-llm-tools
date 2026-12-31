@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit
 from urllib.request import HTTPHandler, HTTPRedirectHandler, HTTPSHandler, ProxyHandler, build_opener
 
-from .interaction import check_cancelled
+from .interaction import Superseded, check_cancelled
 
 
 def validate_base_url(url):
@@ -64,7 +64,7 @@ class Transfer:
             sock.close()
             raise
 
-    def run(self, read, *args):
+    def run(self, read, *args, poll=None):
         result = Future()
 
         def worker():
@@ -85,8 +85,10 @@ class Transfer:
                 # An unbounded wait can defer Ctrl+C on Windows.
                 thread.join(0.05)
                 check_cancelled()
+                if poll and not result.done():
+                    poll()
             return result.result()
-        except KeyboardInterrupt:
+        except (KeyboardInterrupt, Superseded):
             self.cancelled = True
             if self.cancel_socket is not None:
                 with suppress(OSError):

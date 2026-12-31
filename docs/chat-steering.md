@@ -17,40 +17,62 @@ and [terminal guide](interactive.md) for availability, drafts and recovery.
 The browser server owns accepted messages across tabs. Closing a tab can
 leave queued work running. Exiting the process discards pending input.
 
+## Live output
+
+Chat starts with streaming off. In the existing `[model]` section set
+`stream = true` to receive incremental output for native text chat.
+See [configuration](configuration.md) for the `display` settings. You
+can steer, queue and follow tool activity with either transport.
+
+The [HTTP worker](../mundane/network.py) assembles a complete response.
+The turn owner samples one replaceable [preview](../mundane/streaming.py)
+for that request. The browser includes it in the existing active-job poll.
+The fixed terminal redraws it above the editable line. A cancelled worker
+has no way to update the next request's preview.
+
+During a request you may see a draft, a progress update, or only elapsed
+time and activity. A model can call a tool without writing any public
+text. Tool arguments, raw thinking and encrypted replay data are never
+previewed. Only direct OpenAI Responses requests in detailed mode ask for
+public summaries. Some compatible endpoints put raw thinking in fields
+named “summary”, so Mundane does not display those fields on other hosts.
+
+A draft can change or disappear. Starting tools, replacing the request,
+stopping, losing the stream or receiving the answer clears it. The
+transcript keeps the user instructions and one validated answer per
+turn. Tool results still belong to model context and can appear in
+optional history. Saved changes and failures remain reviewable.
+
 ## When the direction takes effect
 
-The [agent loop](../mundane/agent.py) receives complete model responses.
-Steering cannot change a request already on the wire. Waiting for its
-return lets the [client](../mundane/client.py) settle token usage and
-avoids immediately starting another generation while the provider may
-still be working on the first one. The tradeoff is that the user waits
-for that request, including ordinary retries. Use Stop to interrupt it.
+- **During a model request or translation**, the turn owner claims the
+  direction, closes the current transfer and discards the unused reply,
+  including any proposed tools. The provider may continue computing.
+  The interrupted attempt consumes a round. When usage is unknown,
+  Mundane keeps the token reservation for a possibly sent request.
+  Automatic history compaction and mandatory rate-limit waits can
+  delay application. Stop cancels the turn.
+- **During tools**, a direction waits for the entire batch, including
+  any approved edits. The next model request includes it without
+  discarding a round. A direction cannot undo an edit or grant permission.
+  Resolve pending approval separately. Stop if the work must end.
+- **During the reserved final request**, only queueing is available.
+  Steering the preceding round can still change the answer but cannot
+  add more tools. With `max_rounds = 1` there is no steering window.
 
-The turn owner checks for steering before translating a decision and
-again before accepting the translated decision. Accepting a steer
-discards the entire unused answer or proposed tool batch. Mundane then
-asks again on the next budgeted round. Earlier evidence and completed
-edits stay in place. The model can still miss a direction, especially
-when it conflicts with the original request. Use Stop and review pending
-edits if you need to prevent an action.
+The [agent loop](../mundane/agent.py) keeps a result beside every
+completed call and retains Responses replay data in its original order.
+After a batch or interrupted decision the [turn owner](../mundane/chat.py)
+appends a timestamped user direction. It leaves earlier evidence, the
+original question and its images intact. The model can still miss an
+instruction. Review any proposed changes before accepting them.
 
-If only the answer-only round remains, the revised
-answer must use the available evidence. With `max_rounds = 1` there is
-no steering window.
-
-Steering closes before a tool batch starts. The [snapshot format](../mundane/snapshots.py)
-requires a result for every native call, and Responses API replay retains
-the whole proposed batch. Trimming calls or inserting a user message among
-their results could break the next request. Approve or reject a proposed
-edit separately. Steering cannot undo edits or revoke write access.
-
-The [chat turn](../mundane/chat.py) keeps the original question and labeled
-updates together in a single user message. This lets [compaction](../mundane/context.py)
-pin the whole request and keeps the original timestamp and image marker.
-Before asking again, the owner updates any pending autosave and revises
-the user entry in [staged history](../mundane/history.py) without losing
-completed tool rounds. The combined question appears in retry, transcript,
-search and export. The history records one turn.
+Directions share their original turn number in [history](../mundane/history.py).
+[Compaction](../mundane/context.py) keeps the request, its directions
+and the most recent complete tool batch together. The combined prompt
+remains available for retry and pending autosave. Existing sessions
+remain readable. Older Mundane versions can reject new snapshots
+containing directions.
 
 ## When a follow-up starts
 
@@ -58,7 +80,7 @@ The [browser input controller](../mundane/browser/inputs.py) reserves the
 slot in memory. A submitted question waits outside the model context,
 search history, export and saved session until its own turn starts.
 The controller checks the live chat, conversation and job. Steering also
-requires the exact model round. Progress updates do not change these IDs.
+requires the exact round and stage. Progress updates do not change these IDs.
 A bounded list of receipts lets a tab check an uncertain submission
 without automatically repeating it. Other tabs on the same chat see the
 redacted preview. The open-chat list shows only a pending indicator.

@@ -326,7 +326,7 @@ class AccessTests(unittest.TestCase):
         data = tomllib.loads(full)
         primary = {field.name for field in fields(Model)} - {"translator"}
         self.assertEqual(data["model"].keys(), primary)
-        primary_only = {"max_rounds", "tokens_per_minute", "compaction_buffer_percent"}
+        primary_only = {"max_rounds", "tokens_per_minute", "compaction_buffer_percent", "stream", "display"}
         self.assertEqual(data["translator"].keys(), primary - primary_only)
         self.assertEqual(data["access"].keys(), {"readable_dirs", "writable_dirs", "write_approval"})
         self.assertEqual(data["ssh"].keys(), {"host", "workspace", "python"})

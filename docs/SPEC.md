@@ -345,7 +345,11 @@ Include the target path for file tools. Escape control characters and keep
 credentials, search terms and file contents out of progress messages.
 
 Send answers and reports to stdout and progress to stderr. Use UTF-8
-for piped questions and redirected stdout. Model replies are non-streaming.
+for piped questions and redirected stdout. Keep streaming off by default.
+Only interactive native text chat may preview partial model output. Keep
+previews out of saved sessions and traces. Accept a streamed decision
+only after its terminal event and validation. Never retry a broken
+stream as a fresh generation after a successful HTTP response.
 
 ### Interactive layout
 
@@ -414,11 +418,13 @@ live chat. During a browser turn, submission opens a choice between
 queueing a follow-up and steering the current question. Block additional
 submissions while either is pending. Keep Stop separate.
 
-Accept steering only during ordinary model decisions. On revised input,
-discard the unused decision before any proposed calls execute. Preserve
-completed calls, the original timestamp, attachments and round limits.
-Update the pending question before sending it again. Record one question
-and one answer. Never treat steering as permission to write.
+Interrupt an ordinary model decision or translation when steering wins
+the race with completion. Discard unused calls. During tool execution
+accept directions for after the full batch. Block steering at approval
+and during the reserved final request. Preserve completed calls, the
+original timestamp, attachments and round limits. Append each direction
+in chronological order within the same turn. Record one final answer.
+Never treat steering as permission to write.
 
 Start the queued question as a new turn only after the preceding answer
 and any required save succeed. Keep the existing workspace scheduling

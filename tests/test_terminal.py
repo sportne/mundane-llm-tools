@@ -15,7 +15,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from mundane.__main__ import parse_args
-from mundane.agent import tool_activity
+from mundane.agent import tool_activity, tool_summary
 from mundane.config import Model
 from mundane.terminal import (banner, context_percent, fixed_layout, read_approval, read_question,
                               show_answer, tool_started, track_context, waiting)
@@ -76,6 +76,19 @@ class TerminalTests(unittest.TestCase):
         self.assertIn("| Waiti\r/ Waiti", screen.getvalue())
         self.assertTrue(screen.getvalue().endswith("\r       \r"))
         self.assertNotIn("\n", screen.getvalue())
+
+    def test_tool_summaries_report_page_counts_without_contents(self):
+        args = SimpleNamespace(path=".", query="private")
+        self.assertEqual(tool_summary("search_text", args, "working tree\nfoo:1: private\nfoo:3: private", []),
+                         "Found 2 matches in workspace")
+        args.context = 1
+        self.assertEqual(tool_summary("search_text", args, "working tree\nfoo\n> 1: private\n  2: other", []),
+                         "Found 1 match in workspace")
+        self.assertEqual(tool_summary("find_files", args, "secret\n[More available: repeat with start=2]", []),
+                         "Listed 1+ entries in workspace")
+        args.path = "src/secret"
+        self.assertEqual(tool_summary("read_file", args, "working tree:src/secret\n2: private\n3: other", ["secret"]),
+                         "Read 'src/[redacted]' (lines 2-3)")
 
     def test_activity_only_displays_escaped_redacted_path(self):
         args = SimpleNamespace(path="src/secret\n\x1b[2J", content="private")

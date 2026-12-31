@@ -232,6 +232,7 @@ class Chat(MigrationActions, Operations):
                                      steering=self.inputs)
         finally:
             self.inputs.close_round()
+            self.inputs.show_preview("", "draft")
         self.commit()
         self.messages = turn
         self.dirty = True
@@ -335,7 +336,8 @@ class Chat(MigrationActions, Operations):
 
     def append_turn(self, data, answer, error):
         turn = public_turn(self.active["question"], answer, error=error, writes=self.active["writes"],
-                           sent_at=self.active["sentAt"],
+                           sent_at=self.active["sentAt"], original_question=self.active.get("originalQuestion"),
+                           directions=self.active.get("directions"),
                            received_at=timestamp(self.messages[-1]) if answer is not None else None)
         if error and data.get("images"):
             turn["imageCount"] = len(data["images"])

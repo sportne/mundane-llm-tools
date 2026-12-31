@@ -44,6 +44,12 @@ def encode_snapshot(history):
     return json.dumps(data, ensure_ascii=False, allow_nan=False, indent=2).encode("utf-8")
 
 
+def delegated_request(history, index):
+    """A delegated instruction looks like an answer until its named result follows."""
+    following = history[index + 1] if index + 1 < len(history) else None
+    return isinstance(following, dict) and following.get("name") == "tool_result"
+
+
 def valid_history(history):
     """Check message order and require one result per native call.
 
@@ -53,7 +59,8 @@ def valid_history(history):
     if not isinstance(history, list) or not history:
         return False
     pending = Counter()
-    for message in history:
+    in_turn = False
+    for index, message in enumerate(history):
         if not isinstance(message, dict):
             return False
         role = message.get("role")
@@ -82,8 +89,14 @@ def valid_history(history):
         elif role not in ("user", "assistant") or not isinstance(content, str):
             return False
         elif message.keys() != {"role", "content"}:
-            if role != "user" or message.get("name") != "tool_result" or len(message) != 3:
+            if role != "user" or message.get("name") not in ("tool_result", "steer") or len(message) != 3:
                 return False
+            if message["name"] == "steer" and not in_turn:
+                return False
+        elif role == "user":
+            in_turn = True
+        elif not delegated_request(history, index):
+            in_turn = False
     return not pending and history[-1]["role"] == "assistant"
 
 

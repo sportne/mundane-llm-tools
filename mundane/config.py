@@ -33,10 +33,16 @@ class Model:
     max_output_tokens: int = 0
     reasoning_effort: str | None = None
     api: str = "chat"
+    stream: bool = False
+    display: str = "live"
 
     def __post_init__(self):
         if self.api not in ("chat", "responses"):
             raise ValueError('Set model.api to "chat" or "responses".')
+        if type(self.stream) is not bool:
+            raise ValueError("model.stream must be a boolean.")
+        if self.display not in ("activity", "live", "detailed"):
+            raise ValueError('Set model.display to "activity", "live" or "detailed".')
         if self.translator and (self.api == "responses" or self.translator.api == "responses"):
             raise ValueError('api = "responses" is incompatible with [translator].')
 
@@ -225,6 +231,8 @@ def load(args):
 def load_model(settings, section, args=None, *, discover=False):
     allowed = {"base_url", "name", "api", "api_key_env", "connect_timeout_seconds", "timeout_seconds",
                "retries", "context_window", "max_output_tokens", "reasoning_effort"}
+    if section == "model":
+        allowed.update(("stream", "display"))
     if args:
         allowed.update(("max_rounds", "tokens_per_minute", "compaction_buffer_percent"))
     if not isinstance(settings, dict) or settings.keys() - allowed:

@@ -1,6 +1,6 @@
 """Send model requests and share bounded HTTP retries with service readers.
 
-Client owns endpoint credentials and constructs non-streaming completions.
+Client owns endpoint credentials and constructs model requests.
 Each attempt gets a fresh transfer. Retrying here keeps completed tool calls
 outside the retry loop. Doctor uses a synthetic integer argument to check
 tool calling without exposing a real tool or sending workspace data.
@@ -21,12 +21,14 @@ from email.utils import parsedate_to_datetime
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
+from . import interaction
 from .diagnostics import Diagnostics
 from .delegated import STOP, instructions, translate
 from .network import SetupError, Transfer, make_opener, validate_base_url
 from .interaction import pause, waiting
 from .images import reject_echo, wire_body
 from .message_times import TimedMessage
+from .streaming import Stream, UnsupportedStream, unsupported
 from .tokens import TokenBudget, cache_stats, estimate, limit_key, request_tokens
 from .tools import ARGUMENTS, Tool, message_text, unpack_call
 
@@ -105,6 +107,7 @@ def responses_message(payload):
         raise RuntimeError("Invalid Responses API output.")
     calls = ResponseCalls()
     texts = []
+    answer = []
     for item in payload["output"]:
         if not isinstance(item, dict):
             raise RuntimeError("Invalid Responses API output item.")
@@ -127,10 +130,14 @@ def responses_message(payload):
                 raise RuntimeError("Invalid Responses API message.")
             text = "".join(part["text"] for part in parts)
             texts.append(text)
+            if item.get("phase") != "commentary":
+                answer.append(text)
             replay = dict(type="message", role="assistant", content=text)
             if item.get("phase") is not None:
                 replay["phase"] = item["phase"]
             calls.replay.append(replay)
+    if not calls:
+        texts = answer
     if not texts and not calls:
         raise RuntimeError("Model returned no answer or tool calls.")
     message = dict(role="assistant", content="".join(texts) if texts else None)
@@ -186,6 +193,8 @@ class Client:
         self.diagnostics = diagnostics or Diagnostics()
         url = model.base_url
         parts = validate_base_url(url)
+        self.public_summaries = (parts.scheme == "https" and parts.hostname == "api.openai.com"
+                                 and parts.port in (None, 443))
         local = local_host(parts.hostname)
         if parts.scheme != "https" and not (parts.scheme == "http" and local and not model.api_key_env):
             raise ValueError("Use HTTPS or an unkeyed local HTTP endpoint without credentials.")
@@ -220,7 +229,7 @@ class Client:
             models.setdefault(name, entry)
         return list(models.values())
 
-    def complete(self, messages, tools, *, stop=None, max_tokens=None, model_name=None):
+    def complete(self, messages, tools, *, stop=None, max_tokens=None, model_name=None, chat=False):
         # Only doctor --probe-all overrides the name. Always probe via Chat Completions.
         if self.model.api == "responses" and model_name is None:
             if stop:
@@ -244,7 +253,7 @@ class Client:
             body[limit_key(body)] = min(remaining, max_tokens)
         started = time.monotonic()
         try:
-            message, usage = self._send(body)
+            message, usage = self._send(body, chat=chat)
         except (RuntimeError, OSError, ValueError) as error:
             self.diagnostics.record("request_failed", body["model"],
                                     seconds=time.monotonic() - started, role=self.role, error=str(error))
@@ -255,7 +264,7 @@ class Client:
                                 cache=cache_stats([usage]))
         return message
 
-    def _send(self, body):
+    def _send(self, body, *, chat=False):
         responses = "input" in body
         request = Request(self.url if responses else self.chat_url, headers=self.headers)
         activity = "Waiting for model"
@@ -263,9 +272,34 @@ class Client:
             activity = "Translating decision"
         elif self.diagnostics.round:
             activity += f" (round {self.diagnostics.round}/{self.model.max_rounds})"
-        payload = send(self.opener, request, self.model.connect_timeout_seconds, self.model.retries,
-                       self.diagnostics, body["model"], self.role, model_body=body,
-                       budget=self.budget, context_window=self.model.context_window, activity=activity)
+        interactive = interaction.chat_controller() is not None
+        steer = interactive and (chat or self.role == "translator")
+        stream = None
+        outgoing = body
+        if (interactive and chat and self.model.stream and self.role != "translator" and not self.translator
+                and not any(getattr(m, "images", ()) for m in body.get("input", body.get("messages")))):
+            summaries = responses and self.model.display == "detailed" and self.public_summaries
+            stream = Stream(responses, self.model.display, summaries, self.diagnostics.secrets)
+            outgoing = dict(body, stream=True)
+            if summaries:
+                outgoing["reasoning"] = dict(body.get("reasoning", {}), summary="auto")
+            if not responses:
+                outgoing["stream_options"] = {"include_usage": True}
+
+        def submit(data, retries, decoder):
+            return send(self.opener, request, self.model.connect_timeout_seconds, retries,
+                        self.diagnostics, body["model"], self.role, model_body=data,
+                        budget=self.budget, context_window=self.model.context_window,
+                        activity=activity, steer=steer, stream=decoder)
+
+        try:
+            payload = submit(outgoing, self.model.retries, stream)
+        except UnsupportedStream:
+            interaction.activity("Endpoint declined streaming. Retrying once without streaming.")
+            payload = submit(body, 0, None)
+        finally:
+            if stream:
+                interaction.preview("")
         reject_echo(body, payload)
         message = responses_message(payload) if responses else chat_message(payload)
         message["content"] = message_text(message.get("content"))
@@ -273,6 +307,11 @@ class Client:
         reject_echo(body, message)
         if message.get("tool_calls"):
             # Check the entire batch before execution. Validate each envelope in order.
+            if stream:
+                # A successful buffered response to a streaming request needs
+                # the same batch guarantees as a sequence of indexed deltas.
+                for call in message["tool_calls"]:
+                    unpack_call(call)
             try:
                 json.dumps(message["tool_calls"], ensure_ascii=False).encode("utf-8")
             except UnicodeEncodeError:
@@ -323,9 +362,11 @@ def failure_reason(source, error):
     return f"{source} request interrupted"
 
 
-def read_response(opener, request, connect_timeout, is_completion, label):
+def read_response(opener, request, connect_timeout, is_completion, label, stream):
     try:
         with opener.open(request, timeout=connect_timeout) as response:
+            if stream:
+                return stream.read(response)
             if is_completion:
                 return response.read()
             data = response.read(4_000_001)
@@ -348,16 +389,27 @@ def read_response(opener, request, connect_timeout, is_completion, label):
                     b"too many tokens", b"prompt is too long", b"input too long"
                 )):
                     raise ContextTooLarge("Model rejected the context size.") from None
+                if stream and unsupported(detail):
+                    raise UnsupportedStream from None
         raise
 
 
 def send(opener, template, connect_timeout, retries, diagnostics, label, role, *,
-         raw=False, model_body=None, budget=None, context_window=None, activity=None):
+         raw=False, model_body=None, budget=None, context_window=None, activity=None,
+         steer=False, stream=None):
     """Bound retries to the failed HTTP request. Never expose response error bodies."""
     # Only completion requests need per-attempt token budgeting.
     is_completion = model_body is not None
     source = "Model" if is_completion else label
+
+    def poll():
+        interaction.check_steer()
+        if stream:
+            stream.publish()
+
     for attempt in range(retries + 1):
+        if steer:
+            interaction.check_steer()
         after = ""
         rate_limited = False
         # urllib rewrites requests in place when connecting via a proxy.
@@ -378,12 +430,15 @@ def send(opener, template, connect_timeout, retries, diagnostics, label, role, *
                 diagnostics.record("request", label, role=role, body=logged)
                 request.data = json.dumps(wire_body(outgoing)).encode()
             with waiting(activity or f"Waiting for {label}"):
-                data = request.transfer.run(read_response, opener, request, connect_timeout, is_completion, label)
-            payload = data if raw else json.loads(data)
+                if steer:
+                    interaction.check_steer()
+                data = request.transfer.run(read_response, opener, request, connect_timeout,
+                                            is_completion, label, stream, poll=poll if steer else None)
+            payload = data if raw or stream else json.loads(data)
             if is_completion and budget:
                 budget.settle(payload)
             return payload
-        except KeyboardInterrupt:
+        except (KeyboardInterrupt, interaction.Superseded):
             if is_completion and budget and not request.transfer.may_have_sent:
                 budget.cancel_unsent()
             raise
@@ -394,6 +449,8 @@ def send(opener, template, connect_timeout, retries, diagnostics, label, role, *
         except HTTPError as error:
             reason = f"{source} endpoint returned HTTP {error.code}"
             if error.code not in (408, 429, 500, 502, 503, 504):
+                if stream and error.code in (400, 422):
+                    reason += ". If this endpoint does not support streaming, set stream = false."
                 raise RuntimeError(reason) from None
             after = (error.headers or {}).get("Retry-After", "").strip()
             rate_limited = role != "service" and error.code == 429
@@ -406,6 +463,12 @@ def send(opener, template, connect_timeout, retries, diagnostics, label, role, *
             raise RuntimeError(reason + ". Retry-After exceeds one hour. Try again later.")
         diagnostics.record("retry", label, role=role, reason=reason, delay=delay)
         with waiting(f"{reason}. Retrying in {delay:.2f}s ({attempt + 1}/{retries})", keep=True):
+            # A fresh question must still observe Retry-After and HTTP 429.
+            if steer and not after and not rate_limited:
+                while delay > 0.1:
+                    interaction.check_steer()
+                    pause(0.1)
+                    delay -= 0.1
             pause(delay)
 
 

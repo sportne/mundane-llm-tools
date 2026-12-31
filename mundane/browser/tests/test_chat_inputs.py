@@ -1,6 +1,7 @@
 """Exercise one shared follow-up slot through authenticated browser requests."""
 
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from types import SimpleNamespace
@@ -38,7 +39,10 @@ class ChatInputTests(BrowserCase):
                     errors.append(error)
             reply(handler, *args)
 
-        with patch.object(Handler, "reply", intercept):
+        # Force the completion-wins path. Otherwise the transfer poll can
+        # legitimately claim the direction and start a new round halfway
+        # through the callback. check_interruption covers that path separately.
+        with patch.object(Handler, "reply", intercept), patch.object(self.chat.inputs, "claim_steer", return_value=False):
             self.chat.run_next()
         if errors:
             raise errors[0]
@@ -152,11 +156,95 @@ class ChatInputTests(BrowserCase):
         self.assertEqual(turn["answer"], "No changes")
         self.assertEqual(self.file.read_text(), STOCK)
         self.assertEqual(state["inputReceipts"][0]["status"], "included")
-        sent = self.provider.requests[-1]["messages"][-1]["content"]
-        self.assertEqual(sent[0]["text"], amend_question("Inspect", "Keep sensitive-value"))
-        self.assertEqual(sent[1]["image_url"]["url"], PNG)
+        initial, direction = self.provider.requests[-1]["messages"][-2:]
+        self.assertEqual(initial["content"][0]["text"], "Inspect")
+        self.assertEqual(initial["content"][1]["image_url"]["url"], PNG)
+        self.assertEqual(direction, {"role": "user", "content": "Keep sensitive-value"})
+        self.assertEqual(turn["originalQuestion"], original["question"])
+        self.assertEqual(turn["directions"][0]["text"], "Keep [redacted]")
         self.action("new")
         self.assertEqual(self.action("load", id=state["selected"])["turns"], [turn])
+
+    def test_direction_during_tool_batch_keeps_result_before_new_instruction(self):
+        self.configure(history=True)
+        self.submit("Inspect")
+        self.provider.steps.extend([{"call": "read_file", "args": {"path": "stock.py"}}, {"text": "Done"}])
+        tool = self.chat.tools["read_file"]
+        run = tool.execute
+
+        def reading(*args):
+            active = self.request()["active"]
+            self.assertTrue(active["steerAfterTools"])
+            fields = dict(turn=active["id"], round=active["steerRound"], text="Focus on line 2")
+            self.post("steer", "stale", status=409, **fields)
+            self.post("steer", "bad", afterTools=1, status=400, **fields)
+            self.post("steer", "after", afterTools=True, **fields)
+            self.post("queue", "extra", turn=active["id"], text="Unexpected", status=409)
+            return run(*args)
+
+        with patch.object(tool, "execute", reading):
+            self.chat.run_next()
+        state = self.request()
+        self.assertIsNone(state["pendingInput"])
+        self.assertEqual(len(self.provider.requests), 2)
+        messages = self.provider.requests[-1]["messages"][1:]
+        self.assertEqual([m["role"] for m in messages], ["user", "assistant", "tool", "user"])
+        self.assertEqual(messages[-1]["content"], "Focus on line 2")
+        self.assertIn("Read 'stock.py' (lines 1-2)", str(state["activity"]))
+
+    def test_steer_interrupts_stream_without_waiting_or_committing_draft(self):
+        self.check_interruption(stream=True)
+
+    def test_steer_interrupts_buffered_request_without_waiting(self):
+        self.check_interruption(stream=False)
+
+    def check_interruption(self, *, stream):
+        self.configure(history=True, stream=stream)
+        self.submit("Inspect")
+        self.provider.steps.extend([EDIT, {"text": "Done"}])
+        release = threading.Event()
+        entered = threading.Event()
+        original = Handler.reply
+
+        def block(handler, *args):
+            if len(handler.server.requests) == 1:
+                if stream:
+                    handler.send_response(200)
+                    handler.send_header("Content-Type", "text/event-stream")
+                    handler.end_headers()
+                    handler.wfile.write(b'data: {"choices":[{"index":0,"delta":{"content":"Old draft "}}]}\n\n')
+                    handler.wfile.flush()
+                entered.set()
+                release.wait(8)
+                if stream:
+                    handler.wfile.write(b'data: [DONE]\n\n')
+                    return
+            original(handler, *args)
+
+        with patch.object(Handler, "reply", block), ThreadPoolExecutor(1) as pool:
+            task = pool.submit(self.chat.run_next)
+            try:
+                self.assertTrue(entered.wait(3))
+                deadline = time.monotonic() + 3
+                active = self.request()["active"]
+                while stream and not active.get("preview") and time.monotonic() < deadline:
+                    time.sleep(.02)
+                    active = self.request()["active"]
+                if stream:
+                    self.assertEqual(active["preview"]["text"].strip(), "Old draft")
+                self.post("steer", "change", turn=active["id"], round=1, text="Leave files alone")
+                task.result(timeout=3)  # The old server is still blocked.
+            finally:
+                release.set()
+        self.assertEqual([r["stream"] for r in self.provider.requests], [stream, stream])
+        self.assertEqual("public update" in self.provider.requests[0]["messages"][0]["content"], stream)
+        self.assertNotIn("public update", self.chat.messages[0]["content"])
+        state = self.request()
+        self.assertEqual(state["turns"][-1]["answer"], "Done")
+        self.assertNotIn("Old draft", str(state))
+        self.assertNotIn("Old draft", str(self.chat.messages))
+        self.assertEqual(self.file.read_text(), STOCK)
+        self.assertEqual(self.provider.requests[-1]["messages"][-1]["content"], "Leave files alone")
 
     def test_steer_closed_at_approval_and_queue_held_on_stop(self):
         self.configure(writes="always")

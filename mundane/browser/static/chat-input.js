@@ -34,7 +34,10 @@ export function chooseInput(state, text, submit) {
   const send = action => {
     choice.close();
     const body = {action, id: crypto.randomUUID(), conversation, turn, text};
-    if (action === "steer") body.round = Number(choice.dataset.round);
+    if (action === "steer") {
+      body.round = Number(choice.dataset.round);
+      if (choice.dataset.stage === "tools") body.afterTools = true;
+    }
     submit("input", body);
   };
   queue.onclick = () => send("queue");
@@ -48,18 +51,25 @@ export function chooseInput(state, text, submit) {
 }
 
 function configureChoice({active, approval}, locked) {
-  // A dialog opened during tools can bind to the first available round.
-  // Once bound, never retarget it while the user is deciding.
-  if (!choice.dataset.round && active.steerRound) choice.dataset.round = active.steerRound;
+  // A dialog can bind to the first opportunity to steer. Once bound,
+  // never change what the choice means while the user is deciding.
+  const stage = active.steerAfterTools ? "tools" : "model";
+  if (!choice.dataset.round && active.steerRound) {
+    choice.dataset.round = active.steerRound;
+    choice.dataset.stage = stage;
+  }
   queue.disabled = locked;
-  const changed = active.steerRound && String(active.steerRound) !== choice.dataset.round;
+  const changed = active.steerRound && (String(active.steerRound) !== choice.dataset.round || stage !== choice.dataset.stage);
   steer.disabled = locked || !active.steerRound || changed || Boolean(approval);
-  $("#steerHint").textContent = changed ? "The model started another round. Reopen this dialog to steer it." :
+  $("#steerInput strong").textContent = active.steerAfterTools ? "Steer after tools" : "Steer";
+  $("#steerHint").textContent = changed ? "Work has moved on. Reopen this dialog to steer the next request." :
     active.queued ? "Available once the model starts working." :
     approval ? "Approve or reject the pending edit first." :
-    !active.steerRound ? "Unavailable during tool use and the final answer-only request." :
-    active.lastToolRound ? "Revise this answer after the current request. No more tools can run." :
-    "Revise the current question. Mundane will wait for the model request to finish and try again.";
+    !active.steerRound ? "Unavailable now. The final answer-only request cannot be steered." :
+    active.steerAfterTools ? "The current batch of tools will finish, including approved edits. " +
+      (active.lastToolRound ? "Only the final answer can change." : "Apply this direction to the next model request.") :
+    active.lastToolRound ? "Redirect this turn. Only the final answer can change. No more tools can run." :
+    "Interrupt the current model request and ask again with this direction.";
 }
 
 export function inputControls(state, locked, submit, notice) {
@@ -78,7 +88,8 @@ export function inputControls(state, locked, submit, notice) {
   }
   const queued = item.kind === "queue";
   const status = item.held ? (queued ? "Next question held" : "Direction not applied") :
-    queued ? "Queued for the next turn" : item.removable ? "Waiting to steer this answer" : "Applying direction";
+    queued ? "Queued for the next turn" : !item.removable ? "Applying direction" :
+    active?.steerAfterTools || state.approval ? "Waiting for the current tools to finish" : "Waiting to steer this answer";
   if ($("#inputStatus").textContent !== status) $("#inputStatus").textContent = status;
   if (preview.textContent !== item.text) {
     preview.textContent = item.text;

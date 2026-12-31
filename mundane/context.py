@@ -9,7 +9,8 @@ and retry once with the same request settings.
 from collections import deque
 
 from .client import ContextTooLarge
-from .interaction import progress
+from .images import MAX_IMAGES, count_marker
+from .interaction import activity
 from .message_times import TimedMessage, now_ms
 from .delegated import STOP
 from .prompts import FINAL_ANSWER, REVIEW_SUMMARY, SUMMARY
@@ -32,31 +33,64 @@ def user_request(message):
     return message["role"] == "user" and message.get("name") != "tool_result"
 
 
+def starts_turn(message):
+    return message["role"] == "user" and not message.get("name")
+
+
+def combined_question(original, directions, image_count=None):
+    """Project chronological directions into one prompt for retries and display."""
+    if not directions:
+        return original
+    if image_count is None:
+        # Completed snapshots contain only the marker. Keep it at the very end.
+        image_count = next((n for n in range(1, MAX_IMAGES + 1) if original.endswith(count_marker(n))), 0)
+    marker = count_marker(image_count)
+    separator = "\n\nUpdated user request (overrides conflicting parts above)\n"
+    return separator.join([original.removesuffix(marker), *directions]) + marker
+
+
+def turn_question(messages):
+    """The latest task includes all directions, even across completed tool rounds."""
+    directions = []
+    for message in reversed(messages):
+        if starts_turn(message):
+            images = getattr(message, "images", ())
+            return combined_question(message["content"], directions[::-1], len(images) or None)
+        if message.get("name") == "steer":
+            directions.append(message["content"])
+    raise ValueError("Missing current question.")
+
+
 def split_history(messages, tools, keep_budget):
-    current = max(i for i, msg in enumerate(messages) if user_request(msg))
-    # Pin the current request and the most recent call with all its results.
+    current = max(i for i, msg in enumerate(messages) if starts_turn(msg))
+    # Pin the current request, all its directions, and the latest complete batch.
     last = max((i for i in range(current + 1, len(messages))
-                if messages[i]["role"] == "assistant"), default=current + 1)
+                if messages[i]["role"] == "assistant"), default=len(messages))
+    pins = {i for i in range(current, last) if user_request(messages[i])}
     # Walk back by full rounds in this turn, then by full previous turns.
     # A small budget can limit optional history but never drops the pins.
     cut = last
-    remaining = keep_budget - estimate([messages[0], messages[current], *messages[last:]], tools)
+    pinned = [messages[i] for i in sorted(pins)]
+    remaining = keep_budget - estimate([messages[0], *pinned, *messages[last:]], tools)
     for i in range(last - 1, 0, -1):
-        if i == current:
+        if i in pins:
             continue
         remaining -= estimate([messages[i]], [])
         if remaining < 0:
             break
-        if user_request(messages[i]) or (i > current and messages[i]["role"] == "assistant"):
+        if starts_turn(messages[i]) or (i > current and messages[i]["role"] == "assistant"):
             cut = i
-    if cut < current:
-        return messages[1:cut], messages[cut:]
-    return messages[1:current] + messages[current + 1:cut], [messages[current], *messages[cut:]]
+    older, recent = [], []
+    for i in range(1, len(messages)):
+        target = recent if i >= cut or i in pins else older
+        target.append(messages[i])
+    return older, recent
 
 
 def recent_requests(older, budget):
-    """Keep earlier instructions verbatim even when their replies are too large."""
+    """Only retain earlier instructions when the original and its updates fit."""
     requests = []
+    complete = 0
     for message in reversed(older):
         if not user_request(message):
             continue
@@ -64,7 +98,9 @@ def recent_requests(older, budget):
         if budget < 0:
             break
         requests.append(message)
-    return list(reversed(requests))
+        if starts_turn(message):
+            complete = len(requests)
+    return list(reversed(requests[:complete]))
 
 
 def summary_transcript(batch, review):
@@ -265,7 +301,7 @@ def compact(client, messages, tools, budget, *, manual=False, review=False):
         # locally, keep only the required messages for the retry.
         keep = budget // 2 if before > budget else 0
         older, recent = split_history(messages, tools, keep)
-        task = next(m["content"] for m in reversed(recent) if user_request(m))
+        task = turn_question(recent)
     summary = TimedMessage({"role": "assistant", "content": "Earlier conversation summary:\n"}, None)
     compacted = [messages[0], summary, *recent]
     summary_space = budget - estimate(compacted, tools)
@@ -278,7 +314,7 @@ def compact(client, messages, tools, budget, *, manual=False, review=False):
         compacted[1:1] = recent_requests(older, request_budget)
         summary_space = budget - estimate(compacted, tools)
 
-    progress("Summarizing earlier exchanges...")
+    activity("Summarizing earlier exchanges...")
     summary["content"] += summarize(client, older, task, summary_space, review)
     summary.timestamp = now_ms()
     after = estimate(compacted, tools)
@@ -310,11 +346,11 @@ def next_message(client, messages, schemas, *, review=False, final=False):
     if estimate(messages, tools) > budget:
         compact(client, messages, tools, budget, review=review)
     try:
-        return client.complete(messages + suffix, tools, stop=stop)
+        return client.complete(messages + suffix, tools, stop=stop, chat=True)
     except ContextTooLarge as error:
         compact(client, messages, tools, budget, review=review)
         try:
-            return client.complete(messages + suffix, tools, stop=stop, max_tokens=error.max_tokens)
+            return client.complete(messages + suffix, tools, stop=stop, max_tokens=error.max_tokens, chat=True)
         except ContextTooLarge:
             raise ContextTooLarge("Model still rejected the context after compaction. "
                                   "Check context_window or narrow the task.") from None

@@ -33,6 +33,7 @@ ASSETS = {
     "/diff.js": ("diff.js", "text/javascript"),
     "/chat.css": ("chat.css", "text/css"),
     "/chat-input.js": ("chat-input.js", "text/javascript"),
+    "/chat-output.js": ("chat-output.js", "text/javascript"),
     "/app.js": ("app.js", "text/javascript"),
     "/live.js": ("live.js", "text/javascript"),
     "/images.js": ("images.js", "text/javascript"),

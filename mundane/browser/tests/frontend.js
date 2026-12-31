@@ -287,7 +287,8 @@ async function sessions() {
   await until(() => $("#range").textContent === "3–26 of 26");
   check(decision.turn === 7 && decision.id === "second" && decision.approved === false, "Reject the displayed proposal");
   check($("#events time").textContent === new Date(receivedAt).toTimeString().slice(0, 8), "Local completion time survives a failed turn");
-  check($("#events .failed") && $("#transcript .receipt.saved") && $("#transcript .receipt.rejected") && $("#transcript .error"),
+  check($("#activityDetails").open && $("#events .failed") && $("#transcript .receipt.saved") &&
+    $("#transcript .receipt.rejected") && $("#transcript .error"),
     "A failed turn retains receipts separately from progress");
   state.revision++;
   state.result = {action: "refresh", message: "Sessions refreshed."};
@@ -688,10 +689,23 @@ async function chatInputs(state, input, pasteImage) {
   };
   const enter = options => input.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", ...options}));
   const chooser = $("#inputChoice");
-  const active = {action: "chat", id: 52, question: "Question A", writes: [], events: [], cancellable: true};
+  const active = {action: "chat", id: 52, question: "Question A", writes: [], events: [], cancellable: true,
+    startedAt: Date.now() - 9000, preview: {kind: "thinking", text: "Private reasoning"}};
   state.active = active;
   state.revision++;
   await until(() => $("#pending .question")?.textContent === active.question);
+  const preview = $("#pending .preview");
+  check(preview.hidden && !$("#pending").textContent.includes("Private reasoning") &&
+    $("#pending .status").textContent.includes("Thinking") && $("#pending .status time").textContent,
+    "Thinking shows elapsed time without rendering private text");
+  for (const [kind, label] of [["summary", "Reasoning summary"], ["commentary", "Commentary"], ["draft", "Draft answer"]]) {
+    active.preview = {kind, text: kind + " <img src=bad> [test](https://example.org)"};
+    state.revision++;
+    await until(() => $("#pending .status").textContent.includes(label));
+    check(preview.isConnected && !preview.hidden && preview.textContent === active.preview.text &&
+      !preview.children.length && !$("#pending .copy") && !$("#events").textContent.includes(active.preview.text),
+      label + " replaces the plain preview without adding an activity or copying an unfinished answer");
+  }
   type("Use <b>plain text</b>");
   pasteImage();
   enter();
@@ -709,7 +723,8 @@ async function chatInputs(state, input, pasteImage) {
   state.approval = {turn: 52, id: "late", path: "new.py", added: 1, removed: 1, diff: "@@ -1 +1 @@\n-old\n+new"};
   state.revision++;
   await until(() => $("#approval").open);
-  check(chooser.open && $("#approval").contains(document.activeElement) && $("#steerInput").disabled,
+  check(chooser.open && $("#approval").contains(document.activeElement) && $("#steerInput").disabled &&
+    preview.hidden && !preview.textContent,
     "A new approval takes focus over the chooser without accepting a decision");
   $("#hideEdit").click();
   check(chooser.open && !$("#queueInput").disabled && $("#steerInput").disabled && !posts.length,
@@ -725,6 +740,16 @@ async function chatInputs(state, input, pasteImage) {
   check(chooser.open && !$("#queueInput").disabled, "Steer cannot silently target a new model round");
   $("#cancelInput").click();
   $("#send").click();
+  active.steerAfterTools = true;
+  active.lastToolRound = true;
+  state.revision++;
+  await until(() => $("#steerInput").disabled);
+  check(chooser.open && preview.hidden && !$("#queueInput").disabled,
+    "A switch from inference to tools in the same round invalidates the original choice");
+  $("#cancelInput").click();
+  $("#send").click();
+  check(!$("#steerInput").disabled && $("#steerHint").textContent.includes("Only the final answer"),
+    "Tool-time steering explains the batch and the last answer-only round");
   respond = body => {
     state.pendingInput = {kind: "steer", id: body.id, text: "[redacted]", removable: true};
     state.inputReceipts = [{id: body.id, status: "waiting", job: active.id}];
@@ -734,7 +759,8 @@ async function chatInputs(state, input, pasteImage) {
   $("#steerInput").click();
   await until(() => !$("#pendingInput").hidden && !input.value && !$("#removeInput").disabled);
   check(posts.length === 1 && posts[0].action === "steer" && posts[0].turn === active.id && posts[0].round === 2 &&
-    posts[0].chat === state.chatId && posts[0].conversation === state.conversation && $("#inputPreview").textContent === "[redacted]",
+    posts[0].afterTools && posts[0].chat === state.chatId && posts[0].conversation === state.conversation &&
+    $("#inputPreview").textContent === "[redacted]",
     "Lost steer acknowledgement reconciles by ID and displays only the server preview");
   type("Question B");
   enter();
@@ -760,14 +786,24 @@ async function chatInputs(state, input, pasteImage) {
   await until(() => $("#inputPreview").textContent === "Other tab" && !$("#removeInput").disabled);
   check($("#send").disabled && input.value === "Question B", "A peer winning the shared slot cannot erase this tab's draft");
   state.pendingInput = null;
+  active.originalQuestion = active.question;
+  active.directions = [{text: "Check the tests", sentAt: Date.now()}];
+  active.question += "\n\nUpdated user request (overrides conflicting parts above)\nCheck the tests";
+  delete active.steerAfterTools;
+  delete active.steerRound;
+  active.preview = {kind: "draft", text: "Superseded draft"};
   state.revision++;
   await until(() => !$("#send").disabled);
+  check($("#pending .direction").title && $("#pending .question").textContent.includes("Check the tests") &&
+    !$("#pending .question").textContent.includes("overrides conflicting parts"),
+    "A steered request groups timestamped directions with the original question");
   enter();
+  check($("#steerInput").disabled && !$("#queueInput").disabled, "The final request accepts Queue next only");
   respond = body => {
     $("#stopChat").dispatchEvent(new PointerEvent("pointerdown"));
-    state.turns.push({question: active.question, answer: "Answer A",
+    state.turns.push({question: active.question, originalQuestion: active.originalQuestion, directions: active.directions, answer: "Answer A",
       writes: [{write: "saved", change: {path: "a.py", added: 1, removed: 0}}]});
-    state.active = {...active, id: 53, question: body.text};
+    state.active = {action: "chat", id: 53, question: body.text, events: [], writes: [], cancellable: true};
     state.inputReceipts = [{id: body.id, status: "sent", job: 53}];
     state.revision++;
     throw Error("Lost acknowledgement");
@@ -778,6 +814,9 @@ async function chatInputs(state, input, pasteImage) {
   check(posts.length === 4 && posts[3].action === "queue" && !("round" in posts[3]) &&
     state.active?.id === 53 && $("#transcript").textContent.includes("Answer A") && $("#transcript .receipt.saved code")?.textContent === "a.py",
     "Direct handoff to a queued question preserves the answer and write receipt without resending");
+  check(!$("#transcript").textContent.includes("Superseded draft") && !$(".writeDetails").open &&
+    $("#transcript .direction") && serialize(state.turns, "md").includes(active.question),
+    "Completed turns drop the preview, collapse successful receipts and export the combined request");
   type("Separate draft");
   respond = () => { throw Error("No receipt"); };
   enter();
@@ -787,8 +826,11 @@ async function chatInputs(state, input, pasteImage) {
     "An unconfirmed submission without a matching receipt stays in the composer");
   $("#send").dispatchEvent(new PointerEvent("pointerdown"));
   state.active = null;
+  state.activity = {startedAt: active.startedAt, finishedAt: Date.now(), events: [{text: "Read 'stock.py'"}]};
   state.revision++;
   await until(() => $("#send").getAttribute("aria-haspopup") === "false");
+  check(!$("#pending") && !$("#activityDetails").open && $("#activityDetails summary").textContent.includes("Response complete") &&
+    $("#events").textContent.includes("stock.py"), "Successful activity collapses without losing the timeline");
   const click = new MouseEvent("click", {detail: 1, cancelable: true});
   $("#send").dispatchEvent(click);
   check(click.defaultPrevented && posts.length === 5 && input.value === "Separate draft",
@@ -800,18 +842,22 @@ async function chatInputs(state, input, pasteImage) {
   state.active = null;
   state.dirty = true;
   state.completed = 1;
+  state.result = {id: 54, action: "chat", error: "Automatic save failed.", finishedAt: Date.now()};
   state.pendingInput = {kind: "queue", id: "held", text: "Review this", removable: true, held: true,
     reason: "Save the previous answer first.", sendable: false};
   state.revision++;
   await until(() => !chooser.open && !$("#sendHeld").hidden);
   check($("#sendHeld").disabled && !$("#save").disabled && $("#send").disabled && $("#models").disabled,
     "A held queue after failed autosave leaves Save available");
+  check($("#activityDetails").open && $("#events .failed")?.textContent.includes("Automatic save failed"),
+    "An error after generation remains visible in Activity");
   check($("#pendingInput").scrollWidth <= $("#pendingInput").clientWidth &&
     $("#removeInput").getBoundingClientRect().right <= innerWidth, "Held message controls fit beside the preview");
   $("#portTab").click();
   check(!$("#backgroundJob").hidden && $("#jobStatus").textContent.includes("pending message") && $("#plan").disabled,
     "A held message explains why migration is blocked and provides a way back");
   $("#returnJob").click();
+  state.result = null;
   state.pendingInput.sendable = true;
   state.revision++;
   await until(() => !$("#sendHeld").disabled);

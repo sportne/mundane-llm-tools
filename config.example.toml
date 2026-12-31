@@ -10,6 +10,8 @@
 base_url = "http://127.0.0.1:11434/v1"
 name = "gemma4:26b"              # Use doctor --list to see model IDs.
 # api = "chat"                  # Use "responses" for native tool calling without [translator].
+# stream = false                # Opt in to streaming for interactive native chat.
+# display = "live"              # Preview mode for streams. Use activity, live or detailed.
 context_window = 32768
 compaction_buffer_percent = 15   # Reserve this share of the effective window (1-99).
 max_output_tokens = 0            # Per reply, including summaries. Zero leaves the cap unset.

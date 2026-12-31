@@ -6,19 +6,27 @@ using a model decision, displaying an approval or returning to the prompt.
 
 import _thread
 import threading
+import time
 from contextlib import contextmanager
 from itertools import cycle, islice
 
 from .chat import amend_question
 from .diagnostics import redact
 from .keyboard import keyboard
-from .menu import draw, edit, write
+from .menu import draw, edit, visible_input, write
 from .terminal import banner, progress, terminal_size
 
 
 class LiveInput:
     def __init__(self, credentials):
         self.credentials = credentials
+        # The spinner edits the pending slot while the owner polls for a steer.
+        self.lock = threading.Lock()
+        self.applying = self.after_tools = False
+        self.preview = None
+        self.activity = []
+        self.reading = False
+        self.started = time.monotonic()
         self.line = ("", 0)
         self.partial = {}
         self.pending = None
@@ -27,7 +35,10 @@ class LiveInput:
 
     def start(self, question):
         self.question = question
-        self.steering = False
+        self.started = time.monotonic()
+        self.preview = None
+        self.activity.clear()
+        self.steering = self.after_tools = self.applying = False
         self.notice = ""
 
     def send(self):
@@ -45,6 +56,7 @@ class LiveInput:
             return "Use /save before sending or /unqueue to discard."
 
     def hold(self):
+        self.applying = False
         if not self.pending:
             return
         kind, text = self.pending
@@ -55,21 +67,40 @@ class LiveInput:
 
     def open_round(self, step, final_next):
         self.steering = True
+        self.after_tools = False
         self.final_next = final_next
 
+    def open_tools(self, step, final_next):
+        self.open_round(step, final_next)
+        self.after_tools = True
+
+    def claim_steer(self):
+        with self.lock:
+            if self.pending and self.pending[0] == "steer":
+                self.applying = True
+                return True
+            return False
+
     def take_steer(self, *, translating=False):
-        if self.pending and self.pending[0] == "steer":
+        if self.claim_steer():
             self.steering = False
             return self.pending[1]
         self.steering = translating
 
-    def steered(self, question):
+    def steered(self, question, timestamp):
+        self.applying = False
         self.question = question
         _, text = self.pending
         self.pending = None
         progress("Added direction: " + redact(text, self.credentials))
 
     def submit(self):
+        with self.lock:
+            if self.applying:
+                return
+            self._submit()
+
+    def _submit(self):
         text = self.line[0].strip()
         if text == "/unqueue":
             self.notice = "Removed." if self.pending else "Nothing pending."
@@ -95,15 +126,23 @@ class LiveInput:
         self.line = ("", 0)
 
     def hint(self):
+        if self.applying:
+            return "Applying direction..."
         if self.notice:
             return self.notice
         if self.pending:
             action, text = self.pending
             label = "Steering" if action == "steer" else "Queued"
+            if action == "steer" and self.after_tools:
+                label = "Steering after tools"
             return f"{label}  /unqueue removes  |  " + redact(text, self.credentials)
         hint = "Enter queues"
         if self.steering:
-            hint += "   /steer TEXT" + (" (answer only)" if self.final_next else "")
+            hint += "   /steer TEXT"
+            if self.after_tools:
+                hint += " after tools"
+            if self.final_next:
+                hint += " (answer only)"
         return hint + "   Ctrl+C stops"
 
     def poll(self, keys):
@@ -119,17 +158,54 @@ class LiveInput:
             else:
                 self.line = edit(*self.line, key)
 
+    def show_preview(self, text, kind):
+        # The network owner replaces one immutable value. Only the spinner draws.
+        clean = "".join(c if c.isprintable() else " " for c in text)
+        self.preview = (kind, clean) if clean or kind == "thinking" else None
+
+    def report(self, text):
+        self.activity = [*self.activity[-2:], text]
+
+    def footer(self, label, frame, width, rows):
+        status = f"{frame} {label}   {int(time.monotonic() - self.started)}s"
+        preview = None if self.applying else self.preview
+        lines = []
+        if preview:
+            kind, text = preview
+            if kind == "thinking":
+                status = status.replace("Waiting for model", "Thinking")
+            else:
+                head = {"draft": "Draft", "commentary": "Update", "summary": "Summary"}[kind] + "  "
+                status = status.replace("Waiting for model", "Responding" if kind == "draft" else "Thinking")
+                # Keep words together while clipping wide characters by terminal cells.
+                text = text.strip()
+                for _ in range(min(3, rows - 3)):
+                    segment, _ = visible_input(text, len(text), width - len(head) - 1)
+                    if not segment:
+                        break
+                    if segment != text and not text[-len(segment)-1].isspace() and " " in segment:
+                        segment = segment.partition(" ")[2]
+                    lines.insert(0, segment)
+                    text = text[:len(text) - len(segment)].rstrip()
+                if lines:
+                    lines = [head + lines[0], *(" " * len(head) + line for line in lines[1:])]
+        space = rows - 3 - len(lines)
+        recent = self.activity[-space:] if space else []
+        return [""] * (space - len(recent)) + recent + [status, *lines, self.hint()]
+
     @contextmanager
     def wait(self, label):
         size = terminal_size()
-        fixed = banner(rows=3, size=size)
+        rows = min(7, max(3, size[1] // 3))
+        fixed = banner(rows=rows, size=size)
         stop = threading.Event()
         interrupted = False
 
         def display(frame):
             width, height = terminal_size()
             if height >= 3 and width >= 6:
-                draw(*self.line, [frame + " " + label, self.hint()], width, height)
+                count = min(rows, height)
+                draw(*self.line, self.footer(label, frame, width, count), width, height)
 
         def spin():
             nonlocal interrupted
@@ -142,9 +218,10 @@ class LiveInput:
                     display(frame)
             except (EOFError, OSError, ValueError):
                 # A disconnected terminal must not let a pending action run.
-                interrupted = True
-                if not stop.is_set():
-                    _thread.interrupt_main()
+                with self.lock:
+                    interrupted = True
+                    if not stop.is_set():
+                        _thread.interrupt_main()
 
         with keyboard(polling=True, partial=self.partial) as keys:
             display("|")
@@ -153,14 +230,21 @@ class LiveInput:
                 worker.start()
                 yield
             finally:
-                stop.set()
-                if worker.is_alive():
-                    worker.join()
-                if fixed and size == terminal_size():
-                    row = size[1] - 2
-                    write(f"\x1b[{row};1H\x1b[J\x1b[H\x1b[M\x1b[{row-1};1H")
-                else:
-                    progress("")
+                # Serialize shutdown with interrupt_main. An EOF delivered as
+                # the owner leaves the wait must not strand the footer.
+                try:
+                    with self.lock:
+                        stop.set()
+                    if worker.is_alive():
+                        worker.join()
+                finally:
+                    stop.set()
+                    self.preview = None
+                    if fixed and size == terminal_size():
+                        row = size[1] - rows + 1
+                        write(f"\x1b[{row};1H\x1b[J\x1b[H\x1b[M\x1b[{row-1};1H")
+                    else:
+                        progress("")
             # A read can fail while the owner is joining the spinner. Use the
             # normal interruption path even if no signal was delivered so an
             # in-flight SSH write is treated as uncertain.

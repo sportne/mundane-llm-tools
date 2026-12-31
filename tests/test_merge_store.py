@@ -37,6 +37,17 @@ class PlanCatalogTests(unittest.TestCase):
         path.write_text(json.dumps(record), encoding="utf-8")
         self.assertEqual(store.saved(access), [plan])
 
+    def test_new_file_draft_requires_explicit_absence(self):
+        draft = dict(kind="transfer", status="proposed", path="new", target="new", evidence="add",
+                     snapshot=None, original=None, proposed="text", diff="+text")
+        plan = dict(mode="text", directory=".", instructions="", donors=[], inputs=[])
+        store.validate(dict(plan, items=[draft]))
+        for key in ("snapshot", "original", "proposed", "diff"):
+            incomplete = draft.copy()
+            del incomplete[key]
+            with self.subTest(missing=key), self.assertRaisesRegex(ValueError, "Invalid change"):
+                store.validate(dict(plan, items=[incomplete]))
+
     def test_invalid_checkpoints_cannot_resume(self):
         root = self.enterContext(scratch_workspace())
         access = Access(root, (root,), (), root / "config.toml")

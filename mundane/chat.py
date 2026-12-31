@@ -95,8 +95,7 @@ def prepare_chat(workspace, diagnostics, services, history):
         progress("Chat can write to permitted directories without prompting.")
     elif not writable and access.write_approval == "always" and access.relative_roots(access.writable):
         progress("Write tools unavailable. Approval requires interactive input and stderr.")
-    selection = ChatTools(workspace, tools)
-    return selection, selection.instructions
+    return ChatTools(workspace, tools)
 
 
 def set_delegation(client, enabled, messages, tools):
@@ -125,9 +124,6 @@ class Steering:
         self.session = session
         self.turn = turn
         self.original = turn[-1]
-
-    def open_round(self, step, final_next):
-        self.controller.open_round(step, final_next)
 
     def revise(self, *, translating=False):
         check_cancelled()

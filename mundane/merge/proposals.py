@@ -1,14 +1,14 @@
 """Produce optional text proposals without changing the destination or its repository."""
 
-import os
 import re
 import subprocess
 import tempfile
 from pathlib import Path
 
 from ..interaction import check_cancelled
-from ..tools.edits import EditFile, MAX_FILE_BYTES, replace_blocks, uses_crlf
-from ..tools.git import find_git
+from ..tools import MAX_FILE_BYTES
+from ..tools.edits import replace_blocks, to_crlf, uses_crlf, validate_replacements
+from ..tools.git import find_git, git_environment
 
 
 MARKER = re.compile(r"^(<{7,}|\|{7,}|={7,}|>{7,})(?: [^\n]*)?\r?$", re.M)
@@ -47,10 +47,8 @@ def merge_text(original, before, after, access):
     try:
         with tempfile.TemporaryDirectory(prefix="mundane-merge-") as folder:
             root = Path(folder)
-            env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP")
-                   if k in os.environ}
-            env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0",
-                       GIT_CEILING_DIRECTORIES=str(root.parent), GIT_NO_LAZY_FETCH="1", LC_ALL="C")
+            env = git_environment()
+            env["GIT_CEILING_DIRECTORIES"] = str(root.parent)
             for name, text in (("work", original), ("base", before), ("incoming", after)):
                 check_cancelled()
                 (root / name).write_bytes(text.encode("utf-8"))
@@ -69,22 +67,10 @@ def merge_text(original, before, after, access):
 def patch_text(original, edits):
     """Use chat's exact batch rules, also requiring whole diff lines at the target."""
     try:
-        batch = EditFile().validate(dict(path="target", edits=edits))
-        proposed = replace_blocks(original, batch.edits)
+        proposed = replace_blocks(original, validate_replacements(edits), whole_lines=True)
     except ValueError:
         return None
-    crlf = uses_crlf(original)
-    for item in batch.edits:
-        check_cancelled()
-        old = item.old_text
-        if crlf:
-            old = old.replace("\r\n", "\n").replace("\n", "\r\n")
-        start = original.index(old)
-        if start and original[start - 1] != "\n":
-            return None
-        if start + len(old) != len(original) and (
-                not old.endswith("\n") or item.new_text and not item.new_text.endswith("\n")):
-            return None
+    check_cancelled()
     return proposed if len(proposed.encode("utf-8")) <= MAX_FILE_BYTES else None
 
 
@@ -108,9 +94,9 @@ def candidate(item, original, access):
     if not isinstance(after, str):
         return None
     if uses_crlf(original):
-        after = after.replace("\r\n", "\n").replace("\n", "\r\n")
+        after = to_crlf(after)
         if before is not None:
-            before = before.replace("\r\n", "\n").replace("\n", "\r\n")
+            before = to_crlf(before)
     if original == after:
         return "unchanged", original, "The destination already matches the donor result."
     if not isinstance(before, str) or len(after.encode("utf-8")) > MAX_FILE_BYTES:

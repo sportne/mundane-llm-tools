@@ -31,6 +31,34 @@ export function downloadText(text, filename, type) {
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
+export function copyButton(label, text, delay, className) {
+  const button = element("button", label, className);
+  let resetTimer, latest = 0;
+  button.onclick = async () => {
+    const request = ++latest;
+    let status;
+    try {
+      await navigator.clipboard.writeText(text);
+      status = "Copied";
+    } catch {
+      status = "Copy unavailable";
+    }
+    if (request !== latest) return;
+    button.textContent = status;
+    clearTimeout(resetTimer);
+    resetTimer = setTimeout(() => { button.textContent = label; }, delay);
+  };
+  return button;
+}
+
+export function reportActions(parent, text, filename) {
+  const row = element("div", undefined, "row");
+  const download = element("button", "Download .md");
+  download.onclick = () => downloadText(text, filename, "text/markdown");
+  row.append(copyButton("Copy report", text, 1800), download);
+  parent.append(row);
+}
+
 // Only turn ordinary web addresses without embedded credentials into clickable links.
 // Opening a link in a new tab keeps the conversation here. Other input stays readable as
 // text.

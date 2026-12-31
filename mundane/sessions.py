@@ -53,6 +53,13 @@ def unique_name(prefix, names):
     return name
 
 
+def read_context(path, client):
+    """Read a stored or legacy snapshot, rendering tool calls as text for delegated chat."""
+    store.check_file(path)
+    messages = read_snapshot(path)
+    return text_history(messages) if client.model.translator else messages
+
+
 class Session:
     def __init__(self, access, credentials, *, automatic, cleanup=True):
         self.access = access
@@ -118,11 +125,7 @@ class Session:
             if not store.LEGACY_NAME.fullmatch(name) or name not in dict(self.choices()):
                 raise ValueError("No compatible session with that name.")
             progress("Legacy snapshot has no workspace or permission record. Only load trusted files.")
-            path = self.base / (name + ".json")
-            store.check_file(path)
-            messages = read_snapshot(path)
-            if client.model.translator:
-                messages = text_history(messages)
+            messages = read_context(self.base / (name + ".json"), client)
             if announce:
                 announce(name)
             self.reset()
@@ -135,11 +138,7 @@ class Session:
         lock = self.lock if same else store.open_session(directory)
         try:
             store.check_current(directory, info)
-            path = directory / info.context
-            store.check_file(path)
-            messages = read_snapshot(path)
-            if client.model.translator:
-                messages = text_history(messages)
+            messages = read_context(directory / info.context, client)
             log = directory / "history.jsonl"
             if info.boundary:
                 store.check_file(log)

@@ -138,6 +138,35 @@ def finish_turn(client, messages, schemas, base_prompt, review):
     return content
 
 
+def model_decision(client, messages, schemas, review, steering):
+    """Return (content, calls), or None if a direction or clarification needs another round."""
+    try:
+        with interaction.model_step(steering):
+            message = next_message(client, messages, schemas, review=review)
+            # A steer can arrive while the network worker is returning.
+            if steering and steering.revise(translating=bool(client.translator)):
+                return None
+            if not client.translator:
+                return message.get("content"), message.get("tool_calls") or []
+            decision, value = translate(client.translator, message, schemas)
+            if steering and steering.revise():
+                return None
+    except interaction.Superseded:
+        # The keyboard reader has exited. Only the owner can record the
+        # claimed input. The interrupted attempt still costs a round.
+        steering.revise()
+        return None
+
+    if decision == "answer":
+        return value, []
+    if decision == "calls":
+        return message.get("content"), value
+    interaction.activity("Requesting clarification from reasoning model...")
+    messages.append({"role": "assistant", "content": "[Unclear decision discarded]"})
+    messages.append({"role": "user", "name": "tool_result", "content": value})
+    return None
+
+
 def run_turn(client, messages, tools, context, *, base_prompt, review=False, history=None, submission=None,
              steering=None):
     """Advance the caller's working history by one user request.
@@ -166,34 +195,11 @@ def run_turn(client, messages, tools, context, *, base_prompt, review=False, his
             messages.append({"role": "user", "name": "tool_result",
                              "content": f"Last round. Call only {submission.name} now."})
         if steering:
-            steering.open_round(step, step + 1 == limit)
-        try:
-            with interaction.model_step(steering):
-                message = next_message(client, messages, schemas, review=review)
-                # A steer can arrive while the network worker is returning.
-                if steering and steering.revise(translating=bool(client.translator)):
-                    continue
-                if client.translator:
-                    decision, value = translate(client.translator, message, schemas)
-                    if steering and steering.revise():
-                        continue
-        except interaction.Superseded:
-            # The keyboard reader has exited. Only the owner can record the
-            # claimed input. The interrupted attempt still costs a round.
-            steering.revise()
+            steering.controller.open_round(step, step + 1 == limit)
+        decision = model_decision(client, messages, schemas, review, steering)
+        if decision is None:
             continue
-        calls = message.get("tool_calls") or []
-        content = message.get("content")
-        if client.translator:
-            if decision == "answer":
-                content = value
-            elif decision == "clarify":
-                interaction.activity("Requesting clarification from reasoning model...")
-                messages.append({"role": "assistant", "content": "[Unclear decision discarded]"})
-                messages.append({"role": "user", "name": "tool_result", "content": value})
-                continue
-            else:
-                calls = value
+        content, calls = decision
         if not calls:
             if not isinstance(content, str) or not content.strip():
                 raise RuntimeError("Model returned no answer or tool calls.")

@@ -153,10 +153,10 @@ class Chat(MigrationActions, Operations):
             workspace.tools[tool.name] = tool
         self.session = Session(self.context, client.diagnostics.secrets, automatic=bool(access.history_days),
                                cleanup=not secondary)
-        self.tools, instructions = prepare_chat(workspace, client.diagnostics, services, self.session.history)
+        self.tools = prepare_chat(workspace, client.diagnostics, services, self.session.history)
         self.services, states = register(self, services)
         writers = [name for name, tool in self.tools.items() if tool.writes]
-        self.messages = [system_message(client.model, instructions, self.tools)]
+        self.messages = [system_message(client.model, self.tools.instructions, self.tools)]
         self.schemas = primary_schemas(client.model, self.tools)
         self.used = estimate(self.messages, self.schemas)
         self.current = self.messages

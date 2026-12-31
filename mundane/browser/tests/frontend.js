@@ -35,7 +35,30 @@ async function until(predicate) {
   }
 }
 
-// Test the copy button without touching the user's clipboard.
+// Exercise the real buttons without touching the user's clipboard.
+async function checkCopy(button, expected) {
+  const label = button.textContent;
+  let written;
+  const clipboard = {async writeText(text) { written = text; }};
+  Object.defineProperty(navigator, "clipboard", {configurable: true, value: clipboard});
+  try {
+    button.click();
+    await until(() => button.textContent === "Copied");
+    check(written === expected, label + " copies the original text");
+    let finish;
+    clipboard.writeText = () => new Promise(resolve => { finish = resolve; });
+    const earlier = button.onclick();
+    clipboard.writeText = async () => { throw new DOMException("Blocked", "NotAllowedError"); };
+    await button.onclick();
+    check(button.textContent === "Copy unavailable", label + " reports denied clipboard access");
+    finish();
+    await earlier;
+    check(button.textContent === "Copy unavailable", label + " ignores a late result from an earlier click");
+  } finally {
+    delete navigator.clipboard;
+  }
+}
+
 async function copyFolder(expected, denied = false) {
   const button = $("#copyFolder");
   const prompt = window.prompt;
@@ -817,6 +840,7 @@ async function chatInputs(state, input, pasteImage) {
   check(!$("#transcript").textContent.includes("Superseded draft") && !$(".writeDetails").open &&
     $("#transcript .direction") && serialize(state.turns, "md").includes(active.question),
     "Completed turns drop the preview, collapse successful receipts and export the combined request");
+  await checkCopy($("#pending").previousElementSibling.querySelector(".copy"), "Answer A");
   type("Separate draft");
   respond = () => { throw Error("No receipt"); };
   enter();
@@ -975,6 +999,7 @@ async function reviews() {
   update({id: 12, action: "review"});
   checkReadingArea("#changes .patch", "The committed patch");
   const answer = $("#report .answer");
+  await checkCopy($("#report .row:last-child button"), reviewText(comparison));
   update(null, {action: "review", events: []});
   check(answer.isConnected, "A repeat review keeps the previous report in place");
   update(null, null, {mode: "direct", base: "old-a", head: "old-b", report: "Earlier `head:one.py:1`"});
@@ -1408,12 +1433,57 @@ function merge() {
   check(!followup.value && $("#askMerge").disabled, "A matching success clears the question even after redaction");
 }
 
+// Press on one job, then release on the next after a poll refreshes the same button.
+function workflowCancellation() {
+  const screens = [
+    ["review", "#stopReview", reviewPage, reviewControls],
+    ["merge", "#stopMerge", (data, _, submit) => mergePage(data, submit), mergeControls],
+    ["port", "#pausePort", portPage, portControls]
+  ];
+  for (const [action, selector, page, controls] of screens) {
+    const button = $(selector);
+    const sent = [];
+    const submit = (path, body) => sent.push({path, id: body.id});
+    function render(id) {
+      const active = {id, action, events: [], cancellable: true, startedAt: Date.now()};
+      const data = {active, workspace: ".", commands: [], migrations: []};
+      page(data, null, submit);
+      controls(data, false);
+    }
+    const keyAllowed = (type, key, repeat = false) =>
+      button.dispatchEvent(new KeyboardEvent(type, {key, repeat, cancelable: true}));
+    render(49);
+    keyAllowed("keydown", " ");
+    render(50);
+    check(!keyAllowed("keydown", " ", true) && !keyAllowed("keyup", " "),
+      "Held Space cannot cancel a new " + action + " job");
+    check(keyAllowed("keydown", "Enter") && !keyAllowed("keydown", "Enter", true),
+      "Enter activates only once per press for " + action);
+    keyAllowed("keydown", " ");
+    render(50);
+    check(keyAllowed("keyup", " "), "Polling preserves Space on the same " + action + " job");
+    button.dispatchEvent(new PointerEvent("pointerdown"));
+    render(51);
+    button.dispatchEvent(new MouseEvent("click", {detail: 1}));
+    check(!sent.length, "A stale click cannot cancel a new " + action + " job");
+    button.click(); // Keyboard activation has no preceding pointerdown.
+    check(sent.length === 1 && sent[0].path === "cancel" && sent[0].id === 51,
+      "Keyboard activation cancels the current " + action + " job");
+    if (action === "port") check(document.activeElement === $("#portTitle"), "Pause focuses the migration title");
+    button.dispatchEvent(new PointerEvent("pointerdown"));
+    render(51);
+    button.dispatchEvent(new MouseEvent("click", {detail: 1}));
+    check(sent.length === 2 && sent[1].id === 51, "Polling preserves a click on the same " + action + " job");
+  }
+}
+
 try {
   await sessions();
   await reviews();
   exportsAndFormatting();
   migration();
   merge();
+  workflowCancellation();
   document.title = "Passed " + results.length + " browser checks";
 } catch (error) {
   document.title = "Browser checks failed";

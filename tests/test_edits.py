@@ -13,7 +13,7 @@ from dataclasses import replace
 from unittest.mock import patch
 
 from mundane.access import Access
-from mundane.tools.edits import EditFile, Edit, WriteFile, Write, write_change
+from mundane.tools.edits import EditFile, Edit, WriteFile, Write, validate_file_text, write_change
 from mundane.tools.filesystem import chat_tools
 from mundane.tools.review import review_tools
 from scratch import scratch_workspace
@@ -113,6 +113,13 @@ class EditTests(unittest.TestCase):
         with patch("builtins.input", side_effect=AssertionError), self.assertRaisesRegex(ValueError, "overlap"):
             EditFile().execute(self.access, self.batch(("one", "one"), ("ne", "x")))
         self.assertEqual(self.diff.getvalue(), "")
+
+    def test_file_text_limit_counts_utf8_bytes_and_excludes_nul(self):
+        exact = "é" * 2_000_000
+        validate_file_text(exact)
+        for invalid in (exact + "x", "a\0b"):
+            with self.assertRaisesRegex(ValueError, "UTF-8 text up to 4 MB"):
+                validate_file_text(invalid)
 
     def test_batch_checks_final_utf8_size_and_permissions_before_approval(self):
         hidden = self.out / "private"

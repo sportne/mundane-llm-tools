@@ -9,7 +9,8 @@ from pathlib import Path
 
 from ..access import within
 from ..interaction import check_cancelled
-from ..tools.git import object_id
+from ..tools import MAX_FILE_BYTES
+from ..tools.git import git_environment, object_id
 from .sources import difference
 
 
@@ -24,11 +25,10 @@ class Scratch:
     def __init__(self, source, root, objects, fmt):
         self.source, self.root = source, root
         self.git = source.git
-        self.env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "WINDIR") if k in os.environ}
+        self.env = git_environment()
         self.env.update(HOME=str(root), USERPROFILE=str(root), TEMP=str(root), TMP=str(root),
-                        GIT_CEILING_DIRECTORIES=str(root.parent), GIT_CONFIG_NOSYSTEM="1",
-                        GIT_CONFIG_GLOBAL=os.devnull, GIT_ATTR_NOSYSTEM="1", GIT_NO_LAZY_FETCH="1",
-                        GIT_ALLOW_PROTOCOL="", GIT_TERMINAL_PROMPT="0", LC_ALL="C")
+                        GIT_CEILING_DIRECTORIES=str(root.parent), GIT_ATTR_NOSYSTEM="1",
+                        GIT_ALLOW_PROTOCOL="")
         (root / "empty").mkdir()
         self.run(["init", "--bare", "--quiet", "--template=empty", "--object-format=" + fmt, "scratch.git"])
         self.env.update(GIT_DIR=str(root / "scratch.git"), GIT_ALTERNATE_OBJECT_DIRECTORIES=str(objects))
@@ -75,7 +75,7 @@ class Scratch:
             if mode not in ("100644", "100755") or kind != "blob":
                 raise ValueError("Simulation requires regular files. Links and submodules are unsupported.")
             total += int(length)
-            if int(length) > 4_000_000 or total > LIMIT or len(result) >= 4096:
+            if int(length) > MAX_FILE_BYTES or total > LIMIT or len(result) >= 4096:
                 raise ValueError("Simulation requires trees of up to 4,096 files, 4 MB each and 16 MB total.")
             result[name] = (mode, object_id(blob))
         return result
@@ -90,7 +90,7 @@ class Scratch:
         blobs = {}
         for oid in objects:
             key, kind, size = reader.readline().decode("ascii").split()
-            if key != oid or kind != "blob" or not 0 <= int(size) <= 4_000_000:
+            if key != oid or kind != "blob" or not 0 <= int(size) <= MAX_FILE_BYTES:
                 raise ValueError("Invalid simulation blob.")
             value = reader.read(int(size))
             if reader.read(1) != b"\n":

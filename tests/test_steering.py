@@ -44,8 +44,8 @@ class SteeringTests(unittest.TestCase):
 
     def ask(self, replies, directions, *, images=()):
         client = Client(self.model)
-        tools, prompt = prepare_chat(prepare(self.access), client.diagnostics, {}, self.session.history)
-        messages = [system_message(self.model, prompt, tools)]
+        tools = prepare_chat(prepare(self.access), client.diagnostics, {}, self.session.history)
+        messages = [system_message(self.model, tools.instructions, tools)]
         self.control.take_steer.side_effect = directions
         with patch("urllib.request.OpenerDirector.open", side_effect=replies) as send:
             turn, answer = chat_turn(client, messages, tools, self.access, "Find it" + marker(images),

@@ -1,37 +1,15 @@
 import { renderPatch } from "./diff.js";
-import { activityItem, downloadText, element, format } from "./format.js";
+import { activityItem, element, format, reportActions } from "./format.js";
+import { guardAction, jobPage } from "./live.js";
 
 const $ = selector => document.querySelector(selector);
 // Compare asks Python for the committed changes, Review requests model feedback, and
 // Evidence loads a patch or cited source. These actions share a comparison ID once the
 // commits are pinned.
-const actions = ["compare", "review", "evidence"];
 const mode = $("#compareMode");
 const comparisonName = value => value === "merge-base" ? "Common ancestor" : "Branch tips";
 let current, action, request, rendered, lastResult;
 const refs = () => [$("#base").value.trim(), $("#head").value.trim()];
-
-export function reviewing(data) {
-  return actions.includes(data.active?.action);
-}
-
-export function reportActions(parent, text, filename) {
-  const row = element("div", undefined, "row");
-  const copy = element("button", "Copy report");
-  copy.onclick = async () => {
-    try {
-      await navigator.clipboard.writeText(text);
-      copy.textContent = "Copied";
-    } catch {
-      copy.textContent = "Copy unavailable";
-    }
-    setTimeout(() => { copy.textContent = "Copy report"; }, 1800);
-  };
-  const download = element("button", "Download .md");
-  download.onclick = () => downloadText(text, filename, "text/markdown");
-  row.append(copy, download);
-  parent.append(row);
-}
 
 const patch = $("#changes .patch");
 const report = $("#report");
@@ -379,7 +357,7 @@ export function reviewPage(data, dispatch, submit, read) {
   if (data.demoGit === false) return;
   action = dispatch;
   request = read;
-  const running = reviewing(data);
+  const running = jobPage(data.active) === "review";
   // Export the old report with its own commit IDs. Its citations must
   // never become links into a different comparison's files.
   const previous = data.previousReport;
@@ -415,8 +393,8 @@ export function reviewPage(data, dispatch, submit, read) {
     const scope = data.roots.includes(".") ? "repository" : data.roots.join(", ") || "no readable roots";
     $("#scope").textContent = "Read only · " + scope + " · " + data.model;
   }
-  $("#stopReview").onclick = () => submit("cancel", {id: data.active.id});
-  const result = actions.includes(data.result?.action) ? data.result : null;
+  if (running) guardAction($("#stopReview"), data.active.id, id => submit("cancel", {id}));
+  const result = jobPage(data.result) === "review" ? data.result : null;
   const changed = !rendered || rendered.id !== data.comparison?.id;
   current = data.comparison;
   // Redrawing the entire patch would lose the scroll position and open comments. During the
@@ -483,7 +461,7 @@ export function reviewControls(data, busy) {
   }
   $("#previousReview span").hidden = data.active?.action === "compare";
   const stop = $("#stopReview");
-  stop.hidden = !actions.includes(data.active?.action);
+  stop.hidden = jobPage(data.active) !== "review";
   stop.disabled = busy || !data.active?.cancellable || data.active.stopping;
   stop.textContent = data.active?.action === "evidence" ? "Cancel loading" : "Stop";
   $("#runReview").hidden = !stop.hidden;

@@ -81,9 +81,8 @@ def chat(model, workspace, diagnostics, services, session, resume):
     results. Commands switch the working context and session together.
     """
     client = Client(model, diagnostics)
-    history = session.history
-    tools, instructions = prepare_chat(workspace, diagnostics, services, history)
-    messages = [system_message(model, instructions, tools)]
+    tools = prepare_chat(workspace, diagnostics, services, session.history)
+    messages = [system_message(model, tools.instructions, tools)]
     if resume:
         commands.restore(session, client, messages, tools=tools)
     draft = commands.Draft()

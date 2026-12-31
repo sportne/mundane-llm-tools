@@ -107,6 +107,51 @@ def show_translator(state, tools):
         progress("All chat tools are off. Enabling a tool resumes translation automatically.")
 
 
+def tools_command(argument, client, messages, tools):
+    was_paused = client.translator is not None and not tools
+    if argument:
+        words = argument.split()
+        if len(words) != 2 or words[0] not in ("on", "off"):
+            raise ValueError("Use /tools on NAME or /tools off NAME. Use all for every chat tool.")
+        mode, name = words
+        tools.set_enabled(name, mode == "on", client.model, messages)
+        progress(f"Chat tools updated. {len(tools)} of {len(tools.available)} enabled.")
+    else:
+        for name, tool in tools.available.items():
+            state = "on" if name in tools else "off"
+            progress(f"{name:20} {state:3}  {tool.description}")
+    if client.translator is not None and not tools:
+        show_translator(model_state(client), tools)
+    elif was_paused:
+        progress("Translator resumed automatically.")
+
+
+def model_command(command, argument, client, messages, tools, pending_images):
+    if command == "/models":
+        if argument not in ("", "translator"):
+            raise ValueError("Use /models or /models translator.")
+        show_models(endpoint(client, argument or "primary"), output=progress,
+                    wrap_ids=sys.stdin.isatty() and sys.stderr.isatty())
+        if not argument:
+            warn_context(client)
+        return
+
+    role = "primary" if command == "/model" else "translator"
+    if role == "translator" and argument in ("--on", "--off"):
+        set_delegation(client, argument == "--on", messages, tools)
+    elif argument:
+        if role == "primary" and pending_images:
+            selected = client.startup_model.name if argument == "--reset" else argument
+            if selected != client.model.name:
+                raise ValueError("Images are pending. Use /detach before changing models, then /attach again.")
+        select_model(client, role, None if argument == "--reset" else argument, messages)
+    state = model_state(client)
+    if role == "primary":
+        show_primary(client, state)
+    else:
+        show_translator(state, tools)
+
+
 def restore(session, client, messages, name=None, *, tools=None):
     def announce(selected, info=None):
         progress(f"Loaded {redact(selected, session.credentials, session=True)}.")
@@ -192,44 +237,9 @@ def run(question, client, messages, tools, session, *, draft=None):
         pending_images.clear()
         progress("Pending images removed.")
     elif command == "/tools":
-        was_paused = client.translator is not None and not tools
-        if argument:
-            words = argument.split()
-            if len(words) != 2 or words[0] not in ("on", "off"):
-                raise ValueError("Use /tools on NAME or /tools off NAME. Use all for every chat tool.")
-            mode, name = words
-            tools.set_enabled(name, mode == "on", client.model, messages)
-            progress(f"Chat tools updated. {len(tools)} of {len(tools.available)} enabled.")
-        else:
-            for name, tool in tools.available.items():
-                state = "on" if name in tools else "off"
-                progress(f"{name:20} {state:3}  {tool.description}")
-        if client.translator is not None and not tools:
-            show_translator(model_state(client), tools)
-        elif was_paused:
-            progress("Translator resumed automatically.")
-    elif command == "/models":
-        if argument not in ("", "translator"):
-            raise ValueError("Use /models or /models translator.")
-        show_models(endpoint(client, argument or "primary"), output=progress,
-                    wrap_ids=sys.stdin.isatty() and sys.stderr.isatty())
-        if not argument:
-            warn_context(client)
-    elif command in ("/model", "/translator"):
-        role = "primary" if command == "/model" else "translator"
-        if role == "translator" and argument in ("--on", "--off"):
-            set_delegation(client, argument == "--on", messages, tools)
-        elif argument:
-            if role == "primary" and pending_images:
-                selected = client.startup_model.name if argument == "--reset" else argument
-                if selected != client.model.name:
-                    raise ValueError("Images are pending. Use /detach before changing models, then /attach again.")
-            select_model(client, role, None if argument == "--reset" else argument, messages)
-        state = model_state(client)
-        if role == "primary":
-            show_primary(client, state)
-        else:
-            show_translator(state, tools)
+        tools_command(argument, client, messages, tools)
+    elif command in MODEL_COMMANDS:
+        model_command(command, argument, client, messages, tools, pending_images)
     elif command == "/clearctx":
         progress("Started a new chat. Saved sessions and scrollback are unchanged.")
         session.reset()

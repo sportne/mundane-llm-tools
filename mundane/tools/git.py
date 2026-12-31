@@ -15,7 +15,16 @@ from pathlib import Path
 
 from ..access import PROTECTED_NAMES, relative_path
 from ..interaction import check_cancelled
-from . import page
+from . import MAX_FILE_BYTES, page
+
+
+def git_environment():
+    """Give each Git invocation a fresh environment without inherited credentials or Git settings."""
+    env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP")
+           if k in os.environ}
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
+               GIT_TERMINAL_PROMPT="0", GIT_NO_LAZY_FETCH="1", LC_ALL="C")
+    return env
 
 
 def page_patch(text, start):
@@ -232,10 +241,6 @@ class WorkingTree:
         return self._invoke(args, stdin, attributes).decode("utf-8", errors="replace")
 
     def _invoke(self, args, stdin=b"", attributes=None):
-        env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP")
-               if k in os.environ}
-        env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
-                   GIT_TERMINAL_PROMPT="0", GIT_NO_LAZY_FETCH="1", LC_ALL="C")
         options = ["--literal-pathspecs"] if args[0] == "ls-tree" else []
         if attributes:
             # An older Git must reject the option rather than silently use
@@ -246,7 +251,7 @@ class WorkingTree:
                    "-c", "core.quotePath=false", "-c", "color.ui=false", *args]
         try:
             check_cancelled()
-            result = subprocess.run(command, cwd=self.workspace, env=env, timeout=30,
+            result = subprocess.run(command, cwd=self.workspace, env=git_environment(), timeout=30,
                                     capture_output=True, input=stdin, shell=False)
         except subprocess.TimeoutExpired:
             raise RuntimeError(f"Git {args[0]} timed out.") from None
@@ -316,7 +321,7 @@ class Repository(WorkingTree):
                 return ""
             raise ValueError("Expected a regular file in this revision.")
         oid = entry.partition("\t")[0].split()[2]
-        if int(self.run("size", oid=oid)) > 4_000_000:
+        if int(self.run("size", oid=oid)) > MAX_FILE_BYTES:
             if optional:
                 return ""
             raise ValueError("File exceeds 4 MB. Use search.")

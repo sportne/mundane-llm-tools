@@ -36,6 +36,12 @@ class PatchTests(unittest.TestCase):
         self.assertNotIn("edits", self.read("0a1\n> x\n")[0])
         self.assertNotIn("edits", self.read("@@ -1,0 +2 @@\n+only\n")[0])
 
+    def test_generated_diff_preserves_non_lf_characters_and_unterminated_lines(self):
+        before = "one\rtwo\u2028three\r\nend"
+        after = "one\rtwo\u2028three\r\nlast"
+        item, = self.read(sources.difference("file", before, after))
+        self.assertEqual(item["edits"], [dict(old_text=before, new_text=after)])
+
     def test_headers_boundaries_and_no_final_newline(self):
         raw = ("diff --git a/a b/a\nindex 3d..4f 100644\n--- a/a\n+++ b/a\n"
                "@@ -1 +1 @@\n-old\n\\ No newline at end of file\n+new\n\\ No newline at end of file\n"

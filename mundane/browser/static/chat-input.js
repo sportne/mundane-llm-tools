@@ -1,5 +1,7 @@
 // A draft belongs to this tab. An accepted input belongs to the live chat
 // until the server includes, starts, holds or removes it.
+import { guardAction } from "./live.js";
+
 const $ = selector => document.querySelector(selector);
 const choice = $("#inputChoice");
 const queue = $("#queueInput");
@@ -14,19 +16,6 @@ choice.onclose = () => {
   $("#inputText").textContent = "";
   queue.onclick = steer.onclick = null;
 };
-
-// A poll can replace a job or pending message between pressing and
-// releasing a button. Never apply that click to its successor.
-export function guardAction(button, id, action) {
-  button.onpointerdown = () => { button.dataset.pressed = id; };
-  button.onclick = event => {
-    if (event.detail > 1 || (event.detail && button.dataset.pressed !== String(id))) {
-      event.preventDefault();
-      return;
-    }
-    action?.();
-  };
-}
 
 export function chooseInput(state, text, submit) {
   const {conversation, active} = state;
@@ -97,8 +86,8 @@ export function inputControls(state, locked, submit, notice) {
   }
   $("#inputReason").textContent = item.reason || "";
   remove.disabled = locked || !item.removable;
-  guardAction(remove, item.id, () => submit("input", {action: "remove", id: item.id, conversation}));
+  guardAction(remove, item.id, id => submit("input", {action: "remove", id, conversation}));
   send.hidden = !item.held || !queued;
   send.disabled = locked || !item.sendable;
-  guardAction(send, item.id, () => submit("input", {action: "send", id: item.id, conversation, revision}));
+  guardAction(send, item.id, id => submit("input", {action: "send", id, conversation, revision}));
 }

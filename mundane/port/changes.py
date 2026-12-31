@@ -7,7 +7,7 @@ from pathlib import PurePosixPath
 
 from ..interaction import check_cancelled
 from ..tools import Tool
-from ..tools.edits import confirm, preview, replace_block
+from ..tools.edits import confirm, preview, replace_block, validate_file_text
 from ..workspace import WorkspaceError
 from .questions import Prompt
 from . import checks, store
@@ -169,8 +169,7 @@ class SaveTarget(Tool):
             raise ValueError("File is empty or absent. Omit old_text and supply its full content.")
         if old == content:
             return "No change needed."
-        if "\0" in content or len(content.encode()) > 4_000_000:
-            raise ValueError("Expected UTF-8 text up to 4 MB.")
+        validate_file_text(content)
         unattended = state["mode"] == "unattended"
         keys = dependency_keys(record, path)
         key = keys[0] if keys else path

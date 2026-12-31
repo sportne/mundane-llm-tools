@@ -14,7 +14,8 @@ from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
 from unittest.mock import patch
 
-from mundane.__main__ import main, prepare_chat
+from mundane.__main__ import main
+from mundane.chat import prepare_chat
 from mundane.diagnostics import Diagnostics
 from mundane.history import History
 from mundane.tools import tool_map
@@ -30,7 +31,7 @@ class ReviewTests(GitFixture):
         access = replace(self.access, writable=(self.root,), write_approval="never")
         diagnostics = Diagnostics()
         with patch.dict(os.environ, TOKENS):
-            chat, _ = prepare_chat(prepare(access), diagnostics, SETTINGS, History(diagnostics.secrets))
+            chat = prepare_chat(prepare(access), diagnostics, SETTINGS, History(diagnostics.secrets))
         self.assertIn("edit_file", chat)
         self.assertIn("git_status", chat)
         self.assertIn("search_jira", chat)

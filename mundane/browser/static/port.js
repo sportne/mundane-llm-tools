@@ -1,6 +1,6 @@
 import { ask, hasAnswerDraft } from "./port-prompts.js";
-import { element } from "./format.js";
-import { reportActions } from "./review.js";
+import { element, reportActions } from "./format.js";
+import { guardAction } from "./live.js";
 
 const $ = selector => document.querySelector(selector);
 // migration holds the latest checkpoint summary from Python. The selected component and
@@ -243,10 +243,10 @@ export function portPage(data, dispatch, submit) {
   // that app.js already sent to approval.js.
   ask(data.approval?.prompt ? data.approval : null, migration, submit);
   $("#pausePort").hidden = !data.active;
-  $("#pausePort").onclick = () => {
+  if (data.active) guardAction($("#pausePort"), data.active.id, id => {
     $("#portTitle").focus();
-    submit("cancel", {id: data.active.id});
-  };
+    submit("cancel", {id});
+  });
   $("#pendingPort").hidden = !data.approval?.path;
   if (data.approval?.path) $("#stopEdit").textContent = "Pause migration";
   $("#pendingPort").onclick = () => $("#reviewEdit").click();

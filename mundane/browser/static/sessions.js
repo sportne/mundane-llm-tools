@@ -1,5 +1,5 @@
 import { element } from "./format.js";
-import { ownerOf, sessionLocation, sessionPath } from "./live.js";
+import { jobPage, ownerOf, sessionLocation, sessionPath } from "./live.js";
 
 const $ = selector => document.querySelector(selector);
 const dialog = $("#dialog");
@@ -377,7 +377,8 @@ export function updateSessions(data) {
   $("#savedState").textContent = data.dirty ? "Unsaved chat" : !current ? "" :
     current.kept ? "Chat saved" : data.days ? "Auto-saved" : "Keep to autosave";
   $("#save span").textContent = current && !current.kept ? "Keep" : "Save";
-  if (data.chatId !== previous?.chatId || ["review", "compare", "evidence", "check", "port", "merge"].includes((data.active || data.result)?.action)) {
+  const job = data.active || data.result;
+  if (data.chatId !== previous?.chatId || jobPage(job) !== "chat" || job?.action === "check") {
     feedback("");
   } else if (data.active) {
     feedback(labels[data.active.action]);

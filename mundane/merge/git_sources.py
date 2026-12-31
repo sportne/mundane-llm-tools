@@ -7,7 +7,7 @@ from pathlib import Path
 
 from ..access import relative_path
 from ..interaction import check_cancelled
-from ..tools import text_file
+from ..tools import MAX_FILE_BYTES, text_file
 from ..tools.git import WorkingTree, object_id, pathspecs
 from .proposals import conflict_blocks
 from .sources import difference
@@ -75,7 +75,7 @@ class Source(WorkingTree):
         if mode not in REGULAR:
             return None
         size = int(self.run("size", oid=oid))
-        if size > 4_000_000:
+        if size > MAX_FILE_BYTES:
             return None
         self.consume(size)
         data = self._invoke(["cat-file", "blob", object_id(oid)])

@@ -17,12 +17,22 @@ from unittest.mock import patch
 from mundane.access import Access
 from mundane.diagnostics import open_trace
 from mundane.tools.filesystem import chat_tools
-from mundane.tools.git import Repository, WorkingTree, find_git
+from mundane.tools.git import Repository, WorkingTree, find_git, git_environment
 from scratch import scratch_workspace
 from test_access import link_directory
 
 
 class DiscoveryTests(unittest.TestCase):
+    def test_git_environment_is_fresh_and_drops_untrusted_settings(self):
+        with patch.dict(os.environ, GIT_DIR="other", GIT_ALLOW_PROTOCOL="file", API_TOKEN="secret"):
+            first = git_environment()
+            first.update(GIT_DIR="scratch", GIT_TERMINAL_PROMPT="1")
+            second = git_environment()
+        self.assertFalse(second.keys() & {"GIT_DIR", "GIT_ALLOW_PROTOCOL", "API_TOKEN"})
+        self.assertEqual(second["GIT_TERMINAL_PROMPT"], "0")
+        self.assertEqual(second["GIT_CONFIG_GLOBAL"], os.devnull)
+        self.assertEqual(second["GIT_NO_LAZY_FETCH"], "1")
+
     def test_absolute_entries_only_and_no_writable_candidates(self):
         root = self.enterContext(scratch_workspace())
         writable = root / "writable"

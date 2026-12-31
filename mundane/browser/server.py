@@ -15,37 +15,18 @@ from . import chat, merges, migrations, reviews
 from .registry import Registry
 
 STATIC = Path(__file__).with_name("static")
-# The browser asks for each page, script, style sheet and image by URL. Map only known URLs
-# to packaged files. The second value tells the browser how to interpret the bytes.
-ASSETS = {
-    "/": ("index.html", "text/html"),
-    "/app.css": ("app.css", "text/css"),
-    "/approval.js": ("approval.js", "text/javascript"),
-    "/approval.css": ("approval.css", "text/css"),
-    "/work.css": ("work.css", "text/css"),
-    "/merge.css": ("merge.css", "text/css"),
-    "/merge.js": ("merge.js", "text/javascript"),
-    "/review.js": ("review.js", "text/javascript"),
-    "/port-prompts.js": ("port-prompts.js", "text/javascript"),
-    "/port.js": ("port.js", "text/javascript"),
-    "/conversation.js": ("conversation.js", "text/javascript"),
-    "/tools.js": ("tools.js", "text/javascript"),
-    "/diff.js": ("diff.js", "text/javascript"),
-    "/chat.css": ("chat.css", "text/css"),
-    "/chat-input.js": ("chat-input.js", "text/javascript"),
-    "/chat-output.js": ("chat-output.js", "text/javascript"),
-    "/app.js": ("app.js", "text/javascript"),
-    "/live.js": ("live.js", "text/javascript"),
-    "/images.js": ("images.js", "text/javascript"),
-    "/sessions.js": ("sessions.js", "text/javascript"),
-    "/sessions.css": ("sessions.css", "text/css"),
-    "/format.js": ("format.js", "text/javascript"),
-    "/launch.svg": ("launch.svg", "image/svg+xml"),
-    "/carrier.svg": ("carrier.svg", "image/svg+xml"),
-    "/submarine.svg": ("submarine.svg", "image/svg+xml"),
-    "/rescue.svg": ("rescue.svg", "image/svg+xml"),
-    "/mark.svg": ("mark.svg", "image/svg+xml"),
+# Only these packaged files are public, even if other files exist in STATIC.
+PUBLIC_FILES = {
+    "text/css": ("app.css", "approval.css", "chat.css", "merge.css", "sessions.css", "work.css"),
+    "text/javascript": (
+        "app.js", "approval.js", "chat-input.js", "chat-output.js", "conversation.js", "diff.js",
+        "format.js", "images.js", "live.js", "merge.js", "port-prompts.js", "port.js", "review.js",
+        "sessions.js", "tools.js",
+    ),
+    "image/svg+xml": ("carrier.svg", "launch.svg", "mark.svg", "rescue.svg", "submarine.svg"),
 }
+ASSETS = {"/": ("index.html", "text/html")}
+ASSETS.update({"/" + name: (name, mime) for mime, names in PUBLIC_FILES.items() for name in names})
 MAX_BODY = 256 * 1024
 
 

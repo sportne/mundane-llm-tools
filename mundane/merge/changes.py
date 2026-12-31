@@ -8,8 +8,8 @@ from ..config import credential_values
 from ..diagnostics import redact
 from ..interaction import NotDispatched, check_cancelled, progress
 from ..port.submissions import Submission, array, fields, text, TEXT
-from ..tools.edits import (MAX_FILE_BYTES, EditFile, change_lines, confirm,
-                           replace_blocks, uses_crlf, writes_enabled)
+from ..tools.edits import (change_lines, confirm, replace_blocks, to_crlf, uses_crlf,
+                           validate_file_text, validate_replacements, writes_enabled)
 from . import proposals, store
 from .host import CheckNotStarted, excerpt, fingerprint, mark_clean
 
@@ -67,7 +67,7 @@ class Proposal(Submission):
                 if old.endswith("\n") and new and not new.endswith("\n"):
                     new += "\n"
                 if uses_crlf(old):
-                    new = new.replace("\r\n", "\n").replace("\n", "\r\n")
+                    new = to_crlf(new)
                 # Models sometimes return a whole file instead of just the
                 # replacement, duplicating nearby manual edits in the preview.
                 # Inspect only the adjacent lines. Repeatedly splitting the
@@ -96,8 +96,7 @@ class Proposal(Submission):
             if self.creating and values["edits"] == [] and not self.reimplement:
                 self.result = ("exact", self.original, reason)
                 return "Proposal recorded for review."
-            args = EditFile().validate(dict(path="target", edits=values["edits"]))
-            proposed = replace_blocks(self.original, args.edits)
+            proposed = replace_blocks(self.original, validate_replacements(values["edits"]))
             if self.reimplement:
                 evidence = [f"{key.title()} — {text(values, key)}"
                             for key in ("behavior", "dependencies", "preserve", "test")]
@@ -253,8 +252,7 @@ def propose(record, index, request, files, client, consult):
     if proposed is None or proposed == original:
         item["status"] = "blocked" if method == "blocked" else "unchanged"
         return
-    if "\0" in proposed or len(proposed.encode()) > MAX_FILE_BYTES:
-        raise ValueError("Expected UTF-8 text up to 4 MB.")
+    validate_file_text(proposed)
     if files.read(name) != original:
         raise ValueError("Destination changed while drafting. Draft again.")
     _, lines = change_lines(name, original, proposed)

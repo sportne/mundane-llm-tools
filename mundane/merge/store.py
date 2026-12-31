@@ -37,36 +37,52 @@ def encode(record):
         body, ensure_ascii=False).encode()[1:]
 
 
+def has_strings(obj, *keys):
+    return isinstance(obj, dict) and all(isinstance(obj.get(key), str) for key in keys)
+
+
+def valid_change(item):
+    if not has_strings(item, "kind", "status", "path", "target", "evidence"):
+        return False
+    if any(not isinstance(item.get(k, ""), str) for k in ("analysis", "answer", "diff", "proposed")):
+        return False
+    if "receipt_method" in item and not has_strings(item, "receipt_method", "previous"):
+        return False
+    if "custom_draft" in item and not isinstance(item["custom_draft"], bool):
+        return False
+
+    # Null can record an absent file. A missing snapshot or original cannot
+    # establish what was on disk when the target or draft was chosen.
+    nullable = ("before", "after", "original", "snapshot", "receipt", "interrupted")
+    if any(item.get(k) is not None and not isinstance(item[k], str) for k in nullable):
+        return False
+    if item["target"] and "snapshot" not in item:
+        return False
+    if item["kind"] == "conflict" and not has_strings(item.get("guard"), "source", "digest"):
+        return False
+    if item["status"] in ("proposed", "saving"):
+        return "original" in item and has_strings(item, "proposed", "diff")
+    return True
+
+
 def validate(record):
     """Reject incomplete checkpoints before displaying advice or resuming a save."""
-    def fields(obj, *keys):
-        return isinstance(obj, dict) and all(isinstance(obj.get(key), str) for key in keys)
 
     def paths(value):
         return isinstance(value, list) and all(isinstance(path, str) for path in value)
 
     items = record.get("items")
     checks = record.get("checks", [])
-    if (not fields(record, "mode", "instructions", "directory")
+    if (not has_strings(record, "mode", "instructions", "directory")
             or not isinstance(items, list) or not items or not isinstance(checks, list)):
         raise ValueError("Invalid merge plan. Check the saved data.")
     if not paths(record.get("donors")) or not paths(record.get("inputs")):
         raise ValueError("Invalid merge input paths.")
     for check in checks:
-        if not fields(check, "name", "status", "output") or not paths(check.get("files", [])):
+        if not has_strings(check, "name", "status", "output") or not paths(check.get("files", [])):
             raise ValueError("Invalid check in saved merge plan.")
-    for item in items:
-        if (not fields(item, "kind", "status", "path", "target", "evidence")
-                or any(not isinstance(item.get(k, ""), str) for k in ("analysis", "answer", "diff", "proposed"))
-                or "receipt_method" in item and not fields(item, "receipt_method", "previous")
-                or any(item.get(k) is not None and not isinstance(item[k], str)
-                       for k in ("before", "after", "original", "snapshot", "receipt", "interrupted"))
-                or "custom_draft" in item and not isinstance(item["custom_draft"], bool)
-                or item["target"] and "snapshot" not in item
-                or item["kind"] == "conflict" and not fields(item.get("guard"), "source", "digest")
-                or item["status"] in ("proposed", "saving") and (
-                    not fields(item, "proposed", "diff") or "original" not in item)):
-            raise ValueError("Invalid change in saved merge plan.")
+    if not all(valid_change(item) for item in items):
+        raise ValueError("Invalid change in saved merge plan.")
 
 
 def load(access, key, *, summary=False):

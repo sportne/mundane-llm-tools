@@ -48,7 +48,9 @@ button:disabled { cursor: default }
    controls with Tab. */
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px }
 svg { width: 19px; height: 19px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round }
-.symbols, [hidden], #transcript:empty { display: none }
+/* A hidden panel must stay hidden even when its layout sets display: grid or flex. */
+[hidden] { display: none !important }
+.symbols, #transcript:empty { display: none }
 header, h2, .controls, .badge, .byline { display: flex; align-items: center; gap: 9px }
 header { padding: 0 26px; min-height: 66px; border-bottom: 1px solid var(--line); background: var(--surface); color: var(--muted) }
 header strong { font-size: 21px; color: var(--text); letter-spacing: -.8px }
@@ -101,8 +103,7 @@ summary { padding: 5px 0; list-style-position: inside; border-radius: 4px }
 summary::marker { font-size: 10px }
 summary span { float: right; padding: 0 7px; border-radius: 6px; background: var(--soft); font-size: 12px; color: var(--text) }
 details div { padding: 6px 0 6px 14px; white-space: pre-wrap; font-size: 12px }
-#percent { margin-left: auto }
-#percent { font-size: 13px; font-variant-numeric: tabular-nums }
+#percent { margin-left: auto; font-size: 13px; font-variant-numeric: tabular-nums }
 progress { display: block; width: 100%; border: none; height: 6px; appearance: none; background: var(--line); border-radius: 8px; overflow: hidden; margin: 0 0 10px }
 progress::-webkit-progress-bar { background: var(--line) }
 progress::-webkit-progress-value { background: var(--accent); border-radius: 8px }

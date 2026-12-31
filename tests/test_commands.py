@@ -219,6 +219,24 @@ class SessionTests(unittest.TestCase):
         self.client.complete.assert_called_once()
         self.assertEqual(list(dict(self.session.choices())), [name])
 
+    def test_legacy_and_current_snapshots_follow_the_active_model_protocol(self):
+        call = dict(id="read", type="function", function=dict(name="read_file", arguments="{}"))
+        self.messages[2:2] = [dict(role="assistant", content=None, tool_calls=[call]),
+                              dict(role="tool", tool_call_id="read", content="evidence")]
+        name = self.session.save(self.messages, name="current")
+        info = self.session.info
+        legacy = self.directory / "legacy-20260101-000000.json"
+        legacy.write_bytes((self.session.root / info.id / info.context).read_bytes())
+        delegated = Mock()
+        delegated.model.translator = self.client.model
+        for source in (legacy.stem, name):
+            with self.subTest(source=source):
+                rendered = self.session.load(delegated, source)
+                self.assertEqual(rendered[1]["content"], "Called read_file {}")
+                self.assertEqual(rendered[2]["content"], "Tool result for read_file:\nevidence")
+                native = self.session.load(self.client, source)
+                self.assertEqual(native[1]["tool_calls"], [call])
+
     def test_out_of_order_results_match_one_call_each(self):
         calls = [dict(id=key, type="function", function=dict(name=name, arguments="{}"))
                  for key, name in (("a", "first"), ("b", "second"), ("a", "third"))]

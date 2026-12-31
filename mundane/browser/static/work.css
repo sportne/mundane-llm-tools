@@ -1,6 +1,3 @@
-/* JavaScript switches screens with the hidden attribute. Keep it effective even on
-   elements that have their own display rules, such as grids and button rows. */
-[hidden] { display: none !important }
 #switch { display: flex; align-items: center; gap: 2px; background: var(--side); border-radius: 11px; padding: 3px; margin: 0 12px 0 auto; border: 1px solid var(--line) }
 #switch button, .work button { font-size: 14px; display: flex; align-items: center; justify-content: center; gap: 7px; font-weight: 500; padding: 7px 12px }
 #switch button { font-size: 13px; white-space: nowrap }
@@ -116,11 +113,7 @@
 #changes .finding > button { color: var(--ink); padding: 3px 0; border: 0; background: none; font-size: 13px }
 #source pre { margin: 0; padding: 14px 0; overflow: auto; font-size: 14px; outline-offset: -2px }
 #source pre div { padding: 1px 22px; width: max-content; min-width: 100% }
-.addition { background: #52b28524; color: var(--ok) }
-.deletion { background: #df524522; color: #c24840 }
-.dark .deletion { color: #ffa498 }
 .focusLine { background: var(--tint); color: var(--ink) }
-.range { color: var(--muted); background: var(--soft) }
 #reloadPorts, #migrationList small, .componentList small { margin-left: auto }
 #port button[aria-pressed=true] { background: var(--tint); color: var(--ink) }
 #port pre, #port code, #portQuestion { white-space: pre-wrap }

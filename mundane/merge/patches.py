@@ -1,5 +1,6 @@
 """Bounded recognition of pasted diffs. Preserve all unrecognized input as evidence."""
 
+import io
 import re
 
 from ..access import relative_path
@@ -25,10 +26,7 @@ class Reader:
         # otherwise include a real CR at the end of a hunk's payload lines.
         if "\n" not in text.replace("\r\n", ""):
             text = text.replace("\r\n", "\n")
-        parts = text.split("\n")
-        self.lines = [part + "\n" for part in parts[:-1]]
-        if parts[-1]:
-            self.lines.append(parts[-1])
+        self.lines = list(io.StringIO(text))
         self.index = 0
 
     def peek(self, n=0):

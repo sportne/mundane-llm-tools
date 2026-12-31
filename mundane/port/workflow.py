@@ -132,6 +132,23 @@ class Workflow:
             return False, "Planned destination files are missing."
         return True, reply
 
+    def fresh_review(self, item):
+        """Record one model assessment against the current destination revision."""
+        state = self.state
+        task = "Review " + json.dumps(review_scope(item), ensure_ascii=False)
+        if item["id"] == "@final":
+            task += "\nFinal review of all components:\n" + json.dumps(
+                [review_scope(part) for part in state["components"]])
+        elif item["id"] == "@repair":
+            task += "\nCheck against the external diagnostic evidence:\n" + item["diagnostics"]
+        progress(f"Review — {item['id']}")
+        review = self.turn(PORT_REVIEW, task, stage="review")
+        reply = review_text(review)
+        state.setdefault("reviews", []).append(dict(id=item["id"], result=reply, **review,
+                                                     revision=state["revision"]))
+        item["finding"] = reply
+        return reply, bool(review["findings"])
+
     def review(self, item, stage="conversion"):
         """Checkpoint findings before requesting a correction or starting another turn."""
         state = self.state
@@ -144,19 +161,7 @@ class Workflow:
                 reply = item["finding"]
                 needs_fix = True  # Only actionable findings pause for approval.
             else:
-                task = "Review " + json.dumps(review_scope(item), ensure_ascii=False)
-                if item["id"] == "@final":
-                    task += "\nFinal review of all components:\n" + json.dumps(
-                        [review_scope(part) for part in state["components"]])
-                elif item["id"] == "@repair":
-                    task += "\nCheck against the external diagnostic evidence:\n" + item["diagnostics"]
-                progress(f"Review — {item['id']}")
-                review = self.turn(PORT_REVIEW, task, stage="review")
-                needs_fix = bool(review["findings"])
-                reply = review_text(review)
-                state.setdefault("reviews", []).append(dict(id=item["id"], result=reply, **review,
-                                                             revision=state["revision"]))
-                item["finding"] = reply
+                reply, needs_fix = self.fresh_review(item)
             show_answer(reply)
             if not needs_fix:
                 # A correction can be interrupted after a failed save but before

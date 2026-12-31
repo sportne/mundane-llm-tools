@@ -1,5 +1,6 @@
 import { activityItem, downloadText, element, format } from "./format.js";
 import { renderPatch } from "./diff.js";
+import { guardAction } from "./live.js";
 
 const $ = selector => document.querySelector(selector);
 const form = $("#mergeForm"), mode = $("#mergeMode"), question = $("#mergeQuestion");
@@ -401,7 +402,7 @@ export function mergePage(data, submit) {
   status.classList.toggle("error", !active && Boolean(result?.error));
   $("#mergeActivity").hidden = !events.length;
   $("#mergeActivity ol").replaceChildren(...events.slice().reverse().map(e => activityItem(e.text, e.at)));
-  $("#stopMerge").onclick = () => submit("cancel", {id: active.id});
+  if (active) guardAction($("#stopMerge"), active.id, id => submit("cancel", {id}));
 }
 
 export function mergeControls(data, locked) {

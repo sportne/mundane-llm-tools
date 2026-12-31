@@ -4,14 +4,14 @@
 import { updateTools } from "./tools.js";
 import { setupImages, imageControls, images, setImages, encodeImages, readyToSend, destination, imageRecipient } from "./images.js";
 import { updateConversation, currentPage, restorePage } from "./conversation.js";
-import { clearReviewRequest, reviewPage, reviewControls, reviewing } from "./review.js";
+import { clearReviewRequest, reviewPage, reviewControls } from "./review.js";
 import { portPage, portControls, hasMigrationDraft } from "./port.js";
 import { mergePage, mergeControls, mergeApproval, hasMergeDraft } from "./merge.js";
-import { element, format } from "./format.js";
+import { copyButton, element, format } from "./format.js";
 import { setupSessions, updateSessions, sessionControls, confirmDraft, closeChat } from "./sessions.js";
-import { openChats, primaryChat, liveControls, queueLabel, isOpen } from "./live.js";
+import { openChats, primaryChat, liveControls, queueLabel, isOpen, jobPage, guardAction } from "./live.js";
 import { permissions, composerHint, approvalControls, showProposal, writeReceipts } from "./approval.js";
-import { chooseInput, inputControls, guardAction } from "./chat-input.js";
+import { chooseInput, inputControls } from "./chat-input.js";
 import { setupOutput, updateOutput, updateActivity } from "./chat-output.js";
 
 // The browser turns HTML into a tree of objects called the DOM. Our $ shortcut finds the
@@ -147,8 +147,6 @@ function offerDraft(text, reminder, upload) {
 // Keep drafts, selected files and checkpoints in place when changing screens.
 // The active job owns the workspace while waiting for approvals or cancellation.
 const pages = {chat: "#layout", review: "#review", merge: "#merge", port: "#port"};
-const jobPage = data => ["port", "merge"].includes(data.active?.action) ? data.active.action :
-  reviewing(data) ? "review" : "chat";
 let followChat = true, background, previousChat;
 
 // Other screens can show existing data and accept local drafts. Keep the
@@ -157,7 +155,7 @@ function backgroundJob(data) {
   const {active, approval} = data;
   const bar = $("#backgroundJob");
   const held = !active && data.pendingInput?.held;
-  if (active) background = {id: active.id, owner: jobPage(data)};
+  if (active) background = {id: active.id, owner: jobPage(active)};
   if (held) background = {id: null, owner: "chat"};
   // Only announce failures observed while reading another screen. Never
   // resurrect old errors on reload, or offer to stop a finished job.
@@ -195,8 +193,8 @@ function backgroundJob(data) {
   stop.textContent = active?.queued ? "Cancel queued job" : owner === "port" ? "Pause" : "Stop";
   stop.hidden = !active?.cancellable;
   stop.disabled = !active || !online || submitting || Boolean(active.stopping);
-  if (active) guardAction(stop, active.id, async () => {
-    await submit("cancel", {id: active.id});
+  if (active) guardAction(stop, active.id, async id => {
+    await submit("cancel", {id});
     if (document.activeElement === document.body) $("#switch [aria-pressed=true]").focus();
   });
 }
@@ -248,7 +246,7 @@ function configure(data) {
     if (name === "chat" && $("#layout").hidden && isOpen(previousChat)) return changeChat(previousChat);
     showPage(name, state);
   };
-  const page = data.active ? jobPage(data) : sessionStorage.getItem("page");
+  const page = data.active ? jobPage(data.active) : sessionStorage.getItem("page");
   showPage(Object.hasOwn(pages, page) && !$("#" + page + "Tab").hidden ? page : "chat", data);
   setupSessions(data, action, changeChat);
   $("#rootCount").textContent = data.roots.length;
@@ -304,11 +302,11 @@ function controls() {
   sessionControls(locked || Boolean(active));
   if (state) liveControls(state, locked, changeChat, primary =>
     closeChat(primary, prompt.value.trim() || images().length || recovered.length, () => changeChat(primaryChat(), "chat", true)));
-  stop.hidden = !active?.cancellable || jobPage(state) !== "chat";
+  stop.hidden = !active?.cancellable || jobPage(active) !== "chat";
   stop.disabled = locked || Boolean(active?.stopping);
   stop.title = active?.queued ? "Cancel queued job" : active?.action === "chat" ? "Stop response" : "Stop operation";
   stop.setAttribute("aria-label", stop.title);
-  if (active) guardAction(stop, active.id, () => submit("cancel", {id: active.id}));
+  if (active) guardAction(stop, active.id, id => submit("cancel", {id}));
   composerControls();
 }
 
@@ -420,17 +418,7 @@ function renderTurn(turn, active, index) {
   } else {
     format(answer, turn.answer);
     writeReceipts(answer, turn.writes, true);
-    const copy = element("button", "Copy response", "copy");
-    copy.onclick = async () => {
-      try {
-        await navigator.clipboard.writeText(turn.answer);
-        copy.textContent = "Copied";
-      } catch {
-        copy.textContent = "Copy unavailable";
-      }
-      setTimeout(() => { copy.textContent = "Copy response"; }, 2000);
-    };
-    answer.append(copy);
+    answer.append(copyButton("Copy response", turn.answer, 2000, "copy"));
   }
   return article;
 }
@@ -462,8 +450,9 @@ function update(data) {
   const chat = data.active?.action === "chat" ? data.active : null;
   const starting = chat && chat.id !== state?.active?.id;
   if (!state) configure(data);
-  const migrating = data.active?.action === "port";
-  const merging = data.active?.action === "merge";
+  const owner = jobPage(data.active);
+  const migrating = owner === "port";
+  const merging = owner === "merge";
   connection(data);
   $("#uncertain").hidden = !data.uncertain;
   if (data.uncertain) $("#uncertain").textContent =
@@ -471,7 +460,7 @@ function update(data) {
   $("#stopEdit").textContent = migrating ? "Pause migration" : merging ? "Stop merge task" : "Stop turn";
   const closingPreview = $("#approval").open && !data.approval;
   const preview = data.approval?.path ? data.approval : null;
-  showProposal(preview && merging ? mergeApproval(data) : preview, submit, data.port || !$(pages[jobPage(data)]).hidden);
+  showProposal(preview && merging ? mergeApproval(data) : preview, submit, data.port || !$(pages[owner]).hidden);
   $("#reviewEdit").hidden = migrating || merging || !data.approval?.path;
   // Closing the preview can restore focus to a button that is about to disappear.
   if (closingPreview && [document.body, $("#reviewEdit"), $("#pendingPort")].includes(document.activeElement)) {
@@ -528,8 +517,8 @@ function update(data) {
   updateConversation(data, request, renderTurn, notice);
   if (chat && !$("#pending")) transcript.append(renderTurn(chat, true));
   updateOutput(data, true);
-  if (!migrating && !merging && !reviewing(data)) {
-    const result = ["port", "merge", "compare", "review", "evidence"].includes(data.result?.action) ? null : data.result;
+  if (owner === "chat") {
+    const result = jobPage(data.result) === "chat" ? data.result : null;
     updateActivity({...data, result});
   }
   const percent = Math.round(100 * data.used / data.window);

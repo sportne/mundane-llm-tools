@@ -6,6 +6,36 @@ const $ = selector => document.querySelector(selector);
 const seen = new Map();
 let directory, signature;
 
+// A running job and its eventual result belong on the same screen.
+export function jobPage(job) {
+  const action = job?.action;
+  if (action === "port" || action === "merge") return action;
+  if (["compare", "review", "evidence"].includes(action)) return "review";
+  return "chat";
+}
+
+// A poll can replace a job or pending message between pressing and
+// releasing a button. Enter activates on keydown, Space on keyup.
+export function guardAction(button, id, action) {
+  button.onpointerdown = () => { button.dataset.pressed = id; };
+  button.onkeydown = event => {
+    if (event.repeat && (event.key === " " || event.key === "Enter")) event.preventDefault();
+    else if (event.key === " ") button.dataset.space = id;
+  };
+  button.onkeyup = event => {
+    if (event.key !== " ") return;
+    if (button.dataset.space !== String(id)) event.preventDefault();
+    delete button.dataset.space;
+  };
+  button.onclick = event => {
+    if (event.detail > 1 || (event.detail && button.dataset.pressed !== String(id))) {
+      event.preventDefault();
+      return;
+    }
+    action?.(id);
+  };
+}
+
 export function primaryChat() {
   return directory?.primary;
 }
@@ -73,7 +103,7 @@ export function liveControls(state, busy, change, close) {
   if (other) {
     const text = other.name + " needs your attention";
     if ($("#otherChat span").textContent !== text) $("#otherChat span").textContent = text;
-    $("#otherChat button").onclick = () => change(other.id, ["port", "merge"].includes(other.action) ? other.action : "chat");
+    $("#otherChat button").onclick = () => change(other.id, jobPage(other));
     $("#otherChat button").disabled = busy;
   }
   // Keep keyboard focus and scroll position as activity events arrive.

@@ -341,7 +341,7 @@ class BrowserTests(BrowserCase):
             asset = self.request(path, Authorization="")
             self.assertTrue(asset)
             self.assertNotIn(self.server.token.encode(), asset)
-        for path in ("/../stock.py", "/%2e%2e/stock.py", "/config.toml", "/api/approval"):
+        for path in ("/index.html", "/frontend.js", "/../stock.py", "/%2e%2e/stock.py", "/config.toml", "/api/approval"):
             self.request(path, status=404)
         self.request(status=403, Authorization="")
         self.request(status=403, Host="invalid.example")

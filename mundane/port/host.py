@@ -12,7 +12,7 @@ from dataclasses import replace
 from ..access import Access, relative_path, within
 from ..interaction import NotDispatched, check_cancelled
 from ..tools import text_file
-from ..tools.edits import apply_change
+from ..tools.edits import apply_change, validate_file_text
 from ..workspace import WorkspaceError
 from . import runner, tools
 
@@ -76,8 +76,7 @@ class LocalHost:
         access = self._ready()
         if self.current not in ("conversion", "repair") or access.write_approval == "disabled":
             raise PermissionError("File changes are disabled.")
-        if "\0" in proposed or len(proposed.encode("utf-8")) > 4_000_000:
-            raise ValueError("Expected UTF-8 text up to 4 MB.")
+        validate_file_text(proposed)
         if self.read(path) != original:
             raise ValueError("Stale proposal. Read the file again.")
 

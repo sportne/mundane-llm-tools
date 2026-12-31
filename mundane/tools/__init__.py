@@ -90,6 +90,7 @@ def source_lines(text):
 
 
 PAGE_LIMIT = 12_000
+MAX_FILE_BYTES = 4_000_000
 
 
 def page(text, start, *, numbered=False, limit=PAGE_LIMIT):
@@ -115,7 +116,7 @@ def page_lines(source, start, *, numbered=False, limit=PAGE_LIMIT):
 
 
 def text_file(path):
-    if not path.is_file() or path.stat().st_size > 4_000_000:
+    if not path.is_file() or path.stat().st_size > MAX_FILE_BYTES:
         raise ValueError("Expected a regular text file up to 4 MB.")
     content = path.read_bytes().decode("utf-8")
     if "\0" in content:

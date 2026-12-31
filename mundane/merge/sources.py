@@ -1,26 +1,22 @@
 """Collect change evidence without touching the destination or Git state."""
 
 import difflib
+import io
 
 from ..interaction import check_cancelled
-from ..tools import text_file
+from ..tools import MAX_FILE_BYTES, text_file
 from . import patches
 
 
 def difference(path, before, after):
     """Use LF boundaries and preserve incomplete lines in the evidence."""
-    def lines(text):
-        if not text:
-            return []
-        parts = text.split("\n")
-        return [line + "\n" for line in parts[:-1]] + ([parts[-1]] if parts[-1] else [])
-
     # Avoid a quadratic comparison of large, repetitive generated files.
     n, m = before.count("\n") + 1, after.count("\n") + 1
     if n * m > 25_000_000 or max(n, m) > 100_000:
         return "Before\n" + before + "\nAfter\n" + after
     result = []
-    for line in difflib.unified_diff(lines(before), lines(after), "a/" + path, "b/" + path):
+    for line in difflib.unified_diff(list(io.StringIO(before)), list(io.StringIO(after)),
+                                     "a/" + path, "b/" + path):
         result.append(line)
         if not line.endswith("\n"):
             result.append("\n\\ No newline at end of file\n")
@@ -37,7 +33,7 @@ def collect(access, options):
             raise ValueError("Supply either pasted text or one patch path.")
         if patch:
             text = text_file(access.check_read(patch))
-        if not text.strip() or "\x00" in text or len(text.encode("utf-8")) > 4_000_000:
+        if not text.strip() or "\x00" in text or len(text.encode("utf-8")) > MAX_FILE_BYTES:
             raise ValueError("Expected nonempty UTF-8 text up to 4 MB.")
         return ("Patch " + patch if patch else "Pasted change"), patches.parse(text)
     if mode == "files":

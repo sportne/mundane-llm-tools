@@ -69,6 +69,14 @@ class Proposals(unittest.TestCase):
         self.assertIsNone(draft(eof, "abc"))
         self.assertEqual(draft(eof, "x\na")[:2], ("exact", "x\nA"))
 
+    def test_hunks_cannot_join_the_next_line_after_crlf_conversion(self):
+        def draft(old, new):
+            return proposals.patch_text("a\r\nb\r\nc", [dict(old_text=old, new_text=new)])
+        self.assertIsNone(draft("b\n", "B"))
+        self.assertIsNone(draft("b", "B\n"))
+        self.assertEqual(draft("b\n", ""), "a\r\nc")
+        self.assertEqual(draft("b\nc", "B\r\nC"), "a\r\nB\r\nC")
+
     def test_conflicts_keep_final_newlines_and_reject_partial_markers(self):
         first = "<<<<<<< ours\r\n1\r\n||||||| base\r\n0\r\n=======\r\n2\r\n>>>>>>> theirs\r\n"
         last = "<<<<<<< ours\n=======\ntheirs\n>>>>>>> theirs"

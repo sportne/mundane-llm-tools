@@ -36,7 +36,7 @@ your approval. Independent evidence reads have their own action timing.
 Browser logs use model roles to keep typed IDs out of these lines. The
 terminal CLI also reports totals for each chat turn and review.
 
-For local chat or review, add `--trace src/session.jsonl` to create a new
+For local chat, review or Merge, add `--trace src/session.jsonl` to create a new
 trace under a writable directory.
 Each event includes the turn and round. Model events identify the role.
 Relative trace paths start at the workspace root. **Traces can contain

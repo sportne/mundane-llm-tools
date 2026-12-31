@@ -68,6 +68,7 @@ class Operations:
                         approval=self.pending, result=self.result)
 
     def enqueue(self, data):
+        """Return the job ID reserved for this request, or False on conflict."""
         action = data["action"]
         with self.lock:
             # Check and reserve the slot under one lock. Two tabs can both show an enabled
@@ -94,7 +95,7 @@ class Operations:
                 self.registry.schedule(self, data)
             else:
                 self.jobs.put((time.monotonic(), data))
-            return True
+            return self.sequence
 
     def cancel(self, turn_id):
         with self.lock:

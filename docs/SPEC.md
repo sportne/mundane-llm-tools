@@ -9,7 +9,8 @@ implementation. See the [quick start](../README.md#quick-start) for setup,
 
 ### Optional desktop browser interface
 
-Run `python -m mundane.browser` from source for chat and commit review.
+Run `python -m mundane.browser` from source for chat, commit review and
+Merge. Enable Port with `--with-port`.
 Load the same workspace grants and write policy as terminal chat.
 Show the effective mode, roots, workspace tools, configured service tools
 and history search when recording is enabled. Keep credentials and service
@@ -130,6 +131,22 @@ build and test outcomes separately from integration review completion.
 Show components, dependencies, recovery state, approvals and reports.
 Permit standalone setup and inspection without a model.
 
+### Merge assistance and change transfer
+
+[Merge](merge.md) shares plans between the CLI and the primary browser
+chat. Analyze Git changes, inspect conflicts or transfer changes to a
+working tree. Leave staging, commits and control of Git operations to the
+user. Analysis and drafting must leave project files unchanged.
+
+Scope saved plans to the workspace, host and readable directories.
+Lock each plan for updates. Recheck the destination and relevant Git
+state before saving. Require write access and explicit approval of each
+file diff even under `write_approval = "never"`. Treat custom draft
+instructions and changed destinations as reasons to review earlier saves
+again. Record an interrupted save for reconciliation against the file.
+Run only approved, named non-writing checks. Never automatically repeat
+a save or check with an uncertain outcome.
+
 ### Software migration
 
 [Port](PORT.md) coordinates planning, conversion, review and repair.
@@ -137,6 +154,8 @@ Only the port package owns migration state and approvals. Each stage
 starts a fresh turn with a restricted set of tools. Planning and review
 are read-only. Conversion and repair can edit approved destinations and
 request configured commands. Chat and commit review never gain these tools.
+For a missing or empty planned file, accept full contents. For a nonempty
+file, require a unique exact block to replace.
 
 Require two separate existing trees within the workspace and readable
 grants in both. Clip writes to the destination. Port reads live files,
@@ -268,7 +287,7 @@ or an empty probe list. Other commands do not require discovery.
   times. Include model roles, tool names and migration command durations.
   Omit polling, typed model IDs, arguments, file paths, headers and content.
   Keep CLI chat and review totals separate from JSON Lines traces.
-- In local chat and review, `--trace PATH` explicitly requests a new JSON Lines file of model
+- In local chat, review and Merge, `--trace PATH` requests a new JSON Lines file of model
   requests, responses, and tool activity, including delegated calls.
   Response events include `cache` statistics or `null` if unavailable.
   Require a permitted write location and refuse to overwrite an existing
@@ -432,6 +451,9 @@ store the redacted question in metadata. Keep completed context and history
 intact. Stop before contacting the model if the write fails. Show an
 unanswered question on load without replaying it. Replace it on the next
 send and clear it when committing a reply.
+If recording a completed turn fails, allow a manual save before the next
+turn to commit both context and history exactly once. Exclude cancelled
+and unfinished turns from recorded history.
 
 Restore the saved working context directly. Reconnect the same session's
 recorded history when enabled and continue its numbering. Loading alone
@@ -762,7 +784,7 @@ startup message. Keep SSH controls and diagnostics out of model prompts.
 
 1. Build a small `.pyz` archive in memory from an explicit list of Mundane
    modules and a worker entry point. Reuse the existing tool code.
-2. Open one SSH connection per chat, review or port without a pseudo-terminal.
+2. Open one SSH connection per chat, review, Merge or Port invocation without a pseudo-terminal.
    Run a fixed Python launcher in isolated mode. Send an initialization
    line with the archive length, followed by the archive bytes over stdin.
    Keep workspace paths, revisions and model inputs out of the SSH command
@@ -784,7 +806,7 @@ worker inactivity timeout. A forced kill, host crash or locked
 file can leave temporary files. Report cleanup failures when possible.
 Never cache the worker or sweep other invocations' temporary directories.
 
-For chat and review, retry interrupted reads within the configured budget.
+For chat, review and Merge, retry interrupted reads within the configured budget.
 Exclude approval time from worker timeouts. Reconnect idle channels with
 a fresh worker and recheck workspace, grants and pinned commits. Never
 fall back to local execution. After an uncertain chat write, stop the batch
@@ -868,7 +890,10 @@ list grants no access of that kind.
   a separate file tool saves the text.
 - **Git** scopes commands to the readable directories. Check live Git
   scopes for Windows reparse points, including directory junctions.
-  Refuse the operation if one is present. Disable rename detection to keep
+  Refuse the operation if one is present. Windows discovery may check
+  cached Git names case-insensitively to detect a stale spelling. Reject
+  mismatches before opening or returning any files. Keep the live scan
+  limited to the exact grants. Disable rename detection to keep
   the forbidden side of a rename out of scope.
 - **Filename-only operations** check the requested scope. Keep Git's
   path restrictions and ignore rules, and exclude reserved names. List

@@ -147,6 +147,23 @@ class Access:
     def check_read(self, name: str, *, deleted=False) -> Path:
         return self._check(name, self.readable, deleted=deleted)
 
+    def discovery_path(self, name: str) -> Path | None:
+        """Skip links during discovery, allowing ordinary Windows case differences."""
+        resolved = self.check_read(name)
+        requested = self.workspace / name
+        if requested.parts == resolved.parts:
+            return resolved
+        if requested != resolved:
+            return None
+        # Windows path equality folds case. A case-only difference can
+        # still hide a junction, so inspect each component on this slow path.
+        path = self.workspace
+        for part in requested.relative_to(self.workspace).parts:
+            path /= part
+            if path.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                return None
+        return resolved
+
     def check_write(self, name: str) -> Path:
         """Return a permitted target. The edit tool separately enforces approval."""
         path = self._check(name, self.writable)

@@ -133,7 +133,7 @@ def chat(model, workspace, diagnostics, services, session, resume):
                     session.completed(question, answer, messages)
                     draft.dirty = not session.autosave
                 except (OSError, ValueError, RuntimeError) as error:
-                    progress(f"Could not record this turn. Use /save before leaving. {error}")
+                    progress(f"Could not record this turn. Use /save before sending another message or leaving. {error}")
         except EOFError:
             if eof:
                 progress("Input ended. Leaving without saving pending changes.")

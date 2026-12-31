@@ -267,7 +267,8 @@ resuming, especially when it is set to `never`.
 - Use **Pause** to interrupt work. Pausing a queued creation or the initial
   directory checks leaves no new migration. Once Mundane starts creating
   the checkpoint, it finishes that step. **Resume** replaces **Pause** in
-  the header. For unsaved instructions or repair diagnostics it returns
+  the header. Refreshing the list keeps the same **Resume** action.
+  For unsaved instructions or repair diagnostics it returns
   to the draft so you can review and resubmit it. To recover plan feedback
   after pausing, choose **Request changes** again. This tab restores
   unsent text only for the same migration, question and plan. Reloading
@@ -426,10 +427,14 @@ The chat server always starts with a fresh chat.
   save automatically, even after reopening the chat. The pencil renames
   the active saved session.
   If a name is taken, correct it in the same dialog.
-- In a chat that autosaves, Mundane saves your question before sending
-  it. If you reopen a chat with an unanswered question, check for file
-  changes before using **Edit and retry**. The question stays out of the
-  model context and search. Your next message replaces it.
+- Once a chat has been saved and autosave is on, Mundane saves each
+  question before sending it. If you reopen a chat with an unanswered
+  question, check for file changes before using **Edit and retry**.
+  The question stays out of the model context and search. Your next
+  message replaces it.
+- If an answer appears but autosave fails, use **Save** or **Keep** before
+  sending another message or leaving. With automatic history on, starting
+  another turn drops the failed turn from the searchable transcript.
 - **Clear** in the primary chat or **Close** in an additional chat
   releases its session lock. In SSH mode, use **New chat**.
   Selecting an already open save takes you to that chat. Otherwise,

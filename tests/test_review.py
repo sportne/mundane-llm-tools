@@ -111,6 +111,19 @@ class ReviewTests(GitFixture):
         self.assertNotIn("outside.txt", str(self.requests))
         self.assertIn("restricted to src", self.output)
 
+    def test_unusable_guidance_does_not_block_review_of_other_files(self):
+        access = replace(self.access, readable=(self.root,))
+        for contents, reason in ((b"\0binary", "Binary"), (b"a" * 4_000_001, "exceeds")):
+            with self.subTest(reason=reason):
+                (self.root / "AGENTS.md").write_bytes(contents)
+                self.git("add", "AGENTS.md")
+                self.git("commit", "-qm", "invalid guidance")
+                workspace = prepare(access, "HEAD", self.base)
+                self.assertIn("src/file.txt", workspace.changed)
+                self.assertEqual(workspace.guidance, "")
+                with self.assertRaisesRegex(ValueError, reason):
+                    workspace.context.read("base", "AGENTS.md")
+
     def test_incomplete(self):
         def diff():
             return response(calls=[call("git_diff", {})])

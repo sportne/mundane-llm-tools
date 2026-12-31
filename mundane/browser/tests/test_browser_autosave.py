@@ -1,9 +1,10 @@
 """Check manual save, automatic updates and interrupted turns over loopback."""
 
+from dataclasses import replace
 from unittest.mock import patch
 
-from mundane.session_store import metadata
-from test_browser import BrowserCase
+from mundane.session_store import metadata, publish
+from test_browser import BrowserCase, Chat
 
 
 class BrowserAutosaveTests(BrowserCase):
@@ -80,3 +81,27 @@ class BrowserAutosaveTests(BrowserCase):
         self.assertIn("Disk full", self.request()["turns"][-1]["error"])
         self.assertEqual(len(self.provider.requests), 1)
         self.assertEqual(metadata(folder), original)
+
+    def test_retry_failed_autosave_retains_original_history_after_compaction(self):
+        self.chat = self.server.chat = Chat(self.chat.client, replace(self.chat.context, history_days=14))
+        self.turn("First", "One")
+        selected = self.action("save", name="notes")["selected"]
+
+        def save_only_pending(folder, info):
+            if not info.pending:
+                raise OSError("Disk full")
+            publish(folder, info)
+
+        with (patch("mundane.session_store.publish", save_only_pending),
+              patch("mundane.browser.chat.catalog", side_effect=OSError("Unavailable"))):
+            self.turn("Second", "Detailed answer. " * 100)
+        failed = self.request()
+        self.assertTrue(failed["dirty"])
+        self.assertIn("Disk full", failed["result"]["error"])
+        self.assertIn("before sending another message", failed["result"]["error"])
+        self.action("new", status=409)
+        self.assertFalse(self.action("save", name="notes")["dirty"])
+        self.provider.steps.append({"text": "Recap"})
+        self.assertLess(self.action("compact")["used"], failed["used"])
+        self.action("new")
+        self.assertEqual(self.action("load", id=selected)["turns"], failed["turns"])

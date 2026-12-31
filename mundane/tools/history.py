@@ -8,7 +8,8 @@ tool to read arbitrary paths. A hit describes the past, not current state.
 import re
 from dataclasses import dataclass
 
-from . import Tool, page_lines
+from ..interaction import check_cancelled
+from . import Tool, page_lines, source_lines
 
 
 @dataclass
@@ -24,7 +25,8 @@ def searchable_lines(entry):
     # guess nor its arguments should become evidence on a later search.
     lines = []
     if not any(call["name"] == "search_history" for call in calls):
-        lines = entry["content"].splitlines()
+        # Preserve the LF boundaries and line numbers emitted by read_file.
+        lines = source_lines(entry["content"])
     for call in calls:
         if call["name"] != "search_history":
             lines.append(f"{call['name']} {call['arguments']}")
@@ -68,6 +70,7 @@ class SearchHistory(Tool):
 
     def matches(self, pattern, role):
         for entry in self.history.searchable():
+            check_cancelled()
             if role and role != entry["role"]:
                 continue
             label = f"Turn {entry['turn']}, message {entry['id']} ({entry['role']})"
@@ -79,8 +82,8 @@ class SearchHistory(Tool):
                 match = pattern.search(line)
                 if not match:
                     continue
-                source = lines[0][:600] + "\n" if numbered and i > 1 else ""
-                before = lines[i - 1][-200:] + "\n" if i else ""
+                source = lines[0][:600] + "\n" if numbered and i else ""
+                before = lines[i - 1][-200:] + "\n" if i and not (numbered and i == 1) else ""
                 after = "\n" + lines[i + 1][:200] if i + 1 < len(lines) else ""
                 text = excerpt(line, match.start(), numbered)
                 yield f"{label}\n{source}{before}{text}{after}"

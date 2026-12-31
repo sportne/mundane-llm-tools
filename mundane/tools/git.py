@@ -53,11 +53,12 @@ def object_id(value):
     return value
 
 
-def pathspecs(paths):
+def pathspecs(paths, *, icase=False):
     # Only fixed exclusions use Git globs. Keep caller paths literal.
     if not paths:
         raise ValueError("Git requires a readable path.")
-    specs = [":(literal)" + path for path in paths]
+    prefix = ":(literal,icase)" if icase else ":(literal)"
+    specs = [prefix + path for path in paths]
     for name in PROTECTED_NAMES:
         specs.append(f":(exclude,icase,glob)**/{name}")
         specs.append(f":(exclude,icase,glob)**/{name}/**")
@@ -94,6 +95,7 @@ class WorkingTree:
             if os.name == "nt" and path.is_dir():
                 pending.append(path)
         while pending:
+            check_cancelled()
             with os.scandir(pending.pop()) as entries:
                 for entry in entries:
                     if entry.name.lower() in PROTECTED_NAMES:
@@ -107,10 +109,24 @@ class WorkingTree:
     def working_files(self, paths, matches=None):
         """List existing files by name. A match grants no access to its contents."""
         self.check_worktree(paths)
-        args = ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *pathspecs(paths)]
-        names = os.fsdecode(self._invoke(args))
+        def names(flags, *, icase=False):
+            args = ["ls-files", "-z", *flags, "--", *pathspecs(paths, icase=icase)]
+            return set(os.fsdecode(self._invoke(args)).split("\0")) - {""}
+
+        if os.name == "nt" and "." not in paths:
+            # Git's index can retain an older spelling after a case-only rename.
+            # Probe only the index with icase. Never broaden a working-tree scan.
+            files = names(["--cached"], icase=True)
+            prefixes = tuple(path + "/" for path in paths)
+            if any(name not in paths and not name.startswith(prefixes) for name in files):
+                raise ValueError("Path case differs from the Git index. Align the spelling or search "
+                                 "from a readable parent directory.")
+            files.update(names(["--others", "--exclude-standard"]))
+        else:
+            files = names(["--cached", "--others", "--exclude-standard"])
         directories = {}
-        for name in sorted(set(names.split("\0")) - {""}):
+        for name in sorted(files):
+            check_cancelled()
             if matches is not None and not matches(name):
                 continue
             if not name.isprintable():
@@ -118,8 +134,11 @@ class WorkingTree:
             parent, _, leaf = name.rpartition("/")
             try:
                 if parent not in directories:
-                    directories[parent] = self.access.check_read(parent or ".")
-                if stat.S_ISREG((directories[parent] / leaf).lstat().st_mode):
+                    # Cached paths may still name children of a directory
+                    # replaced by a symlink in the working tree.
+                    directories[parent] = self.access.discovery_path(parent or ".")
+                folder = directories[parent]
+                if folder is not None and stat.S_ISREG((folder / leaf).lstat().st_mode):
                     yield name
             except (OSError, RuntimeError, ValueError):
                 continue
@@ -298,9 +317,13 @@ class Repository(WorkingTree):
             raise ValueError("Expected a regular file in this revision.")
         oid = entry.partition("\t")[0].split()[2]
         if int(self.run("size", oid=oid)) > 4_000_000:
+            if optional:
+                return ""
             raise ValueError("File exceeds 4 MB. Use search.")
         text = self.run("blob", oid=oid)
         if "\0" in text:
+            if optional:
+                return ""
             raise ValueError("Binary file.")
         if optional:
             return text[:8000]

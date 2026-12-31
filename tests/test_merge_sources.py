@@ -46,6 +46,14 @@ class PatchTests(unittest.TestCase):
         self.assertEqual(second["edits"], [dict(old_text="α\r\n", new_text="β\r\n")])
         self.assertNotIn("edits", self.read("@@ -1 +1 @@\n-a\n+b")[0])
 
+    def test_more_hunks_after_end_of_file_cannot_offer_an_exact_transfer(self):
+        text = ("@@ -1 +1 @@\n-end\n\\ No newline at end of file\n+END\n"
+                "@@ -3 +3 @@\n-start\n+START\n")
+        item, = self.read(text)
+        self.assertEqual(item["kind"], "decision")
+        self.assertIn(text, item["evidence"])
+        self.assertNotIn("edits", item)
+
     def test_ordinary_labels_require_mapping_without_losing_the_edits(self):
         raw = ("--- old/limits.ini\t2026-01-01\n+++ new/limits.ini\t2026-01-02\n"
                "@@ -1 +1 @@\n-seconds=2\n+seconds=5\n")

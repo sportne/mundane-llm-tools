@@ -34,8 +34,14 @@ Each stage ends with a [submission tool](PORT.md#how-a-model-finishes-a-stage).
 Port has no Git, chat history or service tools.
 
 Chat uses Git's file list in a checkout and skips ignored files during
-discovery. An explicit read of an ignored file can still succeed inside
-a readable grant. Keep secrets outside those grants. Read permissions
+discovery. Use the exact spelling of granted paths and Git paths, including
+on Windows. Within a grant, recursive discovery skips links and accepts
+ordinary Windows case differences in the starting directory.
+If a case-only rename leaves the Git index with a different spelling,
+align the names or search from a readable parent directory.
+An explicit `read_file` can read ignored files or follow links when both
+the requested and resolved paths are readable.
+Keep secrets outside those grants. Read permissions
 protect file contents sent to the model. Write permissions control which
 files the tools may change. Filenames can still appear in messages,
 activity output and traces.

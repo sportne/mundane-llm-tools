@@ -291,6 +291,24 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(body["max_tokens"], 128)
         self.assertEqual(body["stop"], ["END_REQUEST"])
 
+    def test_task_limit_fits_window_even_without_a_model_cap(self):
+        client = Client(Model("http://localhost", "small", context_window=128))
+        messages = [dict(role="user", content="Name this session")]
+        with patch.object(client.opener, "open", return_value=response("demo")) as send:
+            client.complete(messages, [], max_tokens=512)
+            body = json.loads(send.call_args.args[0].data)
+            self.assertEqual(body["max_tokens"], 128 - estimate(messages, []))
+            with self.assertRaises(ContextTooLarge):
+                client.complete([dict(role="user", content="x" * 512)], [], max_tokens=512)
+            send.assert_called_once()
+
+    def test_incomplete_tool_batch_cannot_become_a_final_answer(self):
+        for calls, finish in (({}, "stop"), ("", "stop"), ([], "tool_calls"), (None, "tool_calls")):
+            reply = response("I will edit the file", calls, finish)
+            with self.subTest(calls=calls), patch.object(self.client.opener, "open", return_value=reply):
+                with self.assertRaisesRegex(RuntimeError, "tool calls"):
+                    self.client.complete([], [])
+
     def test_discovery_before_selecting_a_model(self):
         tmp = self.enterContext(scratch_workspace())
         config = tmp / "test.toml"
@@ -358,6 +376,27 @@ class ClientTests(unittest.TestCase):
         for host in ("172.32.0.1", "192.168.0.1.example.org", "8.8.8.8"):
             with self.assertRaises(ValueError):
                 Client(Model(f"http://{host}/v1", "test"))
+
+    def test_reject_invalid_routes_and_nonprintable_names_at_startup(self):
+        for url in ("https://example.invalid:abc", "http://localhost:65536",
+                    "http://localhost/v1?", "http://localhost/v1#", "\x01https://example.invalid"):
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                Client(Model(url, "demo"))
+        with self.assertRaisesRegex(ValueError, "model.name"):
+            load_model({"base_url": "http://localhost", "name": "demo\x1b[2J"}, "model")
+
+    @patch.dict(os.environ, PRIMARY="example-token", SECONDARY="example-token-private")
+    def test_trace_omits_hidden_reasoning_and_masks_overlapping_credentials(self):
+        trace = io.StringIO()
+        translator = Model("https://translator.invalid", "second", "SECONDARY")
+        client = Client(Model("https://primary.invalid", "first", "PRIMARY", translator=translator),
+                        Diagnostics(trace=trace))
+        message = dict(role="assistant", content="example-token-private", reasoning_content="hidden notes")
+        reply = io.BytesIO(json.dumps({"choices": [{"message": message}]}).encode())
+        with patch.object(client.opener, "open", return_value=reply):
+            self.assertEqual(client.complete([], [])["content"], "example-token-private")
+        event = json.loads(trace.getvalue().splitlines()[-1])
+        self.assertEqual(event["message"], dict(role="assistant", content="[redacted]"))
 
     def test_doctor_rejects_malformed_call(self):
         probe = call("probe", {"number": 42})

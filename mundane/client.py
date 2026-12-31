@@ -19,12 +19,11 @@ from copy import deepcopy
 from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlsplit
 from urllib.request import Request
 
 from .diagnostics import Diagnostics
 from .delegated import STOP, instructions, translate
-from .network import SetupError, Transfer, make_opener
+from .network import SetupError, Transfer, make_opener, validate_base_url
 from .interaction import pause, waiting
 from .images import reject_echo, wire_body
 from .message_times import TimedMessage
@@ -150,7 +149,28 @@ def chat_message(payload):
         raise RuntimeError("Expected an assistant message.")
     if choice.get("finish_reason") not in (None, "stop", "tool_calls"):
         raise RuntimeError("Model stopped before completing the response.")
-    return message
+    calls = message.get("tool_calls")
+    if calls is not None and not isinstance(calls, list):
+        raise RuntimeError("Invalid tool calls from model.")
+    if choice.get("finish_reason") == "tool_calls" and not calls:
+        raise RuntimeError("Model stopped for tool calls but returned none.")
+    # Keep provider-specific fields such as hidden reasoning out of traces.
+    return {key: message[key] for key in ("role", "content", "tool_calls") if key in message}
+
+
+def trace_message(message):
+    """Keep provider-specific tool metadata on the wire only."""
+    if not message.get("tool_calls"):
+        return message
+    calls = []
+    for call in message["tool_calls"]:
+        try:
+            call_id, name, arguments = unpack_call(call)
+        except RuntimeError:
+            calls.append({"error": "Malformed tool call"})
+        else:
+            calls.append(dict(id=call_id, type="function", function=dict(name=name, arguments=arguments)))
+    return dict(message, tool_calls=calls)
 
 
 class Client:
@@ -165,12 +185,9 @@ class Client:
             self.budget = TokenBudget(model.tokens_per_minute)
         self.diagnostics = diagnostics or Diagnostics()
         url = model.base_url
-        parts = urlsplit(url)
+        parts = validate_base_url(url)
         local = local_host(parts.hostname)
-        if (not parts.hostname or parts.username is not None or parts.query or parts.fragment
-                or "\\" in url or any(c.isspace() for c in url)
-                or (parts.scheme != "https" and not (
-                    parts.scheme == "http" and local and not model.api_key_env))):
+        if parts.scheme != "https" and not (parts.scheme == "http" and local and not model.api_key_env):
             raise ValueError("Use HTTPS or an unkeyed local HTTP endpoint without credentials.")
         self.chat_url = url.rstrip("/") + "/chat/completions"
         self.url = url.rstrip("/") + "/responses" if model.api == "responses" else self.chat_url
@@ -183,7 +200,7 @@ class Client:
             if not key.isascii() or not key.isprintable() or any(c.isspace() for c in key):
                 raise ValueError("Invalid model key.")
             self.headers["Authorization"] = "Bearer " + key
-            self.diagnostics.secrets.append(key)
+            self.diagnostics.add_secret(key)
         self.translator = None
         if model.translator:
             self.translator = Client(model.translator, self.diagnostics, "translator", self.budget)
@@ -217,14 +234,14 @@ class Client:
                 body["tools"] = tools
             if stop:
                 body["stop"] = stop
-        if self.model.max_output_tokens:
+        cap = self.model.max_output_tokens
+        if cap:
+            max_tokens = cap if max_tokens is None else min(cap, max_tokens)
+        if max_tokens is not None:
             remaining = self.model.context_window - request_tokens(body)
             if remaining < 1:
                 raise ContextTooLarge("No space for a response in the configured context window.")
-            limit = min(self.model.max_output_tokens, remaining)
-            max_tokens = limit if max_tokens is None else min(limit, max_tokens)
-        if max_tokens is not None:
-            body[limit_key(body)] = max_tokens
+            body[limit_key(body)] = min(remaining, max_tokens)
         started = time.monotonic()
         try:
             message, usage = self._send(body)
@@ -233,7 +250,8 @@ class Client:
                                     seconds=time.monotonic() - started, role=self.role, error=str(error))
             raise
         self.diagnostics.record("response", body["model"],
-                                seconds=time.monotonic() - started, role=self.role, message=message,
+                                seconds=time.monotonic() - started, role=self.role,
+                                message=trace_message(message) if self.diagnostics.trace else message,
                                 cache=cache_stats([usage]))
         return message
 
@@ -355,6 +373,8 @@ def send(opener, template, connect_timeout, retries, diagnostics, label, role, *
                     # Preserve the order of items without persisting replay data.
                     logged = dict(outgoing, input=[{"type": "reasoning"} if item["type"] == "reasoning" else item
                                                    for item in outgoing["input"]])
+                elif diagnostics.trace:
+                    logged = dict(outgoing, messages=[trace_message(m) for m in outgoing["messages"]])
                 diagnostics.record("request", label, role=role, body=logged)
                 request.data = json.dumps(wire_body(outgoing)).encode()
             with waiting(activity or f"Waiting for {label}"):

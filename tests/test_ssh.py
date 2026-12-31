@@ -74,6 +74,23 @@ class TransportTests(unittest.TestCase):
         invalid = channel.exchange({"tool": "read_file", "arguments": {"path": ".", "extra": 1}})
         self.assertIn("Unknown tool argument", invalid["error"])
 
+    def test_windows_launcher_is_a_fixed_choice(self):
+        path = self.root / "test.toml"
+        prefix = ('[model]\nbase_url="http://localhost"\nname="test"\n'
+                  '[ssh]\nhost="box"\nworkspace="C:/project"\npython=')
+        args = parse_args(["chat", "--ssh", "--config", str(path)])
+        for invalid in ("py", "py -3 ", "py -3.11", "py -3 -V", "py -3 & echo"):
+            path.write_text(prefix + json.dumps(invalid))
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "ssh.python"):
+                load(args)
+        path.write_text(prefix + '"py -3"')
+        config = load(args)[1]
+        executable = self.root / ("ssh.exe" if os.name == "nt" else "ssh")
+        executable.touch(mode=0o755)
+        with patch.dict(os.environ, PATH=str(self.root)):
+            command = ssh_command(config, 12)
+        self.assertEqual(shlex.split(command[-1])[:-1], ["py", "-3", "-I", "-u", "-c"])
+
     def test_cleanup_on_eof_transfer_failure_and_worker_error(self):
         temp = self.root / "temp"
         temp.mkdir()
@@ -90,7 +107,7 @@ class TransportTests(unittest.TestCase):
             self.assertEqual(list(temp.iterdir()), [])
             self.assertEqual(list(workspace.iterdir()), [])
 
-    def test_credentials_are_excluded_from_ssh_environment(self):
+    def test_ssh_startup_isolates_credentials_and_windows_ctrl_c(self):
         path = self.root / "test.toml"
         path.write_text('[model]\nbase_url="https://example.invalid"\nname="primary"\n'
                         'api_key_env="TEST_PRIMARY"\n[translator]\nname="translator"\n'
@@ -102,10 +119,31 @@ class TransportTests(unittest.TestCase):
         with patch.dict(os.environ, keys), patch("subprocess.Popen") as start:
             start.return_value.stderr = io.BytesIO()
             Channel(["ssh"], 10, config.credentials)
+            flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
+            self.assertEqual(start.call_args.kwargs.get("creationflags", 0), flags)
             env = start.call_args.kwargs["env"]
             self.assertFalse(keys.keys() & env.keys())
             self.assertEqual(env["PATH"], os.environ["PATH"])
             self.assertEqual(os.environ["TEST_PRIMARY"], "first")
+
+    def test_interrupt_during_transfer_start_terminates_active_ssh(self):
+        with patch("subprocess.Popen") as start:
+            start.return_value.stderr = io.BytesIO()
+            channel = Channel(["ssh"], 10)
+            with patch("threading.Thread.start", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                channel.exchange({})
+            start.return_value.kill.assert_called_once()
+            self.assertTrue(channel.interrupted)
+
+    def test_interrupt_starting_stderr_reader_cleans_up_ssh(self):
+        with subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+            with (patch("subprocess.Popen", return_value=process),
+                  patch("threading.Thread.start", side_effect=KeyboardInterrupt),
+                  self.assertRaises(KeyboardInterrupt)):
+                Channel(["ssh"], 10)
+            self.assertIsNotNone(process.returncode)
+            self.assertTrue(all(stream.closed for stream in (process.stdin, process.stdout, process.stderr)))
 
     def test_ssh_failures_report_one_reason(self):
         for diagnostic, startup, expected in [

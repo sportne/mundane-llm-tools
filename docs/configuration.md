@@ -100,7 +100,8 @@ model modes. Use `"disabled"` to turn off writes entirely.
 | `"never"` | Apply permitted edits immediately, including in piped sessions. |
 | `"disabled"` | Remove both write tools, even with writable directories configured. |
 
-The directory restrictions apply in every mode. In local chat and review,
+The directory restrictions apply in every mode. [Merge](merge.md) requires
+approval for every save, even under `"never"`. In local chat, review and Merge,
 `--trace` can still create a trace file in a writable directory.
 Mundane rejects unknown settings in `[access]` and reports their names.
 
@@ -125,13 +126,15 @@ and [read-only TOML](../examples/ssh-workspace/config.toml). Configure
 `ssh.host` as a trusted host name or OpenSSH alias. Keep the user, port
 and keys in OpenSSH. Set `ssh.workspace` to an absolute remote path or
 pass `--workspace` on the command line. The remote `ssh.python` command
-can be `python3` (default) or `python`.
+can be `python3` (default), `python` or `py -3`. On Windows, use `py -3`
+if the Python launcher selects Python 3.11 or later. These are the only
+accepted commands.
 
 With `--ssh`, the worker resolves **all** grants on the host. Relative
 grants start at the remote workspace, even with `--config`. Overriding
 `--workspace` moves relative grants with it. Absolute grants stay fixed.
 Review inherited grants and approvals before switching hosts. Without
-`--ssh`, chat, review and port ignore `[ssh]` and apply `[access]` locally.
+`--ssh`, chat, review, Merge and Port ignore `[ssh]` and apply `[access]` locally.
 Doctor always runs locally.
 
 ### Where SSH operations run
@@ -313,7 +316,7 @@ This setting does not control billing or enforce quota limits.
 
 Set `tokens_per_minute = 30000` under `[model]` to share 30,000 tokens
 per rolling minute across all model endpoints in one CLI run. Override
-it with `--tokens-per-minute 30000` on chat, review, port or doctor. Set zero
+it with `--tokens-per-minute 30000` on any CLI command. Set zero
 to disable an inherited limit. With no configured value there is no limit.
 Separate CLI processes have separate budgets.
 

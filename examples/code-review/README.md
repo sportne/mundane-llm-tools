@@ -1,6 +1,7 @@
 # Review the last commit
 
-Use a trusted Git project with at least two commits. Start at the root of
+Use a trusted project with at least two commits and
+[Git with attribute source support](../../docs/tools.md). Start at the root of
 `my-app` with [the checkout on PYTHONPATH](../README.md#run-from-another-directory).
 Copy [config.toml](config.toml) to `my-app/.mundane/config.toml` and set
 a tool-capable model ID.
@@ -38,9 +39,10 @@ Progress goes to stderr. Without redirection the report appears in the terminal.
 | Reads | Committed files under `my-app` at base and head, plus scoped Git history |
 | Writes and services | None. The review has only five Git tools. |
 
-The working copy and staged edits are excluded. If the base tree contains
-accessible root guidance, review uses that version of `AGENTS.md`. A
-successful run can still report problems.
+The working copy and staged edits are excluded. When the whole repository
+is readable, review uses up to 8,000 characters from the base commit's
+root `AGENTS.md`. It skips missing, binary or oversized (over 4 MB)
+guidance. A successful run can still report problems.
 
 ## Read the report
 

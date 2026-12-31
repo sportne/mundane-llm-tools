@@ -35,7 +35,10 @@ class DiagnosticTests(GitFixture):
         target = self.root / "src/session.jsonl"
         payload = json.loads(response("OK").read())
         payload["usage"] = {"prompt_tokens": 100, "prompt_tokens_details": {"cached_tokens": 75}}
-        replies = [response(calls=[call("read_file", {"path": "src/file.txt"}),
+        read = call("read_file", {"path": "src/file.txt"})
+        read["extra_content"] = {"reasoning": "private data"}
+        read["function"]["metadata"] = "private data"
+        replies = [response(calls=[read,
                                    call("read_file", {"path": "src/session.jsonl"}, "two")]),
                    io.BytesIO(json.dumps(payload).encode())]
         with patch("builtins.input", side_effect=["dummy-test-token\nAuthorization: Bearer test-2", "/exit"]):
@@ -48,6 +51,7 @@ class DiagnosticTests(GitFixture):
         text = target.read_text(encoding="utf-8")
         self.assertNotIn("dummy-test-token", text + self.err)
         self.assertNotIn("test-2", text + self.err)
+        self.assertNotIn("private data", text)
         rows = [json.loads(line) for line in text.splitlines()]
         self.assertEqual([row["event"] for row in rows],
                          ["request", "response", "tool", "tool", "request", "response"])

@@ -147,6 +147,34 @@ class PortHostTests(unittest.TestCase):
             host.apply("target/sub/file", None, "bad")
         self.assertFalse((self.target / "sub").exists())
 
+    def test_populating_an_empty_target_preserves_the_original_for_approval(self):
+        path = "target/empty"
+        file = self.target / "empty"
+        for remote in (False, True):
+            host = self.open(remote)
+            file.write_bytes(b"")
+            with self.subTest(remote=remote), store.create(host, str(remote), "source", "target") as record:
+                record.state.update(mode="guided", write_policy="file", components=[], revision=0, current="app")
+                host.stage("conversion")
+                changes.observe(record, host, [path])
+                proposal = changes.Change(path, "contents")
+                save = changes.SaveTarget(record, host, self.fail, [path], approve=self.fail)
+                with self.assertRaises(ValueError):
+                    save.execute(None, replace(proposal, old_text="missing"))
+
+                def race(name, old, new):
+                    self.assertEqual((name, old, new), (path, "", "contents"))
+                    file.write_bytes(b"manual")
+                    return True
+
+                save.approve = race
+                self.assertIn("Stale", save.execute(None, proposal))
+                self.assertEqual(file.read_bytes(), b"manual")
+                file.write_bytes(b"")
+                save.approve = lambda *args: True
+                save.execute(None, proposal)
+                self.assertEqual(file.read_bytes(), b"contents")
+
     def test_reconnect_with_current_stage_rechecks_grants(self):
         host = self.open()
         host.stage("conversion")

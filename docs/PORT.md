@@ -144,7 +144,9 @@ Execution mode alone never authorizes a write or a command.
 
 - **D16 — Build integration.** Add or edit destination files, including
   existing build definitions such as `CMakeLists.txt` and `build.gradle`,
-  subject to the chosen write policy.
+  subject to the chosen write policy. For a missing or empty target,
+  `save_target` takes the full contents. For a nonempty file it replaces
+  one exact, unique block specified by `old_text`.
 - **D17 — Dependencies.** Prefer standard libraries and dependencies already
   in the destination. Explain why a new third-party dependency is needed and
   obtain approval before adding it, even with destination-wide write approval.
@@ -221,8 +223,10 @@ The following decisions add an optional execution path.
 Build scripts, tests and tools can execute project code, including code changed
 during conversion, and access files outside that directory. File-tool grants
 do not constrain those processes. Explain this when requesting execution
-approval. Keep the [existing tool restrictions](SPEC.md#tools-and-commands)
-for chat and review. Only port exposes these operations.
+approval. Chat and commit review keep their
+[existing tool restrictions](SPEC.md#tools-and-commands).
+[Merge](merge.md#checks-and-limits) can also run a non-writing check
+when the developer requests and approves it.
 
 ### Reading a saved check
 
@@ -290,7 +294,9 @@ options with `--resume NAME`.
 
 Repairs and new instructions return to the terminal after handling that
 request. Resume again to continue the plan. If a write reply was lost,
-Mundane checks the file before continuing. For an uncertain command, verify
+Mundane checks the file before continuing. If a correction failed to save
+before an interruption, a later review cannot mark it complete until
+the target changes. For an uncertain command, verify
 the process and its effects before acknowledging the prompt. Avoid running
 two migrations against the same destination at once. Locks protect each
 named record separately.

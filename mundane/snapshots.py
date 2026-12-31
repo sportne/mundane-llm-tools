@@ -6,6 +6,7 @@ Version one is also the format used by older standalone snapshots.
 """
 
 import json
+from collections import Counter, defaultdict, deque
 
 from .diagnostics import redact
 from .message_times import TimedMessage, timestamp, valid_timestamp
@@ -46,12 +47,12 @@ def encode_snapshot(history):
 def valid_history(history):
     """Check message order and require one result per native call.
 
-    Duplicate call IDs occur in provider responses. A list of pending IDs
-    lets each result satisfy exactly one call even when the IDs coincide.
+    Duplicate call IDs occur in provider responses. Count them so each
+    result satisfies exactly one call even when results arrive out of order.
     """
     if not isinstance(history, list) or not history:
         return False
-    pending = []  # Each call needs a result even when the provider reuses an ID.
+    pending = Counter()
     for message in history:
         if not isinstance(message, dict):
             return False
@@ -61,9 +62,11 @@ def valid_history(history):
             if message.keys() != {"role", "content", "tool_call_id"}:
                 return False
             call_id = message.get("tool_call_id")
-            if not isinstance(content, str) or call_id not in pending:
+            if not isinstance(content, str) or not isinstance(call_id, str) or not pending[call_id]:
                 return False
-            pending.remove(call_id)
+            pending[call_id] -= 1
+            if not pending[call_id]:
+                del pending[call_id]
         elif pending:
             return False
         elif role == "assistant" and "tool_calls" in message:
@@ -73,7 +76,7 @@ def valid_history(history):
             if not isinstance(calls, list) or not calls or not isinstance(content, (str, type(None))):
                 return False
             try:
-                pending = [unpack_call(call)[0] for call in calls]
+                pending.update(unpack_call(call)[0] for call in calls)
             except RuntimeError:
                 return False
         elif role not in ("user", "assistant") or not isinstance(content, str):
@@ -87,17 +90,17 @@ def valid_history(history):
 def text_history(history):
     """Render validated native rounds for a primary model that only accepts text."""
     messages = []
-    pending = {}
     for message in history:
         if message.get("tool_calls"):
+            pending = defaultdict(deque)
             lines = [message["content"]] if message["content"] else []
             for call in message["tool_calls"]:
                 call_id, name, arguments = unpack_call(call)
-                pending.setdefault(call_id, []).append(name)
+                pending[call_id].append(name)
                 lines.append(f"Called {name} {arguments}")
             messages.append({"role": "assistant", "content": "\n".join(lines)})
         elif message["role"] == "tool":
-            name = pending[message["tool_call_id"]].pop(0)
+            name = pending[message["tool_call_id"]].popleft()
             messages.append({"role": "user", "name": "tool_result",
                              "content": f"Tool result for {name}:\n{message['content']}"})
         else:

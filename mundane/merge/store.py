@@ -37,6 +37,38 @@ def encode(record):
         body, ensure_ascii=False).encode()[1:]
 
 
+def validate(record):
+    """Reject incomplete checkpoints before displaying advice or resuming a save."""
+    def fields(obj, *keys):
+        return isinstance(obj, dict) and all(isinstance(obj.get(key), str) for key in keys)
+
+    def paths(value):
+        return isinstance(value, list) and all(isinstance(path, str) for path in value)
+
+    items = record.get("items")
+    checks = record.get("checks", [])
+    if (not fields(record, "mode", "instructions", "directory")
+            or not isinstance(items, list) or not items or not isinstance(checks, list)):
+        raise ValueError("Invalid merge plan. Check the saved data.")
+    if not paths(record.get("donors")) or not paths(record.get("inputs")):
+        raise ValueError("Invalid merge input paths.")
+    for check in checks:
+        if not fields(check, "name", "status", "output") or not paths(check.get("files", [])):
+            raise ValueError("Invalid check in saved merge plan.")
+    for item in items:
+        if (not fields(item, "kind", "status", "path", "target", "evidence")
+                or any(not isinstance(item.get(k, ""), str) for k in ("analysis", "answer", "diff", "proposed"))
+                or "receipt_method" in item and not fields(item, "receipt_method", "previous")
+                or any(item.get(k) is not None and not isinstance(item[k], str)
+                       for k in ("before", "after", "original", "snapshot", "receipt", "interrupted"))
+                or "custom_draft" in item and not isinstance(item["custom_draft"], bool)
+                or item["target"] and "snapshot" not in item
+                or item["kind"] == "conflict" and not fields(item.get("guard"), "source", "digest")
+                or item["status"] in ("proposed", "saving") and (
+                    not fields(item, "proposed", "diff") or "original" not in item)):
+            raise ValueError("Invalid change in saved merge plan.")
+
+
 def load(access, key, *, summary=False):
     if not isinstance(key, str) or not re.fullmatch("[a-f0-9]{32}", key):
         raise ValueError("Invalid merge plan ID.")
@@ -50,10 +82,13 @@ def load(access, key, *, summary=False):
             record = json.loads(first[:-2] + b"}")
         else:
             record = json.loads(first + stream.read())
-    if (not isinstance(record, dict) or record.get("version") != 1 or record.get("id") != key
-            or record.get("scope") != scope(access) or (not summary and not isinstance(record.get("items"), list))
-            or not isinstance(record.get("title"), str) or not isinstance(record.get("updated"), (int, float))):
+    if (not isinstance(record, dict) or type(record.get("version")) is not int or record["version"] != 1
+            or record.get("id") != key or record.get("scope") != scope(access)
+            or not isinstance(record.get("title"), str) or not isinstance(record.get("receipts", []), list)
+            or type(record.get("updated")) not in (float, int) or not 0 < record["updated"] < 1e15):
         raise ValueError("Merge plan requires its original workspace and read permissions.")
+    if not summary:
+        validate(record)
     return record
 
 

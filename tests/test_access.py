@@ -291,6 +291,10 @@ class AccessTests(unittest.TestCase):
         self.assertEqual(access.write_approval, "always")
         self.assertFalse(services)
 
+    def test_services_must_be_a_table_even_when_empty(self):
+        with self.assertRaisesRegex(ValueError, r"\[services\]"):
+            self.load_example("services=[]\n" + EXAMPLE.read_text(encoding="utf-8"))
+
     def test_model_output_and_compaction_settings(self):
         primary = '[model]\nbase_url="http://localhost/v1"\nname="primary"\n'
         translator = '[translator]\nbase_url="http://localhost/v1"\nname="translator"\n'
@@ -445,10 +449,21 @@ class AccessTests(unittest.TestCase):
         _, access = self.settings('readable_dirs=[".", "read/sub"]')
         child.rmdir()
         link_directory(self.root / "write", child)
-        (self.root / "write/other.txt").touch()
-        find = chat_tools(access)["find_files"]
-        args = find.validate({"path": "read", "pattern": "*.txt"})
-        self.assertEqual(find.execute(access, args), "(no lines)")
+        (self.root / "write/other.txt").write_text("readable")
+        tools = chat_tools(access)
+        find = tools["find_files"]
+        self.assertEqual(find.execute(access, find.validate({"path": "read", "pattern": "*.txt"})), "(no lines)")
+        for path in ("read/sub", "read/sub/other.txt"):
+            args = find.validate({"path": path, "pattern": "*.txt"})
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, "direct path"):
+                find.execute(access, args)
+        search = tools["search_text"]
+        args = search.validate({"path": "read/sub", "query": "readable"})
+        with self.assertRaisesRegex(ValueError, "direct path"):
+            search.execute(access, args)
+        read = tools["read_file"]
+        args = read.validate({"path": "read/sub/other.txt"})
+        self.assertIn("1: readable", read.execute(access, args))
 
     def test_plain_find_checks_directories_but_not_each_match(self):
         _, access = self.settings('readable_dirs=["read"]')

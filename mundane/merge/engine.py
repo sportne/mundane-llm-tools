@@ -60,13 +60,18 @@ def limited(text, size):
     return text[:size] + "\n[Excerpt. Use read_change or read_file for more.]"
 
 
+def describe(item):
+    shown = {key: item[key] for key in FIELDS if key in item}
+    if item["status"] == "saved" and item.get("snapshot") != item.get("receipt"):
+        shown["changedSinceSave"] = True
+        shown["reason"] = "Saved previously. Destination changed since that save. Review manually."
+    return shown
+
+
 def view(record, client):
     data = {k: record[k] for k in ("id", "title", "mode", "updated", "instructions")}
     data["checks"] = record.get("checks", [])
-    data["items"] = [{key: item[key] for key in FIELDS if key in item} for item in record["items"]]
-    for item, shown in zip(record["items"], data["items"]):
-        if item["status"] == "saved" and item.get("snapshot") != item.get("receipt"):
-            shown["changedSinceSave"] = True
+    data["items"] = [describe(item) for item in record["items"]]
     return redact(data, client.diagnostics.secrets)
 
 
@@ -118,7 +123,7 @@ def consult(client, files, record, index, question="", *, prompt=ANALYSIS, submi
         if other is not item:
             related.append((not issue, n, other))
     limit = max(600, min(12000, client.model.context_window // 3))
-    change = {k: limited(item[k], limit) for k in FIELDS if isinstance(item.get(k), str)}
+    change = {k: limited(v, limit) for k, v in describe(item).items() if isinstance(v, str)}
     task = "draft" if submission else "ask" if question else "plan"
     # Include nearby evidence so a new caller on the other branch is visible
     # even when the model elects to answer without requesting more context.
@@ -127,7 +132,7 @@ def consult(client, files, record, index, question="", *, prompt=ANALYSIS, submi
         evidence = other["evidence"]
         if not ordinary:
             result = other.get("diff") if "proposed" in other else other.get("current")
-            evidence = f"{inventory[n - 1]}\n{other.get('reason', '')}\n{result or ''}\nDonor:\n{evidence}"
+            evidence = f"{inventory[n - 1]}\n{describe(other).get('reason', '')}\n{result or ''}\nDonor:\n{evidence}"
         nearby[str(n)] = limited(evidence, min(1000, limit // 4))
     data = dict(related=nearby, task=task, mode=record["mode"], number=index + 1, question=question,
                 instructions=record["instructions"], inventory=limited("\n".join(inventory), 4000),

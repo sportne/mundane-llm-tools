@@ -159,6 +159,11 @@ class Workflow:
                 item["finding"] = reply
             show_answer(reply)
             if not needs_fix:
+                # A correction can be interrupted after a failed save but before
+                # change() checks its results. A fresh review cannot clear it.
+                if item.get("failed_edits"):
+                    item["reason"] = "\n".join(item["failed_edits"].values())
+                    break
                 missing = [path for path in item["targets"] if self.host.read(path) is None]
                 if missing:
                     item["reason"] = "Missing destination files: " + ", ".join(missing)
@@ -261,9 +266,15 @@ class Workflow:
             item["context_rejected"] = True
             self.record.save()
             raise ContextTooLarge(f"{error} Resume with --repair and shorter diagnostics.") from error
+        outcome = None
+        if item["status"] == "unresolved":
+            outcome = "@repair unresolved: " + item["reason"]
+            state["repairs"].append(outcome)
         state["current"] = item["prior"]
         del state["repair"]
         self.record.save()
+        if outcome:
+            show_answer(outcome)
 
     def convert(self):
         """Continue unfinished components in plan order, then review them together.

@@ -31,8 +31,10 @@ class BrowserMerge(BrowserCase):
 
     def start(self, task, **options):
         data = dict(action="merge", request=dict(action=task, **options), revision=self.request()["revision"])
-        self.request("/api/action", data, status=202)
-        return self.request()["active"]
+        receipt = self.request("/api/action", data, status=202)
+        active = self.request()["active"]
+        self.assertEqual(receipt, {"id": active["id"]})
+        return active
 
     def test_plan_ask_open_and_chat_are_separate(self):
         self.turn("Private chat", "Not for the merge")
@@ -117,6 +119,18 @@ class BrowserMerge(BrowserCase):
         self.provider.steps.append({"text": "Review the comparison."})
         state = self.merge("plan", options={"mode": "text", "text": PATCH})
         return self.item(state)
+
+    def test_incomplete_saved_change_does_not_stop_server(self):
+        plan = self.plan()
+        with engine.store.locked(self.chat.context, plan["id"]) as (record, save):
+            # An old receipt without the corresponding previous-transfer note.
+            record["items"][0]["receipt_method"] = "exact"
+            save()
+        plan["updated"] = record["updated"]
+        state = self.merge("draft", **plan)
+        self.assertIn("error", state["mergeResult"])
+        self.assertFalse(state["active"])
+        self.assertNotIn("error", self.merge("list")["result"])
 
     @staticmethod
     def item(state):

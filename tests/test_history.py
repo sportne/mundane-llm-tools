@@ -57,12 +57,25 @@ class HistoryTests(unittest.TestCase):
     def commit(self, history, answer):
         self.logs.mkdir(parents=True)
         path = self.logs / "history.jsonl"
-        boundary, count = history.append(path, answer)
+        history.finish(answer)
+        boundary, count = history.append(path)
         history.attach(path, boundary, count)
 
     def records(self):
         path, = self.logs.rglob("*.jsonl")
         return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+    def test_damaged_entry_types_are_rejected_before_search(self):
+        history = History([])
+        history.begin("Hello", 1)
+        self.commit(history, "Hi")
+        entry = self.records()[0]
+        for fields in (dict(id=True), dict(turn=True), dict(calls={})):
+            data = (json.dumps(entry | fields) + "\n").encode()
+            history.path.write_bytes(data)
+            history.attach(history.path, len(data), 1)
+            with self.subTest(fields=fields), self.assertRaisesRegex(ValueError, "Invalid session history"):
+                list(history.searchable())
 
     def test_unsupported_parts_rejected_before_tools_or_history(self):
         text = {"type": "text", "text": "Hello"}
@@ -271,9 +284,9 @@ class HistoryTests(unittest.TestCase):
     def test_write_failure_keeps_the_answer_and_leaves_no_partial_turn(self):
         append = History.append
 
-        def fail_second_turn(history, path, answer, **kwargs):
-            result = append(history, path, answer, **kwargs)
-            if answer == "Second":
+        def fail_second_turn(history, path):
+            result = append(history, path)
+            if history.turn == 2:
                 raise OSError("Disk full")
             return result
 
@@ -327,14 +340,17 @@ class HistoryTests(unittest.TestCase):
         history = History([])
         history.begin("Compare", 1)
         for path, value in [("one.py", "OLD"), ("two.py", "NEW")]:
-            content = f"working tree:{path}\n1: first\n2: second\n3: " + "ß" * 500 + f" KEY={value}"
+            content = f"working tree:{path}\n1: first\n2: second\n3: " + "ß" * 500 + f"\u2028x\r KEY={value}"
             history.record("tool", content, name="read_file")
+        long_path = "sub/" * 60 + "file.py"
+        history.record("tool", f"working tree:{long_path}\n1: KEY=FIRST", name="read_file")
         self.commit(history, "Done")
         result = SearchHistory(history).execute(self.access, Search("key="))
         for path, value in [("one.py", "OLD"), ("two.py", "NEW")]:
             self.assertIn(f"working tree:{path}", result)
             self.assertIn(f"KEY={value}", result)
         self.assertEqual(result.count("3: "), 2)
+        self.assertIn(f"working tree:{long_path}\n1: KEY=FIRST", result)
 
     def test_locked_expired_log_does_not_block_a_new_chat(self):
         self.logs.mkdir(parents=True)

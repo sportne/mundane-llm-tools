@@ -157,6 +157,9 @@ class Reader:
                 old, new = self.normal()
             else:
                 break
+            if edits:
+                # A missing final newline ends that file, even across hunks.
+                require(all(not part or part.endswith("\n") for part in edits[-1].values()))
             for side in (old, new):
                 require(all(s.endswith("\n") for s in side[:-1]))
             require(old != new)

@@ -13,9 +13,25 @@ from concurrent.futures import Future
 from contextlib import suppress
 from contextvars import copy_context
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 from urllib.request import HTTPHandler, HTTPRedirectHandler, HTTPSHandler, ProxyHandler, build_opener
 
 from .interaction import check_cancelled
+
+
+def validate_base_url(url):
+    """Validate an endpoint before appending routes. Callers enforce the scheme."""
+    # urlsplit silently strips some control characters and validates the port
+    # only when it is accessed. Never include a rejected URL in diagnostics.
+    try:
+        parts = urlsplit(url)
+        if (parts.hostname and parts.username is None and parts.port != 0
+                and not parts.netloc.endswith(":") and url.isprintable()
+                and not any(c.isspace() or c in "\\?#" for c in url)):
+            return parts
+    except ValueError:
+        pass
+    raise ValueError("Use a valid base URL without credentials, query or fragment.")
 
 
 class NoRedirects(HTTPRedirectHandler):

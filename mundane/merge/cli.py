@@ -11,7 +11,8 @@ def register(commands):
     parser = commands.add_parser("merge", help="Review a Git merge or transfer changes between baselines")
     parser.add_argument("--ssh", action="store_true", help="Use the [ssh] workspace from local config")
     parser.add_argument("--workspace", help="Root for source and destination (absolute remote path with --ssh)")
-    parser.add_argument("--trace", metavar="PATH", help="Write a new JSONL timing trace (local workspaces only)")
+    parser.add_argument("--trace", metavar="PATH",
+                        help="Write a new JSONL trace including model requests and tool results (local only)")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--active", action="store_true", help="Inspect the current Git merge")
     mode.add_argument("--branches", nargs=2, metavar=("OURS", "THEIRS"))

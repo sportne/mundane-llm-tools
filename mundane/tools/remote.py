@@ -10,13 +10,13 @@ import json
 import os
 import re
 import sys
-from urllib.parse import quote, urlencode, urlsplit
+from urllib.parse import quote, urlencode
 from urllib.request import Request
 
 from ..client import send
 from ..config import DEFAULT_CONNECT_TIMEOUT
 from ..diagnostics import redact
-from ..network import make_opener
+from ..network import make_opener, validate_base_url
 from . import Tool, page, tool_map
 
 
@@ -60,16 +60,14 @@ class RemoteTool(Tool):
 
 class Service:
     def __init__(self, name, url, token, diagnostics):
-        parts = urlsplit(url)
-        if (parts.scheme != "https" or not parts.hostname or parts.username is not None
-                or parts.query or parts.fragment or "\\" in url or any(c.isspace() for c in url)):
+        if validate_base_url(url).scheme != "https":
             raise ValueError(f"{name} needs a credential-free HTTPS base URL.")
         if not re.fullmatch(r"[!-~]+", token):
             raise ValueError(f"Invalid {name} token.")
         self.name = name
         self.base = url.rstrip("/")
         self.diagnostics = diagnostics
-        self.diagnostics.secrets.append(token)
+        self.diagnostics.add_secret(token)
         self.opener = make_opener(response_timeout=30)
         self.headers = ({"PRIVATE-TOKEN": token} if name == "gitlab"
                         else {"Authorization": "Bearer " + token})

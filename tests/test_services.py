@@ -49,6 +49,14 @@ class ServiceTests(unittest.TestCase):
         self.url = urlsplit(self.sent[0].full_url)
         return result
 
+    def test_invalid_base_urls_fail_before_sending_or_disclosing_credentials(self):
+        for base in ("http://host", "https://name:secret@host", "https://host:65536",
+                     "https://host:bad", "\x1bhttps://host", "https://host/site\x00",
+                     "https://host?", "https://host#"):
+            with self.subTest(base=base), self.assertRaises(ValueError) as error:
+                service_tools({"jira": dict(SETTINGS["jira"], base_url=base)}, self.diagnostics)
+            self.assertNotIn("secret", str(error.exception))
+
     def test_gitlab(self):
         args = {"project": "acme/project"}
         result = self.run_tool("search_gitlab_code", dict(args, query="a+b"),
@@ -140,6 +148,10 @@ class ServiceTests(unittest.TestCase):
         page = self.run_tool("read_confluence_page", {"page_id": "3"}, data)
         self.assertIn("abc & 123", page)
         self.assertIn("test.txt", page)
+        data["body"]["storage"]["value"] = "<p>dummy&#45;<b>confluence</b></p>"
+        page = self.run_tool("read_confluence_page", {"page_id": "3"}, data)
+        self.assertIn("1: [redacted]", page)
+        self.assertNotIn(TOKENS["CONFLUENCE"], page)
         code = "if x < y && y > 0:\n    print('&amp;')"
         data["body"]["storage"]["value"] = (
             f"<p>Before</p><ac:plain-text-body><![CDATA[{code}]]></ac:plain-text-body><p>After</p>")

@@ -40,7 +40,9 @@ def discover(access, path, git, pattern=None):
         base = access.workspace
         roots = access.relative_roots(access.readable)
     else:
-        base = access.check_read(path)
+        base = access.discovery_path(path)
+        if base is None:
+            raise ValueError("Search skips links. Use a direct path to the target.")
         roots = [base.relative_to(access.workspace).as_posix()]
     if not roots:
         return
@@ -56,16 +58,17 @@ def discover(access, path, git, pattern=None):
             grants[grant.relative_to(access.workspace).as_posix()] = None
     for root in grants:
         try:
-            folder = access.check_read(root)
+            folder = access.discovery_path(root)
         except (OSError, RuntimeError, ValueError):
             continue
-        if folder.parts != (access.workspace / root).parts:
+        if folder is None:
             continue  # A grant may have been replaced by a link.
         if folder.is_file():
             if matches(root):
                 yield root
             continue
         for directory, dirs, files in os.walk(folder):
+            check_cancelled()
             here = Path(directory)
             prefix = here.relative_to(access.workspace).as_posix()
             # Validate each child directory before os.walk enters it. A link
@@ -76,7 +79,7 @@ def discover(access, path, git, pattern=None):
                 if name in grants:
                     continue
                 try:
-                    if access.check_read(name).parts == (here / child).parts:
+                    if access.discovery_path(name) is not None:
                         allowed.append(child)
                 except (OSError, RuntimeError, ValueError):
                     continue
@@ -162,6 +165,7 @@ class ListDirectory(TreeTool):
         entries = {}
         with os.scandir(folder) as directory:
             for entry in directory:
+                check_cancelled()
                 leaf = entry.name
                 if not leaf.isprintable() or leaf.lower() in PROTECTED_NAMES:
                     continue
@@ -203,7 +207,9 @@ class ReadFile(Tool):
         if args.end and args.end < args.start:
             raise ValueError("end must be at least start.")
         content = text_file(access.check_read(args.path))
-        lines = source_lines(content)[:args.end or None]
+        lines = source_lines(content)
+        if args.end:
+            del lines[args.end:]
         return f"working tree:{args.path}\n" + page_lines(lines, args.start, numbered=True)
 
 

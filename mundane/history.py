@@ -25,10 +25,12 @@ class History:
         self.boundary = boundary
         self.count = count
         self.pending = []
+        self.finished = False
 
     def begin(self, question, turn, *, timestamp=None):
         self.turn = turn
         self.pending.clear()
+        self.finished = False
         self.record("user", question, timestamp=timestamp)
 
     def record(self, role, content, **details):
@@ -49,9 +51,13 @@ class History:
             if name != "search_history":
                 self.record("tool", result, name=name, tool_call_id=call_id)
 
-    def append(self, path, answer, *, timestamp=None):
-        """Stage bytes on disk. Only publishing the context commits them."""
+    def finish(self, answer, *, timestamp=None):
+        """Keep the completed turn available if autosave needs a manual retry."""
         self.record("assistant", answer, timestamp=timestamp)
+        self.finished = True
+
+    def append(self, path):
+        """Stage bytes on disk. Only publishing the context commits them."""
         try:
             check_file(path)
             file = path.open("r+b")
@@ -95,7 +101,8 @@ def entries(path, boundary):
                         and isinstance(entry["content"], str)
                         and valid_timestamp(entry.get("timestamp"))
                         and isinstance(entry.get("name", ""), str)
-                        and isinstance(entry["id"], int) and isinstance(entry["turn"], int)
+                        and type(entry["id"]) is int and type(entry["turn"]) is int
+                        and isinstance(entry.get("calls", []), list)
                         and all(isinstance(c["name"], str) and isinstance(c["arguments"], str)
                                 for c in entry.get("calls", []))):
                     yield entry

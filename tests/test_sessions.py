@@ -115,6 +115,19 @@ class SessionTests(unittest.TestCase):
         self.assertNotIn("Discard", self.session.history.path.read_text(encoding="utf-8"))
         self.assertEqual(self.session.info.count, 4)
 
+    def test_manual_save_recovers_completed_log_once_and_ignores_cancelled_round(self):
+        self.turn()
+        with patch("mundane.session_store.publish", side_effect=OSError("Disk full")), self.assertRaises(OSError):
+            self.turn("Second", "Recovered")
+        self.session.save(self.messages, client=self.client)
+        self.session.history.begin("Interrupted", 3)
+        self.session.history.record_round("Looking", [("id", "read_file", "{}", "incomplete")])
+        self.session.save(self.messages)
+        self.session.reset()
+        self.session.load(self.client)
+        self.assertEqual([m["content"] for m in self.session.history.searchable()],
+                         ["Request", "Answer", "Second", "Recovered"])
+
     def test_workspace_and_scope_checked_before_exposing_names_or_context(self):
         src = self.root / "src"
         src.mkdir()

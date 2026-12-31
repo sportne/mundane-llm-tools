@@ -15,7 +15,9 @@ class PlanCatalogTests(unittest.TestCase):
         root = self.enterContext(scratch_workspace())
         access = Access(root, (root,), (), root / "config.toml")
         with store.locked(access) as (record, save):
-            record.update(title="A → B\nC", items=[dict(target="client.py", evidence="a\n" * 100000)])
+            record.update(title="A → B\nC", mode="text", directory=".", instructions="", donors=[], inputs=[],
+                          items=[dict(kind="transfer", path="client.py", status="planned", target="client.py",
+                                      snapshot=None, evidence="a\n" * 100000)])
             save()
             self.assertEqual(store.saved(access, targets={"client.py"}), [])
             record["items"][0]["receipt"] = "saved"
@@ -34,3 +36,24 @@ class PlanCatalogTests(unittest.TestCase):
         self.assertEqual(store.load(access, key)["items"], record["items"])
         path.write_text(json.dumps(record), encoding="utf-8")
         self.assertEqual(store.saved(access), [plan])
+
+    def test_invalid_checkpoints_cannot_resume(self):
+        root = self.enterContext(scratch_workspace())
+        access = Access(root, (root,), (), root / "config.toml")
+        item = dict(kind="transfer", status="planned", target="file", snapshot=None, path="", evidence="change")
+        with store.locked(access) as (record, save):
+            record.update(title="Change", mode="text", directory=".", instructions="", donors=[], inputs=[],
+                          items=[item])
+            save()
+        key = record["id"]
+        path = store.folder(access) / key / "plan.json"
+        for fields in (dict(items=[]), dict(items=[None]), dict(items=[{}]), dict(items=[dict(item, status="saving")]),
+                       dict(items=[dict(item, kind="conflict")]), dict(checks=[{}]), dict(receipts=1),
+                       dict(items=[dict(item, before=1)]), dict(items=[dict(item, custom_draft="false")]),
+                       dict(items=[dict(item, receipt_method="exact")]), dict(items=[dict(item, analysis=[])]),
+                       dict(checks=[dict(name="test", status="passed", output="", files="wrong")]),
+                       dict(directory=None), dict(updated=float("nan")), dict(inputs=None)):
+            with self.subTest(fields=fields):
+                path.write_text(json.dumps(record | fields), encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    store.load(access, key)

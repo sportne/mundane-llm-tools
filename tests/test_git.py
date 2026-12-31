@@ -19,6 +19,7 @@ from mundane.diagnostics import open_trace
 from mundane.tools.filesystem import chat_tools
 from mundane.tools.git import Repository, WorkingTree, find_git
 from scratch import scratch_workspace
+from test_access import link_directory
 
 
 class DiscoveryTests(unittest.TestCase):
@@ -126,6 +127,26 @@ class GitTests(GitFixture):
             self.assertIn("src/sub/first", status)
             self.assertIn("src/sub/second", status)
             self.assertNotIn("src/sub/second", [call.args[1] for call in read.call_args_list])
+
+    def test_discovery_skips_replaced_directory_but_committed_reads_still_work(self):
+        tracked = self.root / "src/tracked"
+        tracked.mkdir()
+        (tracked / "item.txt").write_text("committed")
+        self.git("add", "src/tracked")
+        self.git("commit", "-qm", "tracked directory")
+        moved = self.root / "src/moved"
+        tracked.rename(moved)
+        (moved / "item.txt").write_text("live")
+        link_directory(moved, tracked)
+        find = chat_tools(self.access)["find_files"]
+        args = find.validate({"path": "src/tracked", "pattern": "item.txt"})
+        with self.assertRaisesRegex(ValueError, "direct path"):
+            find.execute(self.access, args)
+        if os.name != "nt":  # Windows refuses a broader Git scan with a junction.
+            self.assertEqual(find.execute(self.access, find.validate({"pattern": "item.txt"})),
+                             "src/moved/item.txt")
+        repo = Repository(self.access, self.head, "HEAD")
+        self.assertIn("1: committed", repo.read("head", "src/tracked/item.txt"))
 
     def test_status_checks_scope_and_diff_checks_each_changed_file(self):
         folder = self.root / "src/group"
@@ -313,6 +334,24 @@ class GitTests(GitFixture):
         self.assertIn("+new", repo.diff("src/file.txt"))
         self.assertIn("1: new", repo.read("head", "src/file.txt"))
 
+    @unittest.skipUnless(os.name == "nt", "Case-insensitive Windows working tree")
+    def test_discovery_handles_parent_case_without_widening_grants(self):
+        access = replace(self.access, readable=(self.root,))
+        tools = chat_tools(access)
+        find = tools["find_files"]
+        search = tools["search_text"]
+        self.assertIn("src/file.txt", find.execute(access, find.validate({"path": "SRC", "pattern": "*.txt"})))
+        with self.assertRaises(PermissionError):
+            self.access.check_read("SRC")
+        (self.root / "src").rename(self.root / "Src")
+        self.assertIn("uncommitted", search.execute(access, search.validate({"query": "uncommitted"})))
+        for path in ("src", "Src"):
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, "Git index"):
+                search.execute(access, search.validate({"path": path, "query": "uncommitted"}))
+        narrowed = replace(access, readable=(self.root / "Src",))
+        with self.assertRaisesRegex(ValueError, "Git index"):
+            list(WorkingTree(narrowed).working_files(["Src"]))
+
     @unittest.skipUnless(os.name == "nt", "Windows index and disk names can differ in case")
     def test_exclusions_use_git_spelling_for_hard_links_and_trace(self):
         src = self.root / "src"
@@ -473,7 +512,11 @@ class GitTests(GitFixture):
                     if "check-ignore" in argv:
                         self.assertIn(name.encode() + b"\0", call.kwargs["input"])
                     else:
-                        self.assertEqual(argv[argv.index("--") + 1], ":(literal)" + name)
+                        prefix = ":(literal)"
+                        if os.name == "nt" and "ls-files" in argv and "--cached" in argv:
+                            self.assertNotIn("--others", argv)
+                            prefix = ":(literal,icase)"
+                        self.assertEqual(argv[argv.index("--") + 1], prefix + name)
                         self.assertIn(":(exclude,icase,glob)**/.mundane-llm-tools", argv)
                         self.assertIn(":(exclude,icase,glob)**/.mundane-llm-tools/**", argv)
 

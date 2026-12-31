@@ -10,6 +10,8 @@ from unittest.mock import patch
 
 from fake_provider import running_provider
 from mundane.__main__ import main
+from mundane.port.host import LocalHost
+from mundane.workspace import WorkspaceError
 from port_case import blocked, component, done, fix, passed, plan, save, say, tools
 from scratch import scratch_workspace
 
@@ -93,6 +95,70 @@ class WorkflowTests(unittest.TestCase):
                                       fix("C"), passed("integration")])
         self.assertEqual(self.state()["components"][0]["attempts"], 2)
         self.assertEqual((self.root / "dst/a").read_text(), "c")
+
+    def test_interrupted_failed_correction_cannot_pass_on_resume(self):
+        self.invoke(self.new, "Port\n\napprove\nautomatic\ndestination\nyes\n", [
+            plan(component("a")), save("dst/a", "original"), done("a"), fix("A"),
+            save("dst/a", "corrected", old_text="not present"), {"status": 400}], code=1)
+        self.invoke(self.resume, "", [passed("inspected"), passed("integration")])
+        part, = self.state()["components"]
+        self.assertEqual(part["status"], "unresolved")
+        self.assertIn("No exact match", part["reason"])
+        self.assertEqual((self.root / "dst/a").read_text(), "original")
+
+    def interrupt_correction(self, *, written):
+        apply = LocalHost.apply
+
+        def lose_reply(host, path, old, new):
+            if new != "corrected":
+                return apply(host, path, old, new)
+            if written:
+                apply(host, path, old, new)
+            raise WorkspaceError("Lost write reply.")
+
+        with patch.object(LocalHost, "apply", lose_reply):
+            self.invoke(self.new, "Port\n\napprove\nautomatic\ndestination\nyes\n", [
+                plan(component("a")), save("dst/a", "original"), done("a"), fix("A"),
+                save("dst/a", "corrected", old_text="original")], code=1)
+        state = self.state()
+        self.assertIn("dst/a", state["components"][0]["failed_edits"])
+        self.assertEqual(state["pending_edit"]["content"], "corrected")
+        with patch.object(LocalHost, "apply", self.fail):
+            self.invoke(self.resume, "", [passed("inspected"), passed("integration")])
+        return self.state()["components"][0]
+
+    def test_lost_correction_reply_with_unchanged_file_blocks_completion(self):
+        part = self.interrupt_correction(written=False)
+        self.assertEqual(part["status"], "unresolved")
+        self.assertIn("dst/a: Save not confirmed", part["reason"])
+        self.assertEqual((self.root / "dst/a").read_text(), "original")
+
+    def test_lost_correction_reply_with_verified_file_clears_failure(self):
+        part = self.interrupt_correction(written=True)
+        self.assertEqual(part["status"], "complete")
+        self.assertFalse(part.get("failed_edits"))
+        self.assertEqual((self.root / "dst/a").read_text(), "corrected")
+
+    def test_interrupted_external_repair_keeps_unresolved_outcome(self):
+        self.invoke(self.new, "Port\n\napprove\nautomatic\ndestination\nyes\n", [
+            plan(component("a")), save("dst/a", "original"), done("a"), passed("a"), passed("integration")])
+        prior = self.state()["current"]
+        with patch.object(LocalHost, "apply", side_effect=WorkspaceError("Lost write reply.")):
+            self.invoke([*self.resume, "--repair", "-"], "bad output\n.\n", [
+                done("repair"), fix("A"), save("dst/a", "corrected", old_text="original")], code=1)
+        with patch.object(LocalHost, "apply", self.fail), patch("mundane.port.workflow.show_answer") as show:
+            self.invoke(self.resume, "", [passed("inspected")])
+        state = self.state()
+        self.assertEqual(state["current"], prior)
+        self.assertNotIn("repair", state)
+        self.assertEqual(state["reviews"][-1]["result"], "PASS inspected")
+        outcome = "@repair unresolved: dst/a: Save not confirmed."
+        self.assertEqual(state["repairs"][-1], outcome)
+        show.assert_called_with(outcome)
+        self.assertEqual((self.root / "dst/a").read_text(), "original")
+        self.invoke(self.resume, "", [passed("integration")])
+        report, = (self.root / ".mundane-llm-tools/ports").glob("*/report.md")
+        self.assertEqual(report.read_text(encoding="utf-8").count(outcome), 1)
 
     def test_declined_dependency_and_reapproval(self):
         self.invoke(self.new, "Port\n\napprove\nautomatic\ndestination\nyes\nno\ndefer\n", [

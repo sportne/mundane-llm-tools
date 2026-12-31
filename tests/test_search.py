@@ -125,6 +125,16 @@ class SearchTests(unittest.TestCase):
         self.assertGreater(start, 1)
         self.assertEqual(seen, [i for i in range(1, 4001) if i % 5 in (2, 4)])
 
+    def test_discovery_can_stop_even_without_a_matching_file(self):
+        self.file.touch()
+        tools = chat_tools(self.access)
+        stop = Event()
+        stop.set()
+        for name, args in (("find_files", {"pattern": "*.missing"}), ("list_directory", {"path": "src"})):
+            tool = tools[name]
+            with self.subTest(name=name), using(None, stop), self.assertRaises(Cancelled):
+                tool.execute(self.access, tool.validate(args))
+
     def test_file_pages_count_matching_files_and_keep_rows_whole(self):
         names = [f"part-{i:03d}" for i in range(15)]
         for name in names:

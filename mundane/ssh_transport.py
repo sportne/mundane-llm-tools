@@ -114,12 +114,21 @@ class Channel:
         for name in credentials:
             env.pop(name.upper() if os.name == "nt" else name, None)
         check_cancelled()
+        # Ctrl+C while waiting for the model must not kill an idle SSH
+        # connection. During an exchange the controller stops SSH explicitly.
+        flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
         self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                        stderr=subprocess.PIPE, shell=False, env=env)
-        self.interrupted = False
-        self.diagnostic = ""
-        self.errors = threading.Thread(target=self.read_errors, daemon=True)
-        self.errors.start()
+                                        stderr=subprocess.PIPE, shell=False, env=env, creationflags=flags)
+        try:
+            self.interrupted = False
+            self.diagnostic = ""
+            self.errors = threading.Thread(target=self.read_errors, daemon=True)
+            self.errors.start()
+        except BaseException:
+            # The caller has no channel to close if setup is interrupted.
+            with self.process:
+                self.process.kill()
+            raise
 
     def read_errors(self):
         # Drain SSH output independently so it cannot block a reply or overwrite
@@ -175,9 +184,9 @@ class Channel:
         # after start() but before the helper gets scheduled.
         thread = threading.Thread(target=copy_context().run, args=(transfer,), daemon=True)
         check_cancelled(NotDispatched)
-        thread.start()
-        deadline = time.monotonic() + self.timeout
         try:
+            thread.start()
+            deadline = time.monotonic() + self.timeout
             while thread.is_alive():
                 check_cancelled()
                 thread.join(0.05)

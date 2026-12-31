@@ -224,7 +224,7 @@ class Chat(MigrationActions, Operations):
             self.session.completed(question, answer, turn)
             self.dirty = not self.session.autosave
         except ERRORS as error:
-            result["error"] = f"Automatic save failed. Save manually before leaving. {error}"
+            result["error"] = f"Automatic save failed. Save manually before sending another message or leaving. {error}"
         return answer
 
     def manage(self, action, data, result):
@@ -377,7 +377,7 @@ class Chat(MigrationActions, Operations):
                     scan = self.registry.begin_scan()
                 refreshed = catalog(self.session)
             except ERRORS as exc:
-                result["error"] = f"Unable to refresh sessions. {exc}"
+                result.setdefault("error", f"Unable to refresh sessions. {exc}")
         context_actions = ("chat", "compact", "new", "load", "model", "delegation", "tool")
         used = estimate(self.messages, self.schemas) if action in context_actions else self.used
 

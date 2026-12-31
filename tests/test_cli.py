@@ -48,6 +48,13 @@ class CliTests(unittest.TestCase):
         info = metadata(path.parent)
         return info.name, path.parent / info.context
 
+    def test_demo_rejects_invalid_limits_before_starting(self):
+        for option, value in (("--port", "65536"), ("--delay", "nan"), ("--context-limit", "-1")):
+            result = subprocess.run([sys.executable, "-B", "-S", "tests/fake_provider.py", option, value],
+                                    cwd=ROOT, capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn("error: " + option, result.stderr)
+
     def test_demo_discovery_from_another_terminal(self):
         demo_workspace(self.root)
         steps = [{"call": "find_files", "args": {"pattern": "*.py"}}, {"echo": True}]

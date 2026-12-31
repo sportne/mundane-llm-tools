@@ -87,7 +87,7 @@ class PortPlanningTests(unittest.TestCase):
     def test_untrusted_proposal_cannot_set_progress_or_approval(self):
         item = CORE | {"status": "done", "excluded": True}
         tool = SubmitPlan(self.record)
-        for args in ({"question": "One? Two?"}, {"components": [item]},
+        for args in ({"question": "One? Two?"}, {"question": "Keep IDs?\x1b[2J"}, {"components": [item]},
                      {"components": [CORE], "approved": True, "mode": "unattended"}):
             with self.subTest(args=args), self.assertRaises(ValueError):
                 tool.execute(None, tool.validate(args))

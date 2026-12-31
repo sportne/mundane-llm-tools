@@ -61,10 +61,11 @@ on the workspace host. Follow the command you want to change.
 | `doctor` | [Model discovery](../mundane/models.py) lists the primary endpoint's model IDs. [Client probes](../mundane/client.py) check tool calls without opening a workspace. |
 | `chat` | [Chat](../mundane/chat.py) prepares tools and runs a turn. [Commands](../mundane/commands.py) handle slash input. [Sessions](../mundane/sessions.py) manage conversation state and [snapshots](../mundane/snapshots.py) encode it for storage. |
 | `review` | [Workspace setup](../mundane/workspace.py) pins two commits. [Review](../mundane/review.py) builds the read-only turn. [Review tools](../mundane/tools/review.py) expose only committed evidence to a single turn. |
+| `merge` | [Merge CLI](../mundane/merge/cli.py) selects the workflow. The [engine](../mundane/merge/engine.py) manages analysis and saved plans. [Changes](../mundane/merge/changes.py) handles drafts, approvals and recovery. |
 | `port` | [Port CLI](../mundane/port/cli.py) opens a named migration. [Workflow](../mundane/port/workflow.py) runs fresh turns for planning, conversion and review. [Submissions](../mundane/port/submissions.py) validate each stage's result. |
 
 The optional [desktop interface](../mundane/browser/README.md) calls the
-same chat, review and migration code. Keep browser-specific code, tests
+same chat, review, Merge and Port code. Keep browser-specific code, tests
 and assets under `mundane/browser/`. [Interaction](../mundane/interaction.py)
 routes feedback and cancellation without a dependency on the browser.
 When adding a migration question, give the [prompt](../mundane/port/questions.py)

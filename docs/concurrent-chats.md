@@ -20,9 +20,10 @@ The standalone migration dashboard and SSH mode do not accept
 
 1. Ask a question in the primary chat, then choose **New chat**. Its
    model, translator and tools start from the launch settings. Draft a
-   follow-up in each chat. Switching keeps both drafts, including local
-   images. Reloading the tab loses drafts and restores the selected
-   live chat while the server is still running.
+   follow-up in each chat. Switching keeps both drafts, including unsent
+   images. To retry a failed upload after switching, attach the images
+   again. Reloading the tab loses drafts and restores the selected live
+   chat while the server is still running.
 2. Send the second question. A waiting job shows its position. Use
    **Cancel queued job** to remove it before any inference, file access
    or session write for that turn. **Edit and retry** restores the
@@ -46,9 +47,9 @@ the scheduling decision. Secondary chats have no writable directories
 or writer tools in this mode. Read-only describes workspace files.
 Normal autosave and configured read-only service requests still apply.
 
-Commit review and migration use the primary chat's selected models and
-their own tool permissions. Review jobs, migrations, session operations,
-settings changes and write-capable turns run exclusively on the main
+Commit review, Merge and migration use the primary chat's selected models
+and their own tool permissions. These jobs, session operations, settings
+changes and write-capable turns run exclusively on the main
 thread. A queued exclusive job waits for both readers and prevents
 later readers from passing it. The existing bounded read path for
 pinned review evidence remains available.
@@ -69,8 +70,10 @@ require per-attempt reservations or a lock across the request lifetime.
   distinct from saved session IDs and carry no authorization.
 - [Registry](../mundane/browser/registry.py) maintains one pending or
   running job per controller. A launch-wide sequence distinguishes jobs
-  even when two chats have identical revisions. Load and delete reserve
-  their target and recheck the saved metadata at execution.
+  even when two chats have identical revisions. An accepted `/api/action`
+  returns the job ID so a tab can match a result to its own submission.
+  Load and delete reserve their target and recheck the saved metadata at
+  execution.
 - [Chat](../mundane/browser/chat.py) owns messages, history, session,
   tool selection, diagnostics and clients. All launch secrets participate
   in redaction, even in a chat without migration access. Page requests,
@@ -92,7 +95,6 @@ from the repository root with
 `python -B -S -m unittest discover -s mundane/browser/tests -p test_concurrent_chats.py`.
 The [browser fixture](../mundane/browser/README.md#implementation-and-testing)
 also exercises switching, cancellation and draft recovery.
-
 
 ### Local provider check
 

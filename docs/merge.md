@@ -83,8 +83,9 @@ creates a private temporary bare repository, reads local objects and writes
 simulation objects only in temporary storage. It ignores local merge
 drivers, repository overrides and working edits. Its result can differ
 from the actual merge. Use `--branches` for scoped analysis or large repos.
-Simulation requires a single common base, complete local history without
-object alternates, and regular-file trees up to 4,096 files and 16 MB each.
+Simulation requires a single common base and complete local history without
+object alternates. Each tree can contain up to 4,096 regular files, with
+a limit of 4 MB per file and 16 MB per tree.
 
 ## Transfer changes
 
@@ -177,7 +178,9 @@ work against pinned evidence. Changed sources require a new plan. Earlier
 saves stay on disk. A multi-file transfer can be partially complete.
 If interrupted during a save, reopen the plan to reconcile the file.
 Subsequent transfers compare previous receipts with actual destination
-contents. Review any differences before relying on an earlier result.
+contents. An earlier draft with its own instructions needs fresh review,
+even when the file still matches that save. Review any differences before
+relying on an earlier result.
 
 ## Checks and limits
 

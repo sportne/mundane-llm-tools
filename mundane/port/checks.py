@@ -109,10 +109,7 @@ def reconcile(record, ask):
     if not pending:
         return True
     if record.status == "pending":
-        record.launch()
-        # No launch took place. Allow the baseline to request it under current approvals.
-        del record.state["command_pending"]
-        record.confirm("Interrupted before launch.")
+        record.cancel_pending("command_pending")
         return True
     prompt = (f"Outcome of {pending['name']} unknown. Check the destination and any running "
               "processes.")

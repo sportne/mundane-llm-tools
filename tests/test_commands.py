@@ -219,6 +219,20 @@ class SessionTests(unittest.TestCase):
         self.client.complete.assert_called_once()
         self.assertEqual(list(dict(self.session.choices())), [name])
 
+    def test_out_of_order_results_match_one_call_each(self):
+        calls = [dict(id=key, type="function", function=dict(name=name, arguments="{}"))
+                 for key, name in (("a", "first"), ("b", "second"), ("a", "third"))]
+        history = [dict(role="assistant", content=None, tool_calls=calls),
+                   *(dict(role="tool", tool_call_id=key, content="ok") for key in "baa"),
+                   dict(role="assistant", content="done")]
+        self.assertTrue(snapshots.valid_history(history))
+        rendered = snapshots.text_history(history)
+        self.assertEqual([m["content"] for m in rendered[1:4]],
+                         [f"Tool result for {name}:\nok" for name in ("second", "first", "third")])
+        for invalid in ("b", [], None):
+            history[3]["tool_call_id"] = invalid
+            self.assertFalse(snapshots.valid_history(history))
+
     def test_unencodable_or_unsupported_history_fails_before_naming(self):
         for content in ("\ud800", [{"type": "text", "text": 42}]):
             self.messages[-1]["content"] = content

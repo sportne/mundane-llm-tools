@@ -569,7 +569,7 @@ function selectChat(data, page, closing) {
   // open. No control in that dialog should target the replacement chat.
   for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
   if (!closing) parked.set(old, {...currentDraft(), conversation: state.conversation,
-    recovered, lastUpload, top: scroll.scrollTop, start: currentPage(), count: state.count});
+    recovered, top: scroll.scrollTop, start: currentPage(), count: state.count});
   const saved = parked.get(data.chatId);
   parked.delete(data.chatId);
   recovered = saved?.recovered || [];
@@ -577,8 +577,7 @@ function selectChat(data, page, closing) {
   if (saved && !same && (saved.text.trim() || saved.files.length)) {
     recovered.push({text: saved.text, files: saved.files, recipient: saved.recipient});
   }
-  lastUpload = same ? saved.lastUpload : undefined;
-  discardOnSwitch = background = undefined;
+  lastUpload = discardOnSwitch = background = undefined;
   clearReviewRequest();
   closeFloatingPanels();
   sessionStorage.setItem("chat", data.chatId);
@@ -596,6 +595,9 @@ async function changeChat(id, page = "chat", closing = false) {
   generation++;
   submitting = true;
   controls();
+  // A confirmed close discards the outgoing draft instead of parking it.
+  // Do not accept more typing until we know whether the close succeeded.
+  if (closing) prompt.disabled = true;
   notice();
   try {
     if (!id || closing) {
@@ -709,7 +711,7 @@ async function submit(path, body, accepted) {
     }
     const response = await request(path, body);
     if (response.ok) {
-      accepted?.();
+      accepted?.(path === "action" ? (await response.json()).id : undefined);
       if (leaving) discardOnSwitch = originalDraft;
       if (path === "chat") {
         lastUpload = originalDraft.files.length ? {files: originalDraft.files, recipient: originalDraft.recipient,

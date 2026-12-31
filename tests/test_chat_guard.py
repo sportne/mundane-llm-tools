@@ -70,7 +70,7 @@ class ChatGuardTests(unittest.TestCase):
         save = Session.save
 
         def fail_reply(chat, messages, **kwargs):
-            if kwargs.get("answer") is not None:
+            if chat.turns == 2 and not kwargs.get("client"):
                 raise OSError("Disk full")
             return save(chat, messages, **kwargs)
 

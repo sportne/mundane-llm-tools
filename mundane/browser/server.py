@@ -263,6 +263,8 @@ class Handler(BaseHTTPRequestHandler):
                     if isinstance(value, str):
                         value.encode("utf-8")
                 accepted = owner.enqueue(data)
+                if accepted:
+                    return self.reply(202, {"id": accepted})
             else:
                 if type(data.get("id")) is not int:
                     raise ValueError

@@ -578,6 +578,23 @@ class MergeFlowTests(unittest.TestCase):
         saved = self.request("apply", id=key, index=0, access=replace(self.access, approve=lambda *a: True))
         self.assertTrue(saved["checks"][-1]["stale"])
 
+    def test_replan_rechecks_saved_result_without_losing_its_reason(self):
+        key = self.exact()
+        approved = replace(self.access, approve=lambda *args: True)
+        saved, = self.request("apply", id=key, index=0, access=approved)["items"]
+        result = self.target.read_bytes()
+        files = Files(self.access, {"test": [sys.executable, "-I", "-c", "pass"]})
+        engine.run(self.client, files, dict(action="check", id=key, name="test"), confirm=lambda _: True)
+        self.target.write_bytes(b"manual edit")
+        changed = self.request("replan", id=key)
+        self.assertTrue(changed["items"][0]["changedSinceSave"])
+        self.assertTrue(changed["checks"][0]["stale"])
+        self.target.write_bytes(result)
+        restored = self.request("replan", id=key)
+        self.assertNotIn("changedSinceSave", restored["items"][0])
+        self.assertEqual(restored["items"][0]["reason"], saved["reason"])
+        self.assertTrue(restored["checks"][0]["stale"])
+
     def series(self):
         def commit(message):
             self.git(self.src, "commit", "-qam", message)
@@ -922,6 +939,34 @@ class MergeFlowTests(unittest.TestCase):
         self.request("apply", id=key, index=0, access=replace(self.access, approve=lambda *a: True))
         self.assertEqual(self.target.read_bytes(), b"timeout_ms = 5 * 1000\r\n")
         self.assertEqual((self.src / "after").read_bytes(), b"timeout = 5\n")
+
+    def test_incomplete_receipt_cannot_invalidate_the_next_plan(self):
+        key = self.request("plan", options=self.files)["id"]
+        with store.locked(self.access, key) as (record, save):
+            old, = record["items"]
+            old.update(status="saved", custom_draft=False, receipt=old["snapshot"])
+            save()
+        repeat = self.request("plan", options=self.files)
+        item, = self.request("open", id=repeat["id"])["items"]
+        self.assertIn("Review again", item["previous"])
+        self.assertNotIn("receipt_method", store.load(self.access, repeat["id"])["items"][0])
+
+    def test_previous_custom_draft_does_not_override_the_next_transfer(self):
+        key = self.request("plan", options=self.files)["id"]
+        proposal = call("propose_change", dict(reason="Respect the temporary cap.",
+                                               edits=[dict(old_text="2000", new_text="3000")]))
+        self.complete.return_value = dict(role="assistant", content=None, tool_calls=[proposal])
+        self.request("draft", id=key, index=0, instructions="Cap at 3 seconds for now.")
+        self.request("apply", id=key, index=0, access=replace(self.access, approve=lambda *a: True))
+        self.complete.return_value = reply("Use the full five seconds.")
+        repeat = self.request("plan", options=self.files)
+        proposal = call("propose_change", dict(reason="Convert seconds to milliseconds.",
+                                               edits=[dict(old_text="3000", new_text="5000")]))
+        self.complete.return_value = dict(role="assistant", content=None, tool_calls=[proposal])
+        item, = self.request("draft", id=repeat["id"], index=0)["items"]
+        self.assertEqual(item["status"], "proposed")
+        self.assertIn(key, item["previous"])
+        self.assertIn("+timeout_ms = 5000", item["diff"])
 
     def test_linked_worktree_preserves_partial_resolution_and_git_state(self):
         path = self.conflict()

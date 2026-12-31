@@ -134,6 +134,13 @@ class Migration:
             raise ValueError("Only a pending operation can be launched.")
         self._save("unknown", self.operation)
 
+    def cancel_pending(self, key):
+        """Retire an unsent operation atomically, without claiming a launch."""
+        if self.status != "pending":
+            raise ValueError("Only an undispatched operation can be cancelled.")
+        del self.state[key]
+        self._save("confirmed", self.operation, "Interrupted before launch.")
+
     def confirm(self, outcome):
         """Record a confirmed result from execution or subsequent reconciliation."""
         if self.status != "unknown" or not isinstance(outcome, str) or not outcome.strip():

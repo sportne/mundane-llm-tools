@@ -509,10 +509,10 @@ async function sessions() {
   $("#restoreDraft").click();
   check(input.value === "Chat draft" && document.activeElement === input,
     "The hidden reset keeps the draft available for editing");
-  await liveChats(state, input);
+  await liveChats(state, input, () => paste(photo));
 }
 
-async function liveChats(main, input) {
+async function liveChats(main, input, pasteImage) {
   const original = window.fetch;
   Object.assign(main, {chatId: "first", primaryChat: true, selected: null, result: null, revision: main.revision + 1,
     demo: true, tools: ["read_file", "edit_file", "write_file"]});
@@ -549,6 +549,13 @@ async function liveChats(main, input) {
   };
   $("#refreshList").click();
   await until(() => $("#liveList [data-chat=first]") && !$("#newChat").disabled);
+  pasteImage();
+  $("#allowImages").click();
+  await until(() => !$("#send").disabled);
+  $("#send").click();
+  await until(() => $("#transcript .retry") && !$("#newChat").disabled);
+  input.value = "Chat draft";
+  input.dispatchEvent(new Event("input"));
   const pending = {action: "chat", id: 42, question: "Still working", writes: [], events: [], cancellable: true};
   main.active = pending;
   main.revision++;
@@ -572,6 +579,9 @@ async function liveChats(main, input) {
   await until(() => $("#pending") && !$("#send").disabled);
   check(input.value === "Chat draft" && !$("#transcript").textContent.includes("Another answer"),
     "Switching back restores only the first chat's draft and pending question");
+  $("#transcript .retry").click();
+  check(!$("#thumbnails img") && $("#notice").textContent.includes("again"),
+    "Switching chats releases a failed upload even when returning to the original model");
   $("#send").click();
   await until(() => stopped && !$("#pending") && !$("#newChat").disabled);
   check(stopped === "first", "Stop carries the selected live chat ID");
@@ -580,6 +590,7 @@ async function liveChats(main, input) {
   $("#liveList .endChat").click();
   check($("#dialog").open && chats.length === 2, "Closing a chat protects its unsent draft");
   $("#confirm").click();
+  check(input.disabled, "A confirmed close cannot silently drop more typing while waiting for the server");
   await until(() => chats.length === 1 && input.value === "Chat draft" && !$("#newChat").disabled);
   check(!$("#liveList [data-chat=second]"), "Closing one chat leaves the other open");
   const primaryLabel = $("#model").textContent;
@@ -768,6 +779,12 @@ async function reviews() {
     "Findings sharing a line return to their own heading even with formatted titles");
   document.activeElement.click();
   check(document.activeElement.closest(".finding").dataset.finding === "3", "Repeated anchors navigate both ways");
+  comparison.references.push({...source}, {side: "head", path: "plain.py", line: 4});
+  comparison.report += "\nAlso see head:plain.py:4.";
+  update({id: 18, action: "review"});
+  check($("#report .answer [data-reference='0']") && $("#report .row [data-reference='3']") &&
+    $("#report .row [data-reference='4']") && !$("#report .row [data-reference='0']"),
+    "Plain citations and repeated display labels stay reachable without duplicating inline links");
   $("#chatTab").click();
 }
 
@@ -919,14 +936,14 @@ function migration() {
 }
 
 function merge() {
-  let request, answer, accept = true;
+  let request, answer, acceptedId = 1;
   const state = {workspace: ".", model: "Demo", configuredPolicy: "always", mergePlans: [], mergeCommands: ["test"],
     revision: 43, maxActionBytes: 256 * 1024};
   function update() {
     mergePage(state, (path, body, accepted) => {
       if (path === "action") request = body.request;
       else answer = body;
-      if (accept) accepted?.();
+      if (acceptedId) accepted?.(acceptedId);
     });
     mergeControls(state, false);
   }
@@ -975,7 +992,7 @@ function merge() {
   check(!$("#mergeInstructions").value && !$("#mergeFields [name=base]").value &&
     $("#mergeFields [name=head]").value === "next" && paste.value === oversized,
     "A completed plan clears submitted fields while keeping later edits and other drafts");
-  accept = false;
+  acceptedId = null;
   $("#mergeTransfer").click();
   paste.value = "Keep this draft.";
   $("#mergeInstructions").value = "Local notes";
@@ -984,6 +1001,14 @@ function merge() {
   update();
   check(paste.value === "Keep this draft." && $("#mergeInstructions").value === "Local notes",
     "Another tab's completed plan cannot discard this tab's rejected request");
+  acceptedId = 3;
+  $("#mergeForm").requestSubmit();
+  // The tab missed its own failure while another tab submitted and completed a plan.
+  state.mergeResult = {id: 4, task: "plan"};
+  update();
+  check(paste.value === "Keep this draft." && $("#mergeInstructions").value === "Local notes",
+    "Another tab's successful plan cannot clear a failed draft between polls");
+  acceptedId = null;
   const item = {path: "a", target: "a", kind: "transfer", evidence: "<img src=x>", analysis: "<script>", status: "planned"};
   state.mergeRevision = 2;
   state.merge = {id: "a".repeat(32), title: "Example", updated: 2, items: [item, {...item, path: "b"}]};
@@ -1002,10 +1027,10 @@ function merge() {
   $("#mergeTarget").dispatchEvent(new Event("input"));
   $("#mergeDraft").click();
   check(request.action === "draft" && request.index === 1 && request.updated === 2, "Draft pins the saved plan version and index");
-  state.mergeResult = {id: 3, task: "draft"};
+  state.mergeResult = {id: 5, task: "draft"};
   update();
   check($("#mergeTarget").value === "destination", "A rejected draft keeps its target after another draft completes");
-  accept = true;
+  acceptedId = 6;
   $("#mergeItems button").click();
   $("#mergeStrategy input").click();
   check($("#mergeDraft").disabled && !$("#mergeGuidance").hidden, "Reimplementation requires instructions");
@@ -1016,13 +1041,13 @@ function merge() {
     "The reimplementation request includes the selected guidance");
   $("#askMerge").click();
   check(request.question === "Why?" && request.index === 0, "Returning to a change restores its draft question");
-  state.active = {id: 3, action: "merge", startedAt: Date.now(), cancellable: true, events: []};
-  state.approval = {id: "once", kind: "mergeCheck", turn: 3, prompt: "Run a configured command?"};
+  state.active = {id: 6, action: "merge", startedAt: Date.now(), cancellable: true, events: []};
+  state.approval = {id: "once", kind: "mergeCheck", turn: 6, prompt: "Run a configured command?"};
   update();
   check(!$("#mergeConfirm").hidden && $("#mergeDraft").disabled && !$("#mergeItems button").disabled,
     "Merge inspection stays available while a command waits for approval");
   $("#declineMergeCheck").click();
-  check(answer.id === "once" && answer.turn === 3 && answer.answer === "no", "Check approval replies to the matching prompt");
+  check(answer.id === "once" && answer.turn === 6 && answer.answer === "no", "Check approval replies to the matching prompt");
   state.active = state.approval = null;
   state.mergeRevision++;
   state.merge = {...state.merge, mode: "series", updated: 4,
@@ -1090,6 +1115,38 @@ function merge() {
     $("#mergeEvidence").textContent.includes("Last destination excerpt") &&
     $("#mergeEvidence").textContent.includes("resolved") && $("#mergeSummary").textContent.includes("Changed since save"),
     "Saved conflicts distinguish earlier markers and the latest snapshot without claiming live Git status");
+
+  const followup = $("#mergeQuestion");
+  const answered = {...item, question: "Why?", answer: "Earlier answer"};
+  state.merge = {id: "repeat", title: "Repeated questions", items: [answered, {...item, path: "b"}]};
+  state.mergeRevision++;
+  update();
+  followup.value = " Why? ";
+  followup.dispatchEvent(new Event("input"));
+  $("#mergeItems button:last-child").click();
+  $("#mergeItems button").click();
+  check(followup.value === " Why? ", "An earlier answer cannot clear an unsent repeat question on navigation");
+  acceptedId = 10;
+  $("#askMerge").click();
+  state.mergeResult = {id: 11, task: "ask"};
+  state.merge.items = [{...answered, answer: "Another tab's answer"}, state.merge.items[1]];
+  state.mergeRevision++;
+  update();
+  check(followup.value === " Why? ", "Another tab's matching answer cannot clear a failed question");
+  acceptedId = 12;
+  $("#askMerge").click();
+  followup.value = "Why again?";
+  followup.dispatchEvent(new Event("input"));
+  state.mergeResult = {id: 12, task: "ask"};
+  update();
+  check(followup.value === "Why again?", "A successful question preserves later edits");
+  acceptedId = 13;
+  $("#askMerge").click();
+  state.mergeResult = {id: 13, task: "ask"};
+  state.merge.items = [{...answered, question: "[redacted]"}, state.merge.items[1]];
+  state.mergeRevision++;
+  update();
+  check(!followup.value && $("#askMerge").disabled, "A matching success clears the question even after redaction");
 }
 
 try {

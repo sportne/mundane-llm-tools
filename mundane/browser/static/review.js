@@ -76,11 +76,13 @@ const label = ref => ref.side + ":" + ref.path + ":" + ref.line;
 
 // After formatting the report, turn matching inline code such as head:stock.py:2 into a
 // button. Leave examples inside preformatted code blocks alone.
-function narrative(node, text) {
+function narrative(node, text, linked) {
   format(node, text);
   for (const code of node.querySelectorAll(":not(pre) > code")) {
-    const index = current.references.findIndex(r => label(r) === code.textContent);
-    if (index >= 0) code.replaceWith(cite(index, code.textContent));
+    const index = rendered.citations.get(code.textContent);
+    if (index === undefined) continue;
+    code.replaceWith(cite(index, code.textContent));
+    linked?.add(index);
   }
 }
 
@@ -109,7 +111,15 @@ function overview(demo, reviewing) {
   }
   const {head, references, report: answer} = current;
   const body = element("div", undefined, "answer");
-  narrative(body, answer);
+  // Index once for the report and inline comments. Redaction can make
+  // labels identical, so keep the first match and list the rest below.
+  rendered.citations = new Map();
+  references.forEach((ref, i) => {
+    const title = label(ref);
+    if (!rendered.citations.has(title)) rendered.citations.set(title, i);
+  });
+  const linked = new Set();
+  narrative(body, answer, linked);
   // Match in report order. Titles can repeat and contain Markdown.
   let last = -1;
   for (const link of body.querySelectorAll("h5 [data-reference]")) {
@@ -128,7 +138,7 @@ function overview(demo, reviewing) {
   // Plain-text citations and markup too large to format still get a route to source.
   const links = element("div", undefined, "row");
   references.forEach((ref, i) => {
-    if (!body.querySelector('[data-reference="' + i + '"]')) links.append(cite(i, label(ref)));
+    if (!linked.has(i)) links.append(cite(i, label(ref)));
   });
   if (links.childElementCount) report.append(element("h2", "Cited lines"), links);
   reportActions(report, reviewText(current), "review-" + head.slice(0, 10) + ".md");

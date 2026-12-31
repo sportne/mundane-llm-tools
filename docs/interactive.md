@@ -11,12 +11,16 @@ command for a [remote workspace](configuration.md#ssh-workspaces).
 ```sh
 python -m mundane doctor
 python -m mundane chat --workspace C:/Projects/example
+python -m mundane merge --branches main feature --workspace C:/Projects/example
 python -m mundane port --source legacy --target replacement --dry-run
 python -m mundane review a31bc42 f891da0 --workspace C:/Projects/example > review.md
 ```
 
 - **Doctor** probes a harmless tool call without reading project files.
   With a translator configured it also checks the two-model handoff.
+- **[Merge](merge.md)** inspects Git merges or transfers changes between
+  projects. Replace `main` and `feature` with local branches to analyze
+  their changes without editing the working tree.
 - **Port** creates or reopens a migration. Describe the goal, edit the
   proposed plan and choose approvals before making changes. See the
   [walkthrough](../examples/port/README.md) for repairs and resumption.
@@ -31,8 +35,9 @@ python -m mundane review a31bc42 f891da0 --workspace C:/Projects/example > revie
   go to stdout and progress to stderr. A completed review exits zero even
   when it finds problems.
 
-Chat reads the working copy of a permitted root `AGENTS.md`. Review reads
-the base commit's copy. Long conversations are summarized in memory.
+Chat reads the working copy of a permitted root `AGENTS.md`. Review uses
+the base commit's copy when the whole repository is readable. Both skip
+binary files and files over 4 MB. Long conversations are summarized in memory.
 Set `context_window` to match your endpoint. Token counts are estimates.
 
 ## Discover models
@@ -191,6 +196,10 @@ The interactive prompt shows **Unsaved** for changes held only in
 memory, including after a failed autosave. **History** means recording
 with the configured retention period. **Autosave** shows the name of
 a kept chat.
+
+If autosave fails after an answer, use `/save` **before sending another
+message**. With history enabled, this also retries recording the completed
+turn for search. Starting a new turn drops the unrecorded search entries.
 
 Before `/exit`, `/quit`, `/clearctx` or `/load NAME` would lose changes,
 type `save` to keep the conversation or `discard` to continue without

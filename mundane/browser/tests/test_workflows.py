@@ -496,6 +496,7 @@ Fix the hint."""
 
     def test_create_can_pause_until_the_checkpoint_is_committed(self):
         self.dashboard()
+        self.migrate("plan", ["Port stock", "extend", None])
         prepare = self.chat.host.prepare
 
         def interrupt(*args):
@@ -506,7 +507,8 @@ Fix the hint."""
         task = dict(task="create", name="other", source="legacy", target="target")
         with patch.object(self.chat.host, "prepare", interrupt):
             paused = self.action("port", **task)
-        self.assertIn("Paused", paused["result"]["message"])
+        self.assertEqual(paused["result"]["message"], "Paused before creating the migration.")
+        self.assertEqual(paused["result"]["pausedTask"], "plan")
 
         from mundane.port.store import Migration
         save = Migration._save
@@ -610,6 +612,13 @@ Fix the hint."""
         paused = self.migrate("plan", ["Port stock", "extend", None])
         self.assertEqual(paused["result"]["pausedTask"], "plan")
         self.assertIn("plan editing", paused["result"]["message"])
+        # Refreshing the sidebar must not change Resume into a request for conversion.
+        refreshed = self.action("port", task="list")
+        self.assertEqual(refreshed["result"]["pausedTask"], "plan")
+        self.assertEqual(refreshed["result"]["message"], "Migrations refreshed.")
+        saved = self.migrate(refreshed["result"]["pausedTask"], ["save"])
+        self.assertNotIn("pausedTask", self.action("port", task="list")["result"])
+        self.assertFalse(saved["migration"]["approved"])
         state = self.migrate("resume", ["exclude tests", "approve", "guided", "file", True, "no"])
         self.assertEqual(state["result"]["message"], "Paused · before final review")
 
@@ -619,6 +628,13 @@ Fix the hint."""
         self.migrate("resume", ["Port stock", "extend", "approve", "guided", "file", True, "no"])
         assessment = self.migrate("instruct", [None], text="Revise stock")
         self.assertEqual(assessment["result"]["pausedTask"], "instruct")
+        self.assertEqual(self.action("port", task="list")["result"]["pausedTask"], "instruct")
+        unavailable = self.action("port", task="open", name="missing")
+        self.assertIn("error", unavailable["result"])
+        self.assertEqual(unavailable["result"]["pausedTask"], "instruct")
+        reopened = self.action("port", task="open", name="sample")["result"]
+        self.assertEqual(reopened["pausedTask"], "instruct")
+        self.assertEqual(reopened["message"], "Checkpoint loaded.")
         self.assertNotIn("Revise stock", assessment["migration"]["report"])
         self.assertEqual(assessment["migration"]["components"][1]["status"], "pending")
         with patch("mundane.browser.migrations.Workflow.run", side_effect=Cancelled):
@@ -628,6 +644,9 @@ Fix the hint."""
         with patch("mundane.browser.migrations.Workflow.change", side_effect=Cancelled):
             saved = self.migrate("repair", [], text="Fix stock")
         self.assertTrue(saved["migration"]["repairPending"])
+        other = self.action("port", task="create", name="other", source="legacy", target="target")
+        self.assertEqual(other["migration"]["name"], "other")
+        self.assertNotIn("pausedTask", other["result"])
 
     def test_port_plan_pause_resume_and_approve(self):
         self.assertEqual(self.dashboard()["migration"]["name"], "sample")

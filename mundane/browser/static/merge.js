@@ -132,7 +132,14 @@ question.oninput = () => {
   questions.set(key(), question.value);
   $("#askMerge").disabled = busy || !question.value.trim();
 };
-$("#askMerge").onclick = () => send({action: "ask", id: record.id, index, question: question.value.trim()});
+$("#askMerge").onclick = () => {
+  const id = key(), text = question.value;
+  send({action: "ask", id: record.id, index, question: text.trim()}, () => {
+    if (questions.get(id) !== text) return;
+    questions.delete(id);
+    if (key() === id) question.value = "";
+  });
+};
 $("#mergeExport").onclick = () => downloadText(JSON.stringify(record, null, 2), "merge-" + record.id + ".json", "application/json");
 $("#mergePending").onclick = () => $("#reviewEdit").click();
 const replan = $("#mergeReplanDialog");
@@ -284,7 +291,6 @@ function select(i) {
   if (item.answer) {
     reply.append(element("h3", item.question || "Model reply"));
     format(reply, item.answer);
-    if (questions.get(key())?.trim() === item.question) questions.delete(key());
   }
   question.value = questions.get(key()) || "";
   $("#askMerge").disabled = busy || !question.value.trim();
@@ -334,9 +340,9 @@ export function mergePage(data, submit) {
       $("#merge .desk").scrollTop = 0;
       return;
     }
-    // Only an accepted job can clear this tab's inputs. Another tab may
-    // have submitted the same action against the same revision.
-    submit("action", body, () => { completion = {task: request.action, onSuccess}; });
+    // Match the exact job. Another tab can finish the same action
+    // between polls, hiding an earlier failure in this tab.
+    submit("action", body, id => { completion = {id, onSuccess}; });
   };
   $("#mergeScope").textContent = workspace(data) + "\nPrimary model · " + data.model;
   const plans = JSON.stringify(data.mergePlans);
@@ -358,8 +364,8 @@ export function mergePage(data, submit) {
   const fresh = result && result.id !== lastResult;
   if (fresh) {
     lastResult = result.id;
-    if (!result.error && completion?.task === result.task) completion.onSuccess?.();
-    completion = null;
+    if (!result.error && completion?.id === result.id) completion.onSuccess?.();
+    if (completion && completion.id <= result.id) completion = null;
     if (result.error || (!active && ["skip", "apply", "draft"].includes(result.task) &&
         data.merge?.mode === "series" && data.merge.items.some(item => item.status === "pending"))) {
       $("#merge .desk").scrollTop = 0;

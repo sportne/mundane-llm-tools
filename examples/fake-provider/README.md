@@ -30,7 +30,8 @@ actual file operations.
 | 3 | Actually go ahead and fix it now. | Enter `yes` at the new prompt. The edit is saved. |
 | 4 | Show me the updated file. | The numbered read shows `return available >= requested`. |
 
-Enter `/exit`. Each example consumes exactly the scripted responses.
+Enter `/exit` and type `discard` if prompted about the unsaved chat.
+Each example consumes exactly the scripted responses.
 Extra model requests, including `/save`, can exhaust the script and return
 HTTP 409. For a persistent project see [interactive chat](../interactive-chat/README.md).
 

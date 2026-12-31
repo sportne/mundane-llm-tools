@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from mundane import session_store
 from mundane.access import Access
-from mundane.port import store
+from mundane.port import changes, checks, store
 from mundane.port.host import LocalHost
 from scratch import scratch_workspace
 from test_access import link_directory
@@ -85,6 +85,45 @@ class PortStoreTests(unittest.TestCase):
                 item.launch()
         with self.resume() as item:
             self.assertEqual((item.status, item.operation), ("unknown", "edit"))
+
+    def test_interrupted_recovery_of_pending_operations_remains_resumable(self):
+        host = LocalHost(self.access, {})
+        for key, details in (("pending_edit", {"path": "new/file", "content": "new"}),
+                             ("command_pending", {"name": "test"})):
+            with store.create(host, key, "legacy", "new") as item:
+                item.state.update(files={"new/file": None}, **{key: details})
+                item.begin("Waiting to dispatch")
+            with store.resume(host, key) as item:
+                with patch.object(item, "refresh", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                    checks.reconcile(item, self.fail)
+                    changes.recover(item, host)
+            with store.resume(host, key) as item:
+                checks.reconcile(item, self.fail)
+                changes.recover(item, host)
+                self.assertEqual(item.status, "confirmed")
+                self.assertNotIn(key, item.state)
+                self.assertFalse((self.target / "file").exists())
+
+    def test_older_interrupted_edit_marks_only_the_active_target(self):
+        host = LocalHost(self.access, {})
+        path = "new/file"
+        (self.target / "file").write_text("original")
+        for status in ("pending", "unknown"):
+            with store.create(host, status, "legacy", "new") as item:
+                item.state.update(files={path: "original"}, current="@repair",
+                                  repair=dict(id="@repair", targets=[path]),
+                                  final=dict(id="@final", status="review", targets=[path]),
+                                  pending_edit=dict(path=path, content="replacement"))
+                item.begin("Save new/file")
+                if status == "unknown":
+                    item.launch()
+            with store.resume(host, status) as item:
+                changes.recover(item, host)
+            with store.resume(host, status) as item:
+                self.assertIn(path, item.state["repair"]["failed_edits"])
+                self.assertNotIn("failed_edits", item.state["final"])
+                self.assertNotIn("pending_edit", item.state)
+                self.assertEqual(item.status, "confirmed")
 
     def test_resume_rechecks_read_scope_and_never_restores_write_grants(self):
         child = self.source / "sub"

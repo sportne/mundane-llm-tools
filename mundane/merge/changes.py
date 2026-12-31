@@ -70,14 +70,18 @@ class Proposal(Submission):
                     new = new.replace("\r\n", "\n").replace("\n", "\r\n")
                 # Models sometimes return a whole file instead of just the
                 # replacement, duplicating nearby manual edits in the preview.
+                # Inspect only the adjacent lines. Repeatedly splitting the
+                # entire suffix is quadratic on files with many conflicts.
+                end = pos + len(old)
+                right_end = self.original.find("\n", end)
                 left = self.original[start:pos].splitlines()
-                right = self.original[pos + len(old):].splitlines()
+                right = self.original[end:right_end if right_end >= 0 else None].splitlines()
                 lines = new.splitlines()
                 if lines and ((left and left[-1].strip() and left[-1] == lines[0])
                               or (right and right[0].strip() and right[0] == lines[-1])):
                     raise ValueError("Do not repeat the surrounding lines. Replace only the marked block.")
                 parts.extend((self.original[start:pos], new))
-                start = pos + len(old)
+                start = end
             parts.append(self.original[start:])
             proposed = "".join(parts)
             if re.search(r"^(?:<{7,}|={7,}|>{7,}|\|{7,})(?:\s|$)", proposed, re.M):
@@ -104,7 +108,7 @@ class Proposal(Submission):
 
 
 def discard(item):
-    for name in ("proposed", "original", "diff", "method", "reason", "interrupted"):
+    for name in ("proposed", "original", "diff", "method", "reason", "interrupted", "custom_draft"):
         item.pop(name, None)
 
 
@@ -255,6 +259,7 @@ def propose(record, index, request, files, client, consult):
         raise ValueError("Destination changed while drafting. Draft again.")
     _, lines = change_lines(name, original, proposed)
     item.update(status="proposed", original=item["snapshot"], proposed=proposed,
+                custom_draft=bool(instructions.strip()),
                 diff="\n".join(lines) + "\n")
 
 
@@ -407,13 +412,18 @@ def previous(access, items, instructions):
                 continue
             for item in pending.pop(identity(old), []):
                 item["previous"] = "Saved in plan " + plan["id"] + ". "
-                if record.get("instructions") != instructions:
-                    item["previous"] += "Plan instructions have changed. Review the intended behavior again."
-                elif item["snapshot"] == old["receipt"]:
-                    item["previous"] += "Current file matches the saved result."
-                    item["receipt_method"] = old.get("method")
-                else:
+                if item["snapshot"] != old["receipt"]:
                     item["previous"] += "File has changed since that save. Verify the behavior again."
+                elif record.get("instructions") != instructions:
+                    item["previous"] += "Plan instructions have changed. Review the intended behavior again."
+                elif old.get("method") not in ("exact", "three-way", "adapt", "reimplement"):
+                    item["previous"] += "The earlier transfer method is unknown. Review again."
+                elif old.get("custom_draft", old.get("method") not in ("exact", "three-way")):
+                    # Older adaptations did not record whether extra instructions applied.
+                    item["previous"] += "The earlier draft may have used different instructions. Review again."
+                else:
+                    item["previous"] += "Current file matches the saved result."
+                    item["receipt_method"] = old["method"]
         if not pending:
             return
 
@@ -431,8 +441,6 @@ def refresh(record, files):
             update_target(item, item["target"], current, replan=True)
             if record["mode"] == "series" and item["status"] == "pending":
                 mark_clean(item, current, files.candidate)
-            if item["status"] == "saved" and item["snapshot"] != item["receipt"]:
-                item["reason"] = "Saved previously. Destination changed since that save. Review manually."
 
 
 def invalidate(record, *, keep=None, review_adaptations=False, replan=False):

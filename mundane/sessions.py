@@ -195,8 +195,10 @@ class Session:
         self.turns += 1
         # If writing the reply fails, a manual save must also clear its prompt.
         self.pending = ""
+        if self.history:
+            self.history.finish(answer, timestamp=timestamp(messages[-1]))
         if self.autosave:
-            self.save(messages, answer=answer)
+            self.save(messages)
 
     def publish_named(self, directory, info, prefix, name=None):
         # Serialize only name allocation, never the model request.
@@ -232,7 +234,7 @@ class Session:
             prefix = prefix[:19].rstrip("-") or "chat"
         return info, prefix
 
-    def save(self, messages, *, client=None, answer=None, name=None):
+    def save(self, messages, *, client=None, name=None):
         """Explicit saves can supply a name or ask the client to suggest one."""
         if name is not None:
             self.validate_name(name)
@@ -249,8 +251,8 @@ class Session:
             if self.info:
                 store.check_current(directory, self.info)
             log = directory / "history.jsonl"
-            if answer is not None and self.history:
-                boundary, count = self.history.append(log, answer, timestamp=timestamp(messages[-1]))
+            if self.history and self.history.finished:
+                boundary, count = self.history.append(log)
                 info = replace(info, boundary=boundary, count=count)
             # Alternate slots so publishing metadata is the only commit point.
             first, second = store.CONTEXTS

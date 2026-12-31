@@ -8,6 +8,7 @@ show which evidence reached each model and whether a retry repeated work.
 
 import argparse
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -158,8 +159,12 @@ def main():
     args = parser.parse_args()
     if args.delegated and not args.script:
         parser.error("Use a script with separate reasoning and translation steps for --delegated.")
-    if args.delay < 0:
-        parser.error("--delay cannot be negative.")
+    if not 0 <= args.port <= 65535:
+        parser.error("--port must be between 0 and 65535.")
+    if not math.isfinite(args.delay) or args.delay < 0:
+        parser.error("--delay must be finite and nonnegative.")
+    if args.context_limit is not None and args.context_limit < 1:
+        parser.error("--context-limit must be positive.")
     try:
         steps = json.loads(args.script.read_text(encoding="utf-8-sig")) if args.script else DEMO
     except (OSError, ValueError) as error:

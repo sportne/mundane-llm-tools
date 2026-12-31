@@ -95,6 +95,8 @@ def read_settings(explicit, *, discover, command):
             raise ValueError(f"Cannot read TOML configuration {candidate}. Check --config.") from None
         if not isinstance(data.get("access", {}), dict):
             raise ValueError(f"Invalid [access] settings in {candidate}.")
+        if command == "chat" and not isinstance(data.get("services", {}), dict):
+            raise ValueError(f"Invalid [services] settings in {candidate}.")
         if command == "port" and not isinstance(data.get("port", {}), dict):
             raise ValueError(f"Invalid [port] settings in {candidate}.")
         if config:
@@ -161,8 +163,8 @@ def ssh_settings(args, data, access, config, days):
     if not isinstance(host, str) or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", host):
         raise ValueError("Set ssh.host to a host name or SSH config alias.")
     python = settings.get("python", "python3")
-    if python not in ("python3", "python"):
-        raise ValueError("Use python3 or python for ssh.python.")
+    if python not in ("python3", "python", "py -3"):
+        raise ValueError("Use python3, python or py -3 for ssh.python.")
     path = args.workspace if args.workspace is not None else settings.get("workspace")
     if not isinstance(path, str) or not path or not path.isprintable():
         raise ValueError("Set ssh.workspace or pass --workspace with an absolute remote path.")
@@ -238,7 +240,7 @@ def load_model(settings, section, args=None, *, discover=False):
 
     required = ("base_url",) if discover and "name" not in settings else ("base_url", "name")
     for name in required:
-        if not isinstance(settings.get(name), str) or not settings[name].strip():
+        if not isinstance(settings.get(name), str) or not settings[name].strip() or not settings[name].isprintable():
             raise ValueError(f"Set {section}.{name} in the configuration.")
     model = Model(**settings)
     if model.reasoning_effort not in (None, "none", "minimal", "low", "medium", "high", "xhigh"):

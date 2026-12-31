@@ -13,6 +13,7 @@ from html.parser import HTMLParser
 
 from . import page
 from .remote import RemoteTool, offset, segment, selected, show
+from ..diagnostics import redact
 
 
 class PageText(HTMLParser):
@@ -60,6 +61,10 @@ class ReadPage(RemoteTool):
     description = "Read a Confluence page by ID with numbered text and attachment names."
     input_model = Page
 
+    def __init__(self, client):
+        super().__init__(client)
+        self.secrets = client.diagnostics.secrets
+
     def read(self, args):
         data = self.client.fetch("rest/api/content/" + segment(args.page_id),
                                  {"expand": "body.storage,version,children.attachment"})
@@ -72,7 +77,8 @@ class ReadPage(RemoteTool):
         header = selected(data, "title", "id")
         header["version"] = data.get("version", {}).get("number")
         header["attachments"] = [a["title"] for a in attachments[:20]]
-        text = "".join(parser.parts).strip("\r\n")
+        # Decoding entities or joining adjacent tags can reconstruct credentials.
+        text = redact("".join(parser.parts).strip("\r\n"), self.secrets)
         return show(header)[:2000] + "\n" + page(text, args.start, numbered=True, limit=10000)
 
 

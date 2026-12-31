@@ -60,6 +60,12 @@ class Diagnostics:
         self.turn = 0
         self.round = 0
 
+    def add_secret(self, value):
+        # Sessions share this list. Mask a full credential before any shorter prefix.
+        if value not in self.secrets:
+            self.secrets.append(value)
+            self.secrets.sort(key=len, reverse=True)
+
     def report(self, event, label, seconds=None, cache=None):
         """Timing summaries go only to stderr, never into a conversation or trace."""
         if self.verbose:

@@ -82,6 +82,8 @@ def execute_merge(chat, request):
         result["error"] = "Stopped. Saved plans are available in the sidebar."
     except ERRORS as error:
         result["error"] = str(error) or "Merge request failed."
+    except (KeyError, TypeError, IndexError, OverflowError):
+        result["error"] = "Invalid merge plan. Check saved data before reopening."
     try:
         plans = saved(chat)
     except ERRORS:

@@ -43,8 +43,12 @@ def dependency_keys(record, path):
     return [key for key in record.state.get("pending_dependencies", {}) if host_path(key) == target]
 
 
+def edit_items(state):
+    return (*state.get("components", ()), state.get("repair", {}), state.get("final", {}))
+
+
 def resolve_failure(state, path):
-    for item in (*state.get("components", ()), state.get("repair", {}), state.get("final", {})):
+    for item in edit_items(state):
         item.get("failed_edits", {}).pop(path, None)
 
 
@@ -67,6 +71,14 @@ def recover(record, host):
             raise WorkspaceError("An operation needs reconciliation before continuing.")
         return
     path = edit["path"]
+    # Older checkpoints did not record the failure alongside pending_edit.
+    # A verified save or an observed manual change clears it as usual.
+    for item in edit_items(state):
+        if item.get("id") == state.get("current") and path in item.get("targets", ()):
+            item.setdefault("failed_edits", {}).setdefault(path, f"{path}: Save not confirmed.")
+    if record.status == "pending":
+        record.cancel_pending("pending_edit")
+        return
     disk = host.read(path)
     if disk == edit["content"]:
         note_edit(record, path, disk)
@@ -77,8 +89,6 @@ def recover(record, host):
         result = "Destination changed during interruption. Preserve the current file."
     state.setdefault("changes", []).append(f"{path}: {result}")
     del state["pending_edit"]
-    if record.status == "pending":
-        record.launch()
     record.confirm(result)
 
 
@@ -116,7 +126,7 @@ class SaveTarget(Tool):
     """
 
     name = "save_target"
-    description = ("Create a planned destination file with content. For an existing file supply old_text "
+    description = ("Create or fill an empty planned file with content. For a nonempty file supply old_text "
                    "to replace one unique exact block with content. Declare any new third-party dependency "
                    "and rationale in dependency.")
     input_model = Change
@@ -128,12 +138,13 @@ class SaveTarget(Tool):
         self.item = item
         self.refusals = dict(item.get("failed_edits", {})) if item else {}
 
-    def refuse(self, path, reason):
+    def refuse(self, path, reason, *, persist=True):
         message = f"{path}: {reason}"
         self.refusals[path] = message
         if self.item is not None and path in self.targets:
             self.item.setdefault("failed_edits", {})[path] = message
-            self.record.save()
+            if persist:
+                self.record.save()
         return message
 
     def on_error(self, values, reason):
@@ -152,10 +163,10 @@ class SaveTarget(Tool):
         if old != state["files"][path]:
             raise WorkspaceError(f"{path} changed. Resume to inspect the manual change.")
         content = args.content
-        if old is not None:
+        if old:
             content = replace_block(old, args.old_text, content)
         elif args.old_text:
-            raise ValueError("File does not exist. Omit old_text to create it.")
+            raise ValueError("File is empty or absent. Omit old_text and supply its full content.")
         if old == content:
             return "No change needed."
         if "\0" in content or len(content.encode()) > 4_000_000:
@@ -184,13 +195,17 @@ class SaveTarget(Tool):
         if state["write_policy"] == "file" and (unattended or not (self.approve or confirm)(path, old, content)):
             return self.refuse(path, "File approval missing.")
         try:
+            # Store this with the pending edit. An interruption can skip both
+            # the normal result and the error handler after dispatch.
+            self.refuse(path, "Save not confirmed.", persist=False)
             with store.dispatch(record, f"Save {path}", "pending_edit", {"path": path, "content": content}):
                 try:
                     self.host.apply(path, old, content)
                 except (OSError, ValueError) as error:
                     del state["pending_edit"]
+                    message = self.refuse(path, str(error), persist=False)
                     record.confirm(f"Rejected {path}: {error}")
-                    return self.refuse(path, str(error))
+                    return message
             note_edit(record, path, content)
             del state["pending_edit"]
             record.confirm(f"Saved {path}")

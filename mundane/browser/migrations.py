@@ -88,6 +88,7 @@ class MigrationActions:
 
     host = None
     record = None
+    paused_at = ""
 
     def configure_migrations(self, host, options):
         access = host.access
@@ -206,7 +207,8 @@ class MigrationActions:
                 worker.run(dry_run=task == "plan", instruction=text if task == "instruct" else None,
                            diagnostics=text if task == "repair" else None, reapprove=task == "reapprove")
             except interaction.Cancelled:
-                self.paused_at = self.paused_at or checkpoint_step(record.state, task)
+                if task not in ("create", "open"):
+                    self.paused_at = self.paused_at or checkpoint_step(record.state, task)
                 raise
             finally:
                 # A prompt can preview decisions that were never committed.
@@ -224,8 +226,13 @@ class MigrationActions:
         result = dict(action="port", id=self.sequence)
         rows = self.info["migrations"]
         task = data["task"]
-        self.paused_at = ""
-        self.resume_task = task
+        # Browsing must leave Resume tied to the interrupted task until a
+        # different migration loads. A plain resume may start conversion.
+        browsing = task in ("create", "open", "list")
+        previous = (self.info.get("migration") or {}).get("name")
+        if not browsing:
+            self.paused_at = ""
+            self.resume_task = task
         try:
             interaction.check_cancelled()
             if self.port_connection() == "Disconnected":
@@ -238,7 +245,7 @@ class MigrationActions:
             result["message"] = {"list": "Migrations refreshed.", "create": "Migration created.",
                                  "open": "Checkpoint loaded.", "plan": "Plan saved."}.get(task, "Checkpoint saved.")
         except interaction.Cancelled:
-            if task in ("create", "open", "list"):
+            if browsing:
                 result["message"] = "Paused before creating the migration." if task == "create" else "Paused."
             else:
                 self.paused_at = self.paused_at or "saved checkpoint"
@@ -246,8 +253,12 @@ class MigrationActions:
             result["error"] = str(exc)
         except (KeyError, TypeError, IndexError, OverflowError):
             result["error"] = "Invalid migration checkpoint. Check saved data before reopening."
-        if self.paused_at and "error" not in result:
-            result["message"] = f"Paused · {self.paused_at}"
+        selected = (self.info.get("migration") or {}).get("name")
+        if selected != previous or (not browsing and "error" in result):
+            self.paused_at = ""
+        if self.paused_at:
+            if not browsing and "error" not in result:
+                result["message"] = f"Paused · {self.paused_at}"
             result["pausedTask"] = self.resume_task
         if not self.stop.is_set() and self.port_connection() != "Disconnected":
             try:

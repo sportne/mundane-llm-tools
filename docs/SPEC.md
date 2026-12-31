@@ -3,7 +3,8 @@
 Mundane runs from source with Python 3.11+ and the standard library.
 This specification covers the behavior that must survive changes to the
 implementation. See the [quick start](../README.md#quick-start) for setup,
-[examples](../examples/README.md) for workflows and [plan](PLAN.md) for open work.
+[examples](../examples/README.md) for workflows and the
+[development guide](development.md) for testing and open verification work.
 
 ## Commands
 
@@ -67,8 +68,9 @@ With `--parallel-chats`, allow up to two local read-only chat turns to
 overlap. Keep additional chats read-only. Keep write-capable turns and
 all other jobs exclusive on the main thread. Never pass a queued
 exclusive job. Serialize turns with a configured token budget.
-Under `always`, show
-the path and a unified or side-by-side diff before enabling a decision. Only one authenticated
+
+With `write_approval = "always"`, show the path and a unified or side-by-side
+diff before enabling a decision. Only one authenticated
 decision for the current turn and random proposal ID may release the
 waiting tool. Never accept file contents or paths from the decision.
 Keep the approved text in the tool, recheck the target and reject stale
@@ -338,10 +340,10 @@ later turns and saved sessions. A limit of one makes the entire turn
 answer-only. Accept HTTP examples such as `Request: GET /health` in answers.
 Reject a request for a named tool or an explicit tool call with JSON arguments.
 
-The [port stages](PORT.md#how-a-model-finishes-a-stage) require a
-structured submission instead of a final text answer. They reserve the
-last round for their submission tool and keep translation enabled when
-configured.
+[Port stages](PORT.md#how-a-model-finishes-a-stage) and model-generated
+[Merge drafts](merge.md) require a structured submission. Reserve the last
+round for the stage's submission tool (`propose_change` for Merge). Keep
+translation enabled when configured.
 
 Detect consecutive identical calls with the same arguments and unchanged
 results, including errors. Warn the model on repetition. If it repeats the
@@ -405,8 +407,10 @@ warn and exit. Preserve noninteractive command behavior.
 Allow model selection by printable ID on the primary and translator
 endpoints. List each endpoint separately. Keep the API, credentials,
 timeouts, context limits, diagnostics and token budget unchanged. Allow
-each role to reset to its startup selection. Keep choices across chat
-switches in this process and exclude them from stored sessions.
+each role to reset to its startup selection. Keep choices when loading
+a conversation into the same chat. Start additional local browser chats
+with the launch settings. Clearing a chat, including **New chat** over SSH,
+keeps the selected models, mode and tools. Exclude these choices from stored sessions.
 Reject unrecognized double-dash options on `/model` and `/translator`.
 After an explicit primary catalog listing, show any difference between
 the selected model's advertised context window and the configured limit.
@@ -448,9 +452,9 @@ the selection unchanged. Use the enabled
 subset for schemas, instructions and execution while retaining the same
 workspace grants and approval policy. With every tool off, answer directly
 without a translation request. Show enabled translation as paused and
-resume it automatically when a tool is re-enabled. Keep selection through
-conversation switches and leave service checks, review and migration
-tools independent.
+resume it automatically when a tool is re-enabled. Keep tool selection
+per open chat across conversation loads. Leave service checks, review,
+Merge and Port independent.
 
 On the first `/save`, request a short name with tools disabled and a
 512-token limit. Fall back to `session` on failure. Repeated saves update
@@ -460,6 +464,10 @@ identity and retention. Clearing context detaches the session while
 preserving stored data, instructions, tools and rate limits.
 
 ### Session storage and resumption
+
+Start a fresh conversation unless the user explicitly resumes one.
+Keep history search within the current session. Session branching and
+cross-session search are out of scope.
 
 Use one application-generated ID per conversation. Store its files under
 `.mundane-llm-tools/sessions/<id>/` beside the last loaded, resolved config.
@@ -563,8 +571,11 @@ Verify current state with the ordinary permission-checked tools.
 
 ### Prompts and repository instructions
 
-Keep built-in prompts together in `mundane/prompts.py`, including review,
-translation, and compaction. Load one optional `AGENTS.md` at the workspace
+Keep chat, review, translation, compaction and Port prompts in
+`mundane/prompts.py`. Merge defines its analysis and proposal prompts in
+[engine.py](../mundane/merge/engine.py) and [changes.py](../mundane/merge/changes.py).
+
+Load one optional `AGENTS.md` at the workspace
 root if readable. Chat uses the working copy. Review uses the base commit
 so a proposed change cannot rewrite its own review instructions. A review
 restricted to subdirectories skips root guidance. Include at most 8,000
@@ -719,6 +730,8 @@ and apply the service response size limit to every method.
 - Retry temporary DNS failures, refused or interrupted connections,
   timeouts, incomplete responses, invalid JSON and HTTP 408, 429, 500,
   502, 503 and 504. Retry only the failed request, twice by default.
+  Once a streaming request receives a successful HTTP response, report
+  any broken or invalid stream without starting another generation.
   Build each attempt from the original URL, headers and body so proxy
   handling cannot change the destination or transport on a retry.
 - Stop on permanent DNS errors, certificate verification failures,
@@ -769,10 +782,11 @@ Model arguments may select data and predefined operations. They must never
 select an executable, interpreter, arbitrary option, external helper or
 execution mechanism. Enforce this for native and translated calls alike.
 
-Resolve Git once at startup for commands using Git. Search absolute PATH
+Resolve Git when opening a working tree or repository and when a Merge
+proposal needs Git. Search absolute PATH
 directories for an executable Git binary (`git.exe` on Windows). Ignore
 relative entries, implicit current-directory lookup and candidates under
-writable roots. Use the resolved absolute path for the session. Generate
+writable roots. Use the resolved absolute path for that operation. Generate
 argument lists from fixed operations. Separate literal paths, search text
 and validated revisions from options. Never use a shell.
 
@@ -840,6 +854,8 @@ file can leave temporary files. Report cleanup failures when possible.
 Never cache the worker or sweep other invocations' temporary directories.
 
 For chat, review and Merge, retry interrupted reads within the configured budget.
+If a Merge evidence collection times out, stop without retrying because
+the original traversal may still be running.
 Exclude approval time from worker timeouts. Reconnect idle channels with
 a fresh worker and recheck workspace, grants and pinned commits. Never
 fall back to local execution. After an uncertain chat write, stop the batch
@@ -899,11 +915,18 @@ uses `PRIVATE-TOKEN`.
 
 ### Directory permissions
 
-Two guarantees apply to both local and SSH tools. Never send file contents
-to the model without read permission. Never write a file without write
-permission. Trusted tools may inspect files internally to do their work.
+For built-in file operations, enforce the same grants locally and over SSH.
+Require read permission before returning file contents to the model and
+write permission before editing files. Trusted tools may inspect files
+internally to do their work.
 Directory listings, file discovery and Git status may show names of
 files that the model cannot read or change. A name grants no access.
+
+Configured [Port commands](PORT.md#optional-commands-and-baseline) and
+[Merge checks](merge.md#checks-and-limits) run with the executing account's
+permissions. File grants cannot restrict what these processes read, write
+or include in their output. Even a command declared `writes = false` can
+run project code. Session and workflow records use separate storage.
 
 Accept absolute directory entries. For local workspaces, resolve relative
 entries in either default file against the launch directory, even when

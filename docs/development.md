@@ -1,11 +1,10 @@
 # Development
 
-See the [specification](SPEC.md) for behavior and the [plan](PLAN.md) for open work.
-Run `python -m unittest discover -s tests -v`
-for the offline suite. Network tests use temporary loopback servers.
-
-For browser changes, also run the [desktop checks](../mundane/browser/README.md#implementation-and-testing).
-Run both Python suites without site packages from the checkout.
+See the [specification](SPEC.md) for expected behavior. Run both offline
+suites from the checkout with Python 3.11 or later, Git and no site
+packages. Network tests use temporary loopback servers. For browser changes,
+also run the [desktop checks](../mundane/browser/README.md#implementation-and-testing).
+For migration changes, cover the [Port regression scenarios](PORT.md#regression-scenarios).
 
 ```sh
 python -B -S -m unittest discover -s tests -q
@@ -22,6 +21,13 @@ To try chat without a model or credentials, run `python tests/fake_provider.py`.
 In a second terminal at the repo root, run the chat command it prints.
 The [interactive walkthrough](../tests/UX.md) covers edit approvals, slow
 replies and how to script other sessions.
+
+## What still needs live verification
+
+- Loopback tests exercise 250k, 500k and 1M token windows. Check summary
+  quality and supported output limits with a provider serving those sizes.
+- [Service tests](../tests/test_services.py) use fixtures and dummy credentials.
+  Verify authentication, permissions and API behavior on the deployments you use.
 
 ## Disposable workspaces
 
@@ -50,6 +56,17 @@ forced process kill may leave that directory behind. Check `.scratch/`
 for the specific run before removing anything. Keep intentional results
 outside the run directory.
 
+## Design conventions
+
+- Use the standard library, Git and the system SSH client. Prefer ordinary
+  functions, dataclasses, lists and dictionaries. Keep each module focused.
+- Process turns and tool calls sequentially within each chat. The browser
+  can schedule [separate read-only chats](concurrent-chats.md) in parallel.
+- Register each command's tools explicitly by name. Share the conversation
+  loop, [permission checks](SPEC.md#directory-permissions), argument
+  validation and authenticated HTTP code. Keep endpoint paths and response
+  parsing in each service module.
+
 ## Where to start reading
 
 Start at [main](../mundane/__main__.py). [Configuration](../mundane/config.py)
@@ -58,7 +75,7 @@ on the workspace host. Follow the command you want to change.
 
 | Command | Path through the code |
 | --- | --- |
-| `doctor` | [Model discovery](../mundane/models.py) lists the primary endpoint's model IDs. [Client probes](../mundane/client.py) check tool calls without opening a workspace. |
+| `doctor` | [Model discovery](../mundane/models.py) lists model IDs. The default [model probe](../mundane/client.py) checks tool calls without opening a workspace. [Setup checks](../mundane/checks.py) handle SSH, services and `--all`. |
 | `chat` | [Chat](../mundane/chat.py) prepares tools and runs a turn. [Commands](../mundane/commands.py) handle slash input. [Sessions](../mundane/sessions.py) manage conversation state and [snapshots](../mundane/snapshots.py) encode it for storage. |
 | `review` | [Workspace setup](../mundane/workspace.py) pins two commits. [Review](../mundane/review.py) builds the read-only turn. [Review tools](../mundane/tools/review.py) expose only committed evidence to a single turn. |
 | `merge` | [Merge CLI](../mundane/merge/cli.py) selects the workflow. The [engine](../mundane/merge/engine.py) manages analysis and saved plans. [Changes](../mundane/merge/changes.py) handles drafts, approvals and recovery. |
@@ -66,8 +83,9 @@ on the workspace host. Follow the command you want to change.
 
 The optional [desktop interface](../mundane/browser/README.md) calls the
 same chat, review, Merge and Port code. Keep browser-specific code, tests
-and assets under `mundane/browser/`. [Interaction](../mundane/interaction.py)
-routes feedback and cancellation without a dependency on the browser.
+and assets under `mundane/browser/`. Keep the CLI usable without that package
+and leave browser assets out of the SSH worker. [Interaction](../mundane/interaction.py)
+routes feedback and cancellation without importing the browser.
 When adding a migration question, give the [prompt](../mundane/port/questions.py)
 a kind at the workflow call site. The terminal formats its instructions
 and the [dashboard](../mundane/browser/static/port-prompts.js) picks the controls.
@@ -103,10 +121,25 @@ how a mode limits its tools.
 | --- | --- | --- |
 | Working tree | [FileInfo](../mundane/tools/filesystem.py) uses `Access` for scoped paths | `chat_definitions`, filtered by `chat_tools` |
 | Commit review | [ReadFile](../mundane/tools/review.py) uses `Repository` for committed content | `review_tools` |
-| Service | [ReadGitLabFile](../mundane/tools/gitlab.py) implements `read(args)` with a configured client | Module `TOOLS` list and, for a new service, [service_tools](../mundane/tools/remote.py) |
+| Service | [ReadGitLabFile](../mundane/tools/gitlab.py) implements `read(args)` with a configured client | Service module's `TOOLS` list |
 
 Use a lowercase name with underscores. Give the input dataclass concrete
 `str`, `int` or `bool` annotations. [Tool.schema](../mundane/tools/__init__.py)
 reads those types directly, so avoid quoted or postponed annotations.
 For edits, set `writes = True` and use [write_target and apply_change](../mundane/tools/edits.py)
 to enforce the configured paths and approval policy.
+
+For a new service, register its module in `service_tools` and its read-only
+probe in `CHECK_ROUTES` in [remote.py](../mundane/tools/remote.py). The route
+keys define the accepted service names. Validate the response in
+`check_service` using `IDENTITY_TEXT_FIELDS` for account fields or an explicit
+check for other formats. Add the [browser label](../mundane/browser/static/tools.js)
+and [probe tests](../tests/test_services.py) for valid, denied and unexpected
+replies. Check [CLI selection and output](../tests/test_setup.py) too.
+
+Test schemas and execution together with the tool enabled and disabled in
+native and translated modes. For workspace tools, exercise local and packaged
+SSH runs, denied paths, long lines, CRLF and stale cursors where applicable.
+Check cancellation and history replay. Mock service responses. Measure the
+extra prompt tokens on questions that never call the tool. See the
+[search experiment and tool proposals](tool-ideas.md) for examples.

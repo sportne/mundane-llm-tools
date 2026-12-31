@@ -50,9 +50,14 @@ the checkout directory. Set your model endpoint and ID, SSH alias and
 absolute remote repository path. The sample's `127.0.0.1` refers to the
 computer running Mundane. For a Windows host, try
 `workspace = "C:/Projects/my-app"` and `python = "python"` if that is the
-command you verified above.
+command you verified above. If `python` is too old, try `py -3 --version`
+on the host and set `python = "py -3"` if it selects Python 3.11 or later.
+Check the grant paths in the TOML before connecting. The first command
+needs no model. It reports the worker version, root counts, write policy
+and availability of Git tools.
 
 ```sh
+python -m mundane doctor --ssh --config ../remote.toml
 python -m mundane chat --ssh --config ../remote.toml
 ```
 
@@ -60,9 +65,12 @@ Check the host and path in the startup message. Try this request.
 
 > What files have uncommitted changes? Use `git_status` and summarize the working tree.
 
-Type `/exit` to finish. The CLI loads only the selected local TOML file.
-With `--ssh`, `"."` grants reads under the remote workspace. Omitting
-`--ssh` would run locally and interpret the sample's `"."` beside the TOML.
+Type `/exit` to finish. At the unsaved chat prompt, type `save` to keep
+the conversation locally or `discard` to leave without saving.
+
+Both commands load only the selected local TOML file. With `--ssh`,
+`"."` grants reads under the remote workspace. Omitting `--ssh` from chat
+would run locally and interpret the sample's `"."` beside the TOML.
 
 To try an edit, set `writable_dirs = ["src"]` if the project has a `src`
 directory. Restart chat, request a small change and review the diff on
@@ -92,10 +100,11 @@ python -m mundane merge --ssh --config ../remote.toml --branches main HEAD
 python -m mundane.browser --ssh --config ../remote.toml
 ```
 
-Choose **Merge** and select the plan. For a merge already in progress use
-`--active` instead of `--branches main HEAD`. For a [transfer](../../docs/merge.md),
-select **Transfer changes**. Paste a diff or specify files in the remote
-workspace. Saving requires write access and your approval for each file.
+Choose **Merge** and open the plan under **Saved plans**. For a merge
+already in progress use `--active` instead of `--branches main HEAD`.
+For a [transfer](../../docs/merge.md), choose **New plan** → **Transfer changes**.
+Paste a diff or specify files in the remote workspace. Saving requires
+write access and your approval for each file.
 
 See [where operations run](../../docs/configuration.md#where-ssh-operations-run)
 and [how to recover after a disconnect](../../docs/configuration.md#ssh-connection-recovery).

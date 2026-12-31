@@ -9,12 +9,13 @@ uses the [home and project settings](configuration.md#local-overrides).
 | Command | What it checks |
 | --- | --- |
 | `python -m mundane doctor` | Requests a diagnostic tool call from the configured model, including its translator if enabled. |
-| `python -m mundane doctor --ssh` | Starts the SSH worker, reports its Python version, effective grants and Git tool availability. |
+| `python -m mundane doctor --ssh` | Starts the SSH worker, reports its Python version, counts of readable and writable roots and Git tool availability. |
 | `python -m mundane doctor --service jira` | Makes a read-only request to one configured service. Substitute `gitlab`, `bitbucket`, `confluence` or `sonarqube` as needed. |
 | `python -m mundane doctor --services` | Checks each configured service. The browser offers the same probes under **Tools** → **Check**. |
 | `python -m mundane doctor --all` | Checks history settings, the workspace, configured services and the model. Uses SSH when `[ssh]` is present, otherwise the local workspace. |
 
-The model probe sends a small request that may incur charges. Separate
+Choose one check per command. You cannot combine `--all` and `--ssh`.
+The model probe may incur charges. Separate
 SSH and service checks need no model. Workspace checks accept
 `--workspace PATH`, read the configured grants and inspect available
 tools without trying an edit. A write grant alone cannot guarantee that
@@ -43,12 +44,13 @@ host, workspace or configuration paths.
 | Invalid TOML | Inspect the indicated file, line and preceding lines for missing quotes, duplicate keys and misplaced table headers. Save as UTF-8. |
 | Local workspace warning | Add `--ssh` to your usual command to use the remote workspace. If you meant to work locally, verify the local grants before editing. |
 | Directory access denied | Check that the path is inside both the workspace and a [grant](configuration.md#workspace-and-directory-permissions). A custom config can change where relative grants start. |
-| No edit tools | Check `/tools`, writable roots and approval. With `always`, stdin and stderr must be terminals. |
+| No edit tools | Check `/tools` or the browser’s **Tools** panel, writable roots and approval. In CLI chat with `always`, stdin and stderr must be terminals. Additional browser chats under `--parallel-chats` are read-only. |
+| Git reports an unknown `--attr-source` option | Upgrade Git on the workspace host for commit review. The SSH setup check reports Git tool availability without testing this option. See the [remote version check](../examples/ssh-workspace/README.md#check-ssh-access). |
 | No changes in the permitted scope | Check both revisions and readable roots. Review ignores uncommitted changes. |
 | SSH connection timed out | Check that the host is reachable with your OpenSSH settings. For slow connections check `model.connect_timeout_seconds`. |
 | SSH host key verification failed | Confirm the server fingerprint with its administrator before trusting the host. Investigate unexpected key changes. |
 | SSH authentication denied | Use the same SSH alias and account as Mundane. Check the selected key, agent and any required SSH certificate. [Test noninteractive access](../examples/ssh-workspace/README.md#check-ssh-access). |
-| SSH worker cannot find Python | Set `ssh.python` to `python3`, `python` or `py -3`. Verify that command runs Python 3.11 or newer on the remote host. |
+| SSH worker cannot find Python or requires a newer version | Set `ssh.python` to `python3`, `python` or `py -3`. Verify that command runs Python 3.11 or newer on the remote host. |
 | Invalid SSH worker reply at startup | Check whether a remote shell startup script prints a greeting. Keep standard output clear for noninteractive SSH commands. |
 | Missing model key | Check that `api_key_env` names a populated environment variable in the process launching Mundane. Keep the key itself out of TOML. |
 | Service disabled | Set `token_env` to the environment variable name. Check that it is populated in the process launching Mundane, then restart. |
@@ -56,17 +58,18 @@ host, workspace or configuration paths.
 | HTTP 407 | The proxy requires authentication. Check the proxy settings and credentials available to the local process running Mundane. |
 | HTTP 404, redirect or unexpected HTML | Use the service base URL including any deployment path. Omit route suffixes such as `/api/v4`. Check for an interactive login page or a proxy redirect. |
 | TLS certificate verification failed | Check the hostname, certificate dates, local clock and server certificate chain. For an internal CA, verify that the Python installation running Mundane trusts the issuer. |
-| SSH worker reply timed out | A worker exchange exceeded `model.timeout_seconds`. Check the remote operation and network latency. |
-| SSH connection lost | Chat and review retry interrupted reads up to `model.retries` times. For port, [verify the operation before resuming](configuration.md#ssh-connection-recovery). |
-| Port exited with work outstanding | Check the printed report for blocked components and pending integration review. Use the same workspace and config with [`--resume NAME`](../examples/port/README.md#approve-a-component). |
-| Write outcome unknown | Read the same path before editing again. The remote edit may have succeeded. Mundane never retries it automatically. |
+| SSH worker reply timed out | Check the remote operation and network latency. [Worker timeouts](configuration.md#ssh-connection-recovery) allow extra time for Merge evidence collection and approved checks. |
+| SSH connection lost | Chat, review and Merge retry interrupted reads up to `model.retries` times, except a timed-out Merge collection. Verify interrupted commands before resuming. |
+| Port exited with work outstanding | Check the report for blocked or unresolved components and pending integration review. Follow the [recovery steps](PORT.md#pause-repair-and-resume) for that status with the same workspace and config. |
+| Write outcome unknown | The remote edit may have succeeded. In chat, use `read_file` on the same path. For Merge, reopen the plan. For Port, verify the destination and resume the migration. See [SSH recovery](configuration.md#ssh-connection-recovery). |
 
 ## Activity and traces
 
-On a terminal, an animated line shows the current wait. Tool names,
-target paths and retry notices stay in the terminal history. Scroll back
-using your terminal's controls. Redirected stderr gets plain activity lines.
-Redirect stdout to save just the answers or review report.
+Fixed terminal chat shows up to three recent activity entries in a
+temporary footer. Run `python -m mundane chat --no-fixed` to keep tool
+names, target paths and retry notices in terminal scrollback. Redirected
+stderr gets plain activity lines. Redirect stdout to save just the answers
+or review report.
 
 For [SSH workspaces](configuration.md#ssh-workspaces), the spinner stops
 while you review the diff. After approval, `Saving remote file` means the
@@ -102,8 +105,11 @@ take longer. Set `connect_timeout_seconds` and `timeout_seconds` separately
 in `[model]` and `[translator]`. CLI overrides apply to the primary model.
 Service tools use 10 seconds for connection setup and 30 seconds thereafter.
 
-Mundane retries transient failures twice, with increasing randomized delays.
-It reports the reason and wait on stderr. A model may charge for a request
-even if its response was lost. Use `--retries 0` to disable primary model
+By default Mundane retries transient failures twice, with increasing
+randomized delays. It reports the reason and wait on stderr. If a
+[stream](configuration.md#streaming-in-interactive-chat) breaks after a
+successful HTTP response begins, Mundane ends the turn without retrying.
+A provider may charge for a request even if its response was lost.
+Use `--retries 0` to disable primary model
 retries and `retries = 0` in `[translator]` to disable translator retries.
 Use `--max-rounds` to change the default 20 model rounds per turn.

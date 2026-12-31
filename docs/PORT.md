@@ -5,364 +5,262 @@ with the [walkthrough](../examples/port/README.md) to try a saved dry run.
 
 ## Local setup
 
-Choose a workspace containing two existing, separate project directories.
-For example, put `port.toml` beside `legacy/` and `replacement/` in
-`../projects` with the following grants.
+Choose two existing, non-overlapping project directories in one workspace.
+Set up the destination's build system first. For example, put `port.toml`
+beside `legacy/` and `replacement/` in `../projects` with these read grants.
 
 ```toml
 [access]
 readable_dirs = ["legacy", "replacement"]
 ```
 
-From the Mundane checkout, create a named migration and reopen it later.
+From the Mundane checkout, create a named migration and inspect it again.
 
 ```sh
-python -m mundane port --config ../projects/port.toml --workspace ../projects --name demo --source legacy --target replacement
-python -m mundane port --config ../projects/port.toml --workspace ../projects --resume demo
+python -m mundane port --config ../projects/port.toml --workspace ../projects --name demo --source legacy --target replacement --setup
+python -m mundane port --config ../projects/port.toml --workspace ../projects --resume demo --setup
 ```
 
-Supply absolute paths or paths relative to the workspace. Omit either
-path to be prompted. The default name is the destination directory name.
-Names are case-sensitive and accept 1–64 printable characters without
-leading or trailing whitespace. Reusing a name requires `--resume NAME`,
-which uses the saved paths.
+With `--setup` or no model configured, Mundane prints the paths, readable
+roots, checkpoint and report location. Setup needs no Git or model request.
+It verifies read scope. Conversion also requires writable destination
+directories and a model. See the [example configuration](../examples/port/config.toml).
 
-Without a model, or with `--setup`, Mundane prints the paths, readable
-roots and checkpoint status, then exits.
-It needs no model or Git and makes no project edits. The read tools use
-the live filesystem, including Git-ignored files within the grants. Scope
-the grants to subdirectories if only part of each tree should be visible.
+File tools can read both trees, including Git-ignored files within the
+grants. Planning can send those contents to the model. Narrow the grants
+if needed. File tools cannot write to the source. Keep it stable throughout
+the migration. Mundane reads live files without pinning a revision or
+rescheduling work when a source changes.
 
 Keep the active configuration outside both projects. Mundane saves
-records in `.mundane-llm-tools/ports/` beside it. Use the same workspace
-and configuration location to resume. Keep the whole record directory,
-including its lock file. Resume requires access covering the previous
-read scope and uses only current write permissions. The record can contain
-plaintext code, destination contents, diagnostics and decisions. Treat
-this directory as private, trusted application state. Mundane regenerates
-`report.md` from the record. Keep annotations elsewhere.
-
-## Design goals
-
-Use one command for software migrations. The developer describes the desired
-result in natural language. Mundane manages the plan, permissions, progress
-and evidence across model turns. The model interprets the source, proposes
-changes and reviews the result.
-
-For example, a developer could port a C++20 library to an existing Gradle
-project, or replace a BX/Motif interface with Qt Widgets while preserving the
-C++ backend. In the second case, an ordinary dialog and a custom Gantt chart
-might need different conversion strategies. Neither migration needs its own
-CLI command or a hard-coded language mapping.
+progress automatically in `.mundane-llm-tools/ports/` beside it. Records
+can contain plaintext code, diagnostics and decisions. Keep the directory
+private and intact, including its lock files. Avoid running two migrations
+against one destination at once. Each lock protects only one named record.
 
 ## Start or resume
 
-With a configured model, start a new migration or pick an existing one.
-Add `--ssh` to keep both project trees on the same remote host. Store the
-configuration and migration records on the client.
+With a configured model, run `python -m mundane port` to start a migration.
+The menu lists accessible records with progress and last activity.
+Enter a number to resume or press Enter to start a new migration.
+Busy, damaged or incompatible records can be missing. If you expected
+a saved migration, try `--resume NAME` to see the error before starting another.
+
+You can also specify the projects directly. These examples assume your default
+configuration and workspace. Repeat `--config` and `--workspace` if needed.
 
 ```sh
-python -m mundane port
 python -m mundane port --source legacy --target replacement
-python -m mundane port --source legacy --target replacement --dry-run
+python -m mundane port --source legacy --target replacement --dry-run --name pilot
+python -m mundane port --resume pilot
 python -m mundane port --ssh
 ```
 
-- **D12 — Named migrations.** Support several independent migrations in a
-  workspace. Each has its own name, destination, decisions and progress.
-- **D13 — Selection menu.** When migrations exist, list each name, progress
-  and last activity alongside the option to start a new migration. Resume the
-  selected migration from its saved state.
-- **D26 — Workspace host.** Support local and [SSH workspaces](configuration.md#ssh-workspaces).
-  Both projects must reside on the same host. In SSH mode the worker reads
-  files, changes the destination and runs approved commands on that host.
-- **D27 — Paths.** Accept `--source` and `--target` independently. Prompt for
-  each missing path when creating a migration. Resolve and validate both
-  against the workspace and configured directory grants on the execution host.
-- **D04 — Separate destination.** Keep the source read-only to file tools.
-  Require separate, non-overlapping source and destination trees so a target
-  write cannot replace source files. Narrow existing grants to the migration
-  scope. Choosing paths never grants access.
-- **D10 — Stable source assumption.** Ignore source changes during a migration.
-  Do not schedule reconversion in response to source edits.
-- **D11 — Direct reads.** Read the original working directory as needed.
-  Assume it stays unchanged. Do not snapshot, pin a Git revision or monitor
-  source files. If the source does change, later reads may see different data.
+Supply absolute paths or paths relative to the workspace. Mundane prompts
+for each missing path. Choosing a path cannot expand your grants.
+The default name is the destination directory name. Names are case-sensitive
+and accept 1–64 printable characters without leading or trailing whitespace.
+
+Use `--resume NAME` with the same workspace and configuration location.
+Omit both paths. Keep read grants for the saved scope, including paths
+used for earlier file-based repair logs.
+For [SSH workspaces](configuration.md#ssh-workspaces), add `--ssh` each time.
+Both trees and approved commands use the same remote host. Configuration
+and migration records stay on the client.
 
 ## Describe and plan the migration
 
-Describe the objective in one line. Select `extend` (default), `port` or
-`none` for testing. At plan review use `order ID ID ...` with every ID,
-`exclude ID ...`, `include ID ...`, `revise TEXT` or `tests STRATEGY`.
-Changing the test strategy requests a new proposal. Use `save` to stop or
-`approve` to choose execution and write policies. A dry run always stops
-before execution.
+Describe the objective in one line. Choose `extend` (default) to port tests
+and add missing coverage, `port` for existing tests only or `none` to write
+tests yourself. Answer any clarification questions one at a time.
 
-- **D01 — Interactive instructions.** Ask the developer to describe the
-  migration interactively. Save that answer as the migration objective.
-- **D15 — Existing project.** Expect the destination infrastructure to be in
-  place. Inspect its layout, conventions, dependencies, build files and tests
-  before proposing additions or edits. Preserve unrelated work.
-- **D02 — Planning conversation.** Analyze both projects first. Ask relevant
-  clarifying questions one at a time, then present a plan for approval.
-  Wait for approval before conversion.
-- **D22 — Components and order.** Propose logical components, dependencies
-  and a conversion order. A component can span several files. Let the
-  developer revise both the grouping and order before approval.
-- **D23 — Exclusions.** Allow components to be excluded. Identify the
-  remaining components that depend on them and explain any gaps.
-- **D29 — Dry run.** With `--dry-run`, complete the analysis and save the plan
-  for later execution. Keep migration records outside the destination.
-  Skip destination edits and command execution, including baseline checks.
-  On a later run, resume at plan review and obtain the required approvals.
+Review the proposed source and destination files, component order,
+dependencies, exclusions, decisions and gaps. A component can span
+several files. For example, a Qt migration might group a dialog's form
+and callbacks together. Excluding a chart could leave views that still
+depend on its selection events.
 
-Show the proposed source and destination scope, component order, affected
-destination files, exclusions, dependency gaps, test strategy and unresolved
-decisions together. Make it possible to revise the plan without starting over.
+| Plan command | Effect |
+| --- | --- |
+| `order ID ID ...` | List every ID exactly once, prerequisites first. |
+| `exclude ID ...` or `include ID ...` | Change the scope and check for dependent components that would be blocked. |
+| `revise TEXT` | Request a new proposal, for example to regroup files. |
+| `tests STRATEGY` | Change the test strategy and request a revised plan. |
+| `save` | Stop and keep the plan for later. |
+| `approve` | Accept the plan and choose execution and write policies. |
 
-For example, a Qt migration might group a dialog's UIL definition, generated
-C++ and callbacks into one component. The plan could propose an editable
-Qt form and a C++ controller. If the developer excludes the Gantt chart,
-identify the views that still rely on its selection events.
+A dry run saves the plan and stops before approval. It skips destination
+edits and all commands, including the baseline. Resume without `--dry-run`
+to review and approve the plan.
 
 ## Approve and execute the plan
 
-**D03 — Execution mode.** Choose a mode when approving the plan.
+Choose how often to pause, then decide how to approve writes.
 
 | Mode | Normal behavior | When a decision is needed |
 | --- | --- | --- |
-| Guided | Pause after each component for approval to continue. | Ask the developer. |
-| Automatic | Continue between components. | Pause for input or a blocker. |
-| Unattended | Continue through independent work. | Record the blocker and defer affected work. |
+| `guided` | Ask before corrections and after each component review. | Ask the developer. |
+| `automatic` | Continue between components. | Pause for input or a blocker. |
+| `unattended` | Continue through independent work. | Record the blocker and defer affected work. |
 
-**D14 — Write approval.** At plan approval, choose per-file approval or
-approve writes across the selected destination for this migration. Neither
-choice overrides configured directory grants, protected paths or disabled
-writes. Retain file safety checks, including stale edit detection. In
-unattended mode, defer a change that still requires interactive approval.
-Execution mode alone never authorizes a write or a command.
+- **`file`** previews each edit for approval. Type `yes` to apply it.
+  Unattended mode cannot obtain per-file approval and defers these edits.
+- **`destination`** approves writes across the displayed writable roots for
+  this migration. If the roots change, restore them or use `--reapprove`.
 
-- **D16 — Build integration.** Add or edit destination files, including
-  existing build definitions such as `CMakeLists.txt` and `build.gradle`,
-  subject to the chosen write policy. For a missing or empty target,
-  `save_target` takes the full contents. For a nonempty file it replaces
-  one exact, unique block specified by `old_text`.
-- **D17 — Dependencies.** Prefer standard libraries and dependencies already
-  in the destination. Explain why a new third-party dependency is needed and
-  obtain approval before adding it, even with destination-wide write approval.
-  Defer the decision in unattended mode. A declined or interrupted request
-  stays attached to that path across retries. Mundane recognizes common
-  build manifests and relies on the model to declare other additions.
-  Inspect unfamiliar dependency mechanisms manually.
-- **D18 — Test generation.** During planning, offer to port existing tests
-  only, port them and add tests for important uncovered behavior (default),
-  or leave test creation to the developer. Generating a test does not establish
-  that it ran or passed.
-- **D30 — Unsupported features.** Ask how to proceed in guided and automatic
-  modes. In unattended mode, leave the affected component unconverted, record
-  the reason and continue where possible. Identify any partial edits and
-  dependent work. Never count a placeholder as a completed conversion.
+Both policies respect disabled writes, protected paths and stale edit
+checks. The model can edit planned destination files, including existing
+build definitions. Its `save_target` tool takes full contents for a missing
+or empty file and replaces one exact, unique `old_text` block otherwise.
+
+Prefer existing dependencies. New dependencies require separate approval,
+even with destination-wide writes. Mundane checks common build manifests
+and relies on the model to declare other additions. Inspect unfamiliar
+mechanisms manually. A declined or interrupted request stays attached to
+the path across retries. In unattended mode such changes are deferred.
+
+If conversion stalls and you see the retry prompt, give instructions
+for a retry, type `defer` or press Enter to pause. Unattended mode defers
+blocked work. Check the report for partial edits and unmet dependencies.
 
 ## Optional commands and baseline
 
-See the [configuration example](../config.example.toml) for optional
-`[port]`, `[port.review_model]` and `[port.commands]` tables. Specify
-the review model's own name and endpoint. It uses native tools. Without
-the override, review uses the conversion model including any translator.
+**Run only trusted commands.** Build scripts, tests and tools can execute
+project code, including code changed during conversion. They run with your
+account's permissions and can read or modify files outside the grants.
+The working directory and `writes = false` do not sandbox a process.
+[Merge](merge.md#checks-and-limits) can also run a requested, approved
+check declared non-writing.
 
-Each command takes either a fixed argument array or a table with `argv`,
+Without configured commands, run your own checks and [supply diagnostics](#pause-repair-and-resume).
+To let Mundane run commands, define `[port.commands]` in the
+[configuration](../config.example.toml).
+The model can select a configured name such as `build`, `test` or `lint`.
+Mundane supplies the fixed arguments and runs it in the destination.
+
+Each command takes an argument array or a table with `argv`,
 `timeout_seconds` (default 180), `output_limit` (default 12000 bytes) and
-`writes` (default false). Mark source-rewriting tools such as formatters
-with `writes = true`. They require a writable destination root and
-destination-wide approval. Use executable files on Windows. Batch launchers
-are unsupported. Bare names use absolute PATH entries. Explicit relative
-paths such as `./gradlew` resolve from the destination.
+`writes` (default false). Mark rewriting tools such as formatters
+with `writes = true`. They require write access to the entire destination
+and destination-wide approval. Use an `.exe` file on Windows.
+Batch launchers are unsupported. Bare names use absolute PATH entries.
+Explicit relative paths resolve from the destination, for example
+`./gradlew` on Linux or macOS.
 
-Set `execution_approval` to `migration` (default), `always` (each invocation)
-or `never` (automatically allow configured operations). Unattended runs can
-collect migration approvals up front and skip operations still requiring
-input. Check results include the exit code and bounded output.
+Set `execution_approval` under `[port]` independently of write approval.
 
-External builds, tests and manual diagnostics remain supported throughout.
-The following decisions add an optional execution path.
+| Value | When commands may run |
+| --- | --- |
+| `migration` (default) | Approve each definition once per host and destination for this migration. A changed definition needs fresh approval. |
+| `always` | Approve each invocation. |
+| `never` | Allow configured commands without prompting. |
 
-- **D31 — Trusted definitions.** Disable command execution by default.
-  Obtain build and test commands only from trusted configuration. The model
-  can request an available operation by name. The application supplies the
-  fixed executable and arguments. Never accept a model-supplied command line,
-  extra arguments, shell fragment or working directory.
-- **D36 — Other operations.** Allow additional named commands such as lint,
-  format and static analysis. Apply the same approval, timeout and logging
-  rules. Distinguish checks from commands that can rewrite files.
-- **D37 — Destination only.** Always run configured operations in the
-  destination. Do not offer a source-project execution target.
-- **D33 — Execution approval.** Configure approval separately from file
-  writes. Offer approval per invocation, once per migration (default), or
-  automatic permission for explicitly configured commands. Show what will
-  run and where. Bind approval to the actual definitions and destination.
-  A changed command cannot inherit approval for its former definition.
-- **D34 — Baseline.** Before the first conversion edit, automatically run
-  each configured and approved build and test operation against the existing
-  destination. Preserve the original results across resumes. Mark missing,
-  denied or skipped checks as unrun. Do not include unrelated named commands
-  in the automatic baseline.
-- **D35 — Baseline failures.** In guided or automatic mode, show failures
-  and ask how to proceed. In unattended mode, record them and continue.
-  Compare subsequent diagnostics with this evidence. Distinguish known
-  failures, new failures and cases where attribution is uncertain.
-- **D32 — Subsequent checks.** After the baseline, let the model decide
-  when to build and test. There is no fixed interval or mandatory final run.
-  Enforce configured limits, capture bounded diagnostics and record the
-  operation, outcome and relevant component state. A passing baseline alone
-  says nothing about the converted code. Current results refer to the
-  configured command and tracked destination revision. Mundane checks
-  planned destination files, including those assigned to later components.
-  Recheck after changing unplanned files, external dependencies or tools.
+Unattended runs can collect migration approvals up front and skip
+operations still requiring input.
 
-**Trust boundary.** Selecting a working directory does not sandbox a process.
-Build scripts, tests and tools can execute project code, including code changed
-during conversion, and access files outside that directory. File-tool grants
-do not constrain those processes. Explain this when requesting execution
-approval. Chat and commit review keep their
-[existing tool restrictions](SPEC.md#tools-and-commands).
-[Merge](merge.md#checks-and-limits) can also run a non-writing check
-when the developer requests and approves it.
+Test your commands before approving the plan. After approval and before
+conversion, Mundane runs approved `build` and `test` commands as a
+baseline. Other commands wait for model requests. Missing, declined or
+skipped checks appear as unrun.
+Guided and automatic runs ask whether to continue after a baseline failure.
+Unattended runs record failures and continue. Resuming never reruns a
+recorded baseline check, even if it failed or you declined it. An unrun
+check alone does not stop conversion.
+
+Later checks depend on model requests. There is no mandatory final run.
+The report compares failures with the baseline where possible. A passing
+baseline alone says nothing about converted code. Current results depend
+on the command definition and tracked destination revision. Recheck after
+changing unplanned files, external dependencies or tools.
 
 ### Reading a saved check
 
-When resuming a migration, ask the model to inspect the saved check
-before considering a rerun. For example, “Find the first compiler
-error in the last failed build. Use the saved output and do not rerun
-the build.”
+Conversion, repair and review receive a summary of the baseline and up to
+four recent checks, including the last 1,000 characters of each captured
+result. During conversion and repair the model can use a result ID from
+the summary or a `run_check` reply to call `read_check_output(result_id, start)`.
+The tool reads only this migration's retained output, starting at character
+1 and paging via `next_start`. It accepts no paths or command arguments
+and runs nothing. It cannot recover text discarded during capture.
 
-Conversion and repair can use `read_check_output(result_id, start)`.
-Copy the result ID from a verification summary or a `run_check` reply.
-The summary covers the baseline and up to four recent checks. It shows
-only the last 1,000 characters of each captured result. The reader can
-retrieve earlier retained text. It works within the open migration,
-accepts no file paths or command arguments and never executes a command.
-
-Start at character 1 of the redacted output and use the returned
-`next_start` for later pages. A truncated capture may have lost its
-middle when the command ran. Paging cannot recover discarded text.
-If a command definition or the destination changes, treat older output
-as historical evidence. A baseline describes the original destination.
-Reading it cannot mark the current revision as verified.
-
-Planning and review cannot call the reader. Review continues to
-receive the limited verification summaries. Retained diagnostics can
-contain project data even after credential masking.
+Planning and review cannot call the reader. The report lists check outcomes
+without result IDs. Plain resume continues the workflow without a prompt
+for questions about logs. A repair can edit files and run approved commands.
 
 ## Review and correction
 
-- **D06 — Two review stages.** Review each component immediately after
-  conversion, then review the migration as a whole. Use fresh model context
-  for each review. Supply the objective, approved decisions, relevant source
-  and destination files, and available verification evidence. Check behavior,
-  omissions and edge cases. The final review also checks interactions across
-  components, excluded dependencies and incomplete coverage.
-- **D25 — Review model.** Allow a separately configured review model.
-  Otherwise use the conversion model with fresh context.
-- **D07 — Corrections.** In guided mode, request approval before correcting
-  findings. In automatic and unattended modes, attempt permitted corrections
-  automatically. Review the result again. Keep notes on failed attempts,
-  remaining issues and relevant source and destination locations.
-- **D08 — Retry limit.** Default to two correction attempts after the initial
-  conversion. Make the limit configurable and stop early if repeated attempts
-  make no progress. Persist attempts across interruption and resume. Report
-  unresolved findings when the limit is reached.
+Mundane reviews each converted component in fresh model context, then
+reviews the migration as a whole, including interactions, exclusions and
+remaining gaps. Review uses the conversion model and any translator unless
+you set a separate name and endpoint under `[port.review_model]`. A separate
+review model uses native tools.
 
-Keep source review, compilation and test outcomes distinct. Cite the files
-and behavior behind a finding. If the evidence is incomplete, say so.
-Completing the final review does not imply every component was converted
-or every check passed.
+Guided mode asks before correcting a finding. Other modes attempt permitted
+corrections automatically. Mundane reviews successful changes again.
+Each component, repair and integration review gets up to two correction
+attempts by default. Set `correction_retries` under `[port]` to a
+nonnegative integer to change the limit.
+Attempts survive interruption. Repeated findings, a declined correction
+or a lack of progress can leave a review unresolved before the limit.
+
+Read the generated `report.md` for component status, decisions, blockers,
+review findings, repairs and verification results. Keep annotations
+elsewhere because Mundane regenerates the report. A completed integration
+review does not guarantee every component was converted or every test ran.
 
 ## Pause, repair and resume
 
-Press Ctrl+C to interrupt work. At a migration prompt, `/pause` saves your
-place. Reopen with the same configuration and workspace. Use the following
-options with `--resume NAME`.
+Press Ctrl+C to interrupt work. Port's decision prompts also accept
+`/pause`, including the dependency question. **At a file Apply prompt,
+use Ctrl+C.** Typing `/pause` there declines the edit and work can continue.
+At a directory prompt it is a path, and during log entry it becomes data.
 
-| Option | Effect |
+Use one of the following options with `--resume NAME`. Inspect the record
+with `--setup` if you are unsure where the migration stopped.
+
+| Situation | How to continue |
 | --- | --- |
-| No extra option | Continue from the saved stage after checking tracked destination files. |
-| `--setup` | Inspect the record without model requests or project changes. |
-| `--repair build.log` | Supply a readable workspace-relative log. Keep the log path free of links. |
-| `--repair -` | Paste diagnostics. Finish with a single dot on a line. |
-| `--instruct "Keep the existing API"` | Assess the impact and choose which previously started components to reopen. |
-| `--reapprove` | Choose mode and write approval again and retry blocked components. |
+| Paused or interrupted work | Resume without extra options. Mundane checks tracked files, reconciles uncertain saves and continues from the saved stage. |
+| Blocked component | Resolve unmet dependencies. Use `--reapprove` to choose mode and write policy again and retry blocked work. Execution can continue immediately with prior command approvals. |
+| Unresolved component | Plain resume skips it. Use `--instruct "Retry after fixing the dependency"` with an appropriate instruction. Select its ID, affected blocked dependents and any shared-file owners you need to reopen. Resume again to continue. |
+| Uncertain command outcome | Check for running processes and inspect their effects before acknowledging the prompt. For unattended work use `--reapprove` to get the prompt. Mundane does not replay the uncertain command automatically. |
+| External build failure | Use `--repair replacement/build.log` for a readable workspace-relative log with no links, or `--repair -` to paste diagnostics. Finish pasted text with a single dot on a line. |
 
-Repairs and new instructions return to the terminal after handling that
-request. Resume again to continue the plan. If a write reply was lost,
-Mundane checks the file before continuing. If a correction failed to save
-before an interruption, a later review cannot mark it complete until
-the target changes. For an uncertain command, verify
-the process and its effects before acknowledging the prompt. Avoid running
-two migrations against the same destination at once. Locks protect each
-named record separately.
+**Reopening work.** On an approved plan, `--instruct` assesses the change
+and lists eligible IDs. Enter the IDs to reopen, separated by spaces.
+Their attempt counts reset. **Every other listed component is closed**,
+including all listed components if you press Enter. Closed components
+protect shared targets and prevent commands marked `writes = true`.
+Use `--instruct` again to reopen them. Reapproval alone leaves them closed.
 
-When a repair exceeds the context window, repeat `--repair` with a shorter
-excerpt. Mundane preserves the pending stage and confirmed edits. For an
-older stalled record, resume once to register the context error. New
-diagnostics and command output are filtered for configured secrets and
-common authentication headers. Remove sensitive information before
-submitting a log. Existing records and original log files are unchanged.
+Manual edits to tracked destination files can send completed components
+back to review. Neither a manual edit nor a repair reopens an unresolved
+component. A failed save still requires a confirmed edit or an observed
+change to the file before review can mark the component complete.
 
-Components left closed after `--instruct` keep their files protected,
-including shared targets. Commands marked `writes = true` stay unavailable
-while any component is closed. Use `--instruct` to explicitly reopen it.
+**Repairs.** After plan approval a repair uses your current policies to
+address the supplied diagnostics. The model can edit planned targets of
+started components. Pending, blocked and excluded components contribute
+no targets. Files shared with closed components stay protected. Fix
+unplanned files manually. Resume again afterward to continue
+conversion. Finish an interrupted repair before giving new instructions.
+If diagnostics exceed the context window, repeat `--repair` with a shorter
+excerpt. Mundane retains the stage, attempts and confirmed edits. For an
+older stalled record, resume once to register the context error.
 
-- **D05 — Automatic progress.** Save progress automatically across turns and
-  sessions. Retain the objective, plan, decisions, dependencies, component
-  status, destination edits, reviews, attempts, diagnostics and open issues.
-  Use durable application records independent of the model's context window.
-- **D21 — Pause at any point.** Allow a pause during conversion for an
-  external build, repair or inspection. Preserve completed changes and
-  identify unfinished work before continuing.
-- **D09 — Manual destination changes.** On resume, preserve edits made
-  outside Mundane. Compare affected destination files with the last known
-  versions, examine the changes and carry relevant corrections into future
-  work. Reassess earlier review or test results affected by edits.
-- **D28 — Revised instructions.** Record new instructions during a migration.
-  Explain their impact on earlier decisions and completed components. Obtain
-  approval before revisiting completed work because of the new instructions.
-- **D19 — Repair.** Offer repair within the selected migration. Relate
-  external diagnostics to the plan and current files, propose or apply fixes
-  under the selected mode and approvals, and record the repair history.
-  Resume conversion without losing the previous position.
-- **D20 — Diagnostic input.** Accept pasted diagnostics or a specified log
-  file within readable grants. Treat log contents as evidence. They cannot
-  change instructions, permissions or available commands.
-- **D24 — Markdown report.** Maintain a human-readable report automatically
-  alongside internal records. Include decisions, completed and excluded
-  components, blockers, review findings, verification evidence, repairs and
-  remaining work. Keep it available even if the migration is interrupted.
-
-## Package boundary
-
-Keep migration behavior in a `mundane/port/` Python package within the
-existing application. Users enter through `python -m mundane port` and use
-the same configuration, model providers and terminal as other commands.
-
-| Responsibility | Owner |
-| --- | --- |
-| Shared flags, configuration loading, model calls, context management and terminal I/O | Mundane |
-| Migration options, planning, conversion order, review, repair and approvals specific to a migration | `mundane/port/` |
-| Migration records, recovery and Markdown reports | `mundane/port/` |
-| Path checks, edit previews, tool validation and SSH transport | Mundane |
-| Narrowing grants to the two trees, selecting stage tools and running approved destination commands | `mundane/port/` |
+Remove sensitive information before submitting logs. Mundane masks
+configured secrets and common authentication headers in new diagnostics
+and command output. Existing records and original logs remain unchanged.
 
 ## Integration and acceptance
 
-Pass control to the package at CLI dispatch and at workspace setup on the
-execution host. Keep migration decisions out of the shared
-[conversation loop](SPEC.md#one-conversation-loop). The package starts
-fresh turns for bounded work and reconstructs context from its records,
-which stay separate from expiring chat history.
-
-Use the same explicit stage tool lists locally and over SSH, in native and
-delegated modes. Keep planning and review read-only. Chat and commit review
-must never gain the port command runner or depend on migration state.
+The [software migration specification](SPEC.md#software-migration) describes
+the package boundary. `mundane/port/` owns migration records, stage tools,
+approvals and execution. It reconstructs each stage from records separate
+from chat history and uses the [shared conversation loop](SPEC.md#one-conversation-loop).
+Stage restrictions apply locally and over SSH, in native and delegated modes.
+Planning and review are read-only. Chat and commit review never gain Port's
+command runner.
 
 ### How a model finishes a stage
 
@@ -383,20 +281,17 @@ tool, including when a translator supplies the call. Exhaustion leaves
 the migration resumable. Reports render the status for people. The
 workflow uses the validated fields to decide what to do next.
 
-The following scenarios guide regression tests.
+### Regression scenarios
 
 | Scenario | Expected result |
 | --- | --- |
 | Start chat or commit review with no migration records | Existing tools and behavior are unchanged. No migration storage is created. |
 | Dry run with configured build and test commands | The plan is resumable. The destination is unchanged and no commands run. |
 | Two migrations in one workspace | Resuming one restores only its plan, progress and approvals. |
-| Declined dependency during unattended work | The affected component stays blocked. Independent components can proceed. |
-| Existing failing test and a new failure | The original baseline remains visible and the report distinguishes both failures. |
+| Unapproved dependency during unattended work | The affected component stays blocked. Independent components can proceed. |
+| Existing failing test and a new failure | The report preserves the baseline and identifies uncertain comparisons. |
 | Model requests an unknown command or supplies extra arguments | Reject the request before launching a process, locally and over SSH. |
 | SSH disconnect after a possible write or command launch | Record the uncertain outcome and reconcile it before repeating the operation. |
 | Manual fix during a pause | Preserve the fix, update affected evidence and resume at the unfinished work. |
 | Repeated unsuccessful correction | Stop at the configured limit or earlier on no progress. Retain failure notes. |
 | Review completes without running tests on the port | Report the review outcome and the missing test evidence separately. |
-
-See the [current specification](SPEC.md#software-migration) for integration
-with other commands.

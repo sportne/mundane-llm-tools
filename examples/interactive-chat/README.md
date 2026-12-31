@@ -26,7 +26,7 @@ python -m mundane chat --config .mundane/config.toml
 | Workspace and read grant | `my-app`, including its working files |
 | Write grant | `my-app/src` only, with a preview and approval for each change |
 | Outside scope | The sibling Mundane checkout and paths outside `my-app` |
-| Saved conversations | `my-app/.mundane/.mundane-llm-tools/` |
+| Saved conversations | `my-app/.mundane/.mundane-llm-tools/sessions/` |
 
 **To include home settings**, run `python -m mundane chat` in a trusted
 project. Mundane reads `~/.mundane/config.toml` first if present, then
@@ -94,4 +94,4 @@ automatically under the same name.
 If you started from the checkout, repeat that launch command with
 `--resume`. The standalone `chat.toml` stores plaintext conversations and
 tool results in `my-app/.mundane-llm-tools/sessions/`.
-[More on sessions](../../docs/interactive.md#chat-commands).
+[More on sessions](../../docs/interactive.md#continue-a-conversation).

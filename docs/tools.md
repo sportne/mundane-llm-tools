@@ -5,16 +5,20 @@ off with `/tools off search_text` and restore it with `/tools on search_text`.
 Use `all` in place of a name to change the entire list. In the browser,
 open **Tools** to change individual tools. Filter the list to enable or
 disable all matching tools together. Hidden tools keep their current
-settings. Clear the filter to change the entire list. These choices apply
-to chat until you change them or restart, including after loading another
-conversation.
+settings. Clear the filter to change the entire list.
+
+Tool choices stay with the open chat, even when you load another conversation.
+In a local browser workspace, **New chat** starts from the launch settings,
+so check **Tools** again if you disabled a tool. Additional chats in
+[parallel mode](concurrent-chats.md) are read-only. Over SSH, **New chat**
+clears the conversation and keeps your tool choices.
 
 Disabled tools cannot execute even if the model requests them. Earlier
 results remain in the conversation. Disabling `search_history` leaves
 recording unchanged. With every tool off, the primary answers directly
 and the selected translator resumes when you enable a tool. Enabling a
-tool cannot expand [configured grants](configuration.md). Review and
-migration have separate tool lists.
+tool cannot expand [configured grants](configuration.md). Review, Merge
+and Port have separate tool lists.
 
 | Task | Chat | Review |
 | --- | --- | --- |
@@ -88,8 +92,9 @@ you know the relevant directory or Git's argument list is too long.
 For `find_files`, a specific pattern such as `settings.toml` skips individual
 checks on nonmatching files. The directory and junction checks still apply.
 
-A staged diff reads the index. You can ask for the staged version of a
-file inside a readable directory even if its working copy is hard-linked.
+`git_diff` with `staged=true` shows changes in the index, even if the
+working copy in a readable directory is hard-linked. The diff can omit
+unchanged lines. Chat has no tool for reading an entire staged file.
 
 Review reads committed versions. It requires Git with `--attr-source` on
 the workspace host so an uncommitted `.gitattributes` cannot hide changes.
@@ -143,30 +148,15 @@ or [building a mode](../examples/adding-a-mode/README.md).
 
 ## Optional services for chat
 
-Add the sections you need. Use the instance URL including any deployment
+Copy the service sections you need from the [example config](../config.example.toml).
+Use the instance URL including any deployment
 subpath, without an API suffix. Supply read-only tokens through the named
 environment variables. Missing tokens disable only the affected service.
 
 ```toml
-[services.gitlab]
-base_url = "https://gitlab.example.internal"
-token_env = "GITLAB_API_TOKEN"
-
-[services.bitbucket]
-base_url = "https://bitbucket.example.internal"
-token_env = "BITBUCKET_API_TOKEN"
-
-[services.jira]
-base_url = "https://jira.example.internal"
-token_env = "JIRA_API_TOKEN"
-
 [services.confluence]
 base_url = "https://wiki.example.internal/confluence"
 token_env = "CONFLUENCE_API_TOKEN"
-
-[services.sonarqube]
-base_url = "https://sonar.example.internal"
-token_env = "SONAR_TOKEN"
 ```
 
 | Service | Available operations |
@@ -177,11 +167,11 @@ token_env = "SONAR_TOKEN"
 | [Confluence Data Center](https://developer.atlassian.com/server/confluence/rest/v9230/api-group-content-resource/) | Search with CQL, read pages including CDATA code blocks and retrieve UTF-8 text attachments |
 | [SonarQube Server](https://docs.sonarsource.com/sonarqube-server/extension-guide/web-api) | Find projects, search issues, inspect quality gates and measures, and explain rules |
 
-To trace a ticket to code, check that `/tools` lists `read_jira_issue`
-and `read_gitlab_file`. Substitute your issue, project, ref and path in
-this chat request.
+To trace a ticket to code, use `/tools` to check that `read_jira_issue`
+and `read_gitlab_file` are both on. Choose an issue with acceptance criteria
+in its description. The Jira reader omits comments and custom fields.
 
-> Read Jira STOCK-42. Compare its acceptance criteria with src/stock.py
+> Read Jira STOCK-42. Compare the criteria in its description with src/stock.py
 > on main in the GitLab project shop/orders. Would an order for the last
 > five units succeed? Cite the requirement and the exact file and line.
 
@@ -198,4 +188,6 @@ findings and can be restricted to new code.
 Remote results enter the conversation and can be sent to the configured
 models. Use trusted endpoints. Service responses are limited to 4 MB and
 redirects are refused. Attachments are read in memory. Saving text uses
-the normal file tools and write policy. Review and doctor use no service tools.
+the normal file tools and write policy. Review and doctor give the model
+no service tools. The [connection checks](troubleshooting.md) in
+`doctor --service NAME`, `--services` and `--all` contact services directly.

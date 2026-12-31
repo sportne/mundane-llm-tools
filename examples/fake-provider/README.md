@@ -91,7 +91,9 @@ reaches approval. Check the file in the temporary workspace before stopping A.
 python tests/fake_provider.py --script examples/fake-provider/port.json
 ```
 
-In B, create `../stock-demo/` with three entries.
+In B, create a fresh `../stock-demo/` beside the checkout. This project
+and its migration records remain on disk when the provider stops. Start
+with three entries.
 
 - `port.toml` — copy [the sample config](../port/config.toml).
 - `legacy/stock.py` — copy the [two-line stock example](../interactive-chat/README.md#prepare-the-project).
@@ -115,7 +117,9 @@ The [script](port.json) supplies the reviews. No Java build runs.
 
 ## Review a real diff
 
-Use a checkout with at least two commits. Start the scripted server in A.
+Use Git with `--attr-source` support and a checkout where `HEAD` differs
+from `HEAD~1` in at least one readable file. An empty comparison ends
+before contacting the provider. Start the scripted server in A.
 
 ```sh
 python tests/fake_provider.py --script examples/fake-provider/review.json

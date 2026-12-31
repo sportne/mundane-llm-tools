@@ -41,10 +41,13 @@ def review_tools():
 ## Adapt it for a documentation check
 
 Suppose `docs-review BASE HEAD` should flag obsolete usage examples under
-`docs/`. This is a design exercise. The current CLI has no such command.
+`docs/`. This design exercise covers local workspaces only. The current
+CLI has no such command.
 
 - Add the parser and dispatch branch in `__main__.py`. Include the command
   in shared flag handling and the commands accepted by `config.load`.
+  Leave `--ssh` unavailable until the remote worker can enforce the
+  narrower scope before reading changed paths or guidance.
 - Start with the existing readable grants. Narrow them to `docs/` before
   constructing the repository. Keep narrower grants and reject an empty
   intersection. Use that scope for the initial list and every later read.

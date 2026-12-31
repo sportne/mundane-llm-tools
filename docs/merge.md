@@ -94,14 +94,15 @@ All paths use forward slashes relative to `--workspace`. For example,
 Grant read access to source and destination and write access only where
 needed. A single-file `--target` names a workspace file directly and
 overrides path mapping. `--destination` maps source-relative paths into
-an existing directory and sets the working directory for checks.
+an existing directory and sets the working directory for checks. Include
+it even with `--target` if checks should run inside `product`.
 
 ```sh
 python -m mundane merge --source upstream --commit HEAD --destination product
 python -m mundane merge --source upstream --series v1-fix-start v1-fix-end --destination product
-python -m mundane merge --files old/limits.ini new/limits.ini --target product/limits.ini
+python -m mundane merge --files old/limits.ini new/limits.ini --target product/limits.ini --destination product
 python -m mundane merge --patch incoming.diff --destination product
-python -m mundane merge --text "Increase upload timeout from 2 to 5 seconds" --target product/client.py
+python -m mundane merge --text "Increase upload timeout from 2 to 5 seconds" --target product/client.py --destination product
 ```
 
 - **Single commit** compares with its parent. Use `--parent 1` or another
@@ -150,7 +151,8 @@ An approval always covers one file. A draft can be inspected even with
 no write grant. Saving requires a permitted target and an interactive
 approval even under `write_approval = "never"`. A stale proposal is refused.
 Review binary files, symlinks, structural conflicts, file deletions and mode
-changes manually. New regular files from Git require an existing parent.
+changes manually. New files from Git require mode `100644` (regular,
+non-executable text) and an existing parent directory.
 
 For a destination with a different design, select reimplementation and
 explain what to change and what to preserve.
@@ -166,10 +168,11 @@ A suggested test has not run. Check the target diff before approving.
 Choose `--open ID --item 1 --skip` to set a change aside. Rejecting or
 skipping a change discards its draft. In a series it also discards the
 other unsaved drafts. To leave the drafts intact, cancel the approval
-prompt with Ctrl+C in the terminal or **Stop turn** in the browser. A revised
-draft can change what another file needs. If analysis becomes pending,
-run `--resume ID` before saving. Check the revised drafts together,
-especially when an API or its callers differ from the donor.
+prompt with Ctrl+C in the terminal or **Stop merge task** in the browser.
+A revised draft can change what another file needs. If series analysis
+becomes pending, run `--resume ID` before drafting or saving. Check the
+revised drafts together, especially when an API or its callers differ
+from the donor.
 
 Both `--replan` and `--check` apply to the plan as a whole. Omit `--item`
 when using them. Use `--open ID --replan` to
@@ -184,18 +187,30 @@ relying on an earlier result.
 
 ## Checks and limits
 
-Use `--open ID --check test` for an existing, non-writing
-[`port.commands` entry](PORT.md). In the browser launch with `--with-port`.
-Check the displayed command and directory before approving. Only run
-trusted project code. Commands can access files beyond the directory grants.
+Use `--open ID --check test` for a [configured command](PORT.md#optional-commands-and-baseline)
+declared non-writing. In the browser launch with `--with-port`. Only run
+trusted project code. A command declared `writes = false` can still read
+or modify files outside the directory grants with your account's permissions.
+
+Check the displayed command and directory before approving. Transfers use
+`--destination` and Git merge assistance uses the selected Git root. Both
+default to the workspace root. The directory must be directly readable
+without following links. The plan fixes it at creation. Choosing another
+`--target` later leaves it unchanged.
+
 The CLI prints the requested check and exits successfully only if it passes.
 Reopen the plan with `--open ID` to see the full check history. Run checks
 again after edits.
-The working directory is the selected destination, the selected Git root
-for merge assistance, or the workspace root by default.
 
-Analysis uses bounded excerpts and can ask for more evidence. Keep individual
-UTF-8 files within 4 MB, Git comparisons within 128 changed paths and
-saved plans within 32 MB. Large inputs can hit the snapshot budget or your
-model's context limit earlier. Narrow the readable directories or split
-large work into smaller consecutive series.
+Analysis uses bounded excerpts and can ask for more evidence. Keep
+individual UTF-8 files within 4 MB and saved plans within 32 MB.
+
+- Git comparisons allow 128 changed paths per diff and 128 distinct paths
+  across a series. The combined source snapshot limit is 16 MB. Each
+  series step that reads a file counts its size again. Narrow the readable
+  directories or split large work into smaller series.
+- Keep patches within 100,000 lines and 128 sections. Exact matching
+  requires at most 32 hunks per section and a nonblank original block
+  for each hunk. Split larger changes or inspect the target before adapting.
+
+Your model's context window can impose a smaller limit.

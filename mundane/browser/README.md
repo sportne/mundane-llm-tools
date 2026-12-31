@@ -8,18 +8,19 @@ python -m mundane.browser.demo
 
 Select **Trace a stock issue** and press Enter. The demo reads a real
 `stock.py` in a disposable inventory project. Replies are scripted for
-project, stock and test questions. No prompts go to a provider. Ctrl+C
-in the launching terminal stops the demo and removes its temporary files,
-including any sessions you save. Try opening **stock-boundary**, rename
-it with the pencil, ask a follow-up and save. Select **New chat** and
-switch back using **Open chats**. Run `python -m mundane.browser.demo --history`
-to try automatic recording in another disposable project. Without Git
-on PATH the demo still supports chat and edits. The commit review tab
-requires Git and is hidden in that case.
+project, stock and test questions. No prompts go to a provider.
 
-New chats rotate through four locally drawn Navy scenes in random order.
-Each one appears once per cycle. The illustration stays in place while
-you use the current chat.
+1. Choose **Save** and name the chat `stock-trace`.
+2. Open **stock-boundary**, rename it with the pencil and ask a follow-up.
+   This session autosaves. Look for **Chat saved** after the answer.
+3. Select **New chat** and switch back using **Open chats**.
+
+Press Ctrl+C in the launching terminal to stop the demo. If warned about
+unsaved messages, export them or press Ctrl+C again to exit. Stopping
+removes the temporary project, including saved sessions. Try
+`python -m mundane.browser.demo --history` for automatic recording.
+Without Git on PATH the demo still supports chat and edits. The commit
+review tab requires Git and is hidden in that case.
 
 ## Review the chat features
 
@@ -52,8 +53,9 @@ you use the current chat.
   Turn individual tools on or off between messages. With a filter, the
   bulk buttons affect only the matches. Clear the filter to change all
   tools. Confirm before enabling tools that can write without approval.
-  Changes apply to this chat across tabs until you change them or restart. Review
-  and migration use their own scoped tools.
+  Changes apply to this chat across tabs. Locally, **New chat** starts from
+  launch settings. Over SSH it clears the conversation and keeps your
+  model, mode and tools. Commit review, Merge and migration have their own tools.
   Select **Check** beside **Jira · simulated**. Ask “Read Jira STOCK-42”
   in chat and reopen **Tools** to see the last request result.
   The demo uses an offline Jira fixture for both actions.
@@ -83,9 +85,8 @@ original tab for the same model and conversation. Review it before
 sending. Switching chats or models, reloading or sending another message
 clears this retry copy. Attach images again for follow-ups.
 
-In local terminal chat, use `/attach path/to/image.png` once per image,
-then type your question. The path must be readable under the workspace
-grants. Use `/detach` to clear the selection.
+See [terminal image commands](../../docs/interactive.md#ask-about-an-image)
+for local CLI chat.
 
 ## Review two commits
 
@@ -159,38 +160,27 @@ case and select **Draft change**. The proposed edit replaces `>` with
 `>=` in `stock.py`. Select **Review and save…** and approve the preview
 to save the file in the disposable workspace.
 
-In local and SSH workspaces, Merge uses the primary chat's model and
-workspace permissions. It runs exclusively in the workspace queue and
-keeps its analysis separate from chat history. Choose a starting point.
+See the [Merge guide](../../docs/merge.md) for input formats, limits
+and recovery. In local and SSH workspaces Merge runs exclusively with
+the primary chat's model and workspace permissions, outside chat history.
 
-- **Help with a Git merge** inspects a merge in progress, compares branches
-  or reviews a completed merge. Private simulation requires a trusted
-  full repository. It approximates the merge of committed snapshots and
-  ignores working changes and configured merge drivers.
-- **Transfer changes** accepts pasted text, a patch, two files, one
-  commit, an inclusive series of consecutive commits or the net change
-  between two snapshots. If the encoded request exceeds 256 KiB, the
-  browser keeps the entire draft. Save a large patch in your workspace
-  and choose **Patch file**. Use **Adjust destination or instructions** to
-  remap a file or request a reimplementation. Describe the behavior to
-  reproduce, what to preserve and how to test it.
-
-Each file save requires its own approval, even with automatic chat writes.
-With writes disabled you can still review and export drafts. You handle
-staging and committing. After skipping or rejecting a change in a series,
-use **Resume analysis** to check dependencies before drafting or saving
-the remaining changes. When another change needs an adaptation, review
-its effect on earlier drafts. Use **Stop** at the file preview to keep
-your draft without approving or rejecting it. **Replan…** discards pending proposals and
-refreshes analysis against current files. Saved files stay on disk.
-
-**Stop** interrupts the current job. Open a checkpoint under **Saved plans**
-to continue. Plans and exported JSON can contain plaintext project code.
-With `--with-port`, configured nonwriting commands appear under **Workspace
-checks**. Approving a run executes trusted project code outside file
-permission controls. Check history records the command and files saved at
-the time. Run a fresh check after editing. See the [Merge guide](../../docs/merge.md)
-for scope, limitations and terminal workflows.
+- Choose **New plan** to leave an open plan and start another. Choose
+  **Help with a Git merge** or **Transfer changes**. For a transfer,
+  use **Adjust destination or instructions** to remap a file or request
+  a reimplementation. If the encoded request exceeds 256 KiB, the browser
+  keeps your draft. Save a large patch in the workspace and choose **Patch file**.
+- Each save requires approval, even with automatic chat writes. At the
+  preview choose **Stop merge task** to keep drafts. Rejecting or skipping
+  a change in a series discards other unsaved drafts too. Use **Resume
+  analysis** to revisit dependencies. **Replan…** discards pending proposals
+  and refreshes analysis. Saved files stay on disk.
+- **Stop** interrupts a running job. Reopen a checkpoint under **Saved plans**.
+  Plans and exported JSON can contain plaintext project code.
+- Launch with `--with-port` for **Workspace checks**. Only approve trusted
+  commands. Even commands marked nonwriting run project code with the
+  account's permissions and can access files beyond the grants. Check the
+  directory before approval. The history shows files saved at check time.
+  Run a fresh check after editing.
 
 ## SSH workspaces
 
@@ -231,9 +221,9 @@ Switch screens during a job to read chat, inspect a comparison or
 prepare a draft. A banner shows progress and pending decisions.
 Choose **Return** or **Review request** to go back, or stop or pause
 the job from the banner. Migration jobs run exclusively.
-The model you select in the primary chat
-also applies to migration work. Migration tools and approvals are
-independent of your chat tool selections. Pause a migration before
+Migration uses the primary chat's selected model. If you configure
+`[port.review_model]`, migration reviews go to that model and endpoint.
+Migration tools and approvals are independent of your chat tool selections. Pause a migration before
 starting another operation.
 
 Without either option the regular server rejects migration requests. Anyone
@@ -282,10 +272,15 @@ resuming, especially when it is set to `never`.
   to inspect the current report. Download a Markdown copy to keep it.
 - Expand **Start a migration** and provide a name and two existing, separate directories
   within the workspace. The dashboard shares records with terminal port.
-  With no configured model only setup and inspection are available.
+  Use `--port` without a configured model for setup and inspection only.
+  The combined `--with-port` launch requires a chat model.
   Keep migration storage private. It can contain source and diagnostic data.
 
 ## Try a file edit
+
+Start `python -m mundane.browser.demo` with a fresh workspace and open
+**Chat**. If you saved the Merge example, restart the demo first. A new
+chat shares the same files, so the comparison would already be fixed.
 
 1. Select **Fix the comparison** and send the suggested prompt. Compare
    the removed and added lines in `stock.py`. Choose **Reject**.
@@ -360,15 +355,13 @@ python -m mundane.browser --workspace C:/Projects/example --no-open
   already running may finish before cancellation takes effect.
 - Tabs opened from the same link share a list of open chats. Each tab
   can select a different one. Tabs viewing the same chat see the same
-  messages and approvals. Refreshing
-  restores the visible conversation, including failed or stopped turns.
+  messages and approvals. Refreshing restores the visible conversation,
+  including failed or stopped turns.
   Only successful turns enter model context. A pending draft is local to
   the page. Saving a conversation excludes the unsent draft. Starter
   suggestions and **Edit and retry** ask before replacing it.
-  If a different tab switches chats, **Restore draft** recovers
-  your unsent message in an empty composer. Drafts stay in this tab's
-  memory and disappear on reload or close. The page asks the browser to
-  warn you before leaving a draft. Browsers can suppress that warning.
+  Drafts disappear on reload or close. The page asks the browser to warn
+  you before leaving a draft. Browsers can suppress that warning.
   Closing a tab leaves the server running. Save your chat before stopping
   the server. In an interactive terminal, Ctrl+C while idle with unsaved
   messages gives you a chance to save. Pressing it again without further
@@ -377,67 +370,31 @@ python -m mundane.browser --workspace C:/Projects/example --no-open
 ### Seeing work in progress
 
 The current turn shows elapsed time, tool activity and any file outcomes.
-To see text as it arrives, set `stream = true` in the existing `[model]`
-section of your configuration. Streaming is off by default. With streaming
-on, `display` controls the temporary preview.
-
-| `display` | What appears while Chat is working |
-| --- | --- |
-| `"activity"` | Activity and elapsed time only |
-| `"live"` (default) | A plain-text preview of the latest part of a draft or public commentary, when available |
-| `"detailed"` | The live preview plus public reasoning summaries when available from the OpenAI Responses API at `https://api.openai.com` |
-
-**Thinking** is a status. The page never displays a model's private
-reasoning fields. Chat waits for full responses to image requests and
-when using a translator. An endpoint can also return a complete answer
-without a preview. All tabs viewing the same chat can see the preview.
-
-A draft can change or disappear before an answer arrives. Only the
-finished answer appears as a reply and can be copied or exported.
-Expand **Activity** to review the last turn or the file operations
-below an answer to check successful writes. A failed or stopped turn
-keeps the error and file outcomes visible. A partial draft never becomes
-a reply, even if you stop after an edit was saved.
+With [streaming enabled](../../docs/configuration.md#streaming-in-interactive-chat),
+all tabs viewing the chat can see its temporary preview. **Thinking** is
+a status. Only the finished answer appears as a reply you can copy or
+export. Expand **Activity** to review the last turn or check the file
+operations below an answer. A failed or stopped turn keeps the error
+and file outcomes visible.
 
 ### Sending a message while Chat is working
 
-Type a message and press Enter or click Send. While a chat turn is
-running, a dialog lets you choose what happens. Cancel keeps your draft.
+Type a message and press Enter or click Send. **Queue next** asks a
+separate question. **Steer** redirects the current answer. During tools
+you'll see **Steer after tools**. Cancel keeps your draft. Use **Reject**
+for a proposed edit or **Stop** to interrupt work. If the stage changes,
+reopen the dialog to see when your direction can take effect.
 
-- **Queue next** asks a separate question after the current answer
-  succeeds, including any required autosave. It can start even if you
-  close the tab. Other chats already waiting keep their place.
-- **Steer** adds a direction to the current question. Mundane interrupts
-  the current model request and asks again within the remaining round
-  budget. Earlier tool results and edits stay in effect.
-- While tools run, the same choice becomes **Steer after tools**. The
-  current batch finishes, including any approved edits. The next model
-  request receives your direction. If only the final answer remains,
-  the dialog warns that no more tools can run.
+One pending text message is shared across tabs. Use **Remove** before
+Mundane starts applying it. You can keep drafting while submission is
+blocked. If another tab submits first or the turn changes, check the chat
+before trying again. The browser keeps your unaccepted draft.
 
-Steering is unavailable before a round opens, during an approval and
-once the final answer-only request starts. If the stage changes while
-the dialog is open, reopen it to review how steering will apply.
-The chat groups each added direction with the original question.
-
-Both options take text only. Send new attachments when the chat is idle.
-To reject a proposed edit, use **Reject**. To interrupt work, use **Stop**.
-Queueing a message leaves any pending approval for you to decide.
-
-Each live chat can have **one pending message** across all tabs.
-You can draft another while you wait. Submission stays blocked until
-the pending message is included, starts as the next question or is
-removed. **Remove** is available until the server starts applying it.
-If another tab wins the slot or the turn changes, check the latest
-chat before trying again. The browser keeps your unaccepted draft.
-
-After a stop or failure, check the pending message above the composer.
-For a held question, use **Send now** after reviewing the previous turn
-or **Remove** to discard it. Save first if autosave failed. If an SSH
-write is uncertain, remove the pending message and verify the file.
-An unapplied direction never becomes a new question by itself. Copy it
-before removing it to reuse the text. The preview can hide credentials.
-Pending messages survive page reloads but disappear when the server exits.
+Check the message above the composer after a stop or failure. For a held
+question choose **Send now** or **Remove**. Copy an unapplied direction
+before removing it to reuse the text. Pending messages survive page
+reloads. See [steering and queueing](../../docs/chat-steering.md) for
+timing, approvals and recovery after a failed save or uncertain SSH write.
 
 ## Checking setup and service connections
 
@@ -450,7 +407,7 @@ Chat uses the same optional [services](../../docs/tools.md) as the CLI.
 The local Python process handles service authentication and requests,
 including when using an SSH workspace. The model can use the enabled
 read-only tools and receives their results. Service tools are unavailable
-in commit review and migrations.
+in commit review, Merge and migrations.
 
 **Tools** shows what the model can call. A configured service without a
 token appears as disabled. Set the configured environment variable and
@@ -469,23 +426,24 @@ project listing can be public, so its check reports only **API reachable**.
 In a local workspace, select **New chat** while your first question is
 running. Ask another question. The **Open chats** list shows which chat
 is running, waiting for approval or queued. Select any row to return to
-that conversation. Each tab keeps its own draft, attachments and reading
-position for each chat. These drafts disappear on reload.
+that conversation. Each tab keeps its own draft and attachments per
+chat. Returning restores the reading position if the conversation and
+turn count are unchanged. Otherwise the page goes to the end.
 
-- Open up to eight chats. Each starts from the launch settings. Changes
-  to models or tools stay with that chat. **Commit review** and **Migration**
-  use the primary chat and remain shared across tabs.
-- By default jobs run in order. **Cancel queued job** removes a waiting
-  request without sending it. **Edit and retry** lets you revise it.
-  A pending file or migration decision can hold up the queue. Switch to
-  the owning chat to answer it.
-- Launch with `python -m mundane.browser --parallel-chats` to run two
-  read-only turns at once. Additional chats are read-only in this mode.
-  A primary chat with write tools enabled runs alone. Turn off its write
-  tools to let it overlap another read. A configured token limit keeps
-  requests serialized. An inference server may also queue requests.
-- SSH workspaces keep one open chat. See the
-  [design and verification notes](../../docs/concurrent-chats.md).
+If another tab clears, replaces or closes a chat you're drafting in,
+look for **Restore draft**. Empty the message box first. Check the
+recipient before sending, especially when the draft includes images.
+Selecting another open chat in one tab leaves other tabs' selections alone.
+
+- Open up to eight local chats. Each starts from launch settings. Model
+  and tool changes stay with that chat. **Commit review**, **Merge** and
+  **Migration** use the primary chat and remain shared across tabs.
+- By default jobs run in order. Use **Cancel queued job** to withdraw a
+  waiting request and **Edit and retry** to revise it. A pending decision
+  can hold up the queue. Return to the owning chat to answer it.
+- `--parallel-chats` allows up to two read-only local chats to run at once.
+  SSH workspaces keep one open chat. See the
+  [two-chat walkthrough and scheduling rules](../../docs/concurrent-chats.md).
 
 ## Managing sessions
 
@@ -515,7 +473,8 @@ the workspace is on an SSH host.
   sending another message or leaving. With automatic history on, starting
   another turn drops the failed turn from the searchable transcript.
 - **Clear** in the primary chat or **Close** in an additional chat
-  releases its session lock. In SSH mode, use **New chat**.
+  releases its session lock. In SSH mode, use **New chat**. Resolve
+  any held message first.
   Selecting an already open save takes you to that chat. Otherwise,
   loading a saved session checks its scope and lock before replacing
   the current conversation. A failed switch leaves the current
@@ -556,15 +515,22 @@ Import trusted legacy standalone snapshots through the CLI first.
 
 Python owns the conversation, tools and credentials. The browser has no
 direct workspace access. [The loopback server](server.py) validates each
-request. [The registry](registry.py) scopes requests by the
-`X-Mundane-Chat` header and queues one action per chat. [Operations](operations.py)
-matches Stop to the active turn and decisions to individual prompts. The
-executor checks for cancellation before starting work and publishes
-the outcome under the same lock used for state snapshots.
-[Chat inputs](inputs.py) tracks the single pending message and records
-receipts by ID. [The chooser](static/chat-input.js) binds each submission
-to its turn and each direction to an open model round. If the connection
-drops, the page checks receipts without repeating the submission.
+request. The `X-Mundane-Chat` header selects the live chat, defaulting
+to the primary. Live chat IDs are separate from saved session IDs and
+grant no access without the launch token.
+
+The [registry](registry.py) queues one action per chat and assigns each
+job a launch-wide ID. Load and delete reserve their targets and recheck
+saved metadata at execution. The [executor](operations.py) matches Stop
+to the active turn and decisions to individual prompts. It checks for
+cancellation before starting work and publishes the outcome under the
+same lock used for state snapshots. On shutdown workers finish before
+sessions are released.
+
+The [input controller](inputs.py) tracks the single pending message and
+records receipts by ID. The [chooser](static/chat-input.js) binds each
+submission to its turn and each direction to an open model round. If the
+connection drops, the page checks receipts without repeating the submission.
 
 [Chat](chat.py) returns at most 24 completed entries per `/api/state`
 poll. The tab sends the revision (`after`) and number of entries it has

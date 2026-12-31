@@ -1,6 +1,7 @@
 # Copy to .mundane/config.toml and launch from the repository root.
-# List IDs with python -m mundane doctor --list. Check tool support with
-# python -m mundane doctor after setting the model name below.
+# List IDs with python -m mundane doctor --list --config .mundane/config.toml
+# Set the model name below, then check tool support with
+# python -m mundane doctor --config .mundane/config.toml
 [model]
 base_url = "http://127.0.0.1:11434/v1"
 name = "gemma4:26b"

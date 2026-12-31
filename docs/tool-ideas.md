@@ -1,14 +1,15 @@
 # Which tools would save a model a round trip?
 
-**First experiment completed.** [Chat search](tools.md) can now return
-nearby lines. The five ranked tools below remain proposals.
+[Chat search](tools.md) can return nearby lines. Port now provides
+[`read_check_output`](PORT.md#reading-a-saved-check) for saved diagnostics.
+The [ranked additions](#ranked-additions) below are still proposals.
 
 ## Search context results
 
 A question about which `access.check_read(` calls skip files after
 permission failures needs the surrounding `try` and `except` blocks.
-At commit `77d8255`, that literal occurred on 14 lines in five production
-Python files under `mundane/`. Inspired by [Git's context option](https://git-scm.com/docs/git-grep),
+At commit `77d8255` on December 30, 2026, that literal occurred on
+14 lines in five production Python files under `mundane/`. Inspired by [Git's context option](https://git-scm.com/docs/git-grep),
 [chat search](../mundane/tools/filesystem.py) accepts up to five nearby
 lines per side. The default remains zero. The migration and pinned
 review tools are unchanged.
@@ -49,10 +50,9 @@ speedup or guarantee automatic use.
 | Priority | Proposed tool | Question it answers | First version and test |
 | --- | --- | --- | --- |
 | 1 | `python_outline(path, start)` | Where are this class's methods defined? | Return qualified names, kinds and line ranges in one readable file. Compare with two literal searches and a targeted read. |
-| 2 | `read_check_output(result_id, start)` | What was the first compiler error before a migration paused? | Page the captured output of one check in the locked migration. Test an early error, a resumed record and a changed command definition. |
-| 3 | `git_change_ranges(path, start)` | Which regions changed in this 2,000-line patch? | Return base and head ranges with counts for a pinned review. Test pure insertions, deletions, binary changes and a moved branch tip. |
-| 4 | `git_read_index(path, start, end)` | What will I actually commit when the working file has more edits? | Read one staged regular file and include its blob ID. Test a partial stage, a conflict and a symlink. |
-| 5 | `gitlab_pipeline_status(project, sha)` | Did CI fail on the exact commit I'm investigating? | Offer only with the configured GitLab service. List matching pipelines and failed job names with pagination. Test multiple pipelines and a missing permission. |
+| 2 | `git_change_ranges(path, start)` | Which regions changed in this 2,000-line patch? | Return base and head ranges with counts for a pinned review. Test pure insertions, deletions, binary changes and a moved branch tip. |
+| 3 | `git_read_index(path, start, end)` | What will I actually commit when the working file has more edits? | Read one staged regular file and include its blob ID. Test a partial stage, a conflict and a symlink. |
+| 4 | `gitlab_pipeline_status(project, sha)` | Did CI fail on the exact commit I'm investigating? | Offer only with the configured GitLab service. List matching pipelines and failed job names with pagination. Test multiple pipelines and a missing permission. |
 
 ### How to keep each addition small
 
@@ -79,15 +79,6 @@ For known names, a direct search can win. Searching for `def turn(`
 and reading 40 lines used 2,675 bytes. The outline followed by the exact
 method used 3,377. Test outlines on unfamiliar modules first.
 
-**Check output.** A fresh non-planning [migration stage](../mundane/port/workflow.py)
-receives the last 1,000 characters per baseline and up to four recent
-checks. A new `run_check` returns its captured result directly. Include
-stable result IDs in the stage summaries and let conversion
-and repair request more of the already captured output without reopening
-paths or running a command. Re-mask credentials, label captured gaps and
-distinguish baseline, current and stale evidence. Keep larger logs off
-the separate reviewer endpoint unless explicitly allowed.
-
 **Git evidence.** Reuse the existing path and pinned-attribute checks.
 Parse hunk headers from a fixed zero-context diff, retain zero counts
 and flag non-text changes. For staged reads, inspect the
@@ -103,11 +94,4 @@ an exact commit match and bound page counts. Omit logs, artifacts,
 variables and retry actions. The project and SHA go to the service,
 so keep this optional and out of offline and review workflows.
 
-## Release checks
-
-Use the [tool guide](../examples/adding-a-tool/README.md). Verify
-schema and execution together in native and translator modes, with
-the tool both enabled and disabled. Exercise local and packaged SSH
-workspaces, denied paths, huge lines, CRLF, stale cursors, cancellation
-and replay through history. Mock services and count prompt overhead
-on questions that never use the tool.
+See [adding and testing a tool](development.md#adding-a-tool) before implementing a proposal.

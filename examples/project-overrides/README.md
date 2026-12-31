@@ -44,7 +44,7 @@ python -m mundane chat --workspace ../my-app
 | Workspace | `my-app` |
 | Reads | Only `my-app/src`. The local list replaces `["."]` with `["../my-app/src"]` relative to `launch`. |
 | Writes | None. The local `[]` clears the inherited grant. |
-| Snapshots | `launch/.mundane/.mundane-llm-tools/` |
+| Saved conversations | `launch/.mundane/.mundane-llm-tools/sessions/` |
 
 Run `/tools`. Neither `write_file` nor `edit_file` should appear.
 Ask “Read src/stock.py and notes.txt.” The source can be read. A request
@@ -64,4 +64,4 @@ python -m mundane chat --workspace ../my-app --config inspect.toml
 ```
 
 Only `inspect.toml` loads. Its parent is `launch`, so the same read-only
-scope applies. Snapshots now go in `launch/.mundane-llm-tools/`.
+scope applies. Saved conversations now go in `launch/.mundane-llm-tools/sessions/`.

@@ -13,95 +13,64 @@ message. You can keep typing a draft while that space is occupied.
 | Send a held follow-up after recovery | **Send now** | `/send` |
 
 See the [browser instructions](../mundane/browser/README.md#sending-a-message-while-chat-is-working)
-and [terminal guide](interactive.md) for availability, drafts and recovery.
-The browser server owns accepted messages across tabs. Closing a tab can
-leave queued work running. Exiting the process discards pending input.
+and [terminal guide](interactive.md#interactive-layout) for the controls.
+Both actions work with streaming on or off. Wait until the chat is idle
+to add images. Once a message is pending, you can submit another only
+after Mundane uses or removes it.
 
 ## Live output
 
-Chat starts with streaming off. In the existing `[model]` section set
-`stream = true` to receive incremental output for native text chat.
-See [configuration](configuration.md) for the `display` settings. You
-can steer, queue and follow tool activity with either transport.
+Watch tool activity and file outcomes to decide whether to intervene.
+With [streaming enabled](configuration.md#streaming-in-interactive-chat)
+you may also see a temporary draft or public summary. A model can call
+a tool without writing any public text. **Thinking** is a status.
 
-The [HTTP worker](../mundane/network.py) assembles a complete response.
-The turn owner samples one replaceable [preview](../mundane/streaming.py)
-for that request. The browser includes it in the existing active-job poll.
-The fixed terminal redraws it above the editable line. A cancelled worker
-has no way to update the next request's preview.
-
-During a request you may see a draft, a progress update, or only elapsed
-time and activity. A model can call a tool without writing any public
-text. Tool arguments, raw thinking and encrypted replay data are never
-previewed. Only direct OpenAI Responses requests in detailed mode ask for
-public summaries. Some compatible endpoints put raw thinking in fields
-named “summary”, so Mundane does not display those fields on other hosts.
-
-A draft can change or disappear. Starting tools, replacing the request,
-stopping, losing the stream or receiving the answer clears it. The
-transcript keeps the user instructions and one validated answer per
-turn. Tool results still belong to model context and can appear in
-optional history. Saved changes and failures remain reviewable.
+A draft can change or disappear when a tool starts, you steer or stop,
+the stream fails or the answer arrives. Only the finished answer becomes
+a reply. The model retains completed tool results within the turn and
+[optional history](configuration.md#interactive-history) can record them.
 
 ## When the direction takes effect
 
-- **During a model request or translation**, the turn owner claims the
-  direction, closes the current transfer and discards the unused reply,
-  including any proposed tools. The provider may continue computing.
-  The interrupted attempt consumes a round. When usage is unknown,
-  Mundane keeps the token reservation for a possibly sent request.
-  Automatic history compaction and mandatory rate-limit waits can
-  delay application. Stop cancels the turn.
-- **During tools**, a direction waits for the entire batch, including
-  any approved edits. The next model request includes it without
-  discarding a round. A direction cannot undo an edit or grant permission.
-  Resolve pending approval separately. Stop if the work must end.
-- **During the reserved final request**, only queueing is available.
-  Steering the preceding round can still change the answer but cannot
-  add more tools. With `max_rounds = 1` there is no steering window.
+- **During a model request or translation**, steering interrupts that
+  request. Mundane discards the unused reply and any proposed calls.
+  Earlier results, completed edits, the original question and its images
+  stay in place. The interrupted attempt uses a round. The provider may
+  keep working. Mundane keeps the token reservation if the request may
+  have reached the provider and usage is unknown. Automatic compaction
+  or a rate-limit wait can delay the next request.
+- **During tools**, choose **Steer after tools** in the browser or use
+  `/steer TEXT` when the CLI shows `after tools`. The whole batch finishes
+  first, including approved edits. The next request includes your direction
+  without spending an extra round. Steering cannot approve or undo edits.
+  Stop the turn if work must end.
+- **Before a round opens, during approval and during the reserved final
+  request**, steering is unavailable. Decide on an edit at its approval
+  prompt. Steering the preceding round can still change the answer but
+  cannot add more tools. With `max_rounds = 1` there is no steering window.
 
-The [agent loop](../mundane/agent.py) keeps a result beside every
-completed call and retains Responses replay data in its original order.
-After a batch or interrupted decision the [turn owner](../mundane/chat.py)
-appends a timestamped user direction. It leaves earlier evidence, the
-original question and its images intact. The model can still miss an
-instruction. Review any proposed changes before accepting them.
-
-Directions share their original turn number in [history](../mundane/history.py).
-[Compaction](../mundane/context.py) keeps the request, its directions
-and the most recent complete tool batch together. The combined prompt
-remains available for retry and pending autosave. Existing sessions
-remain readable. Older Mundane versions can reject new snapshots
-containing directions.
+Applied directions appear in order with their original question and share
+its turn number. [Automatic compaction](interactive.md#compaction) keeps
+the current request, its directions and the latest complete tool batch
+together. A retry can use the combined question. Older Mundane versions
+can reject saved sessions containing directions.
 
 ## When a follow-up starts
 
-The [browser input controller](../mundane/browser/inputs.py) reserves the
-slot in memory. A submitted question waits outside the model context,
-search history, export and saved session until its own turn starts.
-The controller checks the live chat, conversation and job. Steering also
-requires the exact round and stage. Progress updates do not change these IDs.
-A bounded list of receipts lets a tab check an uncertain submission
-without automatically repeating it. Other tabs on the same chat see the
-redacted preview. The open-chat list shows only a pending indicator.
+A queued question waits until the answer and any required autosave
+succeed. It stays outside the conversation, search, export and saved
+session until its own turn starts. In the browser it joins the end of
+the [workspace queue](concurrent-chats.md). Pending input is shared
+across tabs viewing this chat. Closing a tab can leave work running.
+Exiting the process discards pending input.
 
-The browser publishes the answer, releases any reader slot and admits
-the next question under the same lock. The follow-up receives a fresh
-job ID and joins the tail of the [workspace queue](concurrent-chats.md).
-One poll can show both the previous answer and the new active job.
-A stale Remove or Stop cannot cancel the new job.
+A stop, failure, uncertain SSH write or failed autosave holds the message
+for review. The browser also holds it if refreshing the session list
+fails. Check the last turn before continuing.
 
-A stop, failure, uncertain SSH write or failed autosave holds the pending
-message for review. The browser also holds it if refreshing the session
-list failed, so the next job cannot clear the warning. Save if needed.
-Remove held input before changing sessions or models. An unapplied
-direction never becomes a separate question automatically.
-
-## Terminal input
-
-The [live editor](../mundane/live_input.py) reads keys during fixed-layout
-chat waits. The waiting thread exits before the turn owner uses a model
-response or asks for approval. A partial line remains a draft. The usual
-input flush still requires a fresh approval after the diff appears.
-Commands, redirected input and plain terminal mode keep their ordinary
-input handling.
+- If autosave failed, save first. If an SSH write is uncertain, remove
+  the message and verify the file with `read_file`.
+- Send or remove a held question using the controls above. An unapplied
+  direction never starts a new turn. Copy it before removing it if you
+  want to reuse it. The preview can hide credentials.
+- Resolve held input before changing sessions or models.

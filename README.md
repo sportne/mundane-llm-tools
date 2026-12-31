@@ -51,26 +51,24 @@ python -m mundane chat --config config.example.toml --model MODEL_ID
 ```
 
 Ask “Read mundane/tools/edits.py. When does chat ask before writing?”
-Try `/tools` and `/mode`, then `/exit`. These commands load only the
-[example config](config.example.toml). Chat can read this checkout and
-has no write access. The endpoint receives your prompts and tool results.
+Try `/tools` and `/mode`, then `/exit`. Type `discard` to leave without saving.
+These commands load only the [example config](config.example.toml).
+Chat can read this checkout but cannot edit it. The endpoint receives
+your prompts and tool results.
 
 ## Check your setup
 
-Use the same `--config FILE` you plan to use for chat. Omit it to use
-the default configuration files. Choose a check for the part you need.
+If you used `--config FILE` for chat, pass it to these commands too.
+Check just the remote workspace with `python -m mundane doctor --ssh`.
+To test a single service, try
+`python -m mundane doctor --service gitlab` or **Tools** → **Check** in
+the browser. See [setup checks](docs/troubleshooting.md#setup-checks)
+for the full list of checks and troubleshooting advice.
 
-| Command | What it checks |
-| --- | --- |
-| `python -m mundane doctor --ssh` | Connect to the configured SSH host and start the workspace worker. |
-| `python -m mundane doctor --service gitlab` | Check one configured service without contacting a model. |
-| `python -m mundane doctor --services` | Check all configured chat services. |
-| `python -m mundane doctor --all` | Check the workspace, configured services and model workflow. This sends a model probe and can incur charges. |
-
-For ordinary workspace commands, including `python -m mundane.browser`,
-add `--ssh` to use the remote workspace. In the browser, open **Tools**
-and select **Check** beside a service to test its connection.
-See [troubleshooting](docs/troubleshooting.md) for common setup problems.
+`python -m mundane doctor --all` **uses SSH automatically** when the
+configuration contains `[ssh]`. It also contacts configured services and
+sends a model probe that can incur charges. Ordinary workspace commands,
+including `python -m mundane.browser`, require `--ssh` for remote work.
 
 ## Use your own project
 
@@ -84,7 +82,7 @@ Start with [running from a checkout](examples/README.md), then choose a task.
 | Plan a port, convert components and repair failures | [Port walkthrough](examples/port/README.md) · [Migration reference](docs/PORT.md) |
 | Use a reasoning model with a separate tool caller | [Delegated chat](examples/delegated-chat/README.md) |
 | Limit tools to part of another project | [Project overrides](examples/project-overrides/README.md) |
-| Use Chat, Review, Merge or Port on a Linux or Windows host | [SSH walkthrough](examples/ssh-workspace/README.md) · [Execution and recovery](docs/configuration.md#ssh-workspaces) |
+| Use Chat, Review, Merge or Port on a Linux or Windows host | [SSH walkthrough](examples/ssh-workspace/README.md) · [Remote Port](examples/port/README.md#ssh-workspaces) · [Execution and recovery](docs/configuration.md#ssh-workspaces) |
 
 By default Mundane reads `~/.mundane/config.toml` and then the launch
 directory's `.mundane/config.toml`. Start in a trusted directory. Either
@@ -93,7 +91,7 @@ root. `--config FILE` selects a single config.
 
 ## Reference
 
-- [Configuration and permissions](docs/configuration.md) · [All TOML fields](config.example.toml)
+- [Configuration and permissions](docs/configuration.md) · [Annotated TOML example](config.example.toml)
 - [CLI, chat commands and sessions](docs/interactive.md) · [Tools and services](docs/tools.md)
 - [Troubleshooting](docs/troubleshooting.md) · [Development and tests](docs/development.md)
-- [Specification](docs/SPEC.md) · [Plan](docs/PLAN.md)
+- [Specification](docs/SPEC.md)

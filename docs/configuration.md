@@ -1,11 +1,11 @@
 # Configuration
 
 Use an OpenAI-compatible Chat Completions or Responses endpoint. Use repositories with
-trusted Git metadata and local helpers. Mundane resolves Git once from
+trusted Git metadata and local helpers. Mundane resolves Git from
 absolute PATH entries outside configured writable directories. Windows
 requires `git.exe`.
 
-Copy [config.example.toml](../config.example.toml) for every supported field,
+Copy the [annotated TOML example](../config.example.toml)
 or start with the shorter example below. Save it as `~/.mundane/config.toml`.
 Change the model name and paths to match your machine. The directories
 must exist.
@@ -38,6 +38,11 @@ Mundane sends Responses requests with `store = false`. With
 between tool rounds in memory. Saved sessions and diagnostic traces
 omit the reasoning payloads.
 
+For a private Ollama server, substitute the server's private IPv4 address.
+Unkeyed HTTP sends source code and prompts in clear text. Use HTTPS for
+keyed endpoints and set `api_key_env = "MUNDANE_MODEL_API_KEY"` in
+`[model]`. Supply the actual key in that environment variable.
+
 `doctor` checks the configured API. Model discovery never changes it,
 and `doctor --probe-all` always probes Chat Completions. For the workspace
 and chat services, see [setup checks](troubleshooting.md#setup-checks).
@@ -64,9 +69,10 @@ still use complete responses. Choose what to show during a stream.
 
 Previews can change or disappear, including when a model follows its
 text with a tool call. They can be visible in other tabs on the same chat
-and in screen recordings. The display mode affects previews only. The
-provider controls what it puts in the public answer. Mundane never uses
-private reasoning fields or tool arguments as preview text. It waits for
+and in screen recordings. With tools available, `live` and `detailed`
+also invite the model to share a brief progress update with a tool call.
+The provider controls what it puts in the public answer. Mundane never
+uses private reasoning fields or tool arguments as preview text. It waits for
 a complete result before running any tool or saving an answer.
 
 An endpoint may reply with a complete JSON response instead. If it
@@ -82,7 +88,8 @@ also work with streaming disabled.
 Mundane reads `~/.mundane/config.toml`, then `.mundane/config.toml` in the
 directory where you started it. Either file can stand alone. Local fields
 override matching home fields. Omitted fields inherit their values. Lists
-replace inherited lists, so this local file makes a project read-only.
+replace inherited lists, so this local file makes the built-in file tools
+read-only.
 
 ```toml
 [access]
@@ -106,21 +113,24 @@ config that omits it. Chat and explicit service checks (`doctor --service NAME`,
 
 ## Workspace and directory permissions
 
-For local work with either default file, `.` means the **launch directory**. Relative entries
-such as `src` start there too. Absolute paths stay fixed. A separate custom
-file passed with `--config` keeps its paths relative to that file.
-
-**Upgrading an existing home config?** Check any relative grants. They
-previously started in `~/.mundane`. Use absolute paths to keep permissions
-fixed regardless of where you launch the CLI.
+For local work with either default file, `.` means the **launch directory**.
+Relative entries such as `src` start there too. A separate custom file
+passed with `--config` keeps its paths relative to that file. Use absolute
+paths to keep permissions fixed, especially if an older home config
+expected relative grants to start in `~/.mundane`.
 
 `--workspace` sets the project root for tool paths and Git operations. It
 defaults to the launch directory. It does not change config discovery.
-Tools can access only paths inside **both** the workspace and a corresponding
-grant. A list missing from both files grants nothing. Set a list to `[]`
-locally to clear an inherited grant. Editing an existing file requires
-read and write access. Use the exact spelling and case of directory names
-in tool paths, including on Windows.
+Mundane's built-in file tools can read or write contents only inside
+**both** the workspace and a corresponding grant. Directory listings
+can show filenames even when the contents are outside the read grant.
+Editing an existing file requires read and write access. Use the exact
+spelling and case of directory names in tool paths, including on Windows.
+
+Omitting `readable_dirs` or `writable_dirs` from both files grants no
+access of that kind. Set a list to `[]` locally to clear an inherited grant.
+Mundane rejects unknown settings in `[access]` and only prints a misspelled
+name when it closely matches a valid setting and is safe to display.
 
 For example, launch from `C:/Projects` with `readable_dirs = ["."]`,
 `writable_dirs = ["app/src"]` and `--workspace C:/Projects/app`. The model
@@ -128,8 +138,7 @@ can read `app` and write only under `app/src`. It requests `src/main.py`.
 It cannot use `../other` to reach a sibling project. If you launch from
 an unrelated checkout, grant the target project by absolute path.
 
-`write_approval` answers “When must I approve an edit?” It applies to both
-model modes. Use `"disabled"` to turn off writes entirely.
+`write_approval` controls chat edits in both native and translated mode.
 
 | `write_approval` | Chat behavior |
 | --- | --- |
@@ -137,15 +146,15 @@ model modes. Use `"disabled"` to turn off writes entirely.
 | `"never"` | Apply permitted edits immediately, including in piped sessions. |
 | `"disabled"` | Remove both write tools, even with writable directories configured. |
 
-The directory restrictions apply in every mode. [Merge](merge.md) requires
-approval for every save, even under `"never"`. In local chat, review and Merge,
-`--trace` can still create a trace file in a writable directory.
-Mundane rejects unknown settings in `[access]` and reports their names.
+[Merge](merge.md) requires approval for every save, even under `"never"`.
+[Session storage](#interactive-history) is independent of edit permissions.
+In local chat, review and Merge, `--trace` can still create a trace file in
+a writable directory.
 
-For a private Ollama server, substitute the server's private IPv4 address.
-Unkeyed HTTP sends source code and prompts in clear text. Use HTTPS for
-keyed endpoints and set `api_key_env = "MUNDANE_MODEL_API_KEY"` in
-`[model]`. Supply the actual key in that environment variable.
+**Only approve trusted Port and Merge commands.** Builds, tests and other
+configured commands run with your account's permissions on the workspace
+host. Even a command declared `writes = false` can read or change files
+outside the grants and include their contents in its output.
 
 ## Port settings
 
@@ -154,7 +163,6 @@ write approvals independently and honors disabled writes. To configure
 a reviewer, correction limit or named commands, see the
 [port reference](PORT.md#optional-commands-and-baseline) and
 [sample TOML](../config.example.toml). Commands are disabled by default.
-Only enable them for projects you trust to run code on the workspace host.
 
 ## SSH workspaces
 
@@ -176,9 +184,8 @@ accepted commands.
 With `--ssh`, the worker resolves **all** grants on the host. Relative
 grants start at the remote workspace, even with `--config`. Overriding
 `--workspace` moves relative grants with it. Absolute grants stay fixed.
-Review inherited grants and approvals before switching hosts. Without
-`--ssh`, chat, review, Merge and Port ignore `[ssh]` and apply `[access]` locally.
-Model and service probes always run locally.
+Review inherited grants and approvals before switching hosts. Model
+and service probes always run locally.
 
 ### Where SSH operations run
 
@@ -252,7 +259,7 @@ timeout_seconds = 300
 retries = 1
 ```
 
-Chat Completions users can [switch modes during chat](interactive.md#change-models-during-a-chat).
+Chat Completions users can [switch modes during chat](interactive.md#switch-tool-calling-modes).
 Without a `[translator]` section, the translator uses the primary endpoint,
 credentials and request settings. Choose a tool-capable ID before enabling
 translation if the primary model cannot call tools.

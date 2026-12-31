@@ -21,9 +21,14 @@ and leave the source unchanged. Run the commands from the Mundane checkout.
 
 ## Inspect the plan first
 
-First verify the paths and grants. `--setup` creates the migration record
-and prints the readable roots and report path without contacting a model.
-If the paths are correct, resume with `--dry-run` to request a plan.
+Use `--setup` to create a record and check the paths and read grants
+without contacting a model. It prints the readable roots and report
+path. Conversion needs separate write access to the destination.
+
+Before the dry run, check that the model may see both projects, including
+Git-ignored files within the read grants. Keep the records in
+`../projects/.mundane-llm-tools/ports/` private. They can contain plaintext
+code and diagnostics. Resume with `--dry-run` to request a plan.
 
 ```sh
 python -m mundane port --workspace ../projects --config ../projects/port.toml --source legacy --target replacement --name pilot --setup
@@ -44,36 +49,12 @@ point into `legacy/` and targets list only files you want changed under
 or `exclude` followed by a component ID to see the resulting dependency gaps.
 Enter `save`. Planning leaves both projects unchanged.
 
-## Approve a component
-
-```sh
-python -m mundane port --workspace ../projects --config ../projects/port.toml --resume pilot
-```
-
-Enter `approve`, then choose `guided` and `file` in an interactive terminal.
-Examine each diff. Type `yes` to apply it. Destination-wide approval also
-requires a separate decision for dependency changes. Mundane conservatively
-prompts for common build and package files, even for some changes that add
-no dependencies. It also asks the model to declare dependencies. Check
-unfamiliar build systems manually.
-
-After review, decline to proceed to pause before the next component.
-Run your own build or tests. To provide a failure, run the following command,
-paste the log, and finish with a single dot on its own line.
-
-```sh
-python -m mundane port --workspace ../projects --config ../projects/port.toml --resume pilot --repair -
-```
-
-Use the previous resume command again to continue. Check the printed
-`report.md` path for unresolved findings and unrun checks. A successful
-CLI exit can still leave an incomplete migration.
-
 ## Optional verification
 
 For a trusted CMake project with a configured build directory, add the
-following table **before starting a new migration** to include baseline
-results. Use the commands appropriate for your project.
+following table to `port.toml` **before approving the plan** to include
+baseline results. A saved dry run is still early enough. Adapt the
+commands to your project.
 
 ```toml
 [port.commands]
@@ -85,6 +66,39 @@ Approval permits project code to run with your account's permissions.
 Directory grants do not sandbox that code. For an unattended run, choose
 `destination` only if you trust the approved scope. Use `--reapprove` on
 resume to revisit deferred components in guided mode.
+
+## Approve a component
+
+```sh
+python -m mundane port --workspace ../projects --config ../projects/port.toml --resume pilot
+```
+
+Enter `approve`, then choose `guided` and `file` in an interactive terminal.
+If you added the optional CMake commands, approve each trusted baseline
+command with `yes` before conversion. Declined checks are recorded as unrun.
+Examine each diff. At the file prompt, type `yes` to apply it or press
+Ctrl+C to pause. Typing `/pause` here declines the edit.
+
+Even with destination-wide approval, dependency changes require a
+separate decision. Mundane prompts for common build and package files,
+even for some changes that add no dependencies. It also asks the model
+to declare dependencies. Check unfamiliar build systems manually.
+
+After review, decline to proceed to pause before the next component.
+Run your own build or tests. To provide a failure, run the following command,
+paste the log, and finish with a single dot on its own line.
+
+```sh
+python -m mundane port --workspace ../projects --config ../projects/port.toml --resume pilot --repair -
+```
+
+Resume again without `--repair` to continue. Check the printed `report.md`
+path for unresolved findings and unrun checks. A successful CLI exit can
+still leave an incomplete migration. If a component is unresolved, follow
+the [reopening instructions](../../docs/PORT.md#pause-repair-and-resume).
+A plain resume skips it.
+
+## SSH workspaces
 
 For SSH, use a [trusted host](../../docs/configuration.md#ssh-workspaces)
 and add `--ssh` to each invocation. Omit the local `--workspace` argument

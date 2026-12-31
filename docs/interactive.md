@@ -21,9 +21,11 @@ python -m mundane review a31bc42 f891da0 --workspace C:/Projects/example > revie
 - **[Merge](merge.md)** inspects Git merges or transfers changes between
   projects. Replace `main` and `feature` with local branches to analyze
   their changes without editing the working tree.
-- **Port** creates or reopens a migration. Describe the goal, edit the
-  proposed plan and choose approvals before making changes. See the
-  [walkthrough](../examples/port/README.md) for repairs and resumption.
+- **Port** creates or reopens a migration. In the dry run above, describe
+  the goal, edit the plan and save it. The command exits before approval.
+  Run `python -m mundane port --resume NAME` with the saved name and the
+  same workspace and configuration to continue. See the
+  [walkthrough](../examples/port/README.md) for approvals and repairs.
 - **Chat** accepts one question per line. Try “Find the callers of
   can_fulfill” and then “Show me the tests for the exact-stock case.”
   With default settings review the diff before typing `yes`. Mundane
@@ -37,7 +39,8 @@ python -m mundane review a31bc42 f891da0 --workspace C:/Projects/example > revie
 
 Chat reads the working copy of a permitted root `AGENTS.md`. Review uses
 the base commit's copy when the whole repository is readable. Both skip
-binary files and files over 4 MB. Long conversations are summarized in memory.
+binary files and files over 4 MB. They use only the first 8,000 characters
+of eligible guidance. Long conversations are summarized in memory.
 Set `context_window` to match your endpoint. Token counts are estimates.
 
 ## Discover models
@@ -66,8 +69,9 @@ through the list and exits nonzero if any probe fails or the list is empty.
 
 Type `/` in the fixed prompt to browse commands. Type more letters to
 filter, use ↑ and ↓ to move, Tab to complete, Enter to accept and Esc
-to cancel. The counter shows your position among the matches. For example,
-`8/16` means the eighth of sixteen choices. Type `//` to start a question with a slash.
+to cancel. The counter shows your position among the matches. Type `//`
+to start a question with a slash. For commands available while waiting,
+see [Interactive layout](#interactive-layout).
 
 | Command | Action |
 | --- | --- |
@@ -204,7 +208,8 @@ keep that chat beyond the retention period.
 The interactive prompt shows **Unsaved** for changes held only in
 memory, including after a failed autosave. **History** means recording
 with the configured retention period. **Autosave** shows the name of
-a kept chat.
+a kept chat. **Saved** means you loaded a conversation without autosave.
+Use `/save` to keep it and enable autosave.
 
 If autosave fails after an answer, use `/save` **before sending another
 message**. With history enabled, this also retries recording the completed
@@ -218,9 +223,10 @@ When only images are pending, choose `discard` or cancel.
 These prompts require terminal input and at least one visible output
 stream. Piped questions and commands never supply confirmation replies.
 
-In a chat that autosaves, Mundane saves your next question before sending
-it. If the turn stops before a reply is saved, reopening the chat shows
-the unanswered question. Check for file changes before resending it.
+Once a chat has a saved record and autosave is on, Mundane saves each
+question before sending it. If the turn stops before a reply is saved,
+reopening shows the unanswered question. This recovery is unavailable
+on the first turn of a new chat. Check for file changes before resending.
 Mundane keeps the question out of model context and search. Your next
 message replaces it.
 
@@ -242,9 +248,10 @@ Deleting the imported session leaves that original available for import.
 summaries and tool results, which can include source code and sensitive
 data. Mundane masks configured credentials. Pasted examples of HTTP
 headers are preserved, so other tokens in them can be saved in plaintext.
-On first save the CLI creates a `.gitignore` in the session directory if
-one is missing. File and Git tools
-exclude all `.mundane-llm-tools` directories, even after you switch configs.
+At recording startup or first save, Mundane creates a `.gitignore` if
+missing in `.mundane-llm-tools/`, the parent of `sessions/`. File and
+Git tools exclude all `.mundane-llm-tools` directories, even after you
+switch configs.
 Only load trusted sessions. The next question sends restored history to
 the configured model.
 
@@ -306,46 +313,33 @@ banner approaches 100%. Summary requests share that limit. See
 ## Interactive layout
 
 Chat and review use the fixed layout by default on supported terminals.
-The top banner shows the command, latest tool and estimated context use.
+The top banner shows the command, estimated context use and, during
+a turn, the latest tool.
 `CTX 20%` means the current conversation uses about one fifth of the
 primary model's configured context window. Instructions and tools count
 from the start. The percentage can drop after compaction.
 
-Chat places the prompt below a status line at the bottom of the terminal.
-At `Ready`, ask a question or run a command. While fixed chat displays
-`Enter queues`, you can submit one text message.
+At `Ready` in chat, ask a question or run a command. During a turn the footer
+shows elapsed time, recent activity and any [live preview](configuration.md#streaming-in-interactive-chat).
+Only the finished answer goes to stdout. The footer clears, but a resize,
+scrollback or screen capture can preserve temporary text.
 
-- Press Enter to queue the next question. Chat sends it after displaying
-  the current answer and completing any automatic save.
-- When `/steer TEXT` is visible, type it with your direction and press
-  Enter to interrupt the model call and ask again. This uses a round.
-  During a read or remote wait, `after tools` means that all tools
-  in the current batch finish first, including approved edits. Use
-  Ctrl+C to stop the turn. The `answer only` label means the next
-  round has no tools. Earlier results and completed edits stay in place.
-- Use `/unqueue` to remove the pending message before chat acts on it.
-  Use `//` to queue a literal leading slash. Other commands, including
-  attachment commands, wait until the idle prompt.
+While chat is working, you can submit one text message at a time.
 
-For [live previews](chat-steering.md#live-output), add `stream = true`
-to the existing `[model]` section. The fixed footer shows elapsed time,
-recent tool outcomes, and a rolling draft when available. Only the final
-answer goes to stdout. A terminal resize, scrollback or screen capture
-can preserve temporary text. Use `display = "activity"` to suppress
-previews. Streaming is off by default.
+- When the prompt says `Enter queues`, press Enter to queue a separate
+  question. Start with `//` for a literal slash.
+- When offered, use `/steer TEXT` to redirect the current answer.
+  `after tools` means the batch finishes first. `answer only` means
+  the next round cannot use more tools.
+- Type `/unqueue` to withdraw a pending message. After a stop or failure,
+  review any held input. Use `/send` for a held question or copy and
+  remove an unapplied direction. If autosave failed, run `/save` first.
 
-One slot covers both actions. Further submissions are blocked until
-the message is used or removed. An unfinished line stays editable across
-waits and returns at the next prompt. Ctrl+U clears that line. The limit
-is 256 KiB of UTF-8 text, including the revised question for steering.
-Line-by-line and piped input keep their usual sequential behavior.
-
-If the turn stops or fails, review the held message. Use `/send` to
-send a held question or `/unqueue` to remove it. If an automatic save
-failed, run `/save` first. For an uncertain SSH write, remove the
-question and verify the file with `read_file`. A direction that could
-not be applied stays held for copying and removal. It never starts a new
-turn. Held messages stay in memory only and disappear on exit.
+See [steering and queueing](chat-steering.md) for timing and recovery.
+An unfinished line stays editable across waits and returns at the next
+prompt. The limit is 256 KiB of UTF-8 text, including the revised
+question for steering. Wait for the idle prompt to attach images or run
+other commands. Line-by-line and piped input stay sequential.
 
 Press Ctrl+C during a turn or command to cancel it and return to chat.
 Earlier turns stay in context. Chat reports each confirmed save on stderr.

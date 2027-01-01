@@ -31,8 +31,7 @@ def page_patch(text, start):
     # Keep CRLF changes visible and distinct from a literal backslash followed by r.
     if "\r" not in text:
         return page(text, start)
-    text = text.replace("\\", "\\\\").replace("\r", "\\r")
-    return "[Patch shows carriage returns as \\r and backslashes as \\\\]\n" + page(text, start)
+    return "[Patch shows carriage returns as \\r and backslashes as \\\\]\n" + page(text, start, escape_cr=True)
 
 
 def find_git(writable):

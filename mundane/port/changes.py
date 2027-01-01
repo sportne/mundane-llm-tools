@@ -6,8 +6,8 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 
 from ..interaction import check_cancelled
-from ..tools import Tool
-from ..tools.edits import confirm, preview, replace_block, validate_file_text
+from ..tools import Tool, source_lines
+from ..tools.edits import confirm, large_diff, preview, replace_block, validate_file_text
 from ..workspace import WorkspaceError
 from .questions import Prompt
 from . import store
@@ -22,14 +22,30 @@ def check_targets(record):
     return targets
 
 
+def manual_excerpt(old, new):
+    if large_diff(old, new) or len(old) + len(new) > 1_000_000:
+        # Keep both sides near the first difference. The full destination
+        # remains available through read_file.
+        pos = 0
+        for left, right in zip(old, new):
+            if left != right:
+                break
+            pos += 1
+        start = max(0, pos - 200)
+        return (f"Large edit, excerpts at character {start + 1}.\n"
+                f"Before: {old[start:start + 1400]}\nAfter: {new[start:start + 1400]}")
+    diff = difflib.unified_diff(source_lines(old), source_lines(new), n=1)
+    return "\n".join(diff)[:3000]
+
+
 def observe_file(state, path, current):
     saved = state["files"]
     if path in saved and current != saved[path]:
         old = saved[path] or ""
-        diff = difflib.unified_diff(old.splitlines(), (current or "").splitlines(), n=1)
+        excerpt = manual_excerpt(old, current or "")
         detail = f"External change to {path}. Preserve it and apply relevant corrections elsewhere."
         state.setdefault("changes", []).append(detail)
-        state.setdefault("manual", {})[path] = "\n".join(diff)[:3000]
+        state.setdefault("manual", {})[path] = excerpt
         state["revision"] += 1
         # Only a completed integration starts a new cycle. A command may
         # rewrite files mid-correction, so keep attempts and unrelated failures.
@@ -50,8 +66,8 @@ def refresh_files(record, host, paths=()):
     """Update tracked snapshots and report whether existing evidence changed."""
     revision = record.state.get("revision", 0)
     saved = record.state.setdefault("files", {})
-    for path in paths or list(saved):
-        observe_file(record.state, path, host.read(path))
+    for path, current in host.observations(list(paths or saved), saved):
+        observe_file(record.state, path, current)
     check_cancelled()
     return revision != record.state.get("revision", 0)
 

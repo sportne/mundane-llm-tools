@@ -42,9 +42,12 @@ def edit(text, cursor, key):
         return text, 0
     if key == "end":
         return text, len(text)
-    if len(key) == 1 and key.isprintable():
-        return text[:cursor] + key + text[cursor:], cursor + 1
-    return text, cursor
+    # A paste containing the word "left" must be distinct from the left arrow.
+    if isinstance(key, list):
+        key = "".join(key)
+    elif len(key) != 1 or not key.isprintable():
+        return text, cursor
+    return text[:cursor] + key + text[cursor:], cursor + len(key)
 
 
 def visible_input(text, cursor, width):

@@ -6,9 +6,12 @@ including whether cancellation reaches the peer and a retry sends data.
 """
 
 import _thread
+import gc
 import io
+import sys
 import threading
 import unittest
+import weakref
 from contextlib import redirect_stderr
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from socketserver import BaseRequestHandler
@@ -17,6 +20,8 @@ from urllib.request import Request
 
 from mundane.client import Client, send
 from mundane.config import Model
+from mundane.interaction import Superseded
+from mundane.network import Transfer
 from test_client import response
 
 
@@ -43,6 +48,8 @@ class Handler(BaseHTTPRequestHandler):
         data = b"invalid JSON" if action == "malformed" else response("ok").read()
         self.send_response(200)
         length = len(data) + 1 if action == "wrong length" else len(data)
+        if action == "oversized":
+            length = 32 * 1024 * 1024 + 1
         self.send_header("Content-Length", str(length))
         try:
             self.end_headers()
@@ -78,6 +85,54 @@ class StalledSetup(BaseRequestHandler):
         except ConnectionError:
             pass
         self.server.wait.set()
+
+
+@unittest.skipUnless(sys.implementation.name == "cpython", "Requires reference counting")
+class TransferTests(unittest.TestCase):
+    def setUp(self):
+        if gc.isenabled():
+            gc.disable()
+            self.addCleanup(gc.enable)
+        self.request = Request("http://localhost", data=b"payload")
+        self.reference = weakref.ref(self.request)
+
+    def test_failed_transfer_releases_request_without_cyclic_collection(self):
+        def fail(request):
+            raise OSError("disconnected")
+
+        # assertRaises clears traceback frames, which would mask a cycle.
+        try:
+            Transfer().run(fail, self.request)
+        except OSError:
+            pass
+        else:
+            self.fail("Expected transfer failure")
+        del self.request
+        self.assertIsNone(self.reference())
+
+    def test_worker_failure_after_cancellation_releases_request(self):
+        unhandled = self.enterContext(patch("threading.excepthook"))
+        resume = threading.Event()
+        worker = None
+
+        def fail(request):
+            nonlocal worker
+            worker = threading.current_thread()
+            resume.wait(3)
+            raise OSError("disconnected")
+
+        def cancel():
+            if worker is not None:
+                raise Superseded
+
+        with self.assertRaises(Superseded):
+            Transfer().run(fail, self.request, poll=cancel)
+        del self.request
+        resume.set()
+        worker.join(3)
+        self.assertFalse(worker.is_alive())
+        unhandled.assert_not_called()
+        self.assertIsNone(self.reference())
 
 
 class NetworkTests(unittest.TestCase):
@@ -192,6 +247,14 @@ class NetworkTests(unittest.TestCase):
         self.assertEqual(self.log.getvalue().count("response timed out"), 2)
         self.assertEqual(len(self.server.requests), 3)
         self.assertEqual(len(set(self.server.requests)), 1)
+
+    def test_oversized_model_response_stops_before_retrying_a_short_body(self):
+        client = Client(Model(self.url, "test", retries=1))
+        self.server.actions = ["oversized", "ok"]
+        with self.assertRaisesRegex(RuntimeError, "Model response exceeds 32 MiB"):
+            client.complete([], [])
+        self.assertEqual(self.server.actions, ["ok"])
+        self.sleep.assert_not_called()
 
     def test_interrupted_or_invalid_responses_retry(self):
         client = Client(Model(self.url, "test", retries=1))

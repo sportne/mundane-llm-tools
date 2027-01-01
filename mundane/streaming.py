@@ -1,10 +1,11 @@
-"""Decode one opt-in model stream without executing partially received calls.
+"""Bound model replies and decode opt-in streams without running partial calls.
 
 The transfer worker owns the parser. Only the caller sampling its immutable
 preview can update the UI, so a cancelled transfer cannot touch a later job.
 """
 
 import http.client
+import io
 import json
 import re
 
@@ -35,6 +36,24 @@ def unsupported(detail):
     message = error.get("message")
     return isinstance(message, str) and bool(re.fullmatch(
         r"(?:streaming|stream(?:_options)?)(?: is)? (?:not supported|unsupported)\.?", message, re.I))
+
+
+def read_buffered(response):
+    """Bound a JSON reply even when the server omits Content-Length."""
+    too_large = "Model response exceeds 32 MiB."
+    if (getattr(response, "length", None) or 0) > MAX_BYTES:
+        raise RuntimeError(too_large)
+    # A single read(MAX_BYTES + 1) can allocate 32 MiB for a tiny reply.
+    data = io.BytesIO()
+    remaining = MAX_BYTES
+    while chunk := response.read(min(65536, remaining + 1)):
+        remaining -= len(chunk)
+        if remaining < 0:
+            raise RuntimeError(too_large)
+        data.write(chunk)
+    if getattr(response, "length", 0):
+        raise http.client.IncompleteRead(data.getvalue())
+    return data.getvalue()
 
 
 def events(response):
@@ -139,10 +158,7 @@ class Stream:
             headers = getattr(response, "headers", {})
             content_type = headers.get("Content-Type", "").split(";")[0].strip().lower()
             if content_type == "application/json":
-                raw = response.read(MAX_BYTES + 1)
-                if len(raw) > MAX_BYTES or getattr(response, "length", 0):
-                    raise ValueError
-                return json.loads(raw, object_pairs_hook=reject_duplicates)
+                return json.loads(read_buffered(response), object_pairs_hook=reject_duplicates)
             if content_type != "text/event-stream":
                 raise ValueError
             chunks = events(response)

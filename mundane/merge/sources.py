@@ -5,14 +5,15 @@ import io
 
 from ..interaction import check_cancelled
 from ..tools import MAX_FILE_BYTES, text_file
+from ..tools.edits import large_diff
 from . import patches
 
 
 def difference(path, before, after):
     """Use LF boundaries and preserve incomplete lines in the evidence."""
-    # Avoid a quadratic comparison of large, repetitive generated files.
-    n, m = before.count("\n") + 1, after.count("\n") + 1
-    if n * m > 25_000_000 or max(n, m) > 100_000:
+    if before == after:
+        return ""
+    if large_diff(before, after):
         return "Before\n" + before + "\nAfter\n" + after
     result = []
     for line in difflib.unified_diff(list(io.StringIO(before)), list(io.StringIO(after)),

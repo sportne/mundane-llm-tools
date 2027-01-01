@@ -5,6 +5,7 @@ only a reviewed edit with its original contents or a configured operation
 name, and checks the stage and current filesystem again before acting.
 """
 
+import hashlib
 import os
 from contextlib import contextmanager
 from dataclasses import replace
@@ -16,6 +17,13 @@ from ..tools import text_file
 from ..tools.edits import apply_change, validate_file_text
 from ..workspace import WorkspaceError
 from . import tools
+
+
+FINGERPRINT_BATCH = 64
+
+
+def fingerprint(text):
+    return None if text is None else hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 @contextmanager
@@ -72,6 +80,11 @@ class LocalHost:
         """
         file = self._ready().check_read(path, deleted=True)
         return text_file(file) if file.exists() else None
+
+    def observations(self, paths, saved):
+        # Local reads already have the text on hand, so skip hashing.
+        for path in paths:
+            yield path, self.read(path)
 
     def log(self, path):
         """Saved diagnostics retain their lexical path for future grant checks."""
@@ -155,6 +168,10 @@ class LocalHost:
                 return tool.execute(access, tool.validate(args))
             case {"op": "read", "path": str(path)} if len(request) == 2:
                 return self.read(path)
+            case {"op": "fingerprints", "paths": list(paths)} if len(request) == 2:
+                if not 1 <= len(paths) <= FINGERPRINT_BATCH or not all(isinstance(p, str) for p in paths):
+                    raise ValueError("Invalid Port file list.")
+                return [fingerprint(self.read(path)) for path in paths]
             case {"op": "log", "path": str(path)} if len(request) == 2:
                 return self.log(path)
             case {"op": "apply", "path": str(path), "original": (str() | None) as old,

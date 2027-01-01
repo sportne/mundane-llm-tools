@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from mundane.access import Access
 from mundane.interaction import Cancelled
-from mundane.merge import sources
+from mundane.merge import git_sources, sources
 from mundane.merge.host import Files
 from scratch import scratch_workspace
 
@@ -41,6 +41,12 @@ class PatchTests(unittest.TestCase):
         after = "one\rtwo\u2028three\r\nlast"
         item, = self.read(sources.difference("file", before, after))
         self.assertEqual(item["edits"], [dict(old_text=before, new_text=after)])
+
+    def test_identical_large_files_are_review_only(self):
+        for name in ("a", "b"):
+            (self.root / name).write_bytes(b"same\n" * 5000)
+        _, (item,) = sources.collect(self.access, dict(mode="files", before="a", after="b"))
+        self.assertEqual((item["kind"], item["evidence"]), ("review", "Identical files."))
 
     def test_headers_boundaries_and_no_final_newline(self):
         raw = ("diff --git a/a b/a\nindex 3d..4f 100644\n--- a/a\n+++ b/a\n"
@@ -190,6 +196,47 @@ class GitSources(unittest.TestCase):
         self.access = replace(self.access, trace=self.path)
         with self.assertRaisesRegex(PermissionError, "trace"):
             self.collect("compare", base=self.base, head="HEAD")
+
+    def test_comparison_batches_distinct_blobs_and_skips_oversized_content(self):
+        for i in range(12):
+            (self.src / f"sample{i}").write_bytes(f"before {i}\n".encode())
+        base = self.commit("before")
+        for i in range(12):
+            (self.src / f"sample{i}").write_bytes(b"shared\r\n")
+        self.path.unlink()
+        (self.src / "bad").write_bytes(b"\xff\n")
+        (self.src / "huge").write_bytes(b"a" * 4_000_001)
+        self.commit("after")
+        with patch("subprocess.run", wraps=subprocess.run) as run:
+            _, items = self.collect("compare", base=base, head="HEAD")
+        calls = [call for call in run.call_args_list if "cat-file" in call.args[0]]
+        self.assertEqual(len(calls), 2)
+        # 12 originals, one shared result, a deletion, invalid UTF-8 and an oversized blob.
+        sizes, contents = (call.kwargs["input"].splitlines() for call in calls)
+        self.assertEqual((len(sizes), len(contents)), (16, 15))
+        by_path = {item["path"]: item for item in items}
+        for name in ("bad", "huge", "file"):
+            self.assertEqual(by_path["src/" + name]["kind"], "decision")
+        for i in range(12):
+            item = by_path[f"src/sample{i}"]
+            self.assertEqual((item["before"], item["after"]), (f"before {i}\n", "shared\r\n"))
+
+    def test_series_charges_reused_blobs_for_each_step_and_the_net_comparison(self):
+        self.path.write_bytes(b"one\n")
+        first = self.commit("one")
+        self.path.write_bytes(b"two\n")
+        self.commit("two")
+        repo = git_sources.Source(self.access, "project")
+        options = dict(base=first, head="HEAD")
+        # base->one, one->two and base->two cost 9, 8 and 9 bytes.
+        repo.remaining = 25
+        with self.assertRaisesRegex(ValueError, "16 MB"):
+            git_sources.series(repo, options)
+        repo.remaining = 26
+        _, (item,) = git_sources.series(repo, options)
+        self.assertEqual(repo.remaining, 0)
+        self.assertEqual((item["before"], item["after"]), ("base\n", "two\n"))
+        self.assertIn("-one", item["evidence"])
 
     def test_branch_and_merged_review(self):
         self.diverge()

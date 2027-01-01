@@ -237,6 +237,22 @@ class ClientTests(unittest.TestCase):
     def setUp(self):
         self.client = Client(Model("http://localhost/v1", "test", timeout_seconds=63))
 
+    def test_buffered_model_limit_without_content_length(self):
+        body = response("ok").read() + b" " * 100000
+        # Scale down the limit. Trailing whitespace keeps the oversized JSON valid.
+        with patch("mundane.streaming.MAX_BYTES", len(body)):
+            with patch.object(self.client.opener, "open", return_value=io.BytesIO(body)):
+                self.assertEqual(self.client.complete([], [])["content"], "ok")
+            oversized = io.BytesIO(body + b"  ")
+            with (patch.object(self.client.opener, "open", return_value=oversized) as opened,
+                  patch.object(oversized, "read", wraps=oversized.read) as read,
+                  self.assertRaisesRegex(RuntimeError, "Model response exceeds 32 MiB")):
+                self.client.complete([], [])
+            opened.assert_called_once()
+            sizes = [call.args[0] for call in read.call_args_list]
+            self.assertLess(max(sizes), len(body))
+            self.assertEqual(sum(sizes), len(body) + 1)
+
     def test_quota_is_model_specific_but_service_outages_cover_the_endpoint(self):
         for code in (429, 503):
             with self.subTest(code=code):

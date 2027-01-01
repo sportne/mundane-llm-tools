@@ -78,12 +78,30 @@ def unix_keys(polling=False, partial=None):
             yield "\x1b"
 
 
+def idle_keys(keys, ready):
+    """Group already buffered text for one redraw. Navigation and Enter stay individual keys."""
+    chars = []
+    for key in keys:
+        if len(key) == 1 and key.isprintable():
+            chars.append(key)
+            if len(chars) == 512 or not ready():
+                yield chars
+                chars = []
+        else:
+            if chars:
+                yield chars
+                chars = []
+            yield key
+
+
 @contextmanager
 def keyboard(*, polling=False, partial=None):
     """Carry a split key across model waits and the next idle prompt."""
     if os.name == "nt":
+        # Checking kbhit after each character scans the remaining Windows paste.
         yield windows_keys(polling, partial)
     else:
+        import select
         import termios
         import tty
 
@@ -91,6 +109,7 @@ def keyboard(*, polling=False, partial=None):
         previous = termios.tcgetattr(fd)
         try:
             tty.setcbreak(fd, termios.TCSANOW)
-            yield unix_keys(polling, partial)
+            keys = unix_keys(polling, partial)
+            yield keys if polling else idle_keys(keys, lambda: select.select([fd], [], [], 0)[0])
         finally:
             termios.tcsetattr(fd, termios.TCSADRAIN, previous)

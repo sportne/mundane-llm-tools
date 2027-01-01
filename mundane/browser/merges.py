@@ -59,9 +59,9 @@ def saved(chat):
 def execute_merge(chat, request):
 
     def publish(record):
-        # The engine emits display fields only. Publish an independent copy
-        # so the next item cannot change a snapshot during serialization.
-        view = redact(dict(record, directory=str(chat.context.workspace / record["directory"])), chat.credentials)
+        # engine.view already redacted and copied the plan. Only the absolute path is new.
+        directory = str(chat.context.workspace / record["directory"])
+        view = dict(record, directory=redact(directory, chat.credentials))
         with chat.lock:
             if view != chat.info.get("merge"):
                 chat.revision += 1

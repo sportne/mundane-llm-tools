@@ -15,6 +15,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from mundane.browser.__main__ import main
+from mundane.browser.approvals import proposal
 from mundane.browser.chat import Chat
 from mundane.browser.server import ASSETS, MAX_BODY, Server, run_jobs, serve
 from mundane.client import Client
@@ -550,8 +551,18 @@ class ApprovalTests(BrowserCase):
         self.assertEqual(self.file.read_text(), STOCK.replace(" > ", " >= "))
         self.assertIn("available >= requested", self.run_edit(READ)["answer"])
 
+    def test_editing_one_of_two_identical_lines_keeps_preview_local(self):
+        lines = [f"# line {i}\n" for i in range(6000)]
+        lines[1] = lines[-2] = "    return 0\n"
+        lines[1234] = "# sample-credential\n"
+        before = "".join(lines)
+        after = before.replace("return 0", "return 42", 1)
+        change = proposal(1, "stock.py", before, after, ["sample-credential"])
+        self.assertEqual((change["added"], change["removed"]), (1, 1))
+        self.assertIn("+    return 42", change["diff"])
+
     def test_batch_has_one_preview_decision_and_receipt(self):
-        middle = b"# unchanged\r\n" * 10
+        middle = b"# unchanged\r\n" * 6000
         original = b"low = 1\r\n" + middle + b"high = 9\r\n"
         self.file.write_bytes(original)
         step = {"call": "edit_file", "args": {"path": "stock.py", "edits": [

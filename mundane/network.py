@@ -67,17 +67,20 @@ class Transfer:
     def run(self, read, *args, poll=None):
         result = Future()
 
-        def worker():
+        def worker(result):
             try:
                 check_cancelled()
                 result.set_result(read(*args))
             except BaseException as error:
                 result.set_exception(error)
             finally:
+                # The future can hold this frame through an error traceback,
+                # even if cancellation has already returned to the caller.
+                del result
                 if self.cancel_socket is not None:
                     self.cancel_socket.close()
 
-        thread = threading.Thread(target=copy_context().run, args=(worker,), daemon=True)
+        thread = threading.Thread(target=copy_context().run, args=(worker, result), daemon=True)
         try:
             check_cancelled()
             thread.start()
@@ -94,6 +97,9 @@ class Transfer:
                 with suppress(OSError):
                     self.cancel_socket.shutdown(socket.SHUT_RDWR)
             raise
+        finally:
+            # Re-raising the worker error adds this frame to its traceback.
+            del result
 
 
 class TimedConnection:

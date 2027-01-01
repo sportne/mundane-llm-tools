@@ -224,10 +224,13 @@ class SearchText(TreeTool):
         for name in discover(access, args.path, self.git):
             check_cancelled()
             try:
-                lines = source_lines(text_file(access.check_read(name)))
+                content = text_file(access.check_read(name))
             except (OSError, ValueError):
                 continue
-            yield name, lines
+            lines = source_lines(content) if args.query in content else None
+            del content  # Do not hold a second copy while yielding or reading the next file.
+            if lines:
+                yield name, lines
 
     def matches(self, access, args):
         for name, lines in self.files(access, args):

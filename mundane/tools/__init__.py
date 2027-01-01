@@ -93,16 +93,37 @@ PAGE_LIMIT = 12_000
 MAX_FILE_BYTES = 4_000_000
 
 
-def page(text, start, *, numbered=False, limit=PAGE_LIMIT):
-    return page_lines(source_lines(text), start, numbered=numbered, limit=limit)
+def page(text, start, *, numbered=False, limit=PAGE_LIMIT, escape_cr=False):
+    """Only copy lines on this page, even when Git returns millions of matches."""
+    def rows():
+        pos = 0
+        for _ in range(1, start):
+            pos = text.find("\n", pos) + 1
+            if not pos:
+                return
+        while pos < len(text):
+            end = text.find("\n", pos)
+            if end < 0:
+                end = len(text)
+            stop = end
+            if not escape_cr and end < len(text) and end > pos and text[end - 1] == "\r":
+                stop -= 1
+            # One extra character lets the formatter detect an oversized line.
+            line = text[pos:min(stop, pos + limit + 1)]
+            if escape_cr:
+                line = line.replace("\\", "\\\\").replace("\r", "\\r")
+            yield line
+            pos = end + 1
+
+    return page_lines(rows(), start, numbered=numbered, limit=limit, first=start)
 
 
-def page_lines(source, start, *, numbered=False, limit=PAGE_LIMIT):
+def page_lines(source, start, *, numbered=False, limit=PAGE_LIMIT, first=1):
     if start < 1:
         raise ValueError("start must be a positive line number.")
     lines = []
     size = 0
-    for n, line in enumerate(source, 1):
+    for n, line in enumerate(source, first):
         if n < start:
             continue
         if lines and size + len(line) + 24 > limit:

@@ -16,13 +16,27 @@ from unittest.mock import patch
 
 from mundane.access import Access
 from mundane.diagnostics import open_trace
+from mundane.tools import page
 from mundane.tools.filesystem import chat_tools
-from mundane.tools.git import Repository, WorkingTree, find_git, git_environment
+from mundane.tools.git import Repository, WorkingTree, find_git, git_environment, page_patch
 from scratch import scratch_workspace
 from test_access import link_directory
 
 
 class DiscoveryTests(unittest.TestCase):
+    def test_page_skips_early_lines_and_only_strips_cr_before_lf(self):
+        text = "skip\n" * 100000 + "one\r\n\nthree\u2028four\rfive\r"
+        self.assertEqual(page(text, 100001, numbered=True),
+                         "100001: one\n100002: \n100003: three\u2028four\rfive\r")
+        self.assertEqual(page(text, 100004), "(no lines)")
+        self.assertEqual(page("a" * 1000000 + "\nnext", 1, limit=32),
+                         "a" * 32 + " [long line truncated]\n[More available: repeat with start=2]")
+
+    def test_patch_escaping_depends_on_carriage_returns_on_later_pages(self):
+        text = "\\path\n" + "x" * 12000 + "\nend\r\n"
+        self.assertTrue(page_patch(text, 1).endswith("\n\\\\path\n[More available: repeat with start=2]"))
+        self.assertTrue(page_patch(text, 3).endswith("\nend\\r"))
+
     def test_git_environment_is_fresh_and_drops_untrusted_settings(self):
         with patch.dict(os.environ, GIT_DIR="other", GIT_ALLOW_PROTOCOL="file", API_TOKEN="secret"):
             first = git_environment()

@@ -11,6 +11,7 @@ from ..interaction import NotDispatched, notice
 from ..tools import tool_map
 from ..workspace import Workspace, WorkspaceError
 from . import store, tools
+from .host import FINGERPRINT_BATCH, fingerprint
 
 
 class RemoteHost:
@@ -165,6 +166,21 @@ class RemoteHost:
         if self._writer and self.path(path) == self.path(self._writer[1]):
             self.require_settled()
         return self._exchange("read", path=path)
+
+    def observations(self, paths, saved):
+        """Fetch full text only for new or changed files. Never cache worker state."""
+        for start in range(0, len(paths), FINGERPRINT_BATCH):
+            batch = paths[start:start + FINGERPRINT_BATCH]
+            known = [path for path in batch if path in saved]
+            if self._writer and self.path(self._writer[1]) in map(self.path, known):
+                self.require_settled()
+            digests = self._exchange("fingerprints", paths=known) if known else []
+            if not isinstance(digests, list) or len(digests) != len(known):
+                raise WorkspaceError("Invalid Port file fingerprints.")
+            current = dict(zip(known, digests))
+            for path in batch:
+                if path not in current or current[path] != fingerprint(saved[path]):
+                    yield path, self.read(path)
 
     def log(self, path):
         return self._exchange("log", path=path)

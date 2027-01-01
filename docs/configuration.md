@@ -49,7 +49,9 @@ and chat services, see [setup checks](troubleshooting.md#setup-checks).
 
 ### Streaming in interactive chat
 
-By default Mundane waits for a complete JSON response. To opt in to
+By default Mundane waits for a complete JSON response. Both complete
+and streamed model responses are limited to 32 MiB. Mundane stops
+without retrying if a response exceeds the limit. To opt in to
 server-sent events, add these settings to `[model]`.
 
 ```toml
@@ -79,9 +81,8 @@ An endpoint may reply with a complete JSON response instead. If it
 explicitly rejects the streaming parameter, Mundane tries once more
 without streaming. Both requests count toward the token budget.
 An interrupted or malformed stream fails the turn without an automatic
-replay. Streams are limited to 32 MiB. If the endpoint uses incompatible
-events, set `stream = false`. [Steering and queueing](chat-steering.md)
-also work with streaming disabled.
+replay. If the endpoint uses incompatible events, set `stream = false`.
+[Steering and queueing](chat-steering.md) also work with streaming disabled.
 
 ## Local overrides
 

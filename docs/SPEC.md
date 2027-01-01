@@ -768,7 +768,9 @@ before returning to chat.
 
 Model and service requests share one retry loop. Open a fresh connection
 per attempt, enforce [connection and inactivity timeouts](troubleshooting.md#slow-or-interrupted-connections)
-and apply the service response size limit to every method.
+and apply the service response size limit to every method. Limit buffered
+and streamed model completions to 32 MiB each. Reject oversized responses
+without retrying.
 
 - Retry temporary DNS failures, refused or interrupted connections,
   timeouts, incomplete responses, invalid JSON and HTTP 408, 429, 500,

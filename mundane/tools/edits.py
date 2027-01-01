@@ -10,6 +10,7 @@ import difflib
 import io
 import signal
 import sys
+from collections import Counter
 from dataclasses import dataclass
 
 from . import MAX_FILE_BYTES, Tool, text_file
@@ -41,6 +42,69 @@ def write_target(access, name):
     return access.check_write(name)
 
 
+def large_diff(before, after):
+    """Avoid quadratic line matching on large or repetitive generated files."""
+    n, m = before.count("\n") + 1, after.count("\n") + 1
+    return n * m > 25_000_000 or max(n, m) > 100_000
+
+
+def changed_ranges(before, after):
+    """Find exact changes in one pass, without promising a minimal alignment."""
+    # Only use lines unique on both sides to realign. An edited copy of a
+    # repeated line must not jump to its remaining copy far down the file.
+    counts = Counter(before)
+    positions = {}
+    for j, line in enumerate(after):
+        if counts[line] == 1:
+            positions[line] = -1 if line in positions else j
+    del counts
+
+    left = right = 0
+    for i, line in enumerate(before):
+        j = right + (i - left)
+        if j >= len(after) or line != after[j]:
+            # A single insertion/deletion can shift a whole repeated suffix.
+            j = i + len(after) - len(before)
+            if j < right or line != after[j]:
+                j = positions.get(line, -1)
+            if j < right:
+                continue
+        if left != i or right != j:
+            yield left, i, right, j
+        left, right = i + 1, j + 1
+    if left != len(before) or right != len(after):
+        yield left, len(before), right, len(after)
+
+
+def replacement_diff(before, after, old_name, new_name):
+    """Keep sparse changes separate, with up to three unchanged lines per side."""
+    yield f"--- {old_name}\n"
+    yield f"+++ {new_name}\n"
+    previous = 0
+    changes = changed_ranges(before, after)
+    change = next(changes, None)
+    while change:
+        a, b, c, d = change
+        change = next(changes, None)
+        gap = (change[0] if change else len(before)) - b
+        head = min(3, a - previous)
+        tail = min(3, gap if not change else gap // 2)
+        old_count = b - a + head + tail
+        new_count = d - c + head + tail
+        old_start = a - head + bool(old_count)
+        new_start = c - head + bool(new_count)
+        yield f"@@ -{old_start},{old_count} +{new_start},{new_count} @@\n"
+        for i in range(a - head, a):
+            yield " " + before[i]
+        for i in range(a, b):
+            yield "-" + before[i]
+        for i in range(c, d):
+            yield "+" + after[i]
+        for i in range(b, b + tail):
+            yield " " + before[i]
+        previous = b + tail
+
+
 def change_lines(name, original, proposed):
     """Share LF-only comparison and unambiguous display across interfaces."""
     def only_crlf(text):
@@ -50,8 +114,10 @@ def change_lines(name, original, proposed):
     before = "/dev/null" if original is None else "a/" + name
     crlf = "\r\n" in proposed and only_crlf(original or "") and only_crlf(proposed)
     # Split on LF only. Compare raw lines so an escape spelling cannot hide a change.
-    diff = difflib.unified_diff(list(io.StringIO(original or "")), list(io.StringIO(proposed)),
-                                fromfile=before, tofile="b/" + name)
+    if original == proposed:
+        return crlf, iter(())
+    generate = replacement_diff if large_diff(original or "", proposed) else difflib.unified_diff
+    diff = generate(list(io.StringIO(original or "")), list(io.StringIO(proposed)), before, "b/" + name)
     return crlf, display_lines(diff, crlf)
 
 

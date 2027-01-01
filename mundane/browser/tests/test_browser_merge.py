@@ -41,7 +41,7 @@ class BrowserMerge(BrowserCase):
         before = self.request()
         self.assertEqual(before["maxActionBytes"], MAX_BODY)
         original = self.file.read_bytes()
-        self.chat.credentials.append("secret-value")
+        self.chat.credentials.extend(["secret-value", self.root.parent.name])
         self.provider.steps.append({"text": "Check exact stock. secret-value"})
         state = self.merge("plan", options=dict(mode="text", text=PATCH, target="stock.py",
                                                 instructions="Keep stock counts positive."))
@@ -49,6 +49,8 @@ class BrowserMerge(BrowserCase):
         self.assertNotIn("secret-value", str(state))
         self.assertNotIn("Private chat", str(self.provider.requests[-1]))
         record = state["merge"]
+        self.assertNotIn(self.root.parent.name, record["directory"])
+        self.assertIn("[redacted]", record["directory"])
         self.assertIn("stock.py", state["mergePlans"][0]["title"])
         self.assertEqual(record["instructions"], "Keep stock counts positive.")
         self.assertEqual(record["id"], state["mergePlans"][0]["id"])

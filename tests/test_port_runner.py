@@ -56,6 +56,22 @@ class RunnerTests(unittest.TestCase):
         self.assertLessEqual(len(result["output"]), limit)
         return result["output"]
 
+    def test_bursty_writer_keeps_both_ends_of_log(self):
+        output = self.capture("for i in range(16384): print(i, 'x'*110)", 500)
+        self.assertTrue(output.startswith("0 "))
+        self.assertIn("16383 ", output)
+
+    def test_empty_pipe_gets_one_quick_retry_after_data_then_backs_off(self):
+        child = Mock(stdout=io.BytesIO(b"chunk"), returncode=0)
+        child.poll.side_effect = [None, None, None, None, 0, 0]
+        with (patch.object(execution.subprocess, "Popen", return_value=child),
+              patch.object(execution, "readable", side_effect=[False, True, False, False, True]),
+              patch.object(execution.time, "sleep") as sleep):
+            self.assertEqual(self.execute("pass")["output"], "chunk")
+        idle, refill, quiet = [args[0] for args, _ in sleep.call_args_list]
+        self.assertLess(refill, idle)
+        self.assertEqual(quiet, idle)
+
     def test_cut_inside_header_omits_partial_line_and_keeps_following_diagnostic(self):
         script = ("import sys; sys.stdout.buffer.write(b'begin\\n' + b'x' * 90000 + "
                   "b'\\nAuthorization: Bearer dummy-value\\nfinish\\n')")

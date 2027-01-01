@@ -16,7 +16,7 @@ from mundane import interaction, terminal
 from mundane.__main__ import main
 from mundane.access import Access
 from mundane.port import changes, checks, planning, store
-from mundane.port.host import connect
+from mundane.port.host import FINGERPRINT_BATCH, connect
 from mundane.worker_transport import Disconnected, archive
 from mundane.tools import tool_schemas
 from mundane.workspace import WorkspaceError
@@ -47,6 +47,18 @@ class PortHostTests(unittest.TestCase):
         host = self.enterContext(connect(self.remote if remote else self.local, baseline=["build"]))
         host.prepare("source", "target")
         return host
+
+    def test_large_manual_edits_keep_bounded_evidence_near_the_change(self):
+        for separator in ("\n", "\r", "\u2028"):
+            prefix = ("progress" + separator) * 75000
+            state = dict(files={"target/view": prefix + "old"}, revision=0, components=[])
+            with patch("difflib.unified_diff", side_effect=AssertionError):
+                changes.observe_file(state, "target/view", prefix + "new")
+            self.assertEqual(state["revision"], 1)
+            excerpt = state["manual"]["target/view"]
+            self.assertLessEqual(len(excerpt), 3000)
+            self.assertIn("old", excerpt)
+            self.assertIn("new", excerpt)
 
     def test_only_host_modules_shipped(self):
         with zipfile.ZipFile(io.BytesIO(archive(port=True))) as payload:
@@ -120,12 +132,51 @@ class PortHostTests(unittest.TestCase):
                         {"op": "command", "name": "build", "timeout_seconds": 1},
                         {"op": "command", "name": "build", "output_limit": 12},
                         {"op": "apply", "path": "target/file", "original": None, "proposed": "x", "extra": 1},
+                        {"op": "fingerprints", "paths": ["target/file", "outside.log"]},
+                        {"op": "fingerprints", "paths": ["target/file"] * (FINGERPRINT_BATCH + 1)},
+                        {"op": "fingerprints", "paths": [None]},
                         {"op": "tool", "name": "edit_file", "arguments": {}},
                         {"op": "stage", "name": "chat"},
                         {"op": "shell"}):
             with self.subTest(message=message):
                 self.assertIn("error", host.channel.exchange(message))
         self.assertEqual(list(self.target.iterdir()), [])
+
+    def test_remote_check_observes_unchanged_targets_in_batches(self):
+        host = self.open()
+        paths = [f"target/file{i}" for i in range(FINGERPRINT_BATCH + 1)]
+        for path in paths:
+            (self.root / path).write_bytes(b"text\r\n")
+        with store.create(host, "app", "source", "target") as record:
+            record.state.update(baseline={}, baseline_decision=True, revision=0, components=[],
+                                files=dict.fromkeys(paths, "text\r\n"))
+            host.stage("conversion")
+            with patch.object(host, "_exchange", wraps=host._exchange) as exchange:
+                checks.run(record, host, "lint", lambda _: "yes")
+            self.assertEqual([c.args[0] for c in exchange.call_args_list],
+                             ["fingerprints", "fingerprints", "command", "fingerprints", "fingerprints"])
+            self.assertTrue(checks.current(record, record.state["checks"][-1]))
+
+    def test_remote_observation_fetches_new_and_changed_targets_only(self):
+        host = self.open()
+        paths = ["target/absent", "target/empty", "target/stable", "target/text", "target/new"]
+        (self.target / "empty").touch()
+        (self.target / "text").write_bytes(b"line\r\n")
+        (self.target / "stable").write_bytes(b"same")
+        with store.create(host, "app", "source", "target") as record:
+            record.state.update(revision=0, components=[])
+            changes.observe(record, host, paths[:-1])
+            (self.target / "absent").touch()
+            (self.target / "empty").unlink()
+            (self.target / "text").write_bytes(b"line\n")
+            with patch.object(host, "read", wraps=host.read) as read:
+                changes.observe(record, host, paths)
+            self.assertEqual([c.args[0] for c in read.call_args_list], [paths[i] for i in (0, 1, 3, 4)])
+        with store.resume(host, "app") as record:
+            self.assertEqual(record.state["revision"], 3)
+            self.assertEqual(record.state["files"], dict(zip(paths, ["", None, "same", "line\n", None])))
+            with patch.object(host, "_exchange", return_value=[]), self.assertRaises(WorkspaceError):
+                changes.refresh_files(record, host)
 
     def test_baseline_membership_and_writes_enforced_on_both_hosts(self):
         self.commands["format"] = command(["formatter"], writes=True)
@@ -405,6 +456,8 @@ exec(sys.argv[-1])
                     with patch.object(host.channel, "exchange", side_effect=AssertionError):
                         with self.assertRaisesRegex(WorkspaceError, "still be writing"):
                             changes.recover(record, host)
+                        with self.assertRaisesRegex(WorkspaceError, "still be writing"):
+                            changes.refresh_files(record, host)
                         with self.assertRaisesRegex(WorkspaceError, "still be writing"):
                             host.apply("target/other", None, "unsafe")
                         with self.assertRaisesRegex(WorkspaceError, "still be writing"):

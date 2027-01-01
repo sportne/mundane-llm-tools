@@ -482,7 +482,9 @@ class Chat(MigrationActions, Operations):
         except ERRORS as exc:
             error = str(exc) or "Request failed."
         refreshed = None
-        if action not in ("check", "models", "model", "delegation", "tool", "agents"):
+        # An unsaved turn or compaction cannot change the session list.
+        catalog_actions = ("new", "load", "save", "rename", "delete", "refresh", "agentClose")
+        if action in catalog_actions or (action in ("chat", "compact") and self.session.autosave):
             try:
                 if self.registry:
                     scan = self.registry.begin_scan()

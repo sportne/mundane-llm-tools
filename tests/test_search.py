@@ -65,6 +65,12 @@ class SearchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "context must be 0"):
             self.tool.validate({"query": "hit", "view": "files", "context": 1})
 
+    def test_misses_do_not_build_line_lists(self):
+        self.file.write_bytes(b"other\r\n" * 10000)
+        with patch("mundane.tools.filesystem.source_lines", side_effect=AssertionError):
+            self.assertTrue(self.search().endswith("(no lines)"))
+            self.assertTrue(self.search(view="files").endswith("(no files)"))
+
     def test_files_count_matching_lines_and_mark_incomplete_samples(self):
         self.file.write_bytes("hit hit\r\nHIT\r\né\u2028a\rhit\nhit\nhit\nskip\nhit\nhit".encode())
         (self.folder / "two").write_bytes(b"hit\n" * 5)

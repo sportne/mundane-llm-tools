@@ -9,6 +9,21 @@ from test_browser import BrowserCase, Chat
 
 
 class BrowserAutosaveTests(BrowserCase):
+    def test_unsaved_turn_and_compaction_leave_catalog_to_explicit_refresh(self):
+        self.turn("Saved", "One")
+        selected = self.action("save", name="notes")["selected"]
+        self.action("new")
+        folder = self.chat.session.root / selected
+        publish(folder, replace(metadata(folder), name="renamed"))
+        with patch.object(self.chat.session, "available", wraps=self.chat.session.available) as scan:
+            self.turn("Unsaved", "Detailed answer. " * 100)
+            self.provider.steps.append({"text": "Brief recap"})
+            state = self.action("compact")
+            self.assertNotIn("error", state["result"])
+            self.assertEqual(state["sessions"][0]["name"], "notes")
+            scan.assert_not_called()
+        self.assertEqual(self.action("refresh")["sessions"][0]["name"], "renamed")
+
     def test_save_once_then_switch_and_compact(self):
         self.turn("First", "One")
         root = self.request()["sessionRoot"]

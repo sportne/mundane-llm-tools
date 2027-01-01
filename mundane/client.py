@@ -29,7 +29,7 @@ from .network import SetupError, Transfer, make_opener, validate_base_url
 from .interaction import pause, waiting
 from .images import reject_echo, wire_body
 from .message_times import TimedMessage
-from .streaming import Stream, UnsupportedStream, unsupported
+from .streaming import Stream, UnsupportedStream, read_buffered, unsupported
 from .tokens import TokenBudget, cache_stats, estimate, limit_key, request_tokens
 from .tools import ARGUMENTS, Tool, message_text, unpack_call
 
@@ -418,7 +418,7 @@ def read_response(opener, request, connect_timeout, is_completion, label, stream
             if stream:
                 return stream.read(response)
             if is_completion:
-                return response.read()
+                return read_buffered(response)
             data = response.read(4_000_001)
             if len(data) > 4_000_000:
                 raise RuntimeError(f"{label} response exceeds 4 MB.")

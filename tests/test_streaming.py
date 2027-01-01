@@ -172,6 +172,17 @@ class StreamTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "1 attempt"):
             self.send(rejected(message="Streaming is not supported."), TimeoutError())
 
+    def test_oversized_buffered_replies_never_replay(self):
+        data = response("buffered")
+        data.headers = {"Content-Type": "application/json"}
+        with patch("mundane.streaming.MAX_BYTES", len(data.getvalue()) - 1):
+            with self.assertRaises(RuntimeError):
+                self.send(data)
+            self.assertEqual(len(self.bodies), 1)
+            with self.assertRaisesRegex(RuntimeError, "Model response exceeds 32 MiB"):
+                self.send(rejected(message="Streaming is not supported."), response("buffered"))
+            self.assertEqual([body["stream"] for body in self.bodies], [True, False])
+
     def test_no_replay_or_raw_errors_after_stream_started(self):
         call_part = dict(index=0, **call("probe", {}))
         for reply in (

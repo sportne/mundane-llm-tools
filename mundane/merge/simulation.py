@@ -1,6 +1,5 @@
 """Explicit, isolated merge-tree simulation on small, fully readable repositories."""
 
-import io
 import os
 import subprocess
 import tempfile
@@ -11,6 +10,7 @@ from ..access import within
 from ..interaction import check_cancelled
 from ..tools import MAX_FILE_BYTES
 from ..tools.git import git_environment, object_id
+from .git_sources import read_blobs
 from .sources import difference
 
 
@@ -86,20 +86,7 @@ class Scratch:
             return {}
         data = ("\n".join(objects) + "\n").encode()
         _, output = self.run(["cat-file", "--batch"], data=data, limit=3 * LIMIT + 100_000)
-        reader = io.BytesIO(output)
-        blobs = {}
-        for oid in objects:
-            key, kind, size = reader.readline().decode("ascii").split()
-            if key != oid or kind != "blob" or not 0 <= int(size) <= MAX_FILE_BYTES:
-                raise ValueError("Invalid simulation blob.")
-            value = reader.read(int(size))
-            if reader.read(1) != b"\n":
-                raise ValueError("Incomplete simulation blob.")
-            try:
-                blobs[oid] = value.decode("utf-8") if b"\0" not in value else None
-            except UnicodeDecodeError:
-                blobs[oid] = None
-        return blobs
+        return read_blobs(objects, output)
 
     def merge(self, ours, theirs):
         _, bases = self.run(["merge-base", "--all", ours, theirs])

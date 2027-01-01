@@ -13,7 +13,7 @@ from dataclasses import replace
 from unittest.mock import patch
 
 from mundane.access import Access
-from mundane.tools.edits import EditFile, Edit, WriteFile, Write, validate_file_text, write_change
+from mundane.tools.edits import EditFile, Edit, WriteFile, Write, change_lines, validate_file_text, write_change
 from mundane.tools.filesystem import chat_tools
 from mundane.tools.review import review_tools
 from scratch import scratch_workspace
@@ -214,6 +214,22 @@ class EditTests(unittest.TestCase):
         ask.assert_not_called()
         self.assertIn("+changed", self.diff.getvalue())
         self.assertEqual(self.path.read_bytes(), b"one\r\ntwo\r\n")
+
+    def test_large_preview_keeps_shifted_runs_and_incomplete_endings(self):
+        for middle in ("repeat\r\n" * 6000, "".join(f"{i}\r\n" for i in range(6000))):
+            original = middle + "last"
+            proposed = "first\r\n" + middle + "updated"
+            with patch("difflib.unified_diff", side_effect=AssertionError):
+                crlf, lines = change_lines("file", original, proposed)
+                preview = list(lines)
+            self.assertTrue(crlf)
+            self.assertLess(len(preview), 20)
+            self.assertIn("@@ -1,3 +1,4 @@", preview)
+            self.assertIn("@@ -5998,4 +5999,4 @@", preview)
+            self.assertIn("+first", preview)
+            self.assertIn("-last", preview)
+            self.assertIn("+updated", preview)
+            self.assertEqual(preview.count("\\ No newline at end of file"), 2)
 
     def test_preview_keeps_mixed_endings_and_control_characters_visible(self):
         for content in ("one\ntwo\n", "one\r\ntwo\n", "one\r\ntwo\x1b", "one\r\ntwo\rthree\r\n"):

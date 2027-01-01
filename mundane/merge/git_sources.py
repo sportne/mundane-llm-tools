@@ -1,7 +1,9 @@
 """Read scoped commit or index snapshots, never checking out or merging files."""
 
 import hashlib
+import io
 import stat
+from collections import Counter
 from dataclasses import replace
 from pathlib import Path
 
@@ -14,6 +16,34 @@ from .sources import difference
 
 
 REGULAR = ("100644", "100755")
+
+
+def blob_size(header, oid):
+    fields = header.decode("ascii").split()
+    if len(fields) != 3 or fields[:2] != [oid, "blob"] or not fields[2].isdecimal():
+        raise ValueError("Missing or invalid Git blob.")
+    return int(fields[2])
+
+
+def read_blobs(objects, output):
+    """Decode Git's length-prefixed --batch records, including arbitrary binary data."""
+    reader = io.BytesIO(output)
+    blobs = {}
+    for oid in objects:
+        check_cancelled()
+        size = blob_size(reader.readline(), oid)
+        if size > MAX_FILE_BYTES:
+            raise ValueError("Unexpected oversized Git blob.")
+        value = reader.read(size)
+        if reader.read(1) != b"\n":
+            raise ValueError("Incomplete Git blob.")
+        try:
+            blobs[oid] = None if b"\0" in value else value.decode("utf-8")
+        except UnicodeDecodeError:
+            blobs[oid] = None
+    if reader.read(1):
+        raise ValueError("Unexpected Git batch output.")
+    return blobs
 
 
 class Source(WorkingTree):
@@ -68,21 +98,23 @@ class Source(WorkingTree):
                 result[name] = ((old, left), (new, right))
         return result
 
-    def content(self, entry):
-        mode, oid = entry
-        if mode == "000000":
-            return ""
-        if mode not in REGULAR:
-            return None
-        size = int(self.run("size", oid=oid))
-        if size > MAX_FILE_BYTES:
-            return None
-        self.consume(size)
-        data = self._invoke(["cat-file", "blob", object_id(oid)])
-        try:
-            return None if b"\0" in data else data.decode("utf-8")
-        except UnicodeDecodeError:
-            return None
+    def contents(self, groups):
+        """Read each regular blob once per batch, charging every use against the budget."""
+        counts = Counter(object_id(oid) for entries in groups for mode, oid in entries if mode in REGULAR)
+        if not counts:
+            return {}
+        data = ("\n".join(counts) + "\n").encode()
+        headers = self._invoke(["cat-file", "--batch-check"], data)
+        objects = []
+        for oid, header in zip(counts, headers.splitlines(), strict=True):
+            size = blob_size(header, oid)
+            if size <= MAX_FILE_BYTES:
+                self.consume(size * counts[oid])
+                objects.append(oid)
+        if not objects:
+            return {}
+        data = ("\n".join(objects) + "\n").encode()
+        return read_blobs(objects, self._invoke(["cat-file", "--batch"], data))
 
     def consume(self, size):
         self.remaining -= size
@@ -132,9 +164,17 @@ class Source(WorkingTree):
         return result
 
 
-def snapshots(repo, path, pair):
+def content(blobs, entry):
+    mode, oid = entry
+    if mode == "000000":
+        return ""
+    return blobs.get(oid) if mode in REGULAR else None
+
+
+def snapshots(blobs, path, pair):
+    check_cancelled()
     left, right = pair
-    before, after = repo.content(left), repo.content(right)
+    before, after = content(blobs, left), content(blobs, right)
     if before is None or after is None:
         return "Binary, non-UTF-8, oversized or non-regular entry. Review manually.", None, None
     diff = difference(path, before, after)
@@ -143,8 +183,8 @@ def snapshots(repo, path, pair):
     return diff, before, after
 
 
-def transfer_item(repo, name, pair):
-    diff, before, after = snapshots(repo, name, pair)
+def transfer_item(blobs, name, pair):
+    diff, before, after = snapshots(blobs, name, pair)
     item = dict(path=name, evidence=diff, kind="decision")
     if pair[0][0] == "000000" and pair[1][0] == "100644" and after is not None:
         item.update(kind="transfer", before=None, after=after, create=True,
@@ -168,7 +208,9 @@ def transfer(repo, options):
             raise ValueError("Invalid commit parent number.")
         base = parents[int(choice or 1) - 1] if parents else None
         title = f"Commit {head} from {base or 'empty tree'}"
-    return title, [transfer_item(repo, name, pair) for name, pair in repo.changes(base, head).items()]
+    changes = repo.changes(base, head)
+    blobs = repo.contents(changes.values())
+    return title, [transfer_item(blobs, name, pair) for name, pair in changes.items()]
 
 
 def series(repo, options):
@@ -197,18 +239,25 @@ def series(repo, options):
             paths.setdefault(name, []).append((number, commit, pair))
             if len(paths) > 128:
                 raise ValueError("More than 128 series paths. Narrow the readable scope.")
+    # Charge both the net comparison and each step where we show separate evidence.
+    net = {name: (steps[0][2][0], steps[-1][2][1]) for name, steps in paths.items()}
+    pairs = [pair for pair in net.values() if pair[0] != pair[1]]
+    for steps in paths.values():
+        if len(steps) > 1:
+            pairs.extend(pair for _, _, pair in steps)
+    blobs = repo.contents(pairs)
     items = []
     for name, steps in paths.items():
         check_cancelled()
-        left, right = steps[0][2][0], steps[-1][2][1]
+        left, right = net[name]
         if left == right:
             item = dict(path=name, kind="review", evidence="No net change. Later steps reverted the change.")
         else:
-            item = transfer_item(repo, name, (left, right))
+            item = transfer_item(blobs, name, (left, right))
         item["steps"] = [dict(number=n, commit=oid) for n, oid, pair in steps]
         parts = ["Net result\n" + item["evidence"]]
         for number, commit, pair in steps:
-            delta = snapshots(repo, name, pair)[0] if len(steps) > 1 else "Same as net result."
+            delta = snapshots(blobs, name, pair)[0] if len(steps) > 1 else "Same as net result."
             parts.append(f"Step {number} of {len(chain)} {commit}\n{delta}")
         item["evidence"] = "\n".join(parts)
         items.append(item)
@@ -233,9 +282,11 @@ def review(repo, options):
         sides = [("First parent to merge", parents[0], head), ("Second parent to merge", parents[1], head)]
     items = {}
     for label, left, right in sides:
-        for name, pair in repo.changes(left, right).items():
+        changes = repo.changes(left, right)
+        blobs = repo.contents(changes.values())
+        for name, pair in changes.items():
             item = items.setdefault(name, dict(path=name, evidence="", kind="review"))
-            item["evidence"] += label + "\n" + snapshots(repo, name, pair)[0] + "\n"
+            item["evidence"] += label + "\n" + snapshots(blobs, name, pair)[0] + "\n"
     return title, list(items.values())
 
 
@@ -247,6 +298,7 @@ def guard(repo, heads, stages, working):
 def active(repo):
     heads = repo.heads()
     conflicts = repo.stages()
+    blobs = repo.contents(stages.values() for stages in conflicts.values())
     items = []
     for name, stages in conflicts.items():
         check_cancelled()
@@ -258,7 +310,7 @@ def active(repo):
             if stage not in stages:
                 notes.append(f"Missing {label} stage.")
                 continue
-            value = repo.content(stages[stage])
+            value = content(blobs, stages[stage])
             if value is not None:
                 item[label] = value
             else:
@@ -285,10 +337,11 @@ def active(repo):
         for name, pair in repo.changes(head, None).items():
             if name not in conflicts:
                 staged_diffs.setdefault(name, []).append((label, pair))
+    blobs = repo.contents(pair for changes in staged_diffs.values() for _, pair in changes)
     for name, changes in staged_diffs.items():
         parts = []
         for label, pair in changes:
-            diff, _, staged = snapshots(repo, name, pair)
+            diff, _, staged = snapshots(blobs, name, pair)
             parts.append(label + " to staged result\n" + diff)
         working = repo.working(name)
         if working is None or staged is None:

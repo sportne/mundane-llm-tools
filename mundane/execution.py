@@ -143,6 +143,7 @@ def execute(argv, cwd, *, timeout_seconds, output_limit, credentials=(), monitor
         truncated = len(output) > limit
     else:
         with child.stdout as pipe:
+            delay = 0.01
             try:
                 while True:
                     check_cancelled()
@@ -155,6 +156,9 @@ def execute(argv, cwd, *, timeout_seconds, output_limit, credentials=(), monitor
                         break
                     done = child.poll() is not None
                     if readable(pipe) and (chunk := pipe.read(65536)):
+                        # Give a verbose writer one quick refill before backing
+                        # off. A full idle sleep per pipeful can stall a build.
+                        delay = 0.001
                         has_fields = has_fields or b":" in chunk
                         output.extend(chunk)
                         if len(output) > limit:
@@ -167,7 +171,8 @@ def execute(argv, cwd, *, timeout_seconds, output_limit, credentials=(), monitor
                         status = "failed" if child.returncode else "passed"
                         break
                     else:
-                        time.sleep(0.01)
+                        time.sleep(delay)
+                        delay = 0.01
             finally:
                 if child.poll() is None:
                     stop(child)

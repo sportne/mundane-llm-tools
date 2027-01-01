@@ -128,6 +128,34 @@ class MenuTests(unittest.TestCase):
         self.assertEqual(menu.visible_input("1234界56", 5, 5), ("234界", 5))
         self.assertEqual(menu.visible_input("abcd", 1, 3), ("abc", 1))
 
+    def test_paste_redraws_in_batches_and_leaves_input_after_enter(self):
+        paste = "text界😀" * 800
+        keys = iter([*paste, "left", *"left", "\r", "x"])
+        result, screen = self.submit(keyboard.idle_keys(keys, lambda: True))
+        self.assertEqual(result, paste[:-1] + "left" + paste[-1])
+        self.assertLess(screen.count("\x1b[J"), 20)
+        self.assertEqual(next(keys), "x")
+
+    def test_buffered_input_preserves_completion_and_interrupts(self):
+        keys = iter([*"/load st", "down", "\r"])
+        result, _ = self.submit(keyboard.idle_keys(keys, lambda: True), ["stock-1", "stock-2"])
+        self.assertEqual(result, "/load stock-2")
+        keys = iter("pasted\x03x")
+        with self.assertRaises(KeyboardInterrupt):
+            self.submit(keyboard.idle_keys(keys, lambda: True))
+        self.assertEqual(next(keys), "x")
+        # A single typed character must display without waiting for another key.
+        _, screen = self.submit(keyboard.idle_keys(iter("xy\r"), lambda: False))
+        self.assertIn("> x\x1b[", screen)
+
+    def test_idle_windows_input_does_not_rescan_the_console_queue(self):
+        console = Mock()
+        console.getwch.side_effect = "paste\r"
+        with (patch("os.name", "nt"), patch.dict("sys.modules", msvcrt=console),
+              keyboard.keyboard() as keys):
+            self.assertEqual(self.submit(keys)[0], "paste")
+        console.kbhit.assert_not_called()
+
     def test_unix_keys(self):
         with (patch("sys.stdin", encoding="utf-8"),
               patch("select.select", side_effect=[([1], [], []), ([1], [], []), ([], [], [])]),

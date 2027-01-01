@@ -9,7 +9,7 @@ current approval policy permits edits in this terminal.
 
 import os
 import stat
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from fnmatch import fnmatchcase
 from pathlib import Path
 
@@ -375,6 +375,11 @@ class WorkingDiff(TreeTool):
     def execute(self, access, args):
         paths = self.git.paths(args.path)
         return page_patch(self.git.working_diff(paths, staged=args.staged), args.start)
+
+
+# Delegation is opt-in. A new chat tool does not automatically become an agent reader.
+READERS = (ListDirectory, FindFiles, FileInfo, ReadFile, ChatSearchText, Status, WorkingDiff)
+READER_FIELDS = {tool.name: {f.name for f in fields(tool.input_model)} for tool in READERS}
 
 
 def chat_definitions(git=None):

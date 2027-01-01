@@ -1,10 +1,9 @@
 """Project a validated session into a transcript without exposing tool payloads."""
 
-from ..context import combined_question, starts_turn
+from ..context import combined_question, dialogue
 from ..diagnostics import redact
 from ..history import entries
 from ..message_times import timestamp
-from ..snapshots import delegated_request
 
 
 def public_turn(question, answer, *, retained=None, error=None, writes=None,
@@ -36,27 +35,15 @@ def transcript(messages, session):
             pass
 
     pairs = []
-    questions = []
-    for index, message in enumerate(messages):
-        if starts_turn(message):
-            directions = []
-            questions.append((message, directions))
-        elif message.get("name") == "steer" and questions:
-            directions.append(dict(text=message["content"], sentAt=timestamp(message)))
-        elif message["role"] == "assistant" and not message.get("tool_calls"):
-            if delegated_request(messages, index):
-                continue
-            # Automatic compaction can pin several verbatim instructions
-            # before the summary. None of them is a question it answered.
-            answer = message["content"]
-            if answer.startswith("Earlier conversation summary:\n"):
-                retained = [combined_question(q["content"], [item["text"] for item in directions])
-                            for q, directions in questions]
-                pairs.append(public_turn(None, answer, retained=retained,
-                                         retained_at=[timestamp(q) for q, _ in questions], received_at=timestamp(message)))
-            elif questions:
-                pairs.append(answered(*questions[-1], answer, timestamp(message)))
-            questions = []
+    for questions, message, summary in dialogue(messages):
+        answer = message["content"]
+        if summary:
+            retained = [combined_question(q["content"], [item["text"] for item in directions])
+                        for q, directions in questions]
+            pairs.append(public_turn(None, answer, retained=retained,
+                                     retained_at=[timestamp(q) for q, _ in questions], received_at=timestamp(message)))
+        else:
+            pairs.append(answered(*questions[-1], answer, timestamp(message)))
     return pairs
 
 

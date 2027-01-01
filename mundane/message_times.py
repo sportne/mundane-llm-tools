@@ -1,4 +1,4 @@
-"""Keep chat timestamps attached to the messages retained by compaction.
+"""Keep local metadata attached to the messages retained by compaction.
 
 Only mapping keys enter JSON model requests. The timestamp travels with
 the object, even when two messages contain exactly the same text.
@@ -28,4 +28,10 @@ class TimedMessage(dict):
 
     def copy(self):
         # The live turn pins its original user object. Copies never retain attachments.
-        return TimedMessage(self, self.timestamp)
+        return type(self)(self, self.timestamp)
+
+
+class CompactionSummary(TimedMessage):
+    """Only the compactor and snapshot reader can mark a summary."""
+
+    heading = "Earlier conversation summary:\n"

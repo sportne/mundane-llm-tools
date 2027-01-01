@@ -397,10 +397,10 @@ count and effective write policy.
 
 Show the current saving status at each interactive prompt. When terminal
 input and a visible output stream are available, check for unsaved turns,
-changed summaries or pending images before exiting, clearing or loading a
-session. Offer save, discard and cancel. Only offer saving for changes to
+changed summaries, pending images or unsent agent selections before
+exiting, clearing or loading a session. Offer save, discard and cancel. Only offer saving for changes to
 the conversation. Default to cancel and clear queued keys before asking.
-Keep active messages and pending images on failure or cancellation.
+Keep active messages, pending images and selections on failure or cancellation.
 If end of input requests an exit and input ends again during confirmation,
 warn and exit. Preserve noninteractive command behavior.
 
@@ -410,7 +410,9 @@ timeouts, context limits, diagnostics and token budget unchanged. Allow
 each role to reset to its startup selection. Keep choices when loading
 a conversation into the same chat. Start additional local browser chats
 with the launch settings. Clearing a chat, including **New chat** over SSH,
-keeps the selected models, mode and tools. Exclude these choices from stored sessions.
+keeps the selected models, mode and individual tool preferences. On load or
+clear, reset subagent availability to the launch default. Exclude these
+choices from stored sessions.
 Reject unrecognized double-dash options on `/model` and `/translator`.
 After an explicit primary catalog listing, show any difference between
 the selected model's advertised context window and the configured limit.
@@ -429,10 +431,14 @@ Support [steering and queueing](chat-steering.md) in browser chat and
 supported interactive terminals. Accept only one pending text input per
 live chat. During a browser turn, submission opens a choice between
 queueing a follow-up and steering the current question. Block additional
-submissions while either is pending. Keep Stop separate.
+submissions while either is pending. Keep Stop separate. During a direct
+assignment offer only a queued question for the lead. Never redirect an
+addressed draft to the lead because the chat became busy.
 
 Interrupt an ordinary model decision or translation when steering wins
-the race with completion. Discard unused calls. During tool execution
+the race with completion. Discard unused calls. When the lead delegates,
+interrupt the current assignment and skip waiting siblings. Keep finished
+reports available to the lead. During ordinary tool execution
 accept directions for after the full batch. Block steering at approval
 and during the reserved final request. Preserve completed calls, the
 original timestamp, attachments and round limits. Append each direction
@@ -461,7 +467,22 @@ On the first `/save`, request a short name with tools disabled and a
 the same session. Load and delete require unambiguous names. Deletion
 requires interactive confirmation and an inactive session. Rename preserves
 identity and retention. Clearing context detaches the session while
-preserving stored data, instructions, tools and rate limits.
+preserving stored data, individual tool preferences and rate limits.
+
+### Subagents
+
+Support [direct assignments](interactive.md#ask-subagents) and lead
+delegation in CLI and [browser chat](../mundane/browser/README.md#ask-subagents).
+Use the same [defaults and persistence](configuration.md#saving-subagents).
+Allow availability changes between turns. Disabling agents preserves the
+roster and removes their tools from the lead's requests. Keep each agent's
+working history private. Share parent dialogue only as selected per task.
+
+Execute a group of up to four assignments in order, with one worker active.
+An opinion agent uses supplied text only. An explorer can use a subset of
+the original workspace readers still enabled. Publish ordered direct reports
+as one answer in the parent conversation. For lead assignments, let the
+lead synthesize a reply. Adopt agent updates only with the completed turn.
 
 ### Session storage and resumption
 
@@ -475,9 +496,10 @@ Names are display labels and never determine filesystem paths.
 
 | File | Contents |
 | --- | --- |
-| `metadata.json` | Version, ID, name, times, turn count, workspace, read scope, retention, active context file, committed history boundary and any unanswered prompt |
+| `metadata.json` | Version, ID, name, times, turn count, workspace, read scope, retention, active context file, committed history boundary, saved agent index when present and any unanswered prompt |
 | `context.json` or `context-2.json` | Working context with summaries and recent messages |
 | `history.jsonl` | Original recorded exchanges, including evidence removed by compaction |
+| `agent-<id>-<slot>.json` | Private agent checkpoint selected by the parent metadata. Slots alternate between 0 and 1. New writes pair each checkpoint with a matching generation in the index. |
 | `.lock` | Operating system lock held by the active writer |
 
 Apply the [history settings](configuration.md#interactive-history) only
@@ -495,6 +517,12 @@ send and clear it when committing a reply.
 If recording a completed turn fails, allow a manual save before the next
 turn to commit both context and history exactly once. Exclude cancelled
 and unfinished turns from recorded history.
+
+If publication cannot be verified, block further turns, compaction and
+agent closure until a save retry or reload resolves the uncertainty.
+Check for publication even if releasing the catalog lock fails. Accept
+older agent checkpoints without a generation only when the index also
+lacks one. Reject mismatched generations after a partial restore.
 
 Restore the saved working context directly. Reconnect the same session's
 recorded history when enabled and continue its numbering. Loading alone
@@ -604,7 +632,8 @@ receives tool descriptions in its instructions and results as text. Give
 the translator just its instructions, schemas and the latest primary
 reply. It can translate prose or explicit requests into ordered calls,
 accept the primary answer or ask for clarification. If any action is
-ambiguous, clarify the whole batch without executing calls.
+ambiguous, clarify the whole batch without executing calls. This includes
+translated calls that conflict with an explicit leading `ANSWER:` label.
 
 Send the `END_REQUEST` and simulated tool-result stop strings only to
 the delegated primary during investigation and the delegated doctor

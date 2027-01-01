@@ -5,7 +5,7 @@
 #switch svg { width: 16px; height: 16px }
 #switch button[aria-pressed=true] { color: var(--ink); background: var(--surface); box-shadow: var(--shadow) }
 #remote { color: var(--ok); font-size: 13px; overflow-wrap: anywhere }
-#notice, #uncertain { padding: 8px 24px; background: var(--tint); text-align: center }
+#notice, #uncertain, #agentCleanup { padding: 8px 24px; background: var(--tint); text-align: center }
 #backgroundJob { display: flex; align-items: center; gap: 8px; background: var(--tint); padding: 3px 14px; font-size: 14px }
 #jobStatus { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 #backgroundJob button { font-size: 13px; font-weight: 600; padding: 6px 10px; color: var(--ink); background: var(--surface) }

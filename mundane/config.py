@@ -5,6 +5,7 @@ directory. SSH sends grants to the worker for resolution. An explicit file
 bypasses discovery. HTTP clients look up credentials after merging settings.
 """
 
+import argparse
 import os
 import re
 import sys
@@ -13,10 +14,11 @@ from dataclasses import dataclass, replace
 from difflib import get_close_matches
 from pathlib import Path
 
-from .access import Access, directory, grant_names, roots
+from .access import Access, AgentSettings, directory, grant_names, roots
 
 
 DEFAULT_CONNECT_TIMEOUT = 10
+EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh")
 
 
 @dataclass(frozen=True)
@@ -158,6 +160,28 @@ def history_days(settings):
     return days if enabled else 0
 
 
+def add_agent_option(parser):
+    parser.add_argument("--agents", action=argparse.BooleanOptionalAction,
+                        help="Override agents.enabled for chat (extra model requests when enabled)")
+
+
+def agent_settings(settings, override=None):
+    if not isinstance(settings, dict) or settings.keys() - {"enabled", "max_agents", "allowed_models"}:
+        raise ValueError("Invalid [agents] settings. Use enabled, max_agents and allowed_models.")
+    enabled = settings.get("enabled", False)
+    if type(enabled) is not bool:
+        raise ValueError("agents.enabled must be a boolean.")
+    maximum = settings.get("max_agents", AgentSettings.max_agents)
+    models = settings.get("allowed_models", [])
+    if type(maximum) is not int or maximum < 1:
+        raise ValueError("agents.max_agents must be a positive integer.")
+    if not isinstance(models, list) or any(
+        not isinstance(m, str) or not m or m != m.strip() or not m.isprintable() for m in models
+    ):
+        raise ValueError("agents.allowed_models must be a list of model IDs without leading or trailing whitespace.")
+    return AgentSettings(maximum, tuple(models), enabled if override is None else override)
+
+
 @dataclass(frozen=True)
 class SSHSettings:
     host: str
@@ -167,6 +191,7 @@ class SSHSettings:
     config: Path
     history_days: int
     credentials: tuple[str, ...] = ()
+    agents: AgentSettings = AgentSettings()
 
 
 def credential_names(data):
@@ -221,7 +246,7 @@ def suggestion(unknown, allowed, *, name_typo=False):
 
 
 def warn_sections(data, warn):
-    sections = {"model", "translator", "access", "history", "ssh", "services", "port"}
+    sections = {"model", "translator", "access", "history", "ssh", "services", "port", "agents"}
     unknown = data.keys() - sections
     if unknown:
         warn("Unrecognized top-level configuration. Check the table names." + suggestion(unknown, sections))
@@ -276,7 +301,8 @@ def workspace_settings(args, data, config, base, defaults, *, remote):
     root = Path(args.workspace) if args.workspace is not None else Path.cwd()
     return Access(directory(root, "--workspace"), roots(access, "readable_dirs", base),
                   roots(access, "writable_dirs", base), config, default_configs=defaults,
-                  write_approval=access.get("write_approval", "always"), history_days=days)
+                  write_approval=access.get("write_approval", "always"), history_days=days,
+                  credentials=credential_names(data))
 
 
 def load(args, *, warn=warning):
@@ -299,6 +325,9 @@ def load(args, *, warn=warning):
     if args.command not in ("chat", "review", "port", "merge"):
         raise ValueError(f"Unsupported command: {args.command}")
     permissions = workspace_settings(args, data, config, base, defaults, remote=remote)
+    if args.command == "chat":
+        agents = agent_settings(data.get("agents", {}), getattr(args, "agents", None))
+        permissions = replace(permissions, agents=agents)
     if not remote:
         warn_permissions(permissions, warn, read_only=args.command == "review")
     if args.command == "merge" and getattr(args, "check", None):
@@ -338,7 +367,7 @@ def load_model(settings, section, args=None, *, discover=False):
         if not isinstance(settings.get(name), str) or not settings[name].strip() or not settings[name].isprintable():
             raise ValueError(f"Set {section}.{name} in the configuration.")
     model = Model(**settings)
-    if model.reasoning_effort not in (None, "none", "minimal", "low", "medium", "high", "xhigh"):
+    if model.reasoning_effort is not None and model.reasoning_effort not in EFFORTS:
         raise ValueError(f"Invalid {section}.reasoning_effort.")
     for name in ("tokens_per_minute", "max_output_tokens"):
         value = getattr(model, name)

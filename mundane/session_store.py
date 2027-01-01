@@ -11,15 +11,17 @@ import re
 import stat
 import time
 from contextlib import suppress
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from threading import Lock
 
+from . import agent_store
 from .access import within
 from .images import MAX_IMAGES
 from .message_times import valid_timestamp
 from .terminal import progress
+from .tools import reject_duplicates
 
 
 LEGACY_NAME = re.compile(r"[a-z0-9-]{1,19}-(\d{8}-\d{6})(?:-\d+)?", re.ASCII)
@@ -27,6 +29,7 @@ SESSION_ID = re.compile("[0-9a-f]{32}")
 LABEL = re.compile("[a-z0-9][a-z0-9-]{0,63}")
 LOG_NAME = re.compile(r"chat-[0-9a-f]{32}\.jsonl")
 CONTEXTS = ("context.json", "context-2.json")
+INITIALIZING = ".initializing"
 # On Windows, even resolving a file during a catalog scan can block
 # replacement. Guard validation through close, never a whole scan or save.
 catalog_lock = Lock()
@@ -89,6 +92,7 @@ class Info:
     pending: str = ""
     pending_at: int | None = None
     pending_images: int = 0
+    agents: dict = field(default_factory=dict)
 
     def path(self, name):
         if not self.ssh_host:
@@ -124,7 +128,7 @@ def read_catalog_json(path):
     with catalog_lock:
         check_file(path)
         text = path.read_text(encoding="utf-8")
-    return json.loads(text)
+    return json.loads(text, object_pairs_hook=reject_duplicates)
 
 
 def metadata(directory):
@@ -136,6 +140,10 @@ def metadata(directory):
             data.setdefault("pending", "")  # Older sessions only stored completed turns.
             data.setdefault("pending_at", None)
             data.setdefault("pending_images", 0)
+            if data.get("version") == 1:
+                if "agents" in data:
+                    raise ValueError("Unexpected agent index.")
+                data["agents"] = {}
         info = Info(**data)
         if data.keys() == asdict(info).keys() and valid_metadata(info, directory):
             return info
@@ -153,7 +161,8 @@ def valid_metadata(info, directory):
             or (info.pending_images and not info.pending)):
         return False
     info.pending.encode("utf-8")  # Reject invalid surrogate escapes before displaying the prompt.
-    if type(info.version) is not int or info.version != 1:
+    if (type(info.version) is not int or info.version != (2 if info.agents else 1)
+            or not agent_store.valid_index(info.agents)):
         return False
     if info.id != directory.name.removeprefix("deleting-") or info.context not in CONTEXTS:
         return False
@@ -169,6 +178,16 @@ def valid_metadata(info, directory):
 def check_current(directory, info):
     if metadata(directory) != info:
         raise ValueError("Session changed on disk. Reload it before continuing.")
+
+
+def publication(directory):
+    """Under the writer lock, distinguish an absent commit from a failed read."""
+    try:
+        return metadata(directory)
+    except FileNotFoundError:
+        if directory / "metadata.json" in directory.iterdir():
+            raise
+        return None
 
 
 def acquire(directory, *, wait=False, create=True):
@@ -244,7 +263,11 @@ def atomic_write(path, data):
 
 
 def publish(directory, info):
-    atomic_write(directory / "metadata.json", json.dumps(asdict(info)).encode("utf-8"))
+    data = asdict(info)
+    # Keep the v1 wire format for parents without private conversations.
+    if not info.agents:
+        del data["agents"]
+    atomic_write(directory / "metadata.json", json.dumps(data).encode("utf-8"))
 
 
 def stored(root, *, strict=False):
@@ -274,26 +297,135 @@ def legacy_names(base):
 
 
 def discard_unpublished(directory):
-    """A failed first write has no session to clean up at later startups."""
+    """Remove an unpublished save, marker last. Return whether cleanup needs a retry."""
     try:
         check_directory(directory)
-        if not (directory / "metadata.json").exists():
-            # A reader may have released a temp since atomic_write tried to remove it.
-            for name in ("context.json", "history.jsonl", ".lock", "context.tmp", "metadata.tmp"):
-                (directory / name).unlink(missing_ok=True)
-            directory.rmdir()
-    except OSError as error:
-        progress(f"Could not clean up incomplete session: {error}")
+        files = session_files(directory)
+        if directory / "metadata.json" in files:
+            return False
+        for path in files:
+            if path.name not in (".lock", INITIALIZING):
+                path.unlink()
+        (directory / ".lock").unlink(missing_ok=True)
+        (directory / INITIALIZING).unlink(missing_ok=True)
+        directory.rmdir()
+        return False
+    except (OSError, ValueError, RuntimeError) as error:
+        progress(f"Incomplete session cleanup pending: {error}")
+        return True
 
 
 def session_files(directory):
     files = list(directory.iterdir())
     for path in files:
-        if path.name not in (*CONTEXTS, ".lock", "metadata.json", "history.jsonl",
-                             "metadata.tmp", "context.tmp", "context-2.tmp"):
+        if (path.name not in (*CONTEXTS, ".lock", "metadata.json", "history.jsonl",
+                              "metadata.tmp", "context.tmp", "context-2.tmp", INITIALIZING)
+                and not agent_store.FILE.fullmatch(path.name)):
             raise ValueError("Unexpected file in session directory.")
         check_file(path)
     return files
+
+
+def sweep_agents(directory, info):
+    """Remove inactive checkpoints under the writer lock. Return whether to retry."""
+    pending = False
+    try:
+        if not info.agents and not has_agent_files(directory):
+            return False
+        check_current(directory, info)
+        files = session_files(directory)
+        names = {path.name for path in files}
+        keep = set()
+        for key, ref in info.agents.items():
+            name = agent_store.filename(key, ref["slot"])
+            if name not in names:
+                # A partial restore may have left only an older or unpublished
+                # slot. Preserve it for recovery without making it readable.
+                progress(f"Missing checkpoint for agent {key}. Check the saved conversation or close the agent.")
+                name = agent_store.filename(key, 1 - ref["slot"])
+                if name in names:
+                    pending = True
+            keep.add(name)
+        for path in files:
+            if path.name == INITIALIZING or (agent_store.FILE.fullmatch(path.name) and path.name not in keep):
+                try:
+                    path.unlink()
+                except OSError as error:
+                    # A locked file on Windows must not keep other agents' data around.
+                    pending = True
+                    progress(f"Agent file cleanup pending: {error}")
+    except (OSError, ValueError, RuntimeError) as error:
+        pending = True
+        progress(f"Agent file cleanup pending: {error}")
+    return pending
+
+
+def has_agent_files(directory):
+    return any(p.name == INITIALIZING or agent_store.FILE.fullmatch(p.name) for p in directory.iterdir())
+
+
+def checked_marker(directory):
+    """Missing metadata alone never authorizes removal of a session."""
+    marker = directory / INITIALIZING
+    check_file(marker)
+    if marker.read_text("ascii") != directory.name:
+        raise ValueError("Cannot verify incomplete session.")
+    return marker
+
+
+def cleanup_lock(directory):
+    """Under the catalog lock, replace a missing lock only for a verified final marker."""
+    if not (directory / ".lock").exists() and list(directory.iterdir()) == [directory / INITIALIZING]:
+        checked_marker(directory)
+        return acquire(directory)
+    return acquire(directory, create=False)
+
+
+def retry_unpublished(directory, *, verifying=True):
+    """Retry marked cleanup. A published save blocks a still-uncertain writer."""
+    with acquire(directory.parent, wait=True):
+        try:
+            directory.lstat()
+        except FileNotFoundError:
+            return False  # Another session already reclaimed the abandoned save.
+        check_directory(directory)
+        if not verifying and not any(directory.iterdir()):
+            # Everything except the final rmdir succeeded on a previous attempt.
+            directory.rmdir()
+            return False
+        with cleanup_lock(directory):
+            info = publication(directory)
+            if info is not None:
+                if verifying:
+                    raise ValueError(f"Session was saved. Reload {info.name} before continuing.")
+                return False
+            checked_marker(directory)
+        return discard_unpublished(directory)
+
+
+def recover_agents(root):
+    """Retry deferred unlinks and reclaim abandoned first saves after an hour."""
+    cutoff = time.time() - 3600
+    for directory in root.iterdir():
+        if not SESSION_ID.fullmatch(directory.name):
+            continue
+        try:
+            check_directory(directory)
+            if not has_agent_files(directory):
+                continue
+            with acquire(root):
+                with cleanup_lock(directory):
+                    if (directory / "metadata.json").exists():
+                        sweep_agents(directory, metadata(directory))
+                        continue
+                    if checked_marker(directory).stat().st_mtime >= cutoff:
+                        continue
+                # Release the session lock to remove its file on Windows, keeping
+                # the catalog locked so another writer cannot enter this gap.
+                discard_unpublished(directory)
+        except (OSError, ValueError, RuntimeError):
+            # A busy or unrecognized directory cannot safely be reclaimed.
+            continue
 
 
 def finish_removal(directory):
@@ -323,6 +455,7 @@ def remove_session(root, info):
 
 def cleanup(root, days):
     remove_expired_logs(root, days)
+    recover_agents(root)
     for directory in root.glob("deleting-*"):
         if SESSION_ID.fullmatch(directory.name.removeprefix("deleting-")):
             try:

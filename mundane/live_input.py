@@ -23,6 +23,7 @@ class LiveInput:
         # The spinner edits the pending slot while the owner polls for a steer.
         self.lock = threading.Lock()
         self.applying = self.after_tools = False
+        self.agent_stop = None
         self.preview = None
         self.activity = []
         self.reading = False
@@ -39,6 +40,7 @@ class LiveInput:
         self.preview = None
         self.activity.clear()
         self.steering = self.after_tools = self.applying = False
+        self.agent_stop = None
         self.notice = ""
 
     def send(self):
@@ -68,11 +70,16 @@ class LiveInput:
     def open_round(self, step, final_next):
         self.steering = True
         self.after_tools = False
+        self.agent_stop = None
         self.final_next = final_next
 
     def open_tools(self, step, final_next):
         self.open_round(step, final_next)
         self.after_tools = True
+
+    def open_agents(self, step, final_next, stop):
+        self.open_round(step, final_next)
+        self.agent_stop = stop
 
     def claim_steer(self):
         with self.lock:
@@ -82,6 +89,7 @@ class LiveInput:
             return False
 
     def take_steer(self, *, translating=False):
+        self.agent_stop = None
         if self.claim_steer():
             self.steering = False
             return self.pending[1]
@@ -123,6 +131,9 @@ class LiveInput:
                 self.notice = "Question too long. Shorten it to 256 KiB."
                 return
             self.pending = action, text
+            if action == "steer" and self.agent_stop is not None:
+                self.agent_stop.set()
+                self.applying = True
         self.line = ("", 0)
 
     def hint(self):
@@ -139,7 +150,9 @@ class LiveInput:
         hint = "Enter queues"
         if self.steering:
             hint += "   /steer TEXT"
-            if self.after_tools:
+            if self.agent_stop is not None:
+                hint += " interrupts agents"
+            elif self.after_tools:
                 hint += " after tools"
             if self.final_next:
                 hint += " (answer only)"
@@ -221,6 +234,8 @@ class LiveInput:
                 with self.lock:
                     interrupted = True
                     if not stop.is_set():
+                        if self.agent_stop is not None:
+                            self.agent_stop.set()
                         _thread.interrupt_main()
 
         with keyboard(polling=True, partial=self.partial) as keys:

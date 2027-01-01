@@ -232,7 +232,7 @@ def confirm_delete(name):
         return False
 
 
-def leave_choice(command, dirty, images):
+def leave_choice(command, dirty, images, recipients):
     """An automatic choice must never consume the next command in a pipe."""
     if not sys.stdin.isatty() or not (sys.stderr.isatty() or sys.stdout.isatty()):
         return "discard"
@@ -242,6 +242,8 @@ def leave_choice(command, dirty, images):
               " and may ask the primary model for a name.", file=output)
     if images:
         print("Leaving clears pending images. Saving cannot keep them.", file=output)
+    if recipients:
+        print("Leaving clears unsent agent selections and draft instructions. Saving cannot keep them.", file=output)
     options = "save or discard" if dirty else "discard"
     try:
         discard_pending_input()

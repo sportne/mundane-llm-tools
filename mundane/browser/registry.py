@@ -24,6 +24,7 @@ class Registry:
         self.parallel_limit = 2 if parallel and root.client.budget is None else 1
         self.pool = ThreadPoolExecutor(2, thread_name_prefix="chat") if self.parallel_limit == 2 else None
         self.readers = set()
+        self.inspecting = set()  # Local agent details reads reserve only their own chat.
         self.scan = self.published = 0
         self.number = self.opening = 0
         self.sequence = root.sequence
@@ -81,7 +82,8 @@ class Registry:
                 if (data.keys() - {"discard"} != {"action", "revision"} or type(data["revision"]) is not int
                         or type(data.get("discard", False)) is not bool):
                     raise ValueError
-                if (owner is self.root or owner.active or owner in self.readers or owner.inputs.pending
+                if (owner is self.root or owner.active or owner in self.readers or owner in self.inspecting
+                        or owner.inputs.pending
                         or data["revision"] != owner.revision
                         or (owner.info["dirty"] and not data.get("discard"))):
                     return 409, {}
@@ -130,7 +132,7 @@ class Registry:
                 owner.revision += 1
 
     def admit(self, owner, data):
-        if self.stopping or owner not in self.chats.values() or owner in self.readers:
+        if self.stopping or owner not in self.chats.values() or owner in self.readers or owner in self.inspecting:
             return False
         if data["action"] in ("load", "delete"):
             key = data["id"]
@@ -255,7 +257,7 @@ class Registry:
             # Workers need the condition to finish publishing and exit.
             self.pool.shutdown(wait=True)
         with self.lock:
-            self.lock.wait_for(lambda: not self.running and not self.opening)
+            self.lock.wait_for(lambda: not self.running and not self.opening and not self.inspecting)
             for owner in self.chats.values():
                 if owner.session:
                     owner.session.reset()

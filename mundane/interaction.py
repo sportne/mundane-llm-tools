@@ -3,6 +3,7 @@
 import time
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
+from threading import Event
 
 from . import terminal
 
@@ -22,6 +23,21 @@ class Superseded(Exception):
 _output = ContextVar("output", default=terminal)
 _stop = ContextVar("stop", default=None)
 _chat = ContextVar("chat", default=None)
+
+
+class ChildStop(Event):
+    """Stop a batch independently, but observe its parent's Stop at every check."""
+
+    def __init__(self):
+        super().__init__()
+        self.parent = _stop.get()
+
+    def is_set(self):
+        return super().is_set() or (self.parent is not None and self.parent.is_set())
+
+    def wait(self, timeout=None):
+        # The owner also sets this event on exit to wake any existing waits.
+        return self.is_set() or super().wait(timeout)
 
 
 @contextmanager

@@ -8,10 +8,13 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from test_browser import BrowserCase, Chat, Client, EDIT, MAX_BODY, STOCK
-from fake_provider import Handler
+from fake_provider import Handler, READ
 from test_image_inputs import PNG
+from test_client import call
 from mundane.chat import amend_question
+from mundane.interaction import pause
 from mundane.session_store import metadata
+from mundane.tools.filesystem import ReadFile
 
 
 class ChatInputTests(BrowserCase):
@@ -191,6 +194,152 @@ class ChatInputTests(BrowserCase):
         self.assertEqual([m["role"] for m in messages], ["user", "assistant", "tool", "user"])
         self.assertEqual(messages[-1]["content"], "Focus on line 2")
         self.assertIn("Read 'stock.py' (lines 1-2)", str(state["activity"]))
+
+    def start_reviewers(self, profile, *names):
+        access = self.chat.context
+        self.chat = self.server.chat = Chat(self.chat.client, replace(
+            access, agents=replace(access.agents, enabled=True)))
+        self.addCleanup(self.chat.session.reset)
+        self.submit("Ask reviewers")
+        calls = [call("spawn_agent", dict(name=name, task="Assess", profile=profile), id=name) for name in names]
+        self.provider.steps.append({"message": dict(role="assistant", content=None, tool_calls=calls)})
+
+    def test_stop_at_child_reply_prevents_requested_read_and_next_dispatch(self):
+        self.start_reviewers("explorer", "first", "second")
+        self.provider.steps.append(READ)
+        with patch.object(ReadFile, "execute", return_value="Late read") as read:
+            self.during_reply(lambda active: self.assertTrue(self.chat.cancel(active["id"])), 2)
+        read.assert_not_called()
+        self.assertEqual(len(self.provider.requests), 2)
+        state = self.request()
+        self.assertIn("Stopped", state["turns"][-1]["error"])
+        self.assertEqual(state["agents"]["entries"], [])
+
+    def test_steer_at_child_reply_reserves_direction_and_rejects_late_answer(self):
+        self.start_reviewers("opinion", "first", "second", "third")
+        self.provider.steps.extend([{"text": "Finished"}, {"text": "Too late"}, {"text": "Revised"}])
+
+        def redirect(active):
+            with self.chat.lock:
+                request = dict(id="redirect", conversation=self.chat.switched)
+                steer = dict(request, action="steer", turn=active["id"], round=active["steerRound"],
+                             duringAgents=True, text="Finish now")
+                self.assertEqual(self.chat.inputs.request(steer, MAX_BODY), 202)
+                self.assertFalse(self.chat.inputs.preview()["removable"])
+                self.assertEqual(self.chat.inputs.request(dict(request, action="remove"), MAX_BODY), 409)
+
+        self.during_reply(redirect, 3)
+        state = self.request()
+        self.assertEqual([entry["name"] for entry in state["agents"]["entries"]], ["first"])
+        turn = state["turns"][-1]
+        self.assertEqual([r["status"] for r in turn["agentReports"]], ["completed", "interrupted", "skipped"])
+        self.assertEqual(turn["answer"], "Revised")
+        self.assertEqual(len(self.provider.requests), 4)
+        lead = self.provider.requests[-1]["messages"]
+        self.assertNotIn("Too late", str(lead))
+        self.assertEqual(lead[-1], dict(role="user", content="Finish now"))
+
+    def test_steering_agent_batch_interrupts_child_and_skips_waiting_sibling(self):
+        self.start_reviewers("opinion", "first", "second")
+        self.provider.steps.extend([{"text": "Discard"}, {"text": "Revised"}])
+        entered, release = threading.Event(), threading.Event()
+        reply = Handler.reply
+
+        def block(handler, *args):
+            if len(handler.server.requests) == 2:
+                entered.set()
+                release.wait(8)
+            reply(handler, *args)
+
+        with patch.object(Handler, "reply", block), ThreadPoolExecutor(1) as pool:
+            job = pool.submit(self.chat.run_next)
+            try:
+                self.assertTrue(entered.wait(4), self.request().get("result"))
+                active = self.request()["active"]
+                self.assertTrue(active["steerAgents"])
+                self.assertNotIn("steerAfterTools", active)
+                fields = dict(turn=active["id"], round=active["steerRound"], text="Redirect")
+                self.post("steer", "model", status=409, **fields)
+                self.post("steer", "tools", status=409, afterTools=True, **fields)
+                self.post("steer", "both", status=400, duringAgents=True, afterTools=True, **fields)
+                self.post("steer", "redirect", duringAgents=True, **fields)
+                job.result(timeout=5)
+            finally:
+                release.set()
+        state = self.request()
+        self.assertIsNone(state["pendingInput"])
+        self.assertEqual(state["turns"][0]["answer"], "Revised")
+        self.assertEqual(len(self.provider.requests), 3)
+        first, second, direction = self.provider.requests[-1]["messages"][-3:]
+        self.assertIn("interrupted", first["content"])
+        self.assertIn("skipped", second["content"])
+        self.assertEqual(direction, {"role": "user", "content": "Redirect"})
+
+    def test_stop_during_agent_rate_limit_discards_siblings_and_holds_queue(self):
+        state = self.interrupt_agent_retry(429, stop=True)
+        self.assertTrue(state["pendingInput"]["held"])
+        self.assertEqual(state["agents"]["entries"], [])
+        self.assertIn("Stopped", state["turns"][-1]["error"])
+        self.assertEqual(len(self.provider.requests), 3)
+
+    def test_steer_during_agent_retry_preserves_completed_sibling(self):
+        state = self.interrupt_agent_retry(503)
+        self.assertIsNone(state["pendingInput"])
+        self.assertEqual([entry["name"] for entry in state["agents"]["entries"]], ["first"])
+        turn = state["turns"][-1]
+        self.assertEqual(turn["answer"], "Revised")
+        self.assertEqual([row["status"] for row in turn["agentReports"]], ["completed", "interrupted", "skipped"])
+        self.assertEqual(len(self.provider.requests), 4)
+
+    def test_steer_respects_remaining_endpoint_retry_delay(self):
+        for status, after, delay in ((429, 12, 12), (429, None, 60), (503, 12, 12)):
+            with self.subTest(status=status, after=after):
+                self.provider.requests.clear()
+                state = self.interrupt_agent_retry(status, after=after, delay=delay)
+                self.assertEqual(state["turns"][-1]["answer"], "Revised")
+                self.assertEqual(len(self.provider.requests), 4)
+
+    def interrupt_agent_retry(self, status, *, after=None, delay=None, stop=False):
+        access = self.chat.context
+        client = Client(replace(self.chat.client.model, retries=1))
+        self.chat = self.server.chat = Chat(client, replace(access, agents=replace(access.agents, enabled=True)))
+        self.addCleanup(self.chat.session.reset)
+        calls = [call("spawn_agent", dict(name=name, task="Assess", profile="opinion"), id=name)
+                 for name in ("first", "second", "third")]
+        self.provider.steps.extend([{"message": dict(role="assistant", content=None, tool_calls=calls)},
+                                    {"text": "Done"}, {"status": status, "retry_after": after}, {"text": "Revised"}])
+        self.submit("Ask three reviewers")
+        waiting = threading.Event()
+
+        waits = []
+
+        def observe(seconds):
+            waits.append(seconds)
+            if waiting.is_set():
+                self.assertEqual(len(self.provider.requests), 3)
+                return
+            waiting.set()
+            pause(seconds)
+
+        with (patch("mundane.client.pause", observe), patch("mundane.client.time", wraps=time) as clock,
+              ThreadPoolExecutor(1) as pool):
+            clock.monotonic.return_value = 100
+            job = pool.submit(self.chat.run_next)
+            self.assertTrue(waiting.wait(5))
+            active = self.request()["active"]
+            clock.monotonic.return_value = 103
+            if stop:
+                self.post("queue", "later", turn=active["id"], text="Next")
+                self.request("/api/cancel", {"id": active["id"]}, status=202)
+            else:
+                self.post("steer", "redirect", turn=active["id"], round=active["steerRound"],
+                          duringAgents=True, text="Finish now")
+            job.result(timeout=5)
+        if delay:
+            self.assertEqual(waits, [delay, delay - 3])
+        else:
+            self.assertEqual(len(waits), 1)
+        return self.request()
 
     def test_steer_interrupts_stream_without_waiting_or_committing_draft(self):
         self.check_interruption(stream=True)

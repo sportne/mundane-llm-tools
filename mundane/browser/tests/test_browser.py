@@ -273,6 +273,37 @@ class BrowserTests(BrowserCase):
         restored = self.action("load", id=item)
         self.assertIn("Short", restored["turns"][0]["answer"])
 
+    def test_cli_child_survives_browser_turn_and_compaction_privately(self):
+        config = self.provider.write_config(self.root)
+        self.file.write_text("Only child sees this marker", encoding="utf-8")
+        cmd = [sys.executable, "-B", "-S", "-m", "mundane", "chat", "--agents", "--no-fixed",
+               "--config", str(config), "--workspace", str(self.root)]
+        self.provider.steps.extend([READ, {"text": "Checked"}, {"text": "team"}])
+        result = subprocess.run(cmd, cwd=ROOT, input="/agents use explorer\nReview\n/save\n/exit\n",
+                                text=True, capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        selected = self.action("refresh")["sessions"][0]["id"]
+        loaded = self.action("load", id=selected)
+        self.assertNotIn("Only child sees", str(loaded))
+        key, = self.chat.session.info.agents
+        folder = self.chat.session.root / selected
+        checkpoint, = folder.glob("agent-*.json")
+        original = checkpoint.read_bytes()
+        self.turn("Next question", "Browser answer. " * 200)
+        self.provider.steps.append({"text": "Brief summary"})
+        self.assertFalse(self.action("compact")["dirty"])
+        self.assertNotIn("Only child sees", str(self.provider.requests[-2:]))
+        self.assertEqual(checkpoint.read_bytes(), original)
+        self.action("new")
+        self.provider.steps.append({"text": "Follow-up complete"})
+        result = subprocess.run(cmd + ["--resume"], cwd=ROOT, input=f"/agents use {key}\nContinue\n/exit\n",
+                                text=True, capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        messages = self.provider.requests[-1]["messages"]
+        self.assertEqual(messages[1]["content"], "Review")
+        self.assertIn("Only child sees", str(messages))
+        self.assertNotIn("Next question", str(messages))
+
     def test_round_trip_through_real_cli(self):
         config = self.provider.write_config(self.root)
         self.turn("From browser", "Browser reply")

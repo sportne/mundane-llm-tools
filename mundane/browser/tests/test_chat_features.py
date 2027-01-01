@@ -8,6 +8,7 @@ from urllib.error import HTTPError
 
 from test_browser import BrowserCase, Chat
 from mundane.context import compact
+from mundane.message_times import CompactionSummary
 from mundane.browser.conversations import public_turn, transcript
 from test_services import SETTINGS, TOKENS, payload
 
@@ -83,11 +84,12 @@ class TranscriptTests(BrowserCase):
             self.assertEqual((latest["question"], latest["answer"]), ("Next question", "Next answer"))
 
     def test_repeated_compaction_keeps_nested_summaries(self):
-        messages = [dict(role="assistant", content="Earlier conversation summary:\nFirst recap"),
+        messages = [CompactionSummary(dict(role="assistant", content=CompactionSummary.heading + "First recap"), None),
                     dict(role="user", content="Keep this"),
                     dict(role="user", content="And this"),
-                    dict(role="assistant", content="Earlier conversation summary:\nSecond recap"),
-                    dict(role="user", content="Next"), dict(role="assistant", content="Answer")]
+                    CompactionSummary(dict(role="assistant", content=CompactionSummary.heading + "Second recap"), None),
+                    dict(role="user", content="Next"),
+                    dict(role="assistant", content="Earlier conversation summary:\nQuoted example")]
         first, second, latest = transcript(messages, self.chat.session)
         self.assertIsNone(first["question"])
         self.assertIsNone(second["question"])

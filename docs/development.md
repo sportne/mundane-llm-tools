@@ -102,7 +102,9 @@ tool descriptions and compaction. It excludes temporary final instructions.
 [next_message](../mundane/context.py) budgets the request and selects tools
 and stop strings. [translate](../mundane/delegated.py) sends only the latest
 primary response to the translator alongside its instructions and tools.
-Both modes use `execute_tool` to validate arguments and run each call.
+Both modes use `execute_tool` for ordinary calls. Chat routes agent groups
+through [Assignments.dispatch](../mundane/agents.py), which validates the
+whole group before the [scheduler](../mundane/agent_scheduler.py) starts work.
 
 [Workspace setup](../mundane/workspace.py) runs locally or in a temporary
 [worker](../mundane/worker.py). [SSH registration](../mundane/ssh.py) binds

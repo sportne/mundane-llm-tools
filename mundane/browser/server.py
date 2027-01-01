@@ -11,15 +11,15 @@ from pathlib import Path
 from urllib.parse import parse_qs
 
 from .. import images
-from . import chat, merges, migrations, reviews
+from . import agents, chat, merges, migrations, reviews
 from .registry import Registry
 
 STATIC = Path(__file__).with_name("static")
 # Only these packaged files are public, even if other files exist in STATIC.
 PUBLIC_FILES = {
-    "text/css": ("app.css", "approval.css", "chat.css", "merge.css", "sessions.css", "work.css"),
+    "text/css": ("agents.css", "app.css", "approval.css", "chat.css", "merge.css", "sessions.css", "work.css"),
     "text/javascript": (
-        "app.js", "approval.js", "chat-input.js", "chat-output.js", "conversation.js", "diff.js",
+        "agents.js", "app.js", "approval.js", "chat-input.js", "chat-output.js", "conversation.js", "diff.js",
         "format.js", "images.js", "live.js", "merge.js", "port-prompts.js", "port.js", "review.js",
         "sessions.js", "tools.js",
     ),
@@ -177,7 +177,7 @@ class Handler(BaseHTTPRequestHandler):
         if not owner:
             return
         if self.path not in ("/api/chat", "/api/cancel", "/api/action", "/api/approval", "/api/reply",
-                             "/api/evidence", "/api/chats", "/api/input"):
+                             "/api/evidence", "/api/chats", "/api/input", "/api/agent-detail"):
             return self.reply(404)
         if self.headers.get_content_type() != "application/json":
             return self.reply(415)
@@ -193,6 +193,10 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError
             if self.path == "/api/chats":
                 return self.reply(*self.server.registry.change(owner, data))
+            if self.path == "/api/agent-detail":
+                if owner.port or not self.headers.get("X-Mundane-Chat"):
+                    raise ValueError
+                return self.reply(*agents.detail(owner, data))
             if self.path == "/api/input":
                 if owner.port or not self.headers.get("X-Mundane-Chat"):
                     raise ValueError
@@ -214,16 +218,23 @@ class Handler(BaseHTTPRequestHandler):
                 if owner.port:
                     raise ValueError
                 question = data.get("question")
-                if (data.keys() - {"images"} != {"question", "revision"}
-                        or not isinstance(question, str) or not question.strip()
+                if (not isinstance(question, str) or not question.strip()
                         or type(data.get("revision")) is not int):
                     raise ValueError
                 question.encode("utf-8")
+                if "targets" in data:
+                    if not self.headers.get("X-Mundane-Chat"):
+                        raise ValueError
+                    data["targets"] = agents.parse_targets(data)
+                elif data.keys() - {"images"} != {"question", "revision"}:
+                    raise ValueError
                 attachments = data.get("images", [])
                 images.validate(attachments)
                 if size - sum(map(len, attachments)) > MAX_BODY:
                     return self.reply(413)
                 accepted = owner.enqueue(dict(data, action="chat", question=question + images.marker(attachments)))
+                if accepted and "targets" in data:
+                    return self.reply(202, {"id": accepted})
             elif self.path == "/api/approval":
                 if (data.keys() != {"turn", "id", "approved"} or type(data["turn"]) is not int
                         or not isinstance(data["id"], str) or type(data["approved"]) is not bool):
@@ -240,6 +251,8 @@ class Handler(BaseHTTPRequestHandler):
                              and merges.valid_request(data, owner.info.get("mergeCommands", [])))
                 elif owner.port:
                     valid = False
+                elif action in ("agents", "agentClose"):
+                    valid = self.headers.get("X-Mundane-Chat") and agents.valid_action(data)
                 elif action in reviews.REVIEW_ACTIONS:
                     valid = owner is self.server.chat and reviews.valid_request(data)
                 else:

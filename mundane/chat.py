@@ -5,8 +5,11 @@ from copy import copy
 from dataclasses import replace
 from types import MappingProxyType
 
+from .access import AgentSettings
 from .agent import run_turn, system_message
+from .agents import AGENT_NAMES, Roster, agent_tools, target_label
 from .context import combined_question, turn_question
+from .diagnostics import redact
 from .interaction import check_cancelled, progress
 from .message_times import TimedMessage, now_ms
 from .models import endpoint
@@ -28,8 +31,12 @@ def valid_tool_names(names, available):
 class ChatTools(Mapping):
     """Only the enabled subset of the startup registry can execute or supply schemas."""
 
-    def __init__(self, workspace, definitions):
-        self.available = MappingProxyType(tool_map(definitions))
+    def __init__(self, workspace, definitions, agents):
+        self.agents = agents
+        self.registry = MappingProxyType(tool_map(definitions))
+        self.agents_enabled = agents.settings.enabled
+        self.available = self.available_tools(self.agents_enabled)
+        self.disabled = frozenset()
         self.enabled = self.available
         self.access = workspace.access
         self.guidance = workspace.guidance
@@ -51,6 +58,10 @@ class ChatTools(Mapping):
             text += "\nNo tools are enabled. Answer directly using only the available conversation."
         if "search_history" in tools:
             text += "\n" + HISTORY
+        if "spawn_agent" in tools or "followup_agent" in tools:
+            text += ("\nDelegate only when the user asks for agents. Give each a self-contained brief."
+                     " Group independent assignments together, separate from other tools."
+                     " Identify missing work and disagreements. Never simulate agent responses.")
         writable = access.relative_roots(access.writable) if any(t.writes for t in tools.values()) else []
         text += f"\nWritable roots: {writable}"
         if writable:
@@ -62,6 +73,16 @@ class ChatTools(Mapping):
             text += "\nProject guidance from AGENTS.md:\n" + self.guidance
         return text
 
+    def available_tools(self, agents_enabled):
+        if agents_enabled:
+            return self.registry
+        return MappingProxyType({key: tool for key, tool in self.registry.items() if key not in AGENT_NAMES})
+
+    def set_agents(self, enabled, model, messages):
+        # The roster belongs to the session even when delegation is off.
+        if self.agents_enabled != enabled:
+            self._select(enabled, self.disabled, model, messages)
+
     def set_enabled(self, name, enabled, model, messages):
         # Compute the entire selection before updating the prompt or enabling any tool.
         if name == "all":
@@ -70,19 +91,26 @@ class ChatTools(Mapping):
             targets = [name] if isinstance(name, str) else name
             if not valid_tool_names(targets, self.available):
                 raise ValueError("Unknown or unavailable chat tool. Use /tools to see the list.")
-        names = self.keys() | targets if enabled else self.keys() - targets
-        selected = {key: tool for key, tool in self.available.items() if key in names}
+        disabled = self.disabled.difference(targets) if enabled else self.disabled.union(targets)
+        self._select(self.agents_enabled, disabled, model, messages)
+
+    def _select(self, agents_enabled, disabled, model, messages):
+        available = self.available_tools(agents_enabled)
+        selected = {key: tool for key, tool in available.items() if key not in disabled}
         instructions = self.prompt(selected)
         prompt = system_message(model, instructions, selected)
         new_writers = any(t.writes and key not in self for key, t in selected.items())
         if self.access.write_approval == "never" and new_writers:
             progress("Chat can write to permitted directories without prompting.")
+        self.agents_enabled = agents_enabled
+        self.available = available
+        self.disabled = disabled
         self.enabled = MappingProxyType(selected)
         self.instructions = instructions
         messages[0] = prompt
 
 
-def prepare_chat(workspace, diagnostics, services, history):
+def prepare_chat(workspace, diagnostics, services, history, *, agents=AgentSettings()):
     """Build the tool registry once, retaining the original grants and service clients."""
     access = workspace.access
     tools = list(workspace.tools.values())
@@ -95,7 +123,9 @@ def prepare_chat(workspace, diagnostics, services, history):
         progress("Chat can write to permitted directories without prompting.")
     elif not writable and access.write_approval == "always" and access.relative_roots(access.writable):
         progress("Write tools unavailable. Approval requires interactive input and stderr.")
-    return ChatTools(workspace, tools)
+    roster = Roster(workspace, diagnostics.secrets, agents)
+    tools.extend(agent_tools())
+    return ChatTools(workspace, tools, roster)
 
 
 def set_delegation(client, enabled, messages, tools):
@@ -141,8 +171,20 @@ class Steering:
         return True
 
 
-def chat_turn(client, messages, tools, context, question, *, session, sent_at=None, images=(), steering=None):
+def format_direct_question(targets, question, entries):
+    labels = ", ".join(target_label(t, entries) for t in targets)
+    return f"[Agents {labels}]\n{question}"
+
+
+def chat_turn(client, messages, tools, context, question, *, session, sent_at=None, images=(), steering=None,
+              workers=None, targets=()):
     """The caller publishes the answer before adopting the new history."""
+    if targets:
+        if workers is None or images:
+            raise ValueError("Direct assignments require enabled agents and text only.")
+        group = workers.prepare_direct(targets, question)
+        question = format_direct_question(targets, question, workers.entries)
+        question = redact(question, client.diagnostics.secrets, session=True)
     sent_at = session.sent(question, sent_at, image_count=len(images))
     turn = messages.copy()
     if (steering and tools and not images and not client.translator
@@ -161,8 +203,14 @@ def chat_turn(client, messages, tools, context, question, *, session, sent_at=No
         client.translator = None
     try:
         updates = Steering(steering, session, turn) if steering is not None else None
-        answer = run_turn(client, turn, tools, context, base_prompt=tools.instructions, history=history,
-                          steering=updates)
+        if targets:
+            client.diagnostics.turn += 1
+            client.diagnostics.round = 0
+            answer = workers.direct(group, turn)
+            turn.append({"role": "assistant", "content": answer})
+        else:
+            answer = run_turn(client, turn, tools, context, base_prompt=tools.instructions, history=history,
+                              steering=updates, workers=workers)
     finally:
         current.images = ()
     turn[0] = messages[0]

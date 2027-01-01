@@ -11,7 +11,14 @@ Tool choices stay with the open chat, even when you load another conversation.
 In a local browser workspace, **New chat** starts from the launch settings,
 so check **Tools** again if you disabled a tool. Additional chats in
 [parallel mode](concurrent-chats.md) are read-only. Over SSH, **New chat**
-clears the conversation and keeps your tool choices.
+clears the conversation and keeps your individual tool choices.
+
+[Subagent availability](configuration.md#saving-subagents) is a separate
+chat setting. Enable it with `/agents on` or **Agents** before using the
+delegation tools. Changing all available tools never enables the feature
+while it is off. Disabling and re-enabling agents preserves individual
+tool exclusions. Clearing or loading a conversation restores the launch
+default for agent availability.
 
 Disabled tools cannot execute even if the model requests them. Earlier
 results remain in the conversation. Disabling `search_history` leaves
@@ -24,6 +31,7 @@ and Port have separate tool lists.
 | --- | --- | --- |
 | Explore files | `list_directory`, `find_files`, `get_file_info`, `read_file`, `search_text` | `git_read_file`, `git_search` at base or head |
 | Inspect Git | `git_status`, `git_diff` for working-tree and staged changes | `git_changed_files`, `git_diff`, `git_history` between pinned commits |
+| Delegate read-only work | `spawn_agent`, `followup_agent`, `list_agents`, `close_agent` when agents are enabled | Unavailable |
 | Change files | `edit_file` and `write_file` if permitted | Unavailable |
 | Look up earlier chat evidence | `search_history` when [interactive history](configuration.md#interactive-history) is enabled | Unavailable |
 | Query remote services | Configured services with tokens | Unavailable |

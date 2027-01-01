@@ -141,6 +141,18 @@ class SetupTests(unittest.TestCase):
             fetch.assert_not_called()
             model.assert_not_called()
 
+    def test_doctor_all_checks_agent_settings_without_printing_models(self):
+        with patch("mundane.checks.doctor", return_value="Ready"):
+            config = MODEL + '[agents]\nallowed_models=["private-model"]\n'
+            result = self.doctor(config, "--all")
+            self.assertIn("OK Agents", result)
+            self.assertNotIn("private-model", result)
+            result = self.doctor(config + "max_agents=0", "--all", expected=1)
+            self.assertIn("FAIL Agents", result)
+            self.assertIn("agents.max_agents", result)
+            self.assertIn("OK Model", result)
+            self.assertNotIn("private-model", result)
+
     def test_invalid_history_does_not_skip_workspace(self):
         result = self.doctor("[history]\nretention_days=0", "--all", "--workspace", str(self.root), expected=1)
         self.assertIn("OK Local workspace", result)

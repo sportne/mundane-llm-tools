@@ -22,10 +22,12 @@ export function permissions(data) {
   $(".hint").classList.toggle("automatic", automatic);
 }
 
-export function composerHint({active, pendingInput, policy}, attachments) {
+export function composerHint({active, pendingInput, policy}, attachments, agentHint) {
   const running = active?.action === "chat";
   const hint = pendingInput ? "Resolve the pending message before sending another." :
+    agentHint ? agentHint :
     running && attachments ? "Send attachments after this turn finishes." :
+    running && active.direct ? "Enter to queue a question for the lead · Stop to change the brief" :
     running && active.cancellable && !active.stopping ? "Enter to choose Queue next or Steer · Shift + Enter for a new line" :
     active ? "Draft only while work is in progress" : "Enter to send · Shift + Enter for a new line";
   const warning = policy === "never" ? "Automatic writes enabled. Files can change without a preview. " : "";

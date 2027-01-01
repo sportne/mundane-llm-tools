@@ -133,3 +133,23 @@ class ChatGuardTests(unittest.TestCase):
         self.assertNotIn(PNG, str(later) + log)
         self.assertEqual([m["content"] for m in later["messages"][1:]], ["Plain"])
         self.assertFalse(self.sessions.exists())
+
+    def test_unsent_agent_setup_survives_cancelled_leaves(self):
+        inputs = ["/agents on", "/agents new", "Kim", "", "Check edge cases", "", "", "", "no",
+                  "/clearctx", "", "/load missing", "", "/quit", "", KeyboardInterrupt, "", EOFError, "",
+                  "Assess", "/exit", "discard"]
+        with patch("builtins.input", side_effect=inputs):
+            log, requests = self.interactive([], ["Opinion"])
+        self.assertEqual(log.count("Leaving clears unsent agent selections"), 5)
+        self.assertIn("Saving cannot keep them.", log)
+        child, = requests
+        self.assertIn("Check edge cases", child["messages"][0]["content"])
+        self.assertEqual(child["messages"][-1]["content"], "Assess")
+
+    def test_piped_agent_draft_never_consumes_a_confirmation(self):
+        questions = "/agents on\n/agents new\nKim\n\nCheck edge cases\n\n\n\nno\n/clearctx\nNew question\n"
+        result, requests = session(self.root, [{"text": "OK"}], questions=questions)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lead, = requests
+        self.assertNotIn("Check edge cases", str(lead))
+        self.assertEqual(lead["messages"][-1]["content"], "New question")

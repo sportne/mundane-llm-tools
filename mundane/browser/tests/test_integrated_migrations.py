@@ -7,7 +7,7 @@ from contextlib import redirect_stderr
 from dataclasses import replace
 from unittest.mock import patch
 
-from test_browser import BrowserCase, Chat, READ
+from test_browser import BrowserCase, Chat, Client, READ
 from mundane.browser import demo
 from mundane.browser.__main__ import main
 from mundane.config import SSHSettings
@@ -55,6 +55,24 @@ class IntegratedMigrationTests(BrowserCase):
         self.assertEqual(self.request()["migration"], created["migration"])
         self.assertEqual(len(self.provider.requests), 1)
 
+    def test_integrated_migration_ignores_chat_agent_settings(self):
+        config = self.provider.write_config(self.root)
+        args = ["--config", str(config), "--workspace", str(self.root), "--with-port"]
+        with patch("mundane.browser.__main__.serve") as serve:
+            self.assertEqual(main([*args, "--agents"]), 0)
+            chat, = serve.call_args.args
+            self.addCleanup(chat.session.reset)
+            self.assertTrue(chat.info["withPort"])
+            self.assertTrue(chat.info["agents"]["enabled"])
+            with config.open("a", encoding="utf-8") as stream:
+                stream.write('[agents]\nenabled=true\nmax_agents=4\nallowed_models=["other"]\n')
+            self.assertEqual(main([*args, "--no-agents"]), 0)
+            chat, = serve.call_args.args
+            self.addCleanup(chat.session.reset)
+            self.assertTrue(chat.info["withPort"])
+            self.assertFalse(chat.info["agents"]["enabled"])
+            self.assertEqual(chat.info["agents"]["max"], 4)
+
     def test_migration_host_must_match_chat_access(self):
         access = self.chat.context
         for mismatch in (dict(workspace=self.root.parent), dict(readable=()), dict(writable=()),
@@ -69,12 +87,17 @@ class IntegratedMigrationTests(BrowserCase):
         selected = self.action("save", name=secret)["selected"]
         self.action("new")
         host = LocalHost(self.chat.context, {}, credentials=("REVIEW_TOKEN",))
-        with patch.dict(os.environ, REVIEW_TOKEN=secret):
-            self.chat = self.server.chat = Chat(self.chat.client, self.chat.context, migrations=(host, {}))
-        self.addCleanup(self.chat.session.reset)
-        state = self.request()
-        self.assertEqual(state["sessions"][0]["id"], selected)
-        self.assertNotIn(secret, str(state))
+        for enabled in (False, True):
+            access = replace(host.access, agents=replace(host.access.agents, enabled=enabled,
+                                                         allowed_models=("other", secret)))
+            client = Client(replace(self.chat.client.model, name=secret))
+            with patch.dict(os.environ, REVIEW_TOKEN=secret):
+                self.chat = self.server.chat = Chat(client, access, migrations=(host, {}))
+            self.addCleanup(self.chat.session.reset)
+            state = self.request()
+            self.assertEqual(state["sessions"][0]["id"], selected)
+            self.assertEqual(state["agents"]["models"], ["other"])
+            self.assertNotIn(secret, str(state))
 
     def test_reconnecting_migration_worker_does_not_interrupt_remote_chat(self):
         settings = SSHSettings("sample", "python3", str(self.root), {"readable_dirs": ["."]},

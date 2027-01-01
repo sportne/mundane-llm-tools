@@ -93,7 +93,7 @@ class MigrationActions:
     def configure_migrations(self, host, options):
         access = host.access
         if not self.port and replace(access, approve=None, history_days=0) != replace(
-                self.context, approve=None, history_days=0):
+                self.context, approve=None, history_days=0, agents=access.agents):
             raise ValueError("Migration workspace or permissions differ from chat. Restart with one configuration.")
         self.reviewer, self.policy, self.retries = settings_for_run(options)
         self.host = host

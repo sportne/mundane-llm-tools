@@ -8,13 +8,15 @@ from threading import BoundedSemaphore
 
 from .. import interaction
 from ..agent import system_message
-from ..chat import chat_turn, prepare_chat, set_delegation, turn_question, valid_tool_names
+from ..agents import failed_positions
+from ..chat import chat_turn, format_direct_question, prepare_chat, set_delegation, turn_question, valid_tool_names
 from ..context import compact, history_budget
+from ..config import credential_values
 from ..diagnostics import Diagnostics, redact
 from ..merge.host import Files, checks
 from ..message_times import timestamp
 from ..models import advertised, endpoint, model_state, remember_catalog, select_model, valid_name
-from ..sessions import Session
+from ..sessions import Session, title_text
 from ..tokens import estimate
 from ..tools import primary_schemas
 from ..access import Access
@@ -23,7 +25,7 @@ from .services import register
 from .operations import ERRORS, Operations
 from .inputs import ChatInputs
 from .migrations import MigrationActions
-from . import merges
+from . import agents, merges
 from .reviews import REVIEW_ACTIONS, run_review
 from .conversations import catalog, public_turn, transcript
 
@@ -74,6 +76,8 @@ class Chat(MigrationActions, Operations):
 
     def __init__(self, client, access, services=None, *, extra_tools=(), migrations=None, secondary=False):
         super().__init__(client)
+        for value in credential_values(access.credentials):
+            self.diagnostics.add_secret(value)
         if services is None:
             services = {}
         if not isinstance(services, dict):
@@ -123,6 +127,7 @@ class Chat(MigrationActions, Operations):
         self.info["mergeCommands"] = list(self.merge_files.commands)
         # Account for any additional reviewer credentials when displaying startup labels.
         self.info.update(model_state(self.client))
+        self.info["agents"] = agents.summary(self, self.info["agents"]["generation"])
         self.info["sessions"] = [dict(row, name=redact(self.items[row["id"]].name, self.credentials))
                                  for row in self.info["sessions"]]
 
@@ -130,7 +135,8 @@ class Chat(MigrationActions, Operations):
         """Start from the launch settings, never the current chat's model or tool selection."""
         diagnostics = Diagnostics(self.diagnostics.verbose)
         diagnostics.secrets.extend(self.credentials)
-        client = type(self.client)(self.client.startup_model, diagnostics, budget=self.client.budget)
+        client = type(self.client)(self.client.startup_model, diagnostics, budget=self.client.budget,
+                                   cooldowns=self.client.cooldowns)
         access = self.settings
         readonly = self.registry.parallel
         if readonly:
@@ -138,8 +144,8 @@ class Chat(MigrationActions, Operations):
                              git_exclusions=access.writable + access.git_exclusions)
         extras = [tool for tool in self.extra_tools if not (readonly and tool.writes)]
         other = Chat(client, access, self.service_settings, extra_tools=deepcopy(extras), secondary=True)
-        expected = {name for name, tool in self.tools.available.items() if not (readonly and tool.writes)}
-        if other.tools.available.keys() != expected or (readonly and other.info["writeTools"]):
+        expected = {name for name, tool in self.tools.registry.items() if not (readonly and tool.writes)}
+        if other.tools.registry.keys() != expected or (readonly and other.info["writeTools"]):
             raise ValueError("The available tools changed. Restart the browser server.")
         for key in ("demo", "demoGit", "simulated", "setupWarnings"):
             if key in self.info:
@@ -153,7 +159,10 @@ class Chat(MigrationActions, Operations):
             workspace.tools[tool.name] = tool
         self.session = Session(self.context, client.diagnostics.secrets, automatic=bool(access.history_days),
                                cleanup=not secondary)
-        self.tools = prepare_chat(workspace, client.diagnostics, services, self.session.history)
+        self.tools = prepare_chat(workspace, client.diagnostics, services, self.session.history,
+                                  agents=self.settings.agents)
+        self.session.roster = self.tools.agents
+        self.tools.agents.session = self.session
         self.services, states = register(self, services)
         writers = [name for name, tool in self.tools.items() if tool.writes]
         self.messages = [system_message(client.model, self.tools.instructions, self.tools)]
@@ -174,24 +183,58 @@ class Chat(MigrationActions, Operations):
         self.info = dict(port=False, withPort=False, services=states, host=access.ssh_host,
                          **model_state(client), primaryRevision=0, window=client.model.context_window,
                          workspace=str(access.workspace), name=access.workspace.name or str(access.workspace),
-                         roots=access.relative_roots(access.readable), availableTools=list(self.tools.available),
+                         roots=access.relative_roots(access.readable), agents=agents.summary(self), agentReceipts=[],
                          configuredWritable=access.relative_roots(access.writable) if writers else [],
                          configuredPolicy=access.write_approval if writers else "disabled", writeTools=writers,
-                         descriptions={name: tool.description for name, tool in self.tools.items()},
                          days=access.history_days, sessions=rows, selected=None, dirty=False, completed=0,
                          activity=None, reviewActivity=None, previousReport=None)
         self.update_tools()
 
     def update_tools(self):
         enabled = any(name in self.tools for name in self.info["writeTools"])
-        self.info.update(tools=list(self.tools), writable=self.info["configuredWritable"] if enabled else [],
+        self.info.update(tools=list(self.tools), availableTools=list(self.tools.available),
+                         descriptions={name: tool.description for name, tool in self.tools.available.items()},
+                         writable=self.info["configuredWritable"] if enabled else [],
                          policy=self.info["configuredPolicy"] if enabled else "disabled")
 
     def enqueue(self, data):
         with self.lock:
-            if self.inputs.pending and data["action"] != "save":
+            if self.active or data.get("conversation", self.switched) != self.switched:
                 return False
-            return super().enqueue(data)
+            action = data["action"]
+            state = self.info["agents"]
+            # The offline walkthrough scripts only the lead. Children use a real provider.
+            if self.info.get("demo") and (action == "agents" or data.get("targets")):
+                return False
+            if self.inputs.pending and action != "save":
+                # A broken private checkpoint can block both Save and a held follow-up.
+                if not (action == "agentClose" and state["saveBlocked"] and self.inputs.pending.held
+                        and data["id"] != "all" and any(e["id"] == data["id"] and not e["saved"]
+                                                        for e in state["entries"])):
+                    return False
+            if action == "agentClose" and state["unverified"]:
+                return False
+            if action == "agents" and state["toggleBlocked"]:
+                return False
+            if state["saveBlocked"] and action in ("chat", "compact"):
+                return False
+            targets = data.get("targets")
+            if targets or action == "agentClose":
+                if not state["enabled"]:
+                    return False
+                if action == "agentClose" and data["id"] != "all" and data["id"] not in self.tools.agents.entries:
+                    return False
+                if data.get("requestId") and any(item["requestId"] == data["requestId"]
+                                                 for item in self.info["agentReceipts"]):
+                    return False
+                if targets and any(getattr(t, "id", None) and t.id not in self.tools.agents.entries for t in targets):
+                    return False
+            job = super().enqueue(data)
+            if job and targets:
+                question = format_direct_question(targets, data["question"], self.tools.agents.entries)
+                self.active.update(direct=True, requestId=data.get("requestId"),
+                                   question=redact(question, self.credentials, session=True))
+            return job
 
     def snapshot(self, after=-1, seen=0):
         with self.lock:
@@ -203,7 +246,8 @@ class Chat(MigrationActions, Operations):
             # A stale tab's seen count belongs to the previous conversation.
             reset = self.switched > 0 and after < self.switched
             start = max(0 if reset else seen, len(self.turns) - PAGE_SIZE)
-            state.update(start=start, pageSize=PAGE_SIZE, used=self.used, count=len(self.turns),
+            state.update(start=start, pageSize=PAGE_SIZE, used=self.used, historyBudget=history_budget(self.client.model),
+                         count=len(self.turns),
                          sessionRoot=redact(str(self.session.root) + os.sep, self.credentials, session=True),
                          pendingInput=self.inputs.preview(), inputReceipts=list(self.inputs.receipts.values()),
                          turns=self.turns[start:], reset=reset, conversation=self.switched)
@@ -225,19 +269,27 @@ class Chat(MigrationActions, Operations):
             self.info["services"] = services
             self.revision += 1
 
-    def ask(self, question, result, images=()):
+    def ask(self, question, result, images=(), targets=()):
+        workers = self.tools.agents.begin(self.client, self.tools) if self.tools.agents_enabled else None
         try:
             turn, answer = chat_turn(self.client, self.messages, self.tools, self.context, question,
                                      session=self.session, sent_at=self.active["sentAt"], images=images,
-                                     steering=self.inputs)
+                                     steering=self.inputs, workers=workers, targets=targets)
         finally:
             self.inputs.close_round()
             self.inputs.show_preview("", "draft")
+            if workers and not targets:
+                result["agentReports"] = workers.outcomes
         self.commit()
         self.messages = turn
+        if workers:
+            workers.commit()
+            if targets:
+                result["agentReports"] = workers.outcomes
         self.dirty = True
         try:
-            self.session.completed(turn_question(turn), answer, turn)
+            if self.session.completed(turn_question(turn), answer, turn):
+                result["error"] = "Answer saved after interruption. Review before continuing."
             self.dirty = not self.session.autosave
         except ERRORS as error:
             result["error"] = f"Automatic save failed. Save manually before sending another message or leaving. {error}"
@@ -251,14 +303,14 @@ class Chat(MigrationActions, Operations):
                 raise ValueError("Session unavailable. Refresh the list.")
             if item != data.get("expected", item):
                 raise ValueError("Session changed on disk. Refresh the list and try again.")
-            if session.info and item.id == session.info.id:
+            if session.info and item.id == session.info.id and not (action == "load" and session.unverified):
                 raise ValueError("Choose a different session first.")
         if action in ("new", "load"):
             if action == "new":
-                session.reset()
-                messages, turns = [], []
+                session.reset(into=self.messages)
+                turns = []
             else:
-                messages = session.load(self.client, item.name, expected=item)
+                messages = session.load(self.client, item.name, expected=item, into=self.messages)
                 turns = transcript(messages, session)
                 if session.info.pending:
                     turns.append(public_turn(session.info.pending, None,
@@ -266,7 +318,8 @@ class Chat(MigrationActions, Operations):
                                              error="No saved reply. Check for file changes before retrying."))
                     if session.info.pending_images:
                         turns[-1]["imageCount"] = session.info.pending_images
-            self.messages[1:] = messages
+            self.tools.set_agents(self.settings.agents.enabled, self.client.model, self.messages)
+            self.schemas = primary_schemas(self.client.model, self.tools)
             self.dirty = False
             return redact(turns, session.credentials, session=True)
         if action == "save":
@@ -289,6 +342,7 @@ class Chat(MigrationActions, Operations):
         elif action == "compact":
             if len(self.messages) == 1:
                 raise ValueError("There is no conversation to compact.")
+            session.readable_scope()
             copy = self.messages.copy()
             if compact(self.client, copy, self.schemas, history_budget(self.client.model), manual=True):
                 self.commit()
@@ -322,6 +376,16 @@ class Chat(MigrationActions, Operations):
             result["message"] = "Translator enabled." if data["enabled"] else "Translator disabled."
             if data["enabled"] and not self.tools:
                 result["message"] = "Translator paused. Enable a chat tool to resume automatically."
+        elif action == "agents":
+            self.tools.set_agents(data["enabled"], self.client.model, self.messages)
+            self.schemas = primary_schemas(self.client.model, self.tools)
+            result["message"] = "Agents enabled." if data["enabled"] else "Agents disabled. Existing agents kept."
+        elif action == "agentClose":
+            key = "" if data["id"] == "all" else data["id"]
+            if session.close_agents(key, dirty=self.dirty):
+                result["message"] = "Save the chat to finish closing agents."
+            else:
+                result["message"] = "Agent closed." if key else "All agents closed."
         elif action == "tool":
             targets = data["names"] if "names" in data else data["name"]
             self.tools.set_enabled(targets, data["enabled"], self.client.model, self.messages)
@@ -330,13 +394,22 @@ class Chat(MigrationActions, Operations):
         elif action == "refresh":
             result["message"] = "Sessions refreshed."
 
-    def append_turn(self, data, answer, error):
+    def append_turn(self, data, answer, error, reports=()):
         turn = public_turn(self.active["question"], answer, error=error, writes=self.active["writes"],
                            sent_at=self.active["sentAt"], original_question=self.active.get("originalQuestion"),
                            directions=self.active.get("directions"),
                            received_at=timestamp(self.messages[-1]) if answer is not None else None)
         if error and data.get("images"):
             turn["imageCount"] = len(data["images"])
+        if reports:
+            # A failed lead turn never publishes its working roster or private reports.
+            turn["agentReports"] = ([dict(name=r["name"], profile=r["profile"], status=r["status"])
+                                     for r in reports] if error else reports)
+        if data.get("targets"):
+            turn["direct"] = True
+            receipt = dict(id=self.sequence, requestId=data.get("requestId"), success=answer is not None,
+                           failed=failed_positions(reports))
+            self.info["agentReceipts"] = [*self.info["agentReceipts"][-31:], receipt]
         self.turns.append(redact(turn, self.credentials, session=True))
 
     def finish_chat(self, result, error, answer=None):
@@ -356,7 +429,7 @@ class Chat(MigrationActions, Operations):
         if data["action"] == "chat":
             self.append_turn(data, None, error)
             if not self.info.get("first"):
-                self.info["first"] = self.turns[-1]["question"][:160]
+                self.info["first"] = title_text(self.turns[-1]["question"])[:160]
             self.finish_chat(result, error)
         elif data["action"] == "port":
             # Cancelling a queued task has not touched the prior checkpoint.
@@ -386,8 +459,12 @@ class Chat(MigrationActions, Operations):
         answer = error = replacement = None
         try:
             interaction.check_cancelled()
+            # Disabling agents preserves the roster. Check idle histories
+            # on owner interactions even when no assignment batch begins.
+            if action != "chat" or not self.tools.agents_enabled:
+                self.session.roster.evict()
             if action == "chat":
-                answer = self.ask(data["question"], result, data.get("images", ()))
+                answer = self.ask(data["question"], result, data.get("images", ()), data.get("targets", ()))
             else:
                 replacement = self.manage(action, data, result)
         except interaction.Cancelled:
@@ -395,15 +472,19 @@ class Chat(MigrationActions, Operations):
         except ERRORS as exc:
             error = str(exc) or "Request failed."
         refreshed = None
-        if action not in ("check", "models", "model", "delegation", "tool"):
+        if action not in ("check", "models", "model", "delegation", "tool", "agents"):
             try:
                 if self.registry:
                     scan = self.registry.begin_scan()
                 refreshed = catalog(self.session)
             except ERRORS as exc:
                 result.setdefault("error", f"Unable to refresh sessions. {exc}")
-        context_actions = ("chat", "compact", "new", "load", "model", "delegation", "tool")
+        context_actions = ("chat", "compact", "new", "load", "model", "delegation", "tool", "agents")
         used = estimate(self.messages, self.schemas) if action in context_actions else self.used
+        generation = self.info["agents"]["generation"]
+        if not error and action in ("model", "tool", "delegation", "agents", "agentClose", "compact"):
+            generation += 1
+        roster = agents.summary(self, generation)
 
         def publish():
             failure = "Stopped. Previous context retained." if self.stop.is_set() else error
@@ -415,16 +496,18 @@ class Chat(MigrationActions, Operations):
                 self.info.update(model_state(self.client))
                 if self.client.model.name != previous_model:
                     self.info["primaryRevision"] += 1
-            if action == "tool":
+            self.info["agents"] = roster
+            if action in ("tool", "agents", "new", "load"):
                 self.update_tools()
             self.current = self.messages
             self.used = used
             if replacement is not None:
                 self.turns = replacement
                 self.info["activity"] = None
+                self.info["agentReceipts"] = []
             elif action == "chat":
-                self.append_turn(data, answer, failure)
-            self.info["first"] = next((q[:160] for t in self.turns
+                self.append_turn(data, answer, failure, result.pop("agentReports", ()))
+            self.info["first"] = next((title_text(q)[:160] for t in self.turns
                                        for q in t.get("retained") or [t["question"]] if q), "")
             if refreshed is not None:
                 if self.registry:

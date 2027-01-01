@@ -18,6 +18,7 @@ import time
 from copy import deepcopy
 from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
+from threading import Lock
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
@@ -181,13 +182,16 @@ def trace_message(message):
 
 
 class Client:
-    def __init__(self, model, diagnostics=None, role="reasoning", budget=None):
+    def __init__(self, model, diagnostics=None, role="reasoning", budget=None, *, cooldowns=None):
         self.startup_model = model
         self.model = model
         self.role = role
         self.vision_by_model = {}
         self.context_by_model = {}
         self.budget = budget
+        # Shared with this chat's children. Steering can retire the worker
+        # waiting for a provider's retry deadline before that deadline passes.
+        self.cooldowns = {} if cooldowns is None else cooldowns
         if budget is None and model.tokens_per_minute:
             self.budget = TokenBudget(model.tokens_per_minute)
         self.diagnostics = diagnostics or Diagnostics()
@@ -212,7 +216,8 @@ class Client:
             self.diagnostics.add_secret(key)
         self.translator = None
         if model.translator:
-            self.translator = Client(model.translator, self.diagnostics, "translator", self.budget)
+            self.translator = Client(model.translator, self.diagnostics, "translator", self.budget,
+                                     cooldowns=self.cooldowns)
         self.translator_choice = self.translator
 
     def list_models(self):
@@ -258,10 +263,11 @@ class Client:
             self.diagnostics.record("request_failed", body["model"],
                                     seconds=time.monotonic() - started, role=self.role, error=str(error))
             raise
+        total = usage.get("total_tokens") if isinstance(usage, dict) else None
         self.diagnostics.record("response", body["model"],
                                 seconds=time.monotonic() - started, role=self.role,
                                 message=trace_message(message) if self.diagnostics.trace else message,
-                                cache=cache_stats([usage]))
+                                cache=cache_stats([usage]), **({"tokens": total} if type(total) is int else {}))
         return message
 
     def _send(self, body, *, chat=False):
@@ -290,7 +296,7 @@ class Client:
             return send(self.opener, request, self.model.connect_timeout_seconds, retries,
                         self.diagnostics, body["model"], self.role, model_body=data,
                         budget=self.budget, context_window=self.model.context_window,
-                        activity=activity, steer=steer, stream=decoder)
+                        activity=activity, steer=steer, stream=decoder, cooldowns=self.cooldowns)
 
         try:
             payload = submit(outgoing, self.model.retries, stream)
@@ -403,7 +409,10 @@ def failure_reason(source, error):
     return f"{source} request interrupted", "Check network and server availability.", True
 
 
-def read_response(opener, request, connect_timeout, is_completion, label, stream):
+RETRYABLE = (408, 429, 500, 502, 503, 504)
+
+
+def read_response(opener, request, connect_timeout, is_completion, label, stream, remember_delay):
     try:
         with opener.open(request, timeout=connect_timeout) as response:
             if stream:
@@ -418,6 +427,8 @@ def read_response(opener, request, connect_timeout, is_completion, label, stream
             return data
     except HTTPError as error:
         with error:
+            if error.code in RETRYABLE:
+                remember_delay(error)
             if is_completion and error.code == 413:
                 raise ContextTooLarge("Model rejected the context size.") from None
             if is_completion and error.code in (400, 422):
@@ -435,9 +446,33 @@ def read_response(opener, request, connect_timeout, is_completion, label, stream
         raise
 
 
+# A browser launch can run two readers. Serialize only deadline updates,
+# never the wait itself. Stopping a worker must leave its deadline intact.
+_cooldown_lock = Lock()
+
+
+def wait_for_cooldown(deadlines, url, model, waited_until):
+    while True:
+        with _cooldown_lock:
+            now = max(waited_until, time.monotonic())
+            for key in list(deadlines):
+                if deadlines[key] <= now:
+                    del deadlines[key]
+            deadline = max(deadlines.get((url, model), 0), deadlines.get((url, None), 0))
+        if not deadline:
+            return
+        remaining = deadline - now
+        if remaining > 3600:
+            raise RuntimeError("Retry-After exceeds one hour. Try again later.")
+        with waiting(f"Waiting {remaining:.2f}s for the model endpoint's retry delay", keep=True):
+            pause(remaining)
+        # Another reader may have extended the deadline during the wait.
+        waited_until = deadline
+
+
 def send(opener, template, connect_timeout, retries, diagnostics, label, role, *,
          raw=False, model_body=None, budget=None, context_window=None, activity=None,
-         steer=False, stream=None):
+         steer=False, stream=None, cooldowns=None):
     """Bound retries to the failed HTTP request. Never expose response error bodies."""
     # Only completion requests need per-attempt token budgeting.
     is_completion = model_body is not None
@@ -448,12 +483,29 @@ def send(opener, template, connect_timeout, retries, diagnostics, label, role, *
         if stream:
             stream.publish()
 
+    def remember_delay(error):
+        # The owner can be stopped before it receives the worker's error.
+        # Record a required wait as soon as the response headers arrive.
+        nonlocal delay, deadline
+        after = (error.headers or {}).get("Retry-After", "").strip()
+        quota = role != "service" and error.code == 429
+        if not (after or quota):
+            return
+        delay = retry_delay(attempt, after, rate_limited=quota)
+        deadline = time.monotonic() + delay
+        if cooldowns is not None:
+            # Quotas follow a model. Outages apply to the entire endpoint.
+            key = (template.full_url, label if quota else None)
+            with _cooldown_lock:
+                cooldowns[key] = max(cooldowns.get(key, 0), deadline)
+
+    waited_until = 0
     for attempt in range(retries + 1):
+        if cooldowns is not None:
+            wait_for_cooldown(cooldowns, template.full_url, label, waited_until)
         if steer:
             interaction.check_steer()
-        after = ""
-        code = None
-        rate_limited = False
+        code = delay = deadline = None
         # urllib rewrites requests in place when connecting via a proxy.
         request = deepcopy(template)
         request.transfer = Transfer()
@@ -472,10 +524,13 @@ def send(opener, template, connect_timeout, retries, diagnostics, label, role, *
                 diagnostics.record("request", label, role=role, body=logged)
                 request.data = json.dumps(wire_body(outgoing)).encode()
             with waiting(activity or f"Waiting for {label}"):
+                # Another reader may have hit a limit during encoding or progress reporting.
+                if cooldowns is not None:
+                    wait_for_cooldown(cooldowns, template.full_url, label, waited_until)
                 if steer:
                     interaction.check_steer()
                 data = request.transfer.run(read_response, opener, request, connect_timeout,
-                                            is_completion, label, stream, poll=poll if steer else None)
+                                            is_completion, label, stream, remember_delay, poll=poll if steer else None)
             payload = data if raw or stream else json.loads(data)
             if is_completion and budget:
                 budget.settle(payload)
@@ -491,12 +546,10 @@ def send(opener, template, connect_timeout, retries, diagnostics, label, role, *
         except HTTPError as error:
             code = error.code
             reason = f"{source} endpoint returned HTTP {code}"
-            retry = code in (408, 429, 500, 502, 503, 504)
+            retry = code in RETRYABLE
             hint = http_hint(code)
             if stream and code in (400, 422):
                 hint = "If this endpoint does not support streaming, set stream = false."
-            after = (error.headers or {}).get("Retry-After", "").strip()
-            rate_limited = role != "service" and code == 429
         except (SetupError, OSError, http.client.HTTPException, json.JSONDecodeError, UnicodeError) as error:
             # http.client reports a rejected HTTPS CONNECT as an OSError. Its
             # reason phrase is proxy-supplied and must never reach diagnostics.
@@ -513,7 +566,8 @@ def send(opener, template, connect_timeout, retries, diagnostics, label, role, *
             if hint:
                 reason = reason.rstrip(".") + ". " + hint
             raise RuntimeError(reason) from None
-        delay = retry_delay(attempt, after, rate_limited=rate_limited)
+        if delay is None:
+            delay = retry_delay(attempt)
         if delay > 3600:
             reason += ". Retry-After exceeds one hour. Try again later."
             if role == "service":
@@ -522,12 +576,14 @@ def send(opener, template, connect_timeout, retries, diagnostics, label, role, *
         diagnostics.record("retry", label, role=role, reason=reason, delay=delay)
         with waiting(f"{reason}. Retrying in {delay:.2f}s ({attempt + 1}/{retries})", keep=True):
             # A fresh question must still observe Retry-After and HTTP 429.
-            if steer and not after and not rate_limited:
+            if steer and deadline is None:
                 while delay > 0.1:
                     interaction.check_steer()
                     pause(0.1)
                     delay -= 0.1
             pause(delay)
+        if deadline is not None:
+            waited_until = deadline
 
 
 @dataclass

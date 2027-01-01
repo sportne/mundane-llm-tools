@@ -146,11 +146,13 @@ class SessionTests(unittest.TestCase):
             publish(directory, info)
             raise KeyboardInterrupt
 
-        with patch("mundane.session_store.publish", interrupted), self.assertRaises(KeyboardInterrupt):
+        with patch("mundane.session_store.publish", interrupted):
             self.turn("Second", "Committed")
-        with self.assertRaisesRegex(ValueError, "Reload"):
-            self.session.rename("renamed")
-        restored = self.session.load(self.client)
+        self.assertTrue(self.session.save_interrupted)
+        self.assertIsNone(self.session.unverified)
+        self.assertEqual(self.session.info.count, 4)
+        self.session.rename("renamed")
+        restored = self.session.load(self.client, "renamed")
         self.assertEqual(restored[-1]["content"], "Committed")
         self.assertEqual(list(self.session.history.searchable())[-1]["turn"], 2)
 

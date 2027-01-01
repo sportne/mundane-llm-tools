@@ -69,6 +69,13 @@ def relative_path(name: str) -> Path:
 
 
 @dataclass(frozen=True)
+class AgentSettings:
+    max_agents: int = 8
+    allowed_models: tuple[str, ...] = ()
+    enabled: bool = False
+
+
+@dataclass(frozen=True)
 class Access:
     """Permissions for one invocation, with absolute roots from the trusted config.
 
@@ -90,6 +97,8 @@ class Access:
     approve: Callable[[str, str | None, str], bool] | None = None  # Worker relays a proposal to the CLI.
     # A read-only chat must still distrust Git executables writable by its siblings.
     git_exclusions: tuple[Path, ...] = ()
+    agents: AgentSettings = AgentSettings()
+    credentials: tuple[str, ...] = ()  # Environment variable names only, as for SSH.
 
     @property
     def session_dir(self):

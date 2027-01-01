@@ -7,7 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from ..client import Client
-from ..config import diagnostic_text, load, warn_permissions
+from ..config import add_agent_option, diagnostic_text, load, warn_permissions
 from ..diagnostics import redact
 from ..workspace import WorkspaceError
 from .chat import Chat
@@ -17,6 +17,7 @@ from .server import serve
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m mundane.browser", description=__doc__)
     parser.add_argument("--ssh", action="store_true", help="Use the configured SSH workspace")
+    add_agent_option(parser)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--port", action="store_true", help="Open only the migration dashboard")
     modes.add_argument("--with-port", action="store_true", help="Enable the Migration tab and configured commands")
@@ -55,7 +56,7 @@ def main(argv=None):
                     # configuration change between reads, before opening either worker.
                     port_args = argparse.Namespace(**(vars(args) | {"command": "port"}))
                     port_model, port_access, settings = load(port_args, warn=warn)
-                    if port_model != model or port_access != replace(access, history_days=0):
+                    if port_model != model or port_access != replace(access, history_days=0, agents=port_access.agents):
                         raise ValueError("Chat and migration settings differ. Restart with one configuration.")
                 host = stack.enter_context(connect(port_access, settings.get("commands", {}), model=model,
                                                    credentials=settings["credentials"]))

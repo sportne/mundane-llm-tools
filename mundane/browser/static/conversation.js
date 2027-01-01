@@ -151,7 +151,7 @@ export function serialize(turns, format) {
       section("File activity", detail);
     }
     if (turn.error) section("Turn ended", turn.error);
-    else section(turn.question === null ? "Saved summary" : "Mundane", turn.answer);
+    else section(turn.question === null ? "Saved summary" : turn.direct ? "Agent reports" : "Mundane", turn.answer);
   }
   return rows.join("\n\n") + "\n";
 }

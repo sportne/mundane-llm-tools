@@ -13,8 +13,11 @@ from pathlib import Path
 
 from . import commands, images
 from .agent import system_message
+from .agent_ui import agent_notice, recipient_hint, reconcile_recipients
+from .agents import failed_positions
 from .client import Client, doctor
-from .config import diagnostic_text, load, warn_permissions
+from .config import add_agent_option, credential_values, diagnostic_text, load, warn_permissions
+from .context import history_budget
 from .workspace import WorkspaceError, prepare
 from .diagnostics import Diagnostics, open_trace
 from .sessions import Session
@@ -25,6 +28,8 @@ from .review import review
 from .terminal import banner, chat_input, fixed_layout, progress, read_question, show_answer, track_context
 from .chat import chat_turn, prepare_chat, turn_question
 from .live_input import LiveInput
+from .tokens import estimate
+from .tools import primary_schemas
 
 
 def parse_args(argv):
@@ -51,6 +56,7 @@ def parse_args(argv):
     doctor.add_argument("--workspace", help="Override the workspace for --ssh or --all")
     chat = commands.add_parser("chat", help="Chat about the working tree")
     chat.add_argument("--resume", action="store_true", help="Continue the most recent compatible chat")
+    add_agent_option(chat)
     migration = port.register(commands)
     merging = merge.register(commands)
     for command in (review, chat):
@@ -87,14 +93,19 @@ def parse_args(argv):
     return args
 
 
-def chat(model, workspace, diagnostics, services, session, resume):
+def chat(model, workspace, diagnostics, services, session, resume, *, agents):
     """Own the session history and commit each turn after displaying its answer.
 
     Model turns use a shallow copy so cancellation can discard partial
     results. Commands switch the working context and session together.
     """
     client = Client(model, diagnostics)
-    tools = prepare_chat(workspace, diagnostics, services, session.history)
+    tools = prepare_chat(workspace, diagnostics, services, session.history, agents=agents)
+    roster = tools.agents
+    session.roster = roster
+    roster.session = session
+    if tools.agents_enabled:
+        agent_notice(tools)
     messages = [system_message(model, tools.instructions, tools)]
     if resume:
         commands.restore(session, client, messages, tools=tools)
@@ -106,17 +117,34 @@ def chat(model, workspace, diagnostics, services, session, resume):
     first = True
     while True:
         track_context(client.model, messages, tools)
+        save = session.save_policy(draft.dirty, tools.agents_enabled)
         eof = False
         queued, advance = advance, False
         try:
             if not queued:
+                # An unfinished line typed during a wait belongs to the lead.
+                reconcile_recipients(draft, roster, bool(live.line[0]))
+                if live.line[0] and draft.retry:
+                    text = live.line[0]
+                    draft.brief = "" if commands.is_command(text.lstrip()) else text
+                elif draft.brief and not live.pending and not live.line[0]:
+                    live.line = (draft.brief, len(draft.brief))
                 hint = commands.image_hint(client, pending_images)
+                if draft.targets:
+                    hint = (recipient_hint(draft.targets, messages, roster) if tools.agents_enabled
+                            else "Recipients paused. Use /agents on or /agents cancel.")
+                elif draft.retry and not pending_images:
+                    hint = "Next message to the lead   /agents retry"
+                if save.blocked:
+                    hint = "Save failed. Use /save before another turn."
                 if live.pending:
-                    blocker = live.send_blocker(worker, draft.dirty and session.autosave)
+                    blocker = live.send_blocker(worker, save.required)
                     hint = blocker or "Held   /send or /unqueue"
-                question = commands.normalize(read_question(session.choices, first=first, image_hint=hint,
-                                                            status=draft.status(session), editor=live))
-                live.line = ("", 0)
+                try:
+                    question = commands.normalize(read_question(session.choices, first=first, image_hint=hint,
+                                                                status=draft.status(session), editor=live))
+                finally:
+                    live.line = ("", 0)
                 first = False
                 if live.pending:
                     if question == "/unqueue":
@@ -128,8 +156,9 @@ def chat(model, workspace, diagnostics, services, session, resume):
                             progress(blocker)
                             continue
                         queued = True
-                    elif question not in ("/save", "/help", "/context", "/where"):
-                        if not question.startswith("/") or question.startswith("//"):
+                    elif (question not in ("/save", "/help", "/context", "/where", "/agents", "/agents cancel")
+                          and not question.startswith(("/agents clear ", "/agents show "))):
+                        if not commands.is_command(question):
                             live.line = (question, len(question))
                         live.hold()
                         continue
@@ -139,7 +168,11 @@ def chat(model, workspace, diagnostics, services, session, resume):
             if live.pending:
                 progress("Input ended. Discarding held question.")
                 live.pending = None
-            if not sys.stdin.isatty() or not (draft.dirty or pending_images):
+            if draft.targets and not sys.stdin.isatty():
+                raise ValueError("Input ended before a brief was sent to the selected agents.")
+            if save.required and not sys.stdin.isatty():
+                raise ValueError("Input ended before the failed session save was resolved.")
+            if not sys.stdin.isatty() or not draft.needs_confirmation:
                 break
             eof = True
             question = "/exit"
@@ -147,42 +180,93 @@ def chat(model, workspace, diagnostics, services, session, resume):
             if live.pending:
                 live.hold()
                 continue
-            if not sys.stdin.isatty() or not (draft.dirty or pending_images):
+            if not sys.stdin.isatty() or not draft.needs_confirmation:
                 raise
             question = "/exit"
         if not question:
+            draft.brief = ""
             continue
-        command = not queued and question.startswith("/") and not question.startswith("//")
+        command = not queued and commands.is_command(question)
+        if not queued and not command:
+            draft.brief = question if draft.targets or save.blocked else ""
         try:
+            roster.evict()
+            if save.blocked and (not command or question == "/compact"):
+                raise ValueError("Use /save before sending another message or compacting. "
+                                 "Use /clearctx to discard the unsaved turn.")
             if command:
                 if not commands.run(question, client, messages, tools, session, draft=draft):
                     break
                 continue
+            if not queued and draft.targets and not tools.agents_enabled:
+                raise ValueError("Recipients paused. Use /agents on to resume or /agents cancel for the lead.")
             if not queued and question.startswith("//"):
                 question = question[1:]
             with diagnostics.timed("action", "chat"):
+                workers = roster.begin(client, tools) if tools.agents_enabled else None
+                targets = () if queued else draft.targets
                 question += images.marker(pending_images)
                 live.start(question)
                 try:
                     with chat_input(live) as steering:
                         turn, answer = chat_turn(client, messages, tools, workspace.context, question,
-                                                 session=session, images=pending_images, steering=steering)
+                                                 session=session, images=pending_images, steering=steering,
+                                                 workers=workers, targets=targets)
                 except (KeyboardInterrupt, RuntimeError, ValueError, OSError, WorkspaceError):
                     if pending_images:
                         progress("Images cleared. Reattach with /attach before retrying.")
                     raise
                 finally:
                     pending_images.clear()
-                show_answer(answer)
-                messages = turn
-                draft.dirty = True
+                reset_sharing = queued and any(t.context != "none" for t in draft.targets)
+                previous = messages, roster.entries, draft, session.first_question, session.pending
+                turns = session.turns
                 try:
-                    session.completed(turn_question(turn), answer, messages)
-                    draft.dirty = not session.autosave
-                    if live.pending and not live.send_blocker(worker, False):
-                        advance = True
-                except (OSError, ValueError, RuntimeError) as error:
-                    progress(f"Could not record this turn. Use /save before sending another message or leaving. {error}")
+                    show_answer(answer)
+                    messages = turn
+                    draft = replace(draft, dirty=True)
+                    if workers is not None:
+                        workers.commit()
+                    if reset_sharing:
+                        # A held lead question changes the meaning of "recent".
+                        draft.targets = tuple(replace(t, context="none", context_turns=0) for t in draft.targets)
+                    if targets:
+                        draft.keep_retry(targets[i] for i in failed_positions(workers.outcomes))
+                        draft.targets = ()
+                        draft.brief = ""
+                    try:
+                        interrupted = session.completed(turn_question(turn), answer, messages)
+                    except (OSError, ValueError, RuntimeError) as error:
+                        progress("Could not record this turn. Use /save before sending another message "
+                                 f"or leaving. {error}")
+                    else:
+                        draft.dirty = not session.autosave
+                        if workers is not None and workers.changed:
+                            if session.autosave:
+                                progress("Agent changes saved with this chat.")
+                            elif session.info:
+                                progress("Agent changes are unsaved. Use /save to keep them.")
+                        if not interrupted and live.pending and not live.send_blocker(worker, False):
+                            advance = True
+                except KeyboardInterrupt:
+                    # Once completed advances the turn, autosave may already
+                    # have published it. Until then discard the entire turn.
+                    if session.turns == turns:
+                        messages, roster.entries, draft, session.first_question, session.pending = previous
+                        if session.history:
+                            session.history.pending.clear()
+                            session.history.finished = False
+                    elif session.history and session.history.finished:
+                        progress("Recording interrupted. Use /save before the next message to keep this turn "
+                                 "in searchable history.")
+                    raise
+                if reset_sharing:
+                    progress("Chat changed. Kept agent recipients without parent dialogue. "
+                             "Use /agents context to select sharing again.")
+                if targets and draft.retry:
+                    progress("Next message goes to the lead. Use /agents retry for failed recipients only.")
+                if targets and estimate(messages, primary_schemas(client.model, tools)) > history_budget(client.model):
+                    progress("Agent reports have filled the lead's context. Use /compact to summarize earlier turns.")
         except EOFError:
             if eof:
                 progress("Input ended. Leaving without saving pending changes.")
@@ -199,7 +283,11 @@ def chat(model, workspace, diagnostics, services, session, resume):
             action = "Command" if command else "Turn"
             progress(f"{action} failed: {error}")
         finally:
+            # A prior staged roster may retain entire private conversations.
+            previous = workers = targets = None
             if not command and not advance:
+                if not queued and draft.targets and not live.line[0] and sys.stdin.isatty():
+                    progress("Agent selection kept for retry. Use /agents cancel to return to the lead.")
                 live.hold()
 
 
@@ -242,6 +330,10 @@ def main(argv=None):
                 stack.enter_context(diagnostics.timed("action", "review"))
                 progress("Checking committed changes...")
             base, head = getattr(args, "base", None), getattr(args, "head", None)
+            # The local configuration also controls agents for an SSH workspace.
+            agents = access.agents
+            if args.command == "chat":
+                diagnostics.secrets.extend(credential_values(access.credentials))
             if args.ssh:
                 from .ssh import connect
                 workspace = stack.enter_context(connect(access, model, base, head))
@@ -255,7 +347,7 @@ def main(argv=None):
                     progress("History enabled. Saving plaintext chat and tool results on disk.")
                 session = Session(access, diagnostics.secrets, automatic=automatic)
                 try:
-                    chat(model, workspace, diagnostics, options, session, args.resume)
+                    chat(model, workspace, diagnostics, options, session, args.resume, agents=agents)
                 finally:
                     session.reset()
             elif args.command == "review":

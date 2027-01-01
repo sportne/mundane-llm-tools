@@ -37,7 +37,7 @@ export function updateOutput({active, approval, pendingInput}, online) {
   const phase = !online ? "Reconnecting…" : active.stopping ? "Stopping…" :
     active.queued ? queueLabel(active) : approval ? "Waiting for your approval" :
     waiting ? "Waiting to apply your direction…" : null;
-  const show = !phase && active.cancellable && !active.steerAfterTools;
+  const show = !phase && active.cancellable && !active.steerAfterTools && !active.steerAgents && !active.direct;
   const {kind, text} = (show && active.preview) || {};
   const label = phase || (Object.hasOwn(labels, kind) && labels[kind]) || active.events.at(-1)?.text || "Starting…";
   if (status.textContent !== label) status.textContent = label;

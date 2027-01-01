@@ -9,8 +9,8 @@ from .tools.remote import SERVICE_NAMES, check_service, service_client
 from .workspace import WorkspaceError, prepare
 
 
-def history_check(settings):
-    config.history_days(settings)
+def settings_check(validate, settings):
+    validate(settings)
     return "Settings valid."
 
 
@@ -86,8 +86,11 @@ def run(args):
     if args.ssh or args.all:
         check("SSH workspace" if args.ssh or "ssh" in data else "Local workspace",
               workspace_check, args, data, path, base, defaults, diagnostics.secrets)
-    if args.all and "history" in data:
-        check("History", history_check, data["history"])
+    if args.all:
+        if "history" in data:
+            check("History", settings_check, config.history_days, data["history"])
+        if "agents" in data:
+            check("Agents", settings_check, config.agent_settings, data["agents"])
     if not args.ssh:
         services = data.get("services", {})
         if args.service is not None:

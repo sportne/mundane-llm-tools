@@ -55,13 +55,63 @@ review tab requires Git and is hidden in that case.
   tools. Confirm before enabling tools that can write without approval.
   Changes apply to this chat across tabs. Locally, **New chat** starts from
   launch settings. Over SSH it clears the conversation and keeps your
-  model, mode and tools. Commit review, Merge and migration have their own tools.
+  model, mode and individual tool choices. Agent availability resets to the
+  launch default. Commit review, Merge and migration have their own tools.
   Select **Check** beside **Jira · simulated**. Ask “Read Jira STOCK-42”
   in chat and reopen **Tools** to see the last request result.
   The demo uses an offline Jira fixture for both actions.
 - Switch between **Unified** and **Side by side** in a file approval
   or a commit patch. The tab remembers the choice. Very large patches
   use a plain unified view to keep the interface responsive.
+
+## Ask subagents
+
+In a real chat, open **Agents** beside **Tools** to enable or disable
+subagents between turns. All tabs viewing that chat share the change.
+You can also start with `python -m mundane.browser --agents` or
+[configure the default](../../docs/configuration.md#saving-subagents).
+Agents use extra model requests, one at a time within each group. Saving
+a chat always saves its open agents, including private messages and file
+reads, in plaintext. Disabling assignments preserves this work.
+
+**For separate assessments**, choose **New agent**. Give each reviewer a
+name and standing instructions, such as “You are a skeptical tester. Find
+a counterexample.” An **Opinion** agent uses supplied text. An **Explorer**
+can also use permitted workspace readers. Open **Model and reasoning** to request a different model or effort.
+New agents inherit the current settings unless you make a selection.
+Pick up to four new or existing agents, choose **Use for next message**,
+then send one text brief in the usual message box. Check the recipients above the draft before sending. You can remove
+them without sending. Attachments require a message to the lead.
+
+Returning agents remember their own work. By default each gets no extra
+parent dialogue. Choose a number of recent exchanges or all retained
+dialogue for each recipient if needed. If another tab changes the chat
+before you send, review recipients and choose sharing again. This keeps
+new exchanges out of a previously prepared brief. The agents work independently.
+Their reports become the answer in the main chat and are available to the
+lead on its next turn. After a partial failure, choose **Select failed
+recipients**. Sharing resets to **None**. Review the recipients and
+sharing, then re-enter the task. If settings have changed, review
+the saved choices in **Agents** before sending. While a direct group runs,
+you can queue a question for the lead or stop to change the brief.
+If the group fails while you have **Agents** open or a new draft in
+the composer, the tab sets the original brief and recipients aside for
+recovery. If the tab loses confirmation of a submission, check the
+original chat before resending to avoid assigning the same work twice.
+You can keep local changes to an agent's instructions while
+a held message or save issue blocks sending. **View** lets you read
+and copy local instructions when disconnected or agents are disabled.
+
+**For a combined answer**, ask the lead to consult agents in your message.
+Watch progress and [steer or queue](../../docs/chat-steering.md) as usual.
+Expand **Agent activity** under the lead's reply to check who ran.
+Open **Agents** and inspect an agent's details for its last successful
+brief and report. Reopened sessions show saved reports as text.
+Only you can close agents you create directly or take over with a
+successful direct follow-up. The lead can still use `followup_agent`
+to continue their conversations and receive reports.
+Closing an agent removes its private checkpoint after saving. Earlier
+reports stay in the parent chat. See [limits, access and ownership](../../docs/interactive.md#ask-subagents).
 
 ## Ask about an image
 
@@ -467,11 +517,18 @@ the workspace is on an SSH host.
 - Once a chat has been saved and autosave is on, Mundane saves each
   question before sending it. If you reopen a chat with an unanswered
   question, check for file changes before using **Edit and retry**.
+  For an unanswered direct assignment, reopen **Agents**, choose
+  recipients and sharing again and re-enter your brief.
   The question stays out of the model context and search. Your next
   message replaces it.
 - If an answer appears but autosave fails, use **Save** or **Keep** before
-  sending another message or leaving. With automatic history on, starting
-  another turn drops the failed turn from the searchable transcript.
+  sending another message or leaving. If agents are enabled or the chat
+  has an agent roster, save before sending or compacting. With automatic
+  history on, starting another turn drops the failed turn from the
+  searchable transcript. If a save cannot be verified, retry **Save**
+  before sending, compacting or closing agents. If Mundane reports
+  that the save already succeeded, reload the named session. An
+  unverified active session can be reloaded from its sidebar entry.
 - **Clear** in the primary chat or **Close** in an additional chat
   releases its session lock. In SSH mode, use **New chat**. Resolve
   any held message first.

@@ -6,19 +6,68 @@ Version one is also the format used by older standalone snapshots.
 """
 
 import json
+import re
 from collections import Counter, defaultdict, deque
 
 from .diagnostics import redact
-from .message_times import TimedMessage, timestamp, valid_timestamp
+from .message_times import CompactionSummary, TimedMessage, timestamp, valid_timestamp
 from .tools import message_text, unpack_call
 
 
-def snapshot_message(message, secrets):
+def reader_arguments(raw, secrets, fields):
+    """Mask data inside JSON without corrupting escapes or known argument labels."""
+    if not secrets:
+        return raw
+    try:
+        values = json.loads(raw)
+    except (ValueError, RecursionError):
+        # Rejected calls can contain malformed arguments.
+        return redact(raw, secrets, session=True)
+
+    def clean(value, labels=()):
+        if isinstance(value, dict):
+            return {k: clean(v) for k, v in value.items()
+                    if k in labels or redact(k, secrets, session=True) == k}
+        if isinstance(value, list):
+            return [clean(v) for v in value]
+        if isinstance(value, str):
+            return redact(value, secrets, session=True)
+        literal = json.dumps(value)
+        return value if redact(literal, secrets, session=True) == literal else "[redacted]"
+
+    masked = clean(values, fields)
+    if masked == values and redact(raw, secrets, session=True) == raw:
+        return raw
+    return json.dumps(masked)
+
+
+def message_content(message, secrets, reader_fields):
+    """Keep translated reader labels and one-line JSON requests recognizable."""
+    text = message_text(message.get("content"))
+    if not text or not secrets:
+        return text
+    if reader_fields and message.get("name") == "tool_result":
+        header, sep, body = text.partition("\n")
+        if any(header == f"Tool result for {name}:" for name in reader_fields):
+            return header + sep + redact(body, secrets, session=True)
+    if reader_fields and message.get("role") == "assistant" and "request" in text.lower():
+        lines = []
+        for line in text.split("\n"):
+            match = re.fullmatch(r"([ \t]*REQUEST[ \t]*:[ \t]*(\w+)[ \t]*)(.*)", line, re.I)
+            if match and match[2] in reader_fields:
+                lines.append(match[1] + reader_arguments(match[3], secrets, reader_fields[match[2]]))
+            else:
+                lines.append(redact(line, secrets, session=True))
+        return "\n".join(lines)
+    return redact(text, secrets, session=True)
+
+
+def snapshot_message(message, secrets, *, reader_fields=None):
     """Redact data, keeping protocol labels such as user and function intact."""
     if not isinstance(message, dict) or "content" not in message:
         raise ValueError("Invalid conversation message.")
     saved = message.copy()
-    saved["content"] = redact(message_text(message["content"]), secrets, session=True)
+    saved["content"] = message_content(message, secrets, reader_fields)
     if "tool_call_id" in message:
         saved["tool_call_id"] = redact(message["tool_call_id"], secrets, session=True)
     if "tool_calls" in message:
@@ -27,9 +76,15 @@ def snapshot_message(message, secrets):
         saved["tool_calls"] = []
         for call in message["tool_calls"]:
             call_id, name, arguments = unpack_call(call)
+            if reader_fields is None:
+                arguments = redact(arguments, secrets, session=True)
+            else:
+                arguments = reader_arguments(arguments, secrets, reader_fields.get(name, ()))
+            if not reader_fields or name not in reader_fields:
+                name = redact(name, secrets, session=True)
             saved["tool_calls"].append({
                 "id": redact(call_id, secrets, session=True), "type": "function",
-                "function": redact({"name": name, "arguments": arguments}, secrets, session=True),
+                "function": {"name": name, "arguments": arguments},
             })
     return saved
 
@@ -37,7 +92,10 @@ def snapshot_message(message, secrets):
 def encode_snapshot(history):
     if not valid_history(history):
         raise ValueError("Invalid conversation history.")
-    data = {"version": 1, "messages": history}
+    # Even an empty list distinguishes ordinary replies quoting the heading
+    # from older snapshots that lack provenance entirely.
+    summaries = [i for i, message in enumerate(history) if isinstance(message, CompactionSummary)]
+    data = {"version": 1, "messages": history, "summaries": summaries}
     times = [timestamp(message) for message in history]
     if any(t is not None for t in times):
         data["timestamps"] = times
@@ -121,6 +179,28 @@ def text_history(history):
     return messages
 
 
+def legacy_summary(message):
+    # A credential may have replaced part or all of the heading on save.
+    text = message["content"]
+    prefix, redacted, _ = text.partition("[redacted]")
+    heading = CompactionSummary.heading
+    return text.startswith(heading) or (bool(redacted) and heading.startswith(prefix))
+
+
+def restore_summaries(data, messages):
+    answers = {i for i, m in enumerate(messages) if m["role"] == "assistant"
+               and not m.get("tool_calls") and not delegated_request(messages, i)}
+    if "summaries" in data:
+        indices = data["summaries"]
+        if (not isinstance(indices, list) or any(type(i) is not int or i not in answers for i in indices)
+                or len(set(indices)) != len(indices)):
+            raise ValueError("Invalid saved summary indices.")
+    else:
+        indices = [i for i in answers if legacy_summary(messages[i])]
+    for i in indices:
+        messages[i] = CompactionSummary(messages[i], timestamp(messages[i]))
+
+
 def read_snapshot(path):
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -134,6 +214,7 @@ def read_snapshot(path):
                         or not all(valid_timestamp(t) for t in times)):
                     raise ValueError("Invalid saved message timestamps.")
                 messages = [TimedMessage(m, t) if t is not None else m for m, t in zip(messages, times)]
+            restore_summaries(data, messages)
             return messages
     except (KeyError, TypeError, ValueError, RecursionError):
         pass

@@ -77,6 +77,7 @@ Start with [running from a checkout](examples/README.md), then choose a task.
 | I want to… | Walkthrough |
 | --- | --- |
 | Investigate a bug, edit a file and resume later | [Interactive chat](examples/interactive-chat/README.md) |
+| Ask independent agents for a second opinion | [CLI](docs/interactive.md#ask-subagents) · [Browser](mundane/browser/README.md#ask-subagents) · [Saved teams](docs/configuration.md#saving-subagents) |
 | Review a base and head commit and save the report | [Code review](examples/code-review/README.md) |
 | Resolve a Git conflict or carry changes across divergent baselines | [Merge and transfer](docs/merge.md) |
 | Plan a port, convert components and repair failures | [Port walkthrough](examples/port/README.md) · [Migration reference](docs/PORT.md) |

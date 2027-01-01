@@ -325,13 +325,70 @@ On enabled interactive startup, inactive sessions expire after
 Use a positive integer. `/save` keeps a conversation and its recorded
 history until you explicitly delete it. Locked sessions are skipped.
 Older standalone `chat-*.jsonl` logs expire by modification time.
-Disabling recording also stops cleanup. To remove a stored session
+Disabling recording stops automatic history expiration. Loading a chat
+or saving for the first time can still clean up obsolete private agent
+checkpoints. To remove a stored session
 yourself, use `/delete NAME` after leaving it with `/clearctx`.
 If file cleanup fails after a session leaves the list, its remaining
 files stay on disk until cleanup succeeds on a later recording-enabled
 interactive startup.
 
 See [searching earlier turns](interactive.md#searching-earlier-turns).
+
+### Saving subagents
+
+Subagents start off by default in [CLI](interactive.md#ask-subagents)
+and [browser chat](../mundane/browser/README.md#ask-subagents). To enable
+them at startup in both, add this table to your trusted configuration.
+
+```toml
+[agents]
+enabled = true
+max_agents = 8
+allowed_models = []
+```
+
+Pass `--agents` or `--no-agents` to override the configured default for
+one launch. Between turns, use `/agents on` or `/agents off` in the CLI,
+or open **Agents** in the browser. A change applies to the current chat
+across its tabs. Loading or clearing a conversation restores the launch
+default. The configuration file stays unchanged. Disabling
+agents stops new assignments and removes the delegation tools from model
+requests. It preserves existing agents, their saved data and published reports.
+
+`doctor --all` validates this table. Use a positive integer for `max_agents`.
+Idle, unloaded and paused agents
+occupy slots. Lowering the limit blocks new agents until there is room.
+Existing agents remain available. By default new agents use the active
+model. To permit specific alternatives, add their exact model IDs to
+`allowed_models`. A restored model must be the startup or current model
+or an approved alternative. Effort is a request to the provider.
+
+Saving the parent always saves its open agents, including their private
+working conversations, instructions and read results, in plaintext in the
+same protected session directory. There is no separate child recording
+setting. Unsaved chats stay in memory. After 15 minutes of inactivity, a
+saved, unchanged conversation can be released from memory at the next
+interaction. Inspection or follow-up loads it again. An unsaved change
+stays in memory. Earlier provider-specific reasoning data is omitted from
+snapshots. Diagnostic traces can include parent assignments and reports.
+Child inference records contain timing and usage metadata without the
+child request and response bodies.
+
+Open the saved chat in the browser or use `chat --resume` or `/load`
+in the CLI. Enable agents to continue their work. `/clearctx` leaves saved teams on disk. Closing an
+agent removes its private checkpoint after publication. It does not erase
+parent history, traces or exports. Deleting or expiring a parent removes
+its children. A busy file can delay cleanup. Mundane warns when private
+files remain and retries on the next save or when you reopen the chat.
+If a first save fails before the chat appears in the list, the next save
+retries cleanup. After a restart, recovery can reclaim marked incomplete
+chats once they are an hour old.
+
+**Compatibility.** Sessions with saved agents use version 2 metadata.
+Update all Mundane installations sharing that folder before saving agents.
+Older clients can reject these sessions and fail to select the latest
+session automatically. Sessions without saved agents retain version 1.
 
 ## Context and reply limits
 
@@ -383,6 +440,11 @@ When the budget is tight, Mundane can shorten the allowed response or
 summarize older history. If a single request cannot fit, narrow the task
 or raise the limit. HTTP 429 responses use the server's `Retry-After`
 when provided. Otherwise model requests wait a minute before retrying.
+Chats, translators and agents in one process share the delay for the
+same model and endpoint. A different model can still be tried. If the
+provider limits the whole account, that request may also receive a 429.
+Other retryable errors with a retry deadline, such as HTTP 503, pause
+all models at the affected endpoint.
 
 See [tools and services](tools.md) for remote integrations and the
 [examples](../examples/README.md) for complete launches.

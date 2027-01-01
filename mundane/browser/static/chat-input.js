@@ -26,6 +26,7 @@ export function chooseInput(state, text, submit) {
     if (action === "steer") {
       body.round = Number(choice.dataset.round);
       if (choice.dataset.stage === "tools") body.afterTools = true;
+      if (choice.dataset.stage === "agents") body.duringAgents = true;
     }
     submit("input", body);
   };
@@ -42,19 +43,25 @@ export function chooseInput(state, text, submit) {
 function configureChoice({active, approval}, locked) {
   // A dialog can bind to the first opportunity to steer. Once bound,
   // never change what the choice means while the user is deciding.
-  const stage = active.steerAfterTools ? "tools" : "model";
+  const stage = active.steerAgents ? "agents" : active.steerAfterTools ? "tools" : "model";
   if (!choice.dataset.round && active.steerRound) {
     choice.dataset.round = active.steerRound;
     choice.dataset.stage = stage;
   }
   queue.disabled = locked;
+  $("#queueInput strong").textContent = active.direct ? "Queue for the lead" : "Queue next";
+  $("#steerNote").textContent = active.direct ? "Stop this assignment to change its brief." :
+    "Steering cannot undo edits or change permissions. Use Stop to interrupt work.";
+  steer.hidden = Boolean(active.direct);
   const changed = active.steerRound && (String(active.steerRound) !== choice.dataset.round || stage !== choice.dataset.stage);
-  steer.disabled = locked || !active.steerRound || changed || Boolean(approval);
+  steer.disabled = locked || steer.hidden || !active.steerRound || changed || Boolean(approval);
   $("#steerInput strong").textContent = active.steerAfterTools ? "Steer after tools" : "Steer";
   $("#steerHint").textContent = changed ? "Work has moved on. Reopen this dialog to steer the next request." :
     active.queued ? "Available once the model starts working." :
     approval ? "Approve or reject the pending edit first." :
     !active.steerRound ? "Unavailable now. The final answer-only request cannot be steered." :
+    active.steerAgents ? "Interrupt the active agent, skip waiting assignments and redirect the lead. " +
+      (active.lastToolRound ? "Only the final answer can change." : "Completed work remains available to the lead.") :
     active.steerAfterTools ? "The current batch of tools will finish, including approved edits. " +
       (active.lastToolRound ? "Only the final answer can change." : "Apply this direction to the next model request.") :
     active.lastToolRound ? "Redirect this turn. Only the final answer can change. No more tools can run." :

@@ -22,10 +22,20 @@ def instructions(schemas):
     return DELEGATED + "\n" + "\n".join(descriptions)
 
 
-def has_tool_request(text, schemas):
-    # An ordinary example such as "Request: GET /health" is not a tool call.
+def has_tool_request(text, schemas, *, line_start=False, readers=None):
+    # Catch malformed argument objects too, but allow HTTP examples such
+    # as "Request: GET /health" and "Request: GET {base}/health".
     names = {schema["function"]["name"] for schema in schemas}
-    labels = re.findall(r"\bREQUEST\s*:\s*(\w+)\s*(\{?)", text, re.I)
+    if readers is not None:
+        # Native children can quote examples. Reject an actual request at
+        # the start or a complete protocol envelope after a preamble.
+        if re.search(r"(?im)^[ \t]*REQUEST\s*:", text) and re.search(r"(?i)\bEND_REQUEST\s*\Z", text):
+            return True
+        names.update(readers)
+        prefix = r"\A\s*"
+    else:
+        prefix = r"^[ \t]*" if line_start else r"\b"
+    labels = re.findall(prefix + r'REQUEST\s*:\s*(\w+)\s*(\{(?![\w.-]+\}/))?', text, re.I | re.M)
     return any(brace or name.lower() in names for name, brace in labels)
 
 
@@ -46,8 +56,13 @@ def translate(translator, message, schemas):
     if not isinstance(label, str):
         return "clarify", CLARIFY
     label = label.strip().upper()
-    if calls and isinstance(calls, list) and label not in ("ANSWER", "CLARIFY"):
+    explicit_answer = re.match(r"\s*ANSWER\s*:", text, re.I)
+    if calls and not explicit_answer and isinstance(calls, list) and label not in ("ANSWER", "CLARIFY"):
         return "calls", calls
     if not calls and label == "ANSWER":
+        # The translator can miss a request after a prose preamble.
+        # Preserve examples inside explicitly labelled answers.
+        if not explicit_answer and has_tool_request(text, schemas, line_start=True):
+            return "clarify", CLARIFY
         return "answer", re.sub(r"^\s*ANSWER\s*:\s*", "", text, flags=re.I)
     return "clarify", CLARIFY

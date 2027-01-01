@@ -379,6 +379,22 @@ async function sessions() {
   await copyFolder(state.sessionRoot + state.selected, true);
   check($("#savedState").textContent === "Chat saved" && !$("#draftScope").hidden && input.value === "another draft",
     "Saving under a corrected name keeps the draft separate from saved history");
+  state.agents = {enabled: false, cleanupPending: true};
+  state.revision++;
+  await until(() => !$("#agentCleanup").hidden);
+  check(!$("#save").disabled, "A clean kept chat can retry deferred private file cleanup with Save");
+  state.agents = {enabled: false, unverified: true, saveBlocked: true, toggleBlocked: true};
+  state.revision++;
+  await until(() => $("#savedState").textContent === "Check save");
+  check(!$("#save").disabled && !$("#sessionList .current .openChat").disabled,
+    "An uncertain publication enables Save and Reload even in a clean kept chat");
+  $("#sessionList .current .openChat").click();
+  check($("#dialog").open && input.value === "another draft", "Reload protects the unsent draft");
+  $("#dismiss").click();
+  delete state.agents;
+  state.revision++;
+  await until(() => $("#agentCleanup").hidden && $("#savedState").textContent === "Chat saved");
+  check($("#save").disabled, "After deferred cleanup a clean kept chat no longer needs Save");
   state.sessions.at(-1).kept = false;
   state.days = 0;
   state.revision++;
@@ -714,7 +730,7 @@ async function liveChats(main, input, pasteImage) {
       return new Response(null, {status: 202});
     }
     if (url.startsWith("/api/state")) {
-      return Response.json({...active, start: 0, count: active.turns.length, reset: false});
+      return Response.json({...active, start: 0, count: active.turns.length, reset: Boolean(active.reset)});
     }
     return original(url, options);
   };
@@ -791,6 +807,684 @@ async function liveChats(main, input, pasteImage) {
   check($(".suggestions").textContent.includes("Fix the comparison") && $(".suggestions").textContent.includes("Create a file"),
     "Returning to the writable demo restores editing suggestions");
   await chatInputs(main, input, pasteImage);
+  await agentDialogs(main, input, pasteImage, chats);
+}
+
+async function agentDialogs(state, input, pasteImage, chats) {
+  const original = window.fetch;
+  const id = "#" + "a".repeat(32);
+  const entry = {id, name: "Ada", profile: "explorer", owner: "lead", model: "Other", effort: "high", saved: true};
+  const agents = {enabled: false, toggleBlocked: true, generation: 0, exchanges: 2, entries: [entry], readers: ["read_file"],
+    models: [state.model, "Other"], max: 8};
+  Object.assign(state, {agents, demo: false, dirty: false, tools: [...state.tools, "spawn_agent", "followup_agent"]});
+  const active = {action: "chat", id: 81, question: "Question", events: [], writes: [], cancellable: true};
+  const menu = $("#agentMenu");
+  const apply = () => $("#agentActions .primary").click();
+  const type = text => {
+    input.value = text;
+    input.dispatchEvent(new Event("input"));
+  };
+  let sent, direction, deferredDetail, disconnected = false, paused = "Restore the original model.";
+  window.fetch = async (url, options) => {
+    if (disconnected && url.startsWith("/api/state")) throw Error("Disconnected");
+    if (!["/api/action", "/api/agent-detail", "/api/chat", "/api/input"].includes(url)) return original(url, options);
+    const body = JSON.parse(options.body);
+    if (url === "/api/chat" && !body.targets) {
+      state.turns.push({question: body.question, answer: "Lead answer", writes: []});
+      state.revision++;
+      return Response.json({id: active.id}, {status: 202});
+    }
+    if (body.conversation !== state.conversation || options.headers["X-Mundane-Chat"] !== state.chatId) throw Error("Missing owner");
+    if (url === "/api/agent-detail" && deferredDetail) return deferredDetail;
+    if (url === "/api/agent-detail") return Response.json({instructions: "<b>Check</b>", report: "Report", allowed: ["read_file"],
+      mode: "native", api: "ollama", paused});
+    state.revision++;
+    if (body.action === "agents") {
+      agents.enabled = body.enabled;
+      agents.generation++;
+    } else if (body.action === "remove" && body.id === state.pendingInput?.id) {
+      state.pendingInput = null;
+    } else if (body.action === "steer") {
+      direction = body;
+      state.active = null;
+    } else {
+      sent = body;
+      state.active = {...active, direct: true, requestId: sent.requestId};
+      throw Error("Lost response after acceptance");
+    }
+    return Response.json({id: active.id}, {status: 202});
+  };
+  state.revision++;
+  await until(() => !$("#agents").hidden);
+  // Start the assignment recovery checks with an empty stack.
+  if (!$("#draftRecovery").hidden) $("#discardDraft").click();
+  $("#agents").click();
+  check(menu.open && $("#agentCount").textContent.includes("1 of 8") && !$(".agentQuick"),
+    "Disabled agents explain retained capacity and can be enabled without restarting");
+  check($(".agentSetting button").disabled && !$("#send").disabled && $(".agentSetting").textContent.includes("Save the chat"),
+    "An ordinary failed save can block enabling agents without blocking the lead");
+  agents.toggleBlocked = false;
+  state.revision++;
+  await until(() => !$(".agentSetting button").disabled);
+  check(menu.open, "A peer save unblocks Enable while the picker stays open");
+  $("#dismissAgents").click();
+  state.model = "SavedModel";
+  agents.models = [state.model, "Other"];
+  state.revision++;
+  await until(() => $("#model").textContent.includes("SavedModel"));
+  $("#agents").click();
+  $(".agentSetting button").click();
+  await until(() => !$("#agents").disabled && $("#agents").classList.contains("enabled"));
+  $("#agents").click();
+  $(".agentRow button").click();
+  await until(() => $(".agentText"));
+  check($(".agentText").textContent === "<b>Check</b>" && !$(".agentText b"), "Agent instructions are plain text");
+  $("#agentActions button").click();
+  check($(".agentRow input").disabled && $(".agentRow").textContent.includes(paused),
+    "Back from Details immediately blocks a paused recipient without waiting for another revision");
+  let resolveDetail;
+  deferredDetail = new Promise(resolve => resolveDetail = resolve);
+  $(".agentRow button").click();
+  $("#agentActions button").click();
+  resolveDetail(Response.json({error: "Restore original workspace."}, {status: 422}));
+  await until(() => $(".agentRow")?.textContent.includes("Restore original workspace."));
+  check($(".agentRow input").disabled, "A delayed scope error updates the visible roster after Back");
+  deferredDetail = Response.json({error: "Agent unavailable."}, {status: 422});
+  $(".agentRow button").click();
+  await until(() => $("#agentBody").textContent.includes("Agent unavailable."));
+  $("#agentActions button").click();
+  check($(".agentRow input").disabled && $(".agentRow").textContent.includes("Agent unavailable."),
+    "An unreadable checkpoint cannot be selected after Details");
+  deferredDetail = undefined;
+  $(".agentRow button").click();
+  await until(() => $(".agentText"));
+  $("#agentActions button:last-child").click();
+  check($("#agentTitle").textContent.includes("Close Ada"), "A paused agent can still be closed");
+  $("#dismissAgents").click();
+  paused = "";
+  state.model = "AvailableModel";
+  agents.models = [state.model, "Other"];
+  agents.generation++;
+  state.revision++;
+  await until(() => $("#model").textContent.includes("AvailableModel"));
+  $("#agents").click();
+  $(".agentQuick button:nth-child(2)").click();
+  $(".agentQuick button").click();
+  const recipientName = $(".agentField input");
+  recipientName.value = "Kim\u00a0Tester";
+  apply();
+  check(recipientName.isConnected && recipientName.validationMessage.includes("ordinary spaces"),
+    "The name field explains a pasted nonbreaking space before submission");
+  recipientName.value = "opinion";
+  apply();
+  check(recipientName.isConnected && recipientName.validationMessage.includes("Quick opinion") && !sent,
+    "A custom agent cannot duplicate a quick profile's default name");
+  recipientName.value = "Kim Tester";
+  apply();
+  check($("#agentBody").textContent.includes("Kim Tester") && $("#agentBody").textContent.includes("both follow up"),
+    "Correcting the name allows selection and the roster explains shared follow-ups");
+  $(".agentRow:last-of-type button").click();
+  $(".agentField textarea").value = "Keep this instruction.";
+  $("#agentActions button").click();
+  check($("#dialog").open && menu.open, "Back asks before losing edits to a personality");
+  $("#dismiss").click();
+  check($(".agentField textarea").value === "Keep this instruction.", "Cancelling Back preserves the edited text");
+  apply();
+  $("#dismissAgents").click();
+  check($("#dialog").open && menu.open, "Dismissing a roster protects an unapplied custom recipient");
+  $("#dismiss").click();
+  menu.dispatchEvent(new Event("cancel", {cancelable: true}));
+  check($("#dialog").open && menu.open, "Escape also protects an unapplied custom recipient");
+  $("#confirm").click();
+  check(!menu.open && $("#recipients").hidden, "Confirmed dismissal discards only the picker changes");
+  for (const blocker of ["held message", "failed save"]) {
+    $("#agents").click();
+    $(".agentQuick button").click();
+    $(".agentField input").value = "June";
+    $(".agentField textarea").value = "Check edge cases.";
+    if (blocker === "held message") {
+      state.pendingInput = {kind: "queue", id: "held-edit", text: "Separate question", held: true, removable: true};
+    } else agents.saveBlocked = agents.toggleBlocked = true;
+    state.revision++;
+    await until(() => $("#agentCount").textContent.includes("add to your draft"));
+    apply();
+    check($("#agentActions .primary").textContent === "Keep draft", "A " + blocker + " allows local edits to be kept");
+    apply();
+    check(!menu.open && $("#send").disabled && $(".agentChip").textContent.includes("June") && !sent,
+      "Keeping a draft during a " + blocker + " cannot send it");
+    if (state.pendingInput) $("#removeInput").click();
+    else {
+      agents.saveBlocked = agents.toggleBlocked = false;
+      state.revision++;
+    }
+    await until(() => !$("#send").disabled);
+    $(".editAgents").click();
+    $(".agentRow:last-of-type button").click();
+    check(input.value === "Separate draft" && $(".agentField input").value === "June" &&
+      $(".agentField textarea").value === "Check edge cases.", "Resolving a " + blocker + " preserves the full assignment");
+    $("#dismissAgents").click();
+    $(".agentChip").click();
+    $("#confirm").click();
+  }
+  agents.unverified = agents.saveBlocked = agents.toggleBlocked = true;
+  state.revision++;
+  await until(() => $("#composerHint").textContent.includes("Use Save"));
+  $("#agents").click();
+  check($("#send").disabled && $("#compact").disabled && !$("#save").disabled &&
+    $(".agentSetting button").disabled && !$(".agentHeader button"),
+    "An unverified first save allows checking Save and blocks sending, compacting, toggling and closing all agents");
+  $(".agentRow button").click();
+  await until(() => $(".agentText"));
+  check($("#agentActions button:last-child").disabled && $("#agentBody").textContent.includes("Use Save"),
+    "An unverified first save also blocks closing from Details and explains how to check it");
+  $("#dismissAgents").click();
+  agents.unverified = agents.saveBlocked = agents.toggleBlocked = false;
+  state.revision++;
+  await until(() => !$("#send").disabled);
+  $("#agents").click();
+  $(".agentRow button").click();
+  await until(() => $(".agentText") && $("#agentSharing"));
+  $("#agentSharing").value = "full";
+  $("#agentSharing").onchange();
+  apply();
+  $(".agentQuick button").click();
+  $(".agentField input").value = "Kim";
+  $(".agentField textarea").value = "Question assumptions.";
+  state.active = {...active, id: 79};
+  state.revision++;
+  await until(() => $("#agentCount").textContent.includes("add to your draft"));
+  check(!$("#agentActions .primary").disabled, "A peer starting work leaves local edits available");
+  state.active = null;
+  state.revision++;
+  await until(() => !$("#pending"));
+  check(menu.open && $(".agentField textarea").value === "Question assumptions.",
+    "The persona being edited survives a peer's turn");
+  const profile = $("#agentProfile");
+  profile.value = "explorer";
+  profile.onchange();
+  agents.readers = [];
+  agents.generation++;
+  state.revision++;
+  await until(() => profile.options[1].disabled);
+  check(profile.value === "explorer" && profile.options[1].text.includes("Enable a workspace reader") &&
+    $("#agentActions .primary").disabled && $(".agentField textarea").value === "Question assumptions.",
+    "A peer revoking readers pauses the selected Explorer without silently changing its profile or instructions");
+  agents.readers = ["read_file"];
+  agents.generation++;
+  state.revision++;
+  await until(() => !profile.options[1].disabled);
+  check(!$("#agentActions .primary").disabled && profile.value === "explorer",
+    "Restoring workspace access re-enables Explorer in the open editor");
+  profile.value = "opinion";
+  profile.onchange();
+  const share = $("#agentSharing");
+  share.value = "recent";
+  share.onchange();
+  state.model = "Updated";
+  agents.models = [state.model, "Other"];
+  agents.generation++;
+  state.revision++;
+  await until(() => $("#agentBody summary")?.textContent.includes("Updated"));
+  check(share.value === "none" && $("#agentBody details select option").textContent.includes("Updated") &&
+    $(".agentField textarea").value === "Question assumptions.", "An open editor refreshes model inheritance and preserves instructions");
+  apply();
+  check(!$("#agentBody").textContent.includes("+2 exchanges") && $("#agentBody").textContent.includes("Parent dialogue was reset"),
+    "A peer change during editing resets sharing for the other recipients too");
+  $(".agentSetting button").click();
+  check($("#agentTitle").textContent.includes("Discard unapplied") && agents.enabled,
+    "Disabling from the picker confirms loss of unapplied standing instructions");
+  const discard = $("#agentActions .primary");
+  disconnected = true;
+  await until(() => $("#agents").disabled);
+  discard.onclick();
+  check(discard.disabled && menu.open && agents.enabled && $("#draftRecovery").hidden,
+    "An offline confirmation cannot discard the selection or dispatch a change");
+  disconnected = false;
+  await until(() => !$("#agents").disabled);
+  check(discard.isConnected && !discard.disabled, "Reconnecting re-enables the original confirmation");
+  $("#agentActions button").click();
+  $(".agentRow:last-of-type button").click();
+  check($(".agentField textarea").value === "Question assumptions.", "Cancelling after reconnect keeps unapplied instructions");
+  agents.enabled = false;
+  agents.generation++;
+  state.revision++;
+  await until(() => $("#agentCount").textContent.includes("Agents off"));
+  check(!$("#agentActions .primary").disabled && $(".agentField textarea").value === "Question assumptions.",
+    "A peer disabling agents allows a personalized editor to finish locally");
+  apply();
+  check($("#agentActions .primary").textContent === "Keep draft", "A paused picker offers to keep unapplied rows");
+  apply();
+  check($("#send").disabled && document.querySelectorAll(".agentChip").length === 2,
+    "Keeping recipients while disabled preserves the draft without sending");
+  $(".editAgents").click();
+  check($(".agentText").textContent === "Question assumptions." && !$(".agentField"),
+    "A peer disabling agents leaves local instructions available to read");
+  await checkCopy($("#agentBody .agentText + button"), "Question assumptions.");
+  $("#dismissAgents").click();
+  agents.enabled = true;
+  agents.generation++;
+  state.revision++;
+  await until(() => $("#agents").classList.contains("enabled"));
+  $("#agents").click();
+  $(".agentRow:last-of-type button").click();
+  $("#agentSharing").value = "recent";
+  $("#agentSharing").onchange();
+  apply();
+  state.turns.push({question: "Peer", answer: "New exchange", writes: []});
+  agents.exchanges++;
+  state.revision++;
+  await until(() => !$("#agentBody").textContent.includes("+1 exchange"));
+  check($("#agentBody").textContent.includes("Parent dialogue was reset") && $(".agentRow:last-of-type").textContent.includes("Kim"),
+    "A peer exchange while the roster is open cannot substitute a different recent exchange");
+  $(".agentRow:last-of-type button").click();
+  $("#agentSharing").value = "recent";
+  $("#agentSharing").onchange();
+  apply();
+  $(".agentRow:last-of-type input").click();
+  check($("#agentTitle").textContent.includes("Remove Kim"), "Discarding standing instructions needs confirmation");
+  $("#agentActions button").click();
+  apply();
+  check(document.querySelectorAll(".agentChip").length === 2 && !sent && input.value === "Separate draft",
+    "Applying a mixed group keeps the brief and sends nothing");
+  state.model = "Replacement";
+  agents.models = [state.model, "Other"];
+  agents.generation++;
+  state.revision++;
+  await until(() => $("#send").disabled);
+  $("#agents").click();
+  check($("#agentBody").textContent.includes("Inherit Replacement"), "New agents follow the current model after review");
+  check($("#agentBody").textContent.includes("Parent dialogue was reset") && !$("#agentBody").textContent.includes("+1 exchange"),
+    "Reopening a stale selection resets sharing and explains how to choose it again");
+  $(".agentRow:last-of-type button").click();
+  const models = $("#agentBody details select");
+  models.value = "Other";
+  apply();
+  apply();
+  agents.models = [state.model];
+  agents.generation++;
+  state.revision++;
+  await until(() => $("#send").disabled);
+  $("#agents").click();
+  check($("#agentActions .primary").disabled && $("#agentBody").textContent.includes("Model unavailable"),
+    "Explicit agent model cannot silently change when it becomes unavailable");
+  $(".agentRow:last-of-type button").click();
+  $("#agentBody details select").value = "";
+  $("#agentSharing").value = "recent";
+  $("#agentSharing").onchange();
+  apply();
+  apply();
+  pasteImage();
+  check($("#send").disabled && $("#thumbnails img"), "Recipient and image conflict preserves both until resolved");
+  $("#thumbnails button").click();
+  state.active = {...active, id: 80, steerRound: 1};
+  state.revision++;
+  await until(() => $("#pending") && $("#send").disabled);
+  $("form").requestSubmit();
+  check(!$("#inputChoice").open && !sent, "A draft addressed to agents cannot become a queued lead question");
+  state.active = null;
+  state.revision++;
+  await until(() => !$("#send").disabled);
+  $("#send").click();
+  await until(() => !input.value && $("#pending") && $("#recipients").hidden);
+  check(sent.targets[0].id === id && !sent.targets[0].name && sent.targets[0].context === "none" && sent.targets[1].context_turns === 1 &&
+    sent.targets[1].model === "" && sent.targets[1].instructions === "Question assumptions." && Boolean(sent.requestId),
+    "A matching job reconciles a lost acknowledgement and only new recipients carry instructions");
+  type("Lead follow-up");
+  $("#send").click();
+  check($("#inputChoice").open && $("#steerInput").hidden && !$("#queueInput").disabled,
+    "Direct assignments accept a queued lead question without steering");
+  $("#cancelInput").click();
+  type("");
+  state.agentReceipts = [{id: active.id, requestId: sent.requestId, success: true, failed: [1]}];
+  state.turns.push({question: sent.question, answer: "Combined", direct: true, writes: [], agentReports: [
+    {...entry, status: "completed", report: "Answer"}, {name: "Kim", profile: "opinion", status: "failed", report: "Busy"}]});
+  state.active = null;
+  state.historyBudget = 700;
+  state.used = 710;
+  state.revision++;
+  await until(() => !$("#agentRetry").hidden && !$("#selectFailed").disabled);
+  $("#historyWarning button").click();
+  check(!$("#historyWarning").hidden && $("#dialog").open && $("#dialogTitle").textContent.includes("Compact"),
+    "Over-budget direct reports offer compaction only with confirmation");
+  $("#dismiss").click();
+  state.used = 700;
+  state.model = "New lead";
+  agents.models = [state.model];
+  agents.generation++;
+  state.revision++;
+  await until(() => $("#model").textContent.includes("New lead"));
+  check($("#historyWarning").hidden && !$("#agentRetry").hidden && $("#agentRetry").textContent.includes("Settings changed"),
+    "Changing models preserves failed recipients for review and the budget notice clears at the limit");
+  $("#selectFailed").click();
+  check($(".agentReports").textContent.includes("1 of 2") && $(".agentReports").textContent.includes("Busy") &&
+    $(".agentChip").textContent.includes("Kim") && !$("#recipients").textContent.includes("exchange") && !input.value,
+    "Host outcomes survive partial failure and retry selects only the failed agent without shared dialogue");
+  type("Retry");
+  check($("#send").disabled && $("#composerHint").textContent.includes("Review recipients"),
+    "A retry after a model change requires deliberate review");
+  $("#agents").click();
+  $(".agentRow:last-of-type button").click();
+  check($(".agentField textarea").value === "Question assumptions." && $("#agentSharing").value === "none",
+    "Standing instructions survive a model change without carrying shared dialogue into the retry");
+  $("#agentActions button").click();
+  $(".agentSetting button").click();
+  type("Next");
+  await until(() => !$("#agents").disabled && !$("#agents").classList.contains("enabled"));
+  check($("#send").disabled && $(".agentChip"), "Disabling agents preserves an addressed draft without retargeting");
+  $("#agents").click();
+  $(".agentSetting button").click();
+  await until(() => !$("#agents").disabled && $("#agents").classList.contains("enabled"));
+  check($("#send").disabled && $("#composerHint").textContent.includes("Review recipients"),
+    "Re-enabling agents requires review of the existing recipients");
+  $("#agents").click();
+  apply();
+  for (const editing of [false, true]) {
+    $("#send").click();
+    await until(() => !input.value && $("#pending") && !$("#agents").disabled);
+    $("#agents").click();
+    if (editing) {
+      $(".agentQuick button").click();
+      $(".agentField input").value = "Sam";
+      $(".agentField textarea").value = "Check totals.";
+    }
+    state.agentReceipts.push({id: active.id, requestId: sent.requestId, success: false, failed: []});
+    state.turns.push({question: "[Agents Kim]\nNext", answer: null, direct: true, writes: [], error: "Failed"});
+    state.active = null;
+    state.revision++;
+    await until(() => !$("#pending"));
+    check(menu.open && !input.value && $("#recipients").hidden && !$("#draftRecovery").hidden &&
+      $("#draftRecovery span").textContent.includes("One draft"), "A failed assignment is set aside with an open " +
+      (editing ? "editor" : "picker"));
+    if (editing) {
+      check($(".agentField textarea").value === "Check totals.", "Assignment failure leaves a second personality intact");
+      apply();
+    } else $(".agentQuick button:nth-child(2)").click();
+    apply();
+    check(!input.value && $("#send").disabled && $(".agentChip").textContent.includes(editing ? "Sam" : "opinion") &&
+      $("#restoreDraft").disabled, "Applying another selection cannot redirect a failed brief");
+    $(".agentChip").click();
+    if (editing) $("#confirm").click();
+    $("#restoreDraft").click();
+    $(".editAgents").click();
+    $(".agentRow:last-of-type button").click();
+    check(input.value === "Next" && $(".agentField input").value === "Kim" &&
+      $(".agentField textarea").value === "Question assumptions." && $("#draftRecovery").hidden,
+      "Restoring the failed brief recovers the original recipient and instructions exactly once");
+    $("#dismissAgents").click();
+  }
+  $("#send").click();
+  await until(() => !input.value && $("#pending") && $("#recipients").hidden);
+  state.agentReceipts.push({id: active.id, requestId: sent.requestId, success: false, failed: []});
+  state.turns.push({question: "[Agents Kim]\nNext", answer: null, direct: true, writes: [], error: "Stopped",
+    agentReports: [{name: "Kim", profile: "opinion", status: "interrupted", report: "Incomplete report"}]});
+  state.active = null;
+  state.pendingInput = {kind: "queue", id: "held-next", text: "Follow up", held: true, removable: true, sendable: true};
+  state.revision++;
+  await until(() => !$("#sendHeld").hidden && input.value === "Next");
+  check($("#send").disabled && $(".agentChip").textContent.includes("Kim") && !$("#transcript article:last-child .retry"),
+    "A stopped group restores its brief and selection separately from the held lead question");
+  check(!$("#transcript article:last-child .agentReports") && $("#transcript article:last-child .error").textContent === "Stopped",
+    "A stopped direct group keeps the original error without presenting unfinished reports");
+  state.pendingInput = null;
+  state.revision++;
+  await until(() => !$("#send").disabled);
+  $(".agentChip").click();
+  check($("#dialog").open && $("#dialogTitle").textContent.includes("Remove Kim"),
+    "Removing a custom recipient from the composer requires confirmation");
+  $("#dismiss").click();
+  $("#recipients button:last-child").click();
+  check($("#dialog").open && $(".agentChip") && input.value === "Next",
+    "Cancelling preserves the draft and Clear also confirms discarding instructions");
+  $("#dismiss").click();
+  $(".editAgents").click();
+  $(".agentRow:last-of-type input").click();
+  check($("#agentTitle").textContent.includes("Remove Kim"), "The picker confirms removal of the last custom recipient");
+  apply();
+  apply();
+  check(!menu.open && !$("#dialog").open && $("#recipients").hidden && input.value === "Next",
+    "Clearing the selection applies the confirmed removal without asking twice or losing the brief");
+  state.active = {...active, id: 82, steerRound: 2, steerAfterTools: true};
+  state.revision++;
+  await until(() => $("#pending") && !$("#send").disabled);
+  $("#send").click();
+  delete state.active.steerAfterTools;
+  state.active.steerAgents = true;
+  state.revision++;
+  await until(() => $("#steerInput").disabled);
+  check($("#steerHint").textContent.includes("moved on"), "A steer choice for ordinary tools cannot interrupt agents in the same round");
+  $("#cancelInput").click();
+  $("#send").click();
+  $("#steerInput").click();
+  await until(() => direction && !$("#pending"));
+  check(direction.duringAgents && !direction.afterTools && direction.round === 2, "Steering binds to the current agent phase");
+
+  agents.compacted = true;
+  agents.generation++;
+  state.turns.push({question: "Lead with helpers", answer: null, writes: [], error: "Lead failed", agentReports: [
+    {...entry, status: "completed", report: "Discarded report"},
+    {name: "<b>Kim</b>", profile: "opinion", status: "failed"}]});
+  state.model = "After summary";
+  agents.models = [state.model];
+  state.revision++;
+  await until(() => $("#model").textContent.includes("After summary"));
+  const failed = $("#transcript article:last-child");
+  const activity = failed.querySelector(".agentReports");
+  check(failed.querySelector(".error").textContent === "Lead failed" && failed.querySelector(".retry") &&
+    activity.querySelector("summary").textContent.includes("not kept"),
+    "A failed lead turn retains its retry and labels discarded agent work");
+  check(["Ada", "explorer", "completed", "<b>Kim</b>", "opinion", "failed"].every(t => activity.textContent.includes(t)) &&
+    !activity.querySelector("b") && !activity.textContent.includes("Discarded report") && !activity.textContent.includes(id.slice(0, 9)),
+    "Discarded agent activity shows plain names, profiles and outcomes without reports or IDs");
+  $("#agents").click();
+  for (const instructions of ["Check timing", "Check counts"]) {
+    $(".agentQuick button").click();
+    $(".agentField input").value = "Ada";
+    $(".agentField textarea").value = instructions;
+    $("#agentSharing").value = "recent";
+    $("#agentSharing").onchange();
+    apply();
+  }
+  const settings = [...document.querySelectorAll(".agentRow button")].slice(-2);
+  check(settings.every((b, i) => b.textContent.includes("Selection " + (i + 1)) &&
+    b.getAttribute("aria-label").includes("Selection " + (i + 1)) && b.getAttribute("aria-label").includes("Ada")),
+    "Same-name new recipients have distinct visible and accessible Settings buttons");
+  settings[1].click();
+  check($(".agentField textarea").value === "Check counts", "The second Settings button opens the second Ada");
+  $("#agentActions button").click();
+  check($(".agentRow:last-of-type").textContent.includes("up to 1 exchange"),
+    "Compacted history shows an upper bound on recent sharing in the roster");
+  apply();
+  const chips = [...document.querySelectorAll(".agentChip")];
+  check(chips.length === 2 && chips.every((chip, i) => chip.textContent.includes("Selection " + (i + 1)) &&
+    chip.getAttribute("aria-label").includes("Selection " + (i + 1)) && chip.textContent.includes("up to 1 exchange")),
+    "Duplicate recipient chips identify positions and show the sharing limit");
+  chips[1].click();
+  check($("#dialogTitle").textContent.includes("Selection 2"), "Removal confirms which Ada will be discarded");
+  $("#dismiss").click();
+  async function partialFailure(brief) {
+    type(brief);
+    $("#send").click();
+    await until(() => !input.value && $("#pending"));
+    state.agentReceipts.push({id: active.id, requestId: sent.requestId, success: true, failed: [1]});
+    state.turns.push({question: brief, answer: "One response", direct: true, writes: []});
+    state.active = null;
+    state.revision++;
+    await until(() => !$("#pending") && !$("#agentRetry").hidden && !$("#selectFailed").disabled);
+  }
+  await partialFailure("Two checks");
+  check(sent.targets.every(t => t.name === "Ada") && sent.targets[1].instructions === "Check counts",
+    "Selection numbers do not change names or reorder recipients in the request");
+  check($("#agentRetry").textContent.includes("Ada · Selection 2"), "Retry identifies the original same-name selection");
+  $("#dismissRetry").click();
+  check($("#dialog").open && $("#description").textContent.includes("Selection 2"),
+    "Dismissing a personalized retry first confirms which instructions would be lost");
+  $("#dismiss").click();
+  disconnected = true;
+  await until(() => $("#selectFailed").textContent.includes("View"));
+  $("#selectFailed").click();
+  check(menu.open && $(".agentText").textContent === "Check counts" && $("#recipients").hidden,
+    "An offline retry can be read without selecting the recipient");
+  $("#dismissAgents").click();
+  disconnected = false;
+  await until(() => $("#selectFailed").textContent.includes("Select"));
+  type("Unrelated lead question");
+  $("#send").click();
+  await until(() => !input.value && $("#transcript").textContent.includes("Lead answer") && !$("#agents").disabled);
+  check(!$("#agentRetry").hidden && $("#agentRetry").textContent.includes("Ada"),
+    "A successful unrelated lead question keeps failed recipients available");
+  $("#agents").click();
+  $(".agentQuick button:nth-child(2)").click();
+  $(".agentQuick button:nth-child(3)").click();
+  apply();
+  await partialFailure("Other pair");
+  check($("#agentRetry").textContent.includes("explorer") && !$("#draftRecovery").hidden,
+    "A later partial failure sets aside the earlier retry");
+  $("#dismissRetry").click();
+  $("#discardDraft").click();
+  check($("#dialog").open && !$("#draftRecovery").hidden, "Discarding a recovered personality requires confirmation");
+  $("#dismiss").click();
+  $("#restoreDraft").click();
+  $(".editAgents").click();
+  $(".agentRow:last-of-type button").click();
+  check($(".agentField textarea").value === "Check counts" && $("#agentSharing").value === "none",
+    "Restoring the superseded retry recovers the correct Ada and clears sharing");
+  $("#agentActions button").click();
+  apply();
+  type("Check the totals");
+  $("#send").click();
+  check(sent.question === "Check the totals" && sent.targets[0].instructions === "Check counts",
+    "The recovered recipient is reviewed before resubmission");
+  disconnected = true;
+  await until(() => $("#notice").textContent.includes("Connection lost") && !$("#agents").disabled);
+  type("My next question");
+  $(".editAgents").click();
+  check(menu.open && $(".agentText").textContent === "Check counts" && !$("#agentActions .primary") &&
+    !$(".agentSetting") && $("#send").disabled, "Offline Edit opens a read-only view of the local recipient");
+  await checkCopy($("#agentBody button"), "Check counts");
+  $("#dismissAgents").click();
+  state.agentReceipts.push({id: active.id, requestId: sent.requestId, success: true, failed: []});
+  state.turns.push({question: sent.question, answer: "Done", direct: true, writes: []});
+  state.active = null;
+  state.revision++;
+  disconnected = false;
+  await until(() => !$("#send").disabled);
+  check(input.value === "My next question" && $("#recipients").hidden && $("#draftRecovery").hidden,
+    "A late receipt clears the sent recipients while preserving edits made offline");
+
+  for (const stage of ["editing", "added", "applied"]) {
+    type("Keep this brief");
+    $("#agents").click();
+    $(".agentQuick button").click();
+    if (stage !== "editing") $(".agentField input").value = "Kim";
+    const instructions = "Keep <b>this</b> while " + stage;
+    $(".agentField textarea").value = instructions;
+    if (stage !== "editing") apply();
+    if (stage === "applied") apply();
+    check(!window.dispatchEvent(new Event("beforeunload", {cancelable: true})), "Warn before leaving a draft while " + stage);
+    state.turns = [];
+    state.conversation = ++state.revision;
+    state.reset = true;
+    await until(() => !menu.open && !$("#draftRecovery").hidden && !$("#restoreDraft").disabled);
+    state.reset = false;
+    $("#restoreDraft").click();
+    check(input.value === "Keep this brief" && $("#send").disabled && $(".editAgents").textContent === "View",
+      "A peer switch keeps a read-only recipient with the brief while " + stage);
+    $(".editAgents").click();
+    check(menu.open && $(".agentText").textContent === instructions && !$(".agentText b") && !$("#agentActions .primary"),
+      "Old instructions are readable as text without authorizing a new assignment while " + stage);
+    if (stage === "editing") await checkCopy($("#agentBody button"), instructions);
+    $("#agentActions button:last-child").click();
+    check($("#dialog").open && $("#dialogTitle").textContent.includes("Clear recipients") && $(".agentChip"),
+      "Clearing recovered instructions in the picker requires confirmation while " + stage);
+    $("#confirm").click();
+    type("");
+  }
+
+  // The other tab can switch sessions before we see a completion receipt.
+  type("Keep the brief");
+  $("#agents").click();
+  $(".agentQuick button:nth-child(2)").click();
+  apply();
+  $("#send").click();
+  await until(() => !input.value && $("#pending"));
+  state.active = null;
+  state.turns = [];
+  state.conversation = ++state.revision;
+  state.reset = true;
+  await until(() => !$("#pending") && $("#draftRecovery span").textContent.includes("assignment") && !$("#restoreDraft").disabled);
+  state.reset = false;
+  $("#restoreDraft").click();
+  check(input.value === "Keep the brief" && $(".agentChip") && $("#send").disabled &&
+    $("#composerHint").textContent.includes("different chat"), "Unresolved assignment stays bound to the previous chat");
+  $(".agentChip").click();
+  type("");
+
+  // Lose the response and get unchanged state until another tab replaces
+  // the conversation or closes the chat we switched away from.
+  let attempts = 0;
+  window.fetch = async (url, options) => {
+    if (url !== "/api/chat") return original(url, options);
+    attempts++;
+    throw Error("No acknowledgement");
+  };
+  const scenarios = ["reset", "edited", "reapplied", "untouched", "settings", "parked"];
+  for (const scenario of scenarios) {
+    if (scenario === "parked") {
+      chats.push({...state, chatId: "third", primaryChat: false});
+      await until(() => $("#liveList [data-chat=third]"));
+      $("#liveList [data-chat=third]").click();
+      await until(() => $("#chatName").textContent === "third" && !$("#agents").disabled);
+    }
+    type("Unconfirmed brief");
+    $("#agents").click();
+    $(".agentQuick button:nth-child(2)").click();
+    apply();
+    $("#send").click();
+    await until(() => $("#notice").textContent.includes("unconfirmed") && !$("#send").disabled);
+    if (scenario === "edited") type("New edit");
+    if (["reapplied", "untouched", "settings"].includes(scenario)) {
+      $(".editAgents").click();
+      if (scenario === "reapplied") {
+        apply();
+        check(document.activeElement === input, "Reapplying the same selection focuses the message box");
+      } else {
+        [...document.querySelectorAll(".agentRow button")].at(-1).click();
+        check($("#agentBody textarea")?.value === "", "An untouched editor previews the selected opinion agent");
+        if (scenario === "settings") {
+          apply();
+          apply();
+        }
+      }
+    }
+    if (scenario === "parked") {
+      $("#liveList [data-chat=first]").click();
+      await until(() => $("#chatName").textContent === "first" && !$("#newChat").disabled);
+      chats.pop();
+    } else {
+      state.conversation = ++state.revision;
+      state.reset = true;
+    }
+    await until(() => !$("#draftRecovery").hidden && !$("#restoreDraft").disabled);
+    state.reset = false;
+    const recovery = $("#draftRecovery span");
+    if (scenario === "edited") {
+      check(recovery.textContent.includes("2 drafts") && !recovery.textContent.includes("assignment"),
+        "A distinct edit is recovered separately from the uncertain request");
+      $("#restoreDraft").click();
+      check(input.value === "New edit" && $(".agentChip") && $("#send").disabled, "The edit keeps the original recipients");
+      $(".agentChip").click();
+      type("");
+    }
+    check(recovery.textContent.includes("One draft") && recovery.textContent.includes("Check whether the assignment completed"),
+      "The unconfirmed assignment keeps its warning exactly once after " + scenario);
+    $("#restoreDraft").click();
+    check(input.value === "Unconfirmed brief" && $("#draftRecovery").hidden && $("#send").disabled &&
+      $("#composerHint").textContent.includes("different chat"), "Unconfirmed recipients keep their original chat after " + scenario);
+    $(".agentChip").click();
+    type("");
+  }
+  check(attempts === scenarios.length, "Recovery never resends an unconfirmed assignment");
+  window.fetch = original;
 }
 
 async function chatInputs(state, input, pasteImage) {
@@ -1176,12 +1870,15 @@ function exportsAndFormatting() {
       {write: "rejected", change: {path: "one.py"}, text: "User declined."},
       {write: "saved", change: {path: "two.py", added: 3, removed: 2}, text: "Saved two.py."},
       {write: "failed", change: null, text: "Permission denied."}
-    ]}
+    ]},
+    {question: "Check", answer: "Independent findings", direct: true, writes: []}
   ];
   for (const type of ["txt", "md"]) {
     const text = serialize(turns, type);
     check(["First", "Second", "Saved summary", "Rejected one.py", "Saved two.py (+3 / -2)",
       "Permission denied."].every(s => text.includes(s)), "Retained requests and file outcomes in " + type);
+    check(text.includes("Agent reports\n\nIndependent findings") && text.includes("Mundane\n\nDone"),
+      "Live direct reports and lead answers have distinct headings in " + type);
   }
   check(JSON.stringify(JSON.parse(serialize(turns, "json")).turns) === JSON.stringify(turns), "JSON preserves all fields");
   const answer = document.createElement("div");

@@ -7,13 +7,14 @@ primary model without giving it tools or control over session paths.
 """
 
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from . import images
 from .chat import set_delegation
 from .context import compact, history_budget
 from .diagnostics import redact
 from .models import endpoint, model_state, select_model, show_models
+from .sessions import title_text
 from .terminal import confirm_delete, leave_choice, progress, reset_tool
 from .tokens import estimate
 from .tools import primary_schemas
@@ -31,6 +32,7 @@ COMMANDS = {
     "/model": "Show or select the primary model (NAME or --reset)",
     "/mode": "Show tool calling mode or use /mode native or /mode translated",
     "/translator": "Show or change translator (NAME, --on, --off or --reset)",
+    "/agents": "List agents, /agents on|off, /agents new or /agents use TARGET[,TARGET]",
     "/save": "Keep this chat and autosave future messages",
     "/where": "Show this chat's local save location",
     "/load": "Continue a conversation",
@@ -43,7 +45,13 @@ COMMANDS = {
 
 SESSION_COMMANDS = ("/load", "/rename", "/delete")
 MODEL_COMMANDS = ("/model", "/translator", "/models", "/mode")
-ARGUMENT_COMMANDS = SESSION_COMMANDS + MODEL_COMMANDS + ("/tools", "/attach")
+ARGUMENT_COMMANDS = SESSION_COMMANDS + MODEL_COMMANDS + ("/tools", "/attach", "/agents")
+
+
+@dataclass(frozen=True)
+class Retry:
+    targets: tuple
+    brief: str = ""  # Partial success keeps recipients only.
 
 
 @dataclass
@@ -51,6 +59,18 @@ class Draft:
     """Track what would be lost on leaving the terminal conversation."""
     dirty: bool = False
     images: list = field(default_factory=list)
+    targets: tuple = ()
+    retry: Retry | None = None
+    brief: str = ""
+
+    def keep_retry(self, targets, brief=""):
+        # Sharing could now include a sibling's report or a new lead reply.
+        targets = tuple(replace(t, context="none", context_turns=0) for t in targets)
+        self.retry = Retry(targets, brief) if targets else None
+
+    @property
+    def needs_confirmation(self):
+        return self.dirty or bool(self.images or self.targets or self.retry)
 
     def status(self, session):
         if self.dirty:
@@ -72,6 +92,13 @@ class Draft:
     def reset(self):
         self.dirty = False
         self.images.clear()
+        self.targets = ()
+        self.retry = None
+        self.brief = ""
+
+
+def is_command(text):
+    return text.startswith("/") and not text.startswith("//")
 
 
 def normalize(text):
@@ -177,18 +204,34 @@ def model_command(command, argument, client, messages, tools, pending_images):
         show_translator(state, tools)
 
 
+def reset_agents(tools, client, messages):
+    roster = getattr(tools, "agents", None)
+    if roster is not None and tools.agents_enabled != roster.settings.enabled:
+        from .agent_ui import agent_notice
+        tools.set_agents(roster.settings.enabled, client.model, messages)
+        agent_notice(tools)
+
+
 def restore(session, client, messages, name=None, *, tools=None):
     def announce(selected, info=None):
         progress(f"Loaded {redact(selected, session.credentials, session=True)}.")
         if tools is not None:
+            # Announcements are interruptible. Describe the selection that
+            # will take effect without changing the chat until load succeeds.
+            available = tools.available_tools(tools.agents.settings.enabled)
+            enabled = available.keys() - tools.disabled
             state = model_state(client)
             show_primary(client, state)
-            show_translator(state, tools)
+            show_translator(state, enabled)
             policy = "Writes disabled."
-            if any(tool.writes for tool in tools.values()):
+            if any(available[name].writes for name in enabled):
                 policy = ("Chat can write to permitted directories without prompting."
                           if session.access.write_approval == "never" else "Writes require approval.")
-            progress(f"Chat tools: {len(tools)} of {len(tools.available)} enabled. {policy}")
+            progress(f"Chat tools: {len(enabled)} of {len(available)} enabled. {policy}")
+        if info and info.agents:
+            hint = ("Use /agents to inspect or continue them." if tools is not None and tools.agents.settings.enabled
+                    else "Use /agents on to continue them.")
+            progress(f"Saved agents: {len(info.agents)}. {hint}")
         if session.history or (info and info.kept):
             progress("New messages and compactions will be saved automatically.")
         else:
@@ -196,10 +239,13 @@ def restore(session, client, messages, name=None, *, tools=None):
         if info and info.pending:
             prompt = redact(info.pending, session.credentials, session=True)
             progress(f"No saved reply to {prompt!r}. Check for file changes before resending.")
+            if title_text(info.pending) != info.pending:
+                progress("The next message goes to the lead. Reselect recipients and sharing with /agents "
+                         "before re-entering the brief.")
             if info.pending_images:
                 progress("Reattach the images with /attach before retrying.")
 
-    messages[1:] = session.load(client, name, announce=announce)
+    session.load(client, name, announce=announce, into=messages)
     reset_tool()
 
 
@@ -217,15 +263,31 @@ def image_hint(client, pending):
     return f"{warning}/detach  {len(pending)} {noun} -> {image_recipient(client)}"
 
 
+def assignment_settings(client, tools):
+    translator = client.translator_choice
+    return client.model, translator.model if translator else client.startup_model, frozenset(tools)
+
+
 def run(question, client, messages, tools, session, *, draft=None):
     command, _, argument = question.partition(" ")
     if command not in COMMANDS or (argument and command not in ARGUMENT_COMMANDS):
         raise ValueError("Unknown command or argument. Use /help or // for a literal slash.")
     draft = draft or Draft()
     pending_images = draft.images
+    roster = getattr(tools, "agents", None)
+    changing = argument and command in ("/tools", "/model", "/mode", "/translator")
+    if changing and draft.retry and draft.retry.brief:
+        raise ValueError("Use /agents retry or /agents cancel before changing tools or models.")
+    before = assignment_settings(client, tools) if draft.retry and changing else None
+    if draft.targets and (command == "/attach" or changing):
+        raise ValueError("Use /agents cancel before attaching images or changing tools or models.")
     leaving = command in ("/exit", "/quit", "/clearctx") or (command == "/load" and argument)
-    if leaving and (draft.dirty or pending_images):
-        choice = leave_choice(command, draft.dirty, bool(pending_images))
+    if roster is not None and roster.entries and (command == "/save" or (leaving and draft.dirty)):
+        progress("Saving includes private agent messages and read results in plaintext.")
+    if leaving and draft.needs_confirmation:
+        if not sys.stdin.isatty() and session.save_policy(draft.dirty, getattr(tools, "agents_enabled", False)).required:
+            raise ValueError("Use /save to resolve the failed session save before leaving.")
+        choice = leave_choice(command, draft.dirty, bool(pending_images), bool(draft.targets or draft.retry))
         if choice == "save":
             # Keeping a temporary session for the first time can change its name.
             same = session.info and argument == session.info.name
@@ -263,18 +325,25 @@ def run(question, client, messages, tools, session, *, draft=None):
         progress("Pending images removed.")
     elif command == "/tools":
         tools_command(argument, client, messages, tools)
+    elif command == "/agents":
+        from .agent_ui import agents_command
+        agents_command(argument, tools, draft, client, session, messages)
     elif command in MODEL_COMMANDS:
+        previous = client.model
         model_command(command, argument, client, messages, tools, pending_images)
+        if roster is not None and roster.entries and client.model != previous:
+            progress("Existing agents keep their original settings. Use /agents to check availability.")
     elif command == "/clearctx":
         progress("Started a new chat. Saved sessions and scrollback are unchanged.")
-        session.reset()
+        session.reset(into=messages)
         draft.reset()
-        del messages[1:]
+        reset_agents(tools, client, messages)
         reset_tool()
     elif command == "/load":
         if argument:
             restore(session, client, messages, argument, tools=tools)
             draft.reset()
+            reset_agents(tools, client, messages)
         else:
             lines = [f"{label}\n  /load {name}" for name, label in session.choices()]
             progress("\n".join(lines) or "No saved sessions.")
@@ -310,6 +379,7 @@ def run(question, client, messages, tools, session, *, draft=None):
         elif len(messages) == 1:
             progress("Nothing to compact yet.")
         else:
+            session.readable_scope()
             compacted = messages.copy()
             if compact(client, compacted, schemas, history_budget(model), manual=True):
                 progress(f"Compacted from ~{used:,} to ~{estimate(compacted, schemas):,} tokens.")
@@ -319,4 +389,7 @@ def run(question, client, messages, tools, session, *, draft=None):
                 draft.dirty = not session.autosave
             else:
                 progress("Summary did not reduce context. Kept the original conversation.")
+    if before is not None and before != assignment_settings(client, tools):
+        draft.retry = None
+        progress("Agent retry cleared after setting tools or models. Select recipients again.")
     return True

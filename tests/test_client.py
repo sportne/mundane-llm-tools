@@ -11,7 +11,7 @@ import os
 import socket
 import ssl
 import unittest
-from contextlib import redirect_stderr
+from contextlib import nullcontext, redirect_stderr
 from http.client import IncompleteRead
 from unittest.mock import patch
 from urllib.error import URLError
@@ -236,6 +236,54 @@ class ResponsesTests(unittest.TestCase):
 class ClientTests(unittest.TestCase):
     def setUp(self):
         self.client = Client(Model("http://localhost/v1", "test", timeout_seconds=63))
+
+    def test_quota_is_model_specific_but_service_outages_cover_the_endpoint(self):
+        for code in (429, 503):
+            with self.subTest(code=code):
+                lead = Client(Model("http://localhost", "lead", retries=0))
+                child = Client(Model("http://localhost", "other", retries=0), cooldowns=lead.cooldowns)
+                error = HTTPError(child.url, code, "busy", {"Retry-After": "7200"}, None)
+                with patch.object(child.opener, "open", side_effect=error), self.assertRaisesRegex(RuntimeError, "HTTP"):
+                    child.complete([], [])
+                with patch.object(lead.opener, "open", return_value=response("Done")) as send:
+                    if code == 429:
+                        self.assertEqual(lead.complete([], [])["content"], "Done")
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "exceeds one hour"):
+                            lead.complete([], [])
+                        send.assert_not_called()
+                with self.assertRaisesRegex(RuntimeError, "exceeds one hour"):
+                    child.complete([], [])
+
+    def test_parallel_quota_received_during_request_preparation(self):
+        def prepare(*args, **kwargs):
+            self.client.cooldowns[self.client.url, self.client.model.name] = 140
+            return nullcontext()
+
+        for phase, hook in (("encoding", patch.object(self.client.diagnostics, "record", side_effect=prepare)),
+                            ("progress", patch("mundane.client.waiting", side_effect=prepare))):
+            self.client.cooldowns.clear()
+            with (self.subTest(phase=phase), hook, patch("mundane.client.time") as clock,
+                  patch("mundane.client.pause") as pause,
+                  patch.object(self.client.opener, "open", return_value=response("Done"))):
+                clock.monotonic.return_value = 100
+                self.client.complete([], [])
+                pause.assert_called_once_with(40)
+
+    def test_recheck_deadline_extended_by_another_reader(self):
+        key = (self.client.url, self.client.model.name)
+        self.client.cooldowns[key] = 110
+
+        def extend(delay):
+            if delay == 10:
+                self.client.cooldowns[key] = 125
+
+        with (patch("mundane.client.time") as clock, patch("mundane.client.pause", side_effect=extend) as pause,
+              patch.object(self.client.opener, "open", return_value=response("Done"))):
+            clock.monotonic.return_value = 100
+            self.client.complete([], [])
+        self.assertEqual([c.args[0] for c in pause.call_args_list], [10, 15])
+        self.assertFalse(self.client.cooldowns)
 
     def test_timeout_configuration(self):
         tmp = self.enterContext(scratch_workspace())

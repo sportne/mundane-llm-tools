@@ -28,10 +28,10 @@ def validate(data):
         fields.update(("turn", "text"))
         if action == "steer":
             fields.add("round")
-            if "afterTools" in data:
-                if data["afterTools"] is not True:
-                    raise ValueError
-                fields.add("afterTools")
+            phases = data.keys() & {"afterTools", "duringAgents"}
+            if len(phases) > 1 or any(data[key] is not True for key in phases):
+                raise ValueError
+            fields.update(phases)
             if type(data.get("round")) is not int:
                 raise ValueError
         if (type(data.get("turn")) is not int or not isinstance(data.get("text"), str)
@@ -67,7 +67,7 @@ class ChatInputs:
     def blocked(self):
         if self.chat.info.get("uncertain"):
             return "Remove this input and verify the uncertain SSH write before continuing."
-        if self.chat.dirty and self.chat.session.autosave:
+        if self.chat.session.save_policy(self.chat.dirty, self.chat.tools.agents_enabled).required:
             return "Save the previous answer before sending this question."
         return ""
 
@@ -113,7 +113,8 @@ class ChatInputs:
                 return 409
             if action == "steer":
                 if (chat.pending or data["round"] != active.get("steerRound")
-                        or data.get("afterTools") != active.get("steerAfterTools")):
+                        or data.get("afterTools") != active.get("steerAfterTools")
+                        or data.get("duringAgents") != active.get("steerAgents")):
                     return 409
                 # Apply /api/chat's body limit to the revised question, including
                 # escapes added by JSON.stringify when the user retries it.
@@ -121,6 +122,11 @@ class ChatInputs:
                 if len(json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) > limit:
                     return 413
             self.pending = Pending(key, action, data["text"], active["id"])
+            if data.get("duringAgents"):
+                # Reserve this steer and interrupt the batch before the child
+                # can use a late response or the scheduler admits a sibling.
+                self.agent_stop.set()
+                self.take_steer()
             self.record(self.pending, "waiting")
             return 202
 
@@ -134,6 +140,12 @@ class ChatInputs:
         with self.chat.lock:
             self.open_round(step, final_next)
             self.chat.active["steerAfterTools"] = True
+
+    def open_agents(self, step, final_next, stop):
+        with self.chat.lock:
+            self.open_round(step, final_next)
+            self.agent_stop = stop
+            self.chat.active["steerAgents"] = True
 
     def show_preview(self, text, kind):
         # Owner only. Replace the preview instead of appending tokens to history.
@@ -155,9 +167,11 @@ class ChatInputs:
     def close_round(self):
         with self.chat.lock:
             self.question = None
+            self.agent_stop = None
             if self.chat.active.pop("steerRound", None) is not None:
                 self.chat.active.pop("lastToolRound")
                 self.chat.active.pop("steerAfterTools", None)
+                self.chat.active.pop("steerAgents", None)
                 self.chat.revision += 1
 
     def take_steer(self, *, translating=False):

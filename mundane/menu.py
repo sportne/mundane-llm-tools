@@ -8,7 +8,7 @@ selection shown to the user agrees with the line submitted on Enter.
 import sys
 import unicodedata
 
-from .commands import COMMANDS, MODEL_COMMANDS, SESSION_COMMANDS, normalize
+from .commands import ARGUMENT_COMMANDS, COMMANDS, SESSION_COMMANDS, normalize
 from .keyboard import keyboard
 from .terminal import banner, terminal_size
 
@@ -83,7 +83,7 @@ def close_menu(height, rows):
 
 def menu_lines(query, options, selected, rows, width):
     command, space, _ = query.partition(" ")
-    if space and command in MODEL_COMMANDS + ("/tools", "/attach"):
+    if space and command in ARGUMENT_COMMANDS and command not in SESSION_COMMANDS:
         return [""] * (rows - 1) + [f"  {COMMANDS[command]}", "Enter  Accept    Esc  Cancel"]
     if query.startswith(("/rename ", "/delete ")):
         command = query.partition(" ")[0]
@@ -124,7 +124,9 @@ def read_line(session_choices, *, image_hint="", status="", editor=None):
     with keyboard(partial=editor.partial if editor else None) as keys:
         while True:
             query = normalize(text)
-            active = not held and rows > 0 and query.startswith("/") and not query.startswith("//")
+            # Guided agent fields accept literal slashes, never chat commands.
+            active = (session_choices is not None and not held and rows > 0
+                      and query.startswith("/") and not query.startswith("//"))
             if active and not menu:
                 open_menu(width, height, rows, status)
             elif menu and not active:

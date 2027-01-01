@@ -11,9 +11,10 @@ from collections import deque
 from .client import ContextTooLarge
 from .images import MAX_IMAGES, count_marker
 from .interaction import activity
-from .message_times import TimedMessage, now_ms
+from .message_times import CompactionSummary, now_ms, timestamp
 from .delegated import STOP
 from .prompts import FINAL_ANSWER, REVIEW_SUMMARY, SUMMARY
+from .snapshots import delegated_request
 from .tokens import BYTES_PER_TOKEN, encoded, estimate, stop_tokens
 from .tools import unpack_call
 
@@ -35,6 +36,25 @@ def user_request(message):
 
 def starts_turn(message):
     return message["role"] == "user" and not message.get("name")
+
+
+def dialogue(messages):
+    """Yield retained questions and their public answer or compaction summary."""
+    questions = []
+    for index, message in enumerate(messages):
+        if starts_turn(message):
+            directions = []
+            questions.append((message, directions))
+        elif message.get("name") == "steer" and questions:
+            directions.append(dict(text=message["content"], sentAt=timestamp(message)))
+        elif message["role"] == "assistant" and not message.get("tool_calls"):
+            if delegated_request(messages, index):
+                continue
+            # A summary may have several pinned user instructions before it.
+            summary = isinstance(message, CompactionSummary)
+            if questions or summary:
+                yield questions, message, summary
+            questions = []
 
 
 def combined_question(original, directions, image_count=None):
@@ -302,7 +322,7 @@ def compact(client, messages, tools, budget, *, manual=False, review=False):
         keep = budget // 2 if before > budget else 0
         older, recent = split_history(messages, tools, keep)
         task = turn_question(recent)
-    summary = TimedMessage({"role": "assistant", "content": "Earlier conversation summary:\n"}, None)
+    summary = CompactionSummary({"role": "assistant", "content": CompactionSummary.heading}, None)
     compacted = [messages[0], summary, *recent]
     summary_space = budget - estimate(compacted, tools)
     minimum = min(128, client.model.max_output_tokens or 128)

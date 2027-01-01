@@ -39,7 +39,11 @@ a reply. The model retains completed tool results within the turn and
   keep working. Mundane keeps the token reservation if the request may
   have reached the provider and usage is unknown. Automatic compaction
   or a rate-limit wait can delay the next request.
-- **During tools**, choose **Steer after tools** in the browser or use
+- **When the lead delegates to agents**, steering interrupts the current
+  assignment and skips waiting agents. Finished reports can still be
+  used by the lead. During a direct assignment you can queue a separate
+  question for the lead. To change the assignment, stop and edit the brief.
+- **During ordinary tools**, choose **Steer after tools** in the browser or use
   `/steer TEXT` when the CLI shows `after tools`. The whole batch finishes
   first, including approved edits. The next request includes your direction
   without spending an extra round. Steering cannot approve or undo edits.

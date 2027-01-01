@@ -83,7 +83,9 @@ function draw() {
   for (const [key, service] of services) {
     group(names[key] + (state.simulated ? " · simulated" : ""), service.tools, key, service);
   }
-  group(state.host ? "SSH workspace" : "Workspace", available.filter(t => !remote.has(t) && t !== "search_history"));
+  const agents = available.filter(t => ["spawn_agent", "followup_agent", "list_agents", "close_agent"].includes(t));
+  group(state.host ? "SSH workspace" : "Workspace", available.filter(t => !remote.has(t) && !agents.includes(t) && t !== "search_history"));
+  if (agents.length) group("Agents", agents);
   if (available.includes("search_history")) group("Session history", ["search_history"]);
   if (!groups.childElementCount) groups.append(element("p", "No tools match your filter."));
   $("#serviceInfo").textContent = !services.length ? "No external services configured for chat." :
@@ -178,7 +180,7 @@ export function updateTools(data, busy, dispatch, send) {
   // Compare the values inside the latest service data. Each JSON response creates new
   // objects even if the contents are identical. Avoid rebuilding an open menu on every
   // poll.
-  const key = JSON.stringify([checking, checking && data.active.queued && data.active.position, data.services]);
+  const key = JSON.stringify([checking, checking && data.active.queued && data.active.position, data.services, data.availableTools]);
   if (key !== previous) {
     previous = key;
     const states = Object.values(data.services);

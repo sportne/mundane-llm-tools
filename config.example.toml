@@ -58,6 +58,13 @@ write_approval = "always"        # "never" skips approval. "disabled" blocks edi
 # test = { argv = ["ctest", "--test-dir", "build"], timeout_seconds = 180, output_limit = 12000 }
 # format = { argv = ["clang-format", "-i", "src/main.cpp"], writes = true }
 
+## Defaults for CLI and browser chat. Saving the parent always saves private
+## agent conversations including file reads. Use only trusted model IDs here.
+# [agents]
+# enabled = false               # Override at launch with --agents or --no-agents.
+# max_agents = 8
+# allowed_models = []            # Additional IDs on the same primary endpoint.
+
 [history]
 ## Interactive chat only. Logs can contain private code and conversation text.
 enabled = false                  # Record all chats and enable search_history. Kept chats always autosave.

@@ -20,6 +20,14 @@ from .tools import ARGUMENTS, tool_error, tool_schemas, unpack_call
 from .tools.remote import service_failure
 
 
+def argument_key(raw):
+    """Ignore JSON layout and key order, retaining invalid requests for comparison."""
+    try:
+        return json.dumps(ARGUMENTS.decode(raw), sort_keys=True)
+    except (ValueError, RecursionError):
+        return raw
+
+
 def system_message(model, text, tools):
     if model.translator and tools:
         text += "\n\n" + instructions(tool_schemas(tools))
@@ -143,7 +151,7 @@ def finish_turn(client, messages, schemas, base_prompt, review):
     return content
 
 
-def model_decision(client, messages, schemas, review, steering):
+def model_decision(client, messages, schemas, review, steering, mask):
     """Return (content, calls), or None if a direction or clarification needs another round."""
     try:
         with interaction.model_step(steering):
@@ -153,6 +161,8 @@ def model_decision(client, messages, schemas, review, steering):
                 return None
             if not client.translator:
                 return message.get("content"), message.get("tool_calls") or []
+            if mask and not message.get("tool_calls"):
+                message = mask(message, client.diagnostics.secrets)
             decision, value = translate(client.translator, message, schemas)
             if steering and steering.revise():
                 return None
@@ -173,7 +183,7 @@ def model_decision(client, messages, schemas, review, steering):
 
 
 def run_turn(client, messages, tools, context, *, base_prompt, review=False, history=None, submission=None,
-             steering=None):
+             steering=None, workers=None, read_limit=None, mask=None):
     """Advance the caller's working history by one user request.
 
     A reasoning response, its optional translation and all resulting calls
@@ -201,7 +211,7 @@ def run_turn(client, messages, tools, context, *, base_prompt, review=False, his
                              "content": f"Last round. Call only {submission.name} now."})
         if steering:
             steering.controller.open_round(step, step + 1 == limit)
-        decision = model_decision(client, messages, schemas, review, steering)
+        decision = model_decision(client, messages, schemas, review, steering, mask)
         if decision is None:
             continue
         content, calls = decision
@@ -219,27 +229,61 @@ def run_turn(client, messages, tools, context, *, base_prompt, review=False, his
         messages.append({"role": "assistant", "content": content})
         if not client.translator:
             messages[-1]["tool_calls"] = calls
+            if mask:
+                messages[-1] = mask(messages[-1], client.diagnostics.secrets)
         completed = []
         batch = map(unpack_call, calls)
-        if steering:
-            steering.controller.open_tools(step, step + 1 == limit)
         rejection = None
+        reports = None
+        if read_limit is not None:
+            if len(calls) > read_limit:
+                notice = f"No calls ran. Agent read limit exceeded. Remaining calls: {read_limit}."
+                interaction.activity(notice)
+                reports = [f"Tool error: {notice}"] * len(calls)
+            else:
+                read_limit -= len(calls)
         if submission is not None and len(calls) > 1:
             # Reject a mixed submission before executing any side effects.
             batch = list(batch)
             if any(name == submission.name for _, name, _ in batch):
                 rejection = f"No calls ran. Call {submission.name} alone after other tools."
-        for call_id, name, raw in batch:
+        if workers is not None:
+            batch = list(batch)
+            reports = workers.dispatch(batch, messages, steering)
+        # Agent groups open their own interruptible window. Only advertise
+        # "after tools" once we know this batch really runs ordinary tools.
+        if steering and reports is None:
+            steering.controller.open_tools(step, step + 1 == limit)
+        # Siblings can agree. Compare whole agent and reader batches,
+        # including rejections, before adding any warning to the last result.
+        grouped = reports is not None or read_limit is not None
+        group = []
+        for index, (call_id, name, raw) in enumerate(batch):
             check_cancelled()
-            key, result = execute_tool(tools.get(name), context, raw, call_id, client.diagnostics,
-                                       rejection=rejection, live=steering is not None)
+            if reports is not None:
+                key = argument_key(raw)
+                result = reports[index]
+                client.diagnostics.record("tool", name if name in tools else "unavailable",
+                                          call_id=call_id, arguments=raw, result=result)
+            else:
+                key, result = execute_tool(tools.get(name), context, raw, call_id, client.diagnostics,
+                                           rejection=rejection, live=steering is not None)
+                if grouped and name not in tools:
+                    key = argument_key(raw)
             current = (name, key, result)
-            repeats = repeats + 1 if current == previous else 0
-            previous = current
-            if repeats == 1:
-                result += "\nRepeated result. Try another approach or finish."
-            if repeats >= 2:
-                raise RuntimeError("Stopped after three identical tool calls without progress.")
+            if grouped:
+                group.append(current)
+                current = group
+            if not grouped or index == len(calls) - 1:
+                repeats = repeats + 1 if current == previous else 0
+                previous = current
+                if repeats >= 2:
+                    kind = "agent groups" if grouped else "tool calls"
+                    raise RuntimeError(f"Stopped after three identical {kind} without progress.")
+                if repeats == 1:
+                    result += "\nRepeated result. Try another approach or finish."
+            if mask:
+                result = redact(result, client.diagnostics.secrets, session=True)
             if history:
                 completed.append((call_id, name, raw, result))
             if client.translator:

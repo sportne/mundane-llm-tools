@@ -267,6 +267,32 @@ class DelegationTests(unittest.TestCase):
         self.assertIn(b"unambiguous", requests[-1].data)
         self.assertIn(b"1: before", requests[-1].data)
 
+    def test_explicit_request_mislabeled_answer_needs_clarification(self):
+        client = Client(Model("http://localhost", "two"))
+        schemas = [{"function": {"name": "read_file"}}]
+        with patch.object(client, "complete", return_value={"content": "ANSWER"}):
+            message = {"content": 'REQUEST: read_file {"path": "release.txt"}'}
+            self.assertEqual(translate(client, message, schemas)[0], "clarify")
+            preamble = {"content": "I will inspect the file.\n  " + message["content"]}
+            self.assertEqual(translate(client, preamble, schemas)[0], "clarify")
+            self.assertEqual(translate(client, {"content": "ANSWER: " + preamble["content"]}, schemas),
+                             ("answer", preamble["content"]))
+            for split in ('REQUEST:\nread_file {"path":"a.txt"}', 'Try this.\nREQUEST: missing {\n "file":"a"}'):
+                self.assertEqual(translate(client, {"content": split}, schemas)[0], "clarify")
+            for example in ("Request: GET /health", "Request: GET {base}/health"):
+                self.assertEqual(translate(client, {"content": example}, schemas), ("answer", example))
+
+    def test_final_round_rejects_malformed_requests_even_for_unavailable_tools(self):
+        text = "REQUEST: spawn_agent {name:'Sam', task:'review'}"
+        for config in (ENDPOINTS, ENDPOINTS.partition("[translator]")[0]):
+            with patch("sys.stdin", io.StringIO("Review\n")):
+                code, out, err, sent = invoke(self.root, ["chat", "--max-rounds", "1"], [response(text)], config)
+            self.assertEqual(code, 1, err)
+            self.assertIn("round limit", err)
+            self.assertEqual(out, "")
+            self.assertEqual(len(sent), 1)
+            self.assertNotIn("tools", json.loads(sent[0].data))
+
     def test_translator_identifies_an_answer_containing_request_examples(self):
         client = Client(Model("http://localhost", "two"))
         example = 'Examples:\nREQUEST: edit_file {}\nREQUEST: read_file {}'
@@ -274,6 +300,8 @@ class DelegationTests(unittest.TestCase):
         with patch.object(client, "complete", return_value={"content": "ANSWER"}) as send:
             self.assertEqual(translate(client, {"content": text}, []), ("answer", example))
         self.assertEqual(send.call_args.args[0][-1]["content"], text)
+        with patch.object(client, "complete", return_value={"tool_calls": [self.change]}):
+            self.assertEqual(translate(client, {"content": text}, [])[0], "clarify")
 
     def test_conflicting_translator_replies_request_clarification(self):
         client = Client(Model("http://localhost", "two"))

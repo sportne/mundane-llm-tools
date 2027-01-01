@@ -1,0 +1,102 @@
+#agents { display: flex; align-items: center; gap: 6px; padding: 5px 8px; font-size: 13px }
+#agents.enabled { color: var(--ink); background: var(--tint) }
+#agents span:empty { display: none }
+#historyWarning { background: var(--tint); padding: 6px 12px; width: 100%; font-size: 13px; text-align: center }
+#historyWarning button { padding: 5px 8px; font-weight: 600; background: var(--surface); color: inherit }
+
+#recipients, #agentRetry, .agentBar, #agentActions, .agentQuick, .agentSetting, .agentHeader,
+.agentRow, .agentRow label { display: flex; align-items: center; gap: 8px }
+#recipients, #agentRetry { font-size: 13px; margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid var(--line); flex-wrap: wrap }
+#recipients button { padding: 5px 8px; color: var(--ink) }
+#recipients .agentChip { background: var(--tint); overflow-wrap: anywhere; max-width: 100% }
+#recipients .editAgents, .agentBar button, .agentSetting button, .agentHeader button { margin-left: auto }
+#agentRetry span { flex: 1 1 150px; overflow-wrap: anywhere }
+#agentRetry button { background: var(--surface); border: 1px solid var(--line) }
+#recipients button:disabled, #agentMenu button:disabled, #agentRetry button:disabled { opacity: .55 }
+#agentMenu { width: min(630px, 95vw); padding: 0; max-height: 92dvh; overflow: hidden; font-size: 14px; overflow-wrap: anywhere }
+#agentMenu[open] { display: flex; flex-direction: column }
+.agentBar, #agentActions { flex: none; padding: 16px 24px }
+.agentBar h2 { min-width: 0; margin: 0 }
+.agentBar span, #agentActions span, #agentMenu small { color: var(--muted); font-weight: 400; font-size: 13px }
+#agentBody { padding: 0 24px 20px; overflow-y: auto; overscroll-behavior: contain }
+#agentBody p { line-height: 1.45; margin-top: 12px }
+#agentBody p.error { color: var(--ink) }
+#agentBody h3 { margin: 16px 0 0; font-size: 15px }
+#agentBody p.agentText { white-space: pre-wrap; background: var(--side); padding: 12px; border-radius: 9px; color: inherit; font-size: 14px }
+#agentActions { border-top: 1px solid var(--line); flex-wrap: wrap; justify-content: flex-end }
+#agentActions span { margin-right: auto }
+#agentMenu button:not(#dismissAgents) { border: 1px solid var(--line); font-size: 13px; padding: 8px 11px; font-weight: 500 }
+#agentMenu button.link { border-color: transparent !important; color: var(--ink) }
+#agentMenu .primary { color: white; background: #be4317 }
+#agentMenu button:enabled:hover { border-color: var(--ink); filter: brightness(.95) }
+.agentSetting { padding: 12px 14px; background: var(--side); border-radius: 10px }
+.agentSetting button { flex-shrink: 0 }
+.agentQuick, .agentHeader { margin-top: 14px }
+.agentQuick { flex-wrap: wrap }
+.agentQuick button { flex: 1 0 auto }
+.agentRow { padding-right: 8px; border: 1px solid var(--line); border-radius: 11px; margin: 7px 0 }
+.agentRow:has(:checked) { border-color: var(--accent); background: color-mix(in srgb, var(--tint), var(--surface) 45%) }
+.agentRow label { min-width: 0; padding: 11px; cursor: pointer; flex: 1; gap: 11px }
+.agentRow input { flex: none; width: 17px; height: 17px; accent-color: var(--ink); margin: 0 }
+.agentRow strong small { margin-left: 6px }
+.agentRow span > small, .agentSetting small { display: block; margin-top: 2px }
+.agentField { display: block; font-weight: 600; margin: 12px 0 }
+.agentField:first-child { margin-top: 0 }
+.agentField :is(input, select, textarea) {
+  display: block; margin-top: 5px; border-radius: 8px; padding: 8px 10px; width: 100%; min-width: 0;
+  font: inherit; font-weight: 400; color: inherit; background: var(--paper); border: 1px solid var(--line);
+}
+.agentField textarea { resize: vertical; min-height: 75px }
+.agentField :focus { border-color: var(--ink); box-shadow: 0 0 0 3px var(--tint) }
+#agentBody details { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 8px }
+#agentBody summary { font-weight: 600 }
+.agentReports { margin: 10px 0; font-size: 14px }
+.agentReports > section { border-left: 3px solid var(--line); margin: 10px 0; padding-left: 12px }
+.agentReports small { color: var(--muted); margin-left: 9px; font-size: 13px }
+.agentReports section div { font: inherit; font-size: 16px; white-space: normal; padding: 0 }
+.agentReports summary { color: var(--muted) }
+
+/* The inspector and sessions panels can both be open. Let the controls
+   wrap independently of the width of the whole window. */
+form .controls { flex-wrap: wrap }
+form #models { flex: 0 1 auto; max-width: min(40%, 250px) }
+@media (max-width: 799px) {
+  body:has(#layout:not([hidden])) { min-width: 0 }
+  #transcript, footer { width: 93% }
+  #chatbar { padding: 7px 3%; gap: 5px }
+  form .controls { gap: 4px; margin-top: 10px }
+  footer { padding: 9px 0 }
+  .hint { margin-top: 8px }
+}
+@media (max-width: 560px) {
+  body:has(#layout:not([hidden])) header { padding: 6px 10px; gap: 3px }
+  #switch button { padding: 6px; font-size: 12px }
+  #remote { flex-basis: 100%; text-align: center }
+  #chatbar #exportChat { font-size: 0; gap: 0 }
+  #chatbar #save { padding: 5px 7px }
+  .suggestions { grid-template-columns: 1fr }
+  #welcome { padding: 12px 0 }
+  #intro { margin-bottom: 14px }
+  .art { max-height: 105px }
+  form { padding: 11px }
+  form #models { margin: 0; padding: 4px; max-width: 28% }
+  #tools { font-size: 0; gap: 0 }
+  #models svg:last-child, #toolBadge { display: none }
+  #recipients { gap: 3px }
+  #recipients strong { flex-basis: 100% }
+  #agentMenu { width: 100vw; height: 100dvh; max-width: 100%; max-height: 100dvh; border: 0; border-radius: 0 }
+  .agentBar, #agentActions { padding: 12px; gap: 6px }
+  #agentActions span { flex-basis: 100% }
+  #agentBody { flex: 1; padding: 0 15px 14px }
+  .agentQuick button:first-child { flex-basis: 100% }
+  .agentSetting { padding: 9px }
+  .agentRow { padding-right: 4px }
+  .agentRow label { padding: 10px 7px; gap: 7px }
+  #agentMenu button, form .controls button { min-height: 39px }
+  #agentMenu button:not(#dismissAgents) { padding: 7px 9px }
+  .agentField :is(input, select, textarea) { font-size: 16px }
+}
+@media (max-width: 375px) {
+  #workspace, #savedState, #chatbar #save span { display: none }
+  form #models { max-width: 19% }
+}

@@ -177,7 +177,16 @@ function showModels(rows) {
 }
 
 export function confirmDraft(replace) {
-  ask("Replace your draft?", "Your unsent text and attachments will be lost.", "Replace draft", replace, undefined, true, true);
+  ask("Replace your draft?", "Your unsent text, attachments and recipient choices will be lost.", "Replace draft", replace, undefined, true, true);
+}
+
+export function confirmDiscard(title, description, discard) {
+  ask(title, description, "Discard", discard, undefined, true, true);
+}
+
+export function confirmRecipientRemoval(name, remove) {
+  ask(name ? "Remove " + name + "?" : "Clear recipients?",
+    "Unsent standing instructions for the removed agents will be lost.", "Remove", remove, undefined, true, true);
 }
 
 export function closeChat(primary, draft, close) {
@@ -194,9 +203,9 @@ export function closeChat(primary, draft, close) {
 // dirty. Only this tab knows about text still in the message box.
 function leave(item) {
   const owner = item && ownerOf(item.id);
-  if (owner) return switchChat(owner);
+  if (owner && owner !== state.chatId) return switchChat(owner);
   const go = () => sendAction(item ? "load" : "new", { id: item?.id, discard: state.dirty });
-  const draft = $("textarea").value.trim() || !$("#attachments").hidden;
+  const draft = $("textarea").value.trim() || !$("#attachments").hidden || !$("#recipients").hidden || !$("#agentRetry").hidden;
   if (state.dirty || draft) {
     const loss = state.dirty ? (draft ? "Unsaved messages and your draft" : "Unsaved messages") : "Your unsent draft";
     ask("Leave this chat?", loss + " will be lost. Files already written stay on disk.",
@@ -228,7 +237,8 @@ function list() {
     open.append(icon("chat"), text);
     open.title = item.name + " · " + date.toLocaleString() + "\n" + sessionLocation(state, item.id);
     open.setAttribute("aria-current", String(active));
-    open.disabled = disabled || active;
+    open.disabled = disabled || (active && !state.agents?.unverified);
+    if (active && state.agents?.unverified) open.prepend("Reload ");
     open.onclick = () => leave(item);
     row.append(open);
     if (!active) {
@@ -278,7 +288,7 @@ export function setupSessions(data, action, change) {
   const storage = $("#storage");
   storage.append(element("strong", data.days ? "Automatic history" : "Saved chats"));
   storage.append(data.demo ? "Demo sessions disappear when the server stops." :
-    data.days ? "Plaintext chat and tool results. Unkept sessions expire after " + data.days + " days." :
+    data.days ? "Plaintext chat, agent conversations and tool results. Unkept sessions expire after " + data.days + " days." :
     "Save once to keep this chat and autosave future messages on this device.");
   $("#filter").oninput = list;
   $("#newChat").onclick = () => leave();
@@ -300,7 +310,7 @@ export function setupSessions(data, action, change) {
   $("#discoverModels").onclick = () => action("models", {role});
   $("#applyModel").onclick = () => action("model", {role, name: modelName.value.trim()});
   $("#resetModel").onclick = () => action("model", {role, name: null});
-  $("#compact").onclick = () => ask("Compact context?", "Ask the model to summarize this chat. The visible transcript stays here. " +
+  $("#historyWarning button").onclick = $("#compact").onclick = () => ask("Compact context?", "Ask the model to summarize this chat. The visible transcript stays here. " +
     (data.days || current?.kept ? "The summary will be saved automatically." : "After saving, reopening loads the summary and any later messages."),
     "Compact", () => action("compact"));
   $("#rename").onclick = () => ask("Rename session", "Use lowercase letters, digits and hyphens.",
@@ -329,7 +339,7 @@ export function setupSessions(data, action, change) {
       }
     }
     ask("Save session", "Choose a name using lowercase letters, digits and hyphens. " +
-      "This saves current and future messages, including tool results, in plaintext until you delete the chat.",
+      "This saves current and future messages, tool results and private agent conversations in plaintext until you delete the chat.",
       "Save", name => action("save", { name }), label);
   };
 }
@@ -375,7 +385,7 @@ export function updateSessions(data) {
   if (data.sessionRoot !== previous?.sessionRoot || data.selected !== previous?.selected ||
       data.chatId !== previous?.chatId) updateFolderButton();
   $("#rename").hidden = !current;
-  $("#savedState").textContent = data.dirty ? "Unsaved chat" : !current ? "" :
+  $("#savedState").textContent = data.agents?.unverified ? "Check save" : data.dirty ? "Unsaved chat" : !current ? "" :
     current.kept ? "Chat saved" : data.days ? "Auto-saved" : "Keep to autosave";
   $("#save span").textContent = current && !current.kept ? "Keep" : "Save";
   const job = data.active || data.result;
@@ -396,7 +406,8 @@ export function sessionControls(busy) {
     if (dialog.open) finishName();
     finishName = null;
   }
-  $("#save").disabled = busy || !state.completed || (current?.kept && !state.dirty);
+  $("#save").disabled = busy || !state.completed ||
+    (current?.kept && !state.dirty && !state.agents?.cleanupPending && !state.agents?.unverified);
   busy = busy || Boolean(state.pendingInput);
   const changed = disabled !== busy;
   // Jobs started in another tab can disable the focused control too.
@@ -410,9 +421,9 @@ export function sessionControls(busy) {
     restoreFocus = null;
   }
   for (const id of ["newChat", "refreshList", "models", "rename"]) $("#" + id).disabled = busy;
-  $("#compact").disabled = busy || !state.completed;
+  $("#historyWarning button").disabled = $("#compact").disabled = busy || !state.completed || Boolean(state.agents?.saveBlocked);
   if (!changed) return;
   for (const button of document.querySelectorAll("#sessionList button")) {
-    button.disabled = busy || button.getAttribute("aria-current") === "true";
+    button.disabled = busy || (button.getAttribute("aria-current") === "true" && !state.agents?.unverified);
   }
 }

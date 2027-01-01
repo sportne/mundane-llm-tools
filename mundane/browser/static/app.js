@@ -8,11 +8,12 @@ import { clearReviewRequest, reviewPage, reviewControls } from "./review.js";
 import { portPage, portControls, hasMigrationDraft } from "./port.js";
 import { mergePage, mergeControls, mergeApproval, hasMergeDraft } from "./merge.js";
 import { copyButton, element, format } from "./format.js";
-import { setupSessions, updateSessions, sessionControls, confirmDraft, closeChat } from "./sessions.js";
+import { setupSessions, updateSessions, sessionControls, confirmDraft, confirmDiscard, closeChat } from "./sessions.js";
 import { openChats, primaryChat, liveControls, queueLabel, isOpen, jobPage, guardAction } from "./live.js";
 import { permissions, composerHint, approvalControls, showProposal, writeReceipts } from "./approval.js";
 import { chooseInput, inputControls } from "./chat-input.js";
 import { setupOutput, updateOutput, updateActivity } from "./chat-output.js";
+import { setupAgents, agentControls, pickerDraft, targetsForSend, renderReports, recipientName, viewRecipients } from "./agents.js";
 
 // The browser turns HTML into a tree of objects called the DOM. Our $ shortcut finds the
 // first element matching a CSS selector. For example, $("#send") finds the button with
@@ -91,19 +92,107 @@ const suggestions = [
 let recovered = [];
 const parked = new Map();
 let discardOnSwitch, lastUpload, unconfirmedInput;
+let recipients, assignment, retry;
+
+function hasDraft(item) {
+  return item.text.trim() || item.files.length || item.recipients;
+}
 
 // Chat history lives on the server. These drafts exist only in this tab.
 window.addEventListener("beforeunload", event => {
-  if (prompt.value.trim() || images().length || recovered.length || hasMigrationDraft() || hasMergeDraft() ||
-      [...parked.values()].some(item => item.text.trim() || item.files.length || item.recovered.length)) {
+  if (hasDraft(currentDraft()) || pickerDraft() || retry || assignment || recovered.length || hasMigrationDraft() || hasMergeDraft() ||
+      [...parked.values()].some(item => hasDraft(item) || item.assignment || item.retry || item.recovered.length)) {
     event.preventDefault();
     event.returnValue = true;
   }
 });
 setupImages(() => state, resize);
+setupAgents(request, submit, chosen => {
+  recipients = chosen;
+  resize();
+  prompt.focus();
+});
 
 function currentDraft() {
-  return {text: prompt.value, files: images(), recipient: imageRecipient()};
+  return {text: prompt.value, files: images(), recipient: imageRecipient(), recipients};
+}
+
+function setAsideRecipients(recipients) {
+  if (recipients) recovered.push({text: "", files: [], recipients});
+}
+
+// Keep request data in the originating tab. A queued lead turn can replace
+// state.result before this tab sees it, so reconcile by the original request.
+function reconcileAssignment(data) {
+  if (!assignment) return;
+  const {requestId, uncertain, text, recipients: sent} = assignment;
+  const receipt = data.agentReceipts?.find(item => item.requestId === requestId);
+  if (uncertain && (receipt || data.active?.requestId === requestId)) {
+    if (recipients === sent) {
+      recipients = undefined;
+      if (prompt.value === text) prompt.value = "";
+      resize();
+    }
+    assignment.uncertain = false;
+    notice();
+  }
+  if (!receipt && data.active?.requestId === requestId) return;
+  assignment = undefined;
+  if (!receipt) {
+    if (!uncertain) recovered.push({text, files: [], recipients: sent});
+    return notice("Assignment unconfirmed. Check the chat before sending again.");
+  }
+  if (!receipt.success) {
+    // Only the failed turn itself can be added without changing the
+    // meaning of the draft's request to share recent parent dialogue.
+    const restore = data.count === sent.count + 1 ? {...sent, count: data.count} : sent;
+    // Even an untouched picker owns its selection until the user closes it.
+    // Restoring into the composer behind it could pair this brief with a new recipient.
+    if ($("#agentMenu").open || hasDraft(currentDraft())) recovered.push({text, files: [], recipients: restore});
+    else draft(text, [], "", undefined, restore);
+  } else if (receipt.failed.length) {
+    setAsideRecipients(retry);
+    // Reusing "recent" could now disclose the successful sibling's answer.
+    // Keep the original settings generation so a model change requires review.
+    retry = {...sent, count: data.count,
+      names: receipt.failed.map(i => recipientName(sent.targets[i], sent.targets)).join(", "),
+      targets: receipt.failed.map(i => ({...sent.targets[i], context: "none", context_turns: 0}))};
+  }
+}
+
+$("#selectFailed").onclick = () => {
+  if (!online) return viewRecipients(retry);
+  recipients = retry;
+  retry = undefined;
+  notice("Enter the brief again. No parent dialogue selected.");
+  resize();
+  prompt.focus();
+};
+$("#dismissRetry").onclick = () => {
+  const pending = retry;
+  const dismiss = () => {
+    if (retry !== pending) return;
+    retry = undefined;
+    composerControls();
+  };
+  if (pending.targets.some(t => !t.id && t.instructions !== undefined)) {
+    confirmDiscard("Discard failed recipients?", "The settings and standing instructions for " + pending.names + " will be lost.", dismiss);
+  } else dismiss();
+};
+
+// A peer can close or replace a conversation before this tab observes
+// completion. Keep the original binding so a recovered task cannot silently
+// go to the new lead or share a different conversation.
+function setAside(saved) {
+  const {text, files, recipient, recipients, assignment, retry, picker} = saved;
+  setAsideRecipients(retry);
+  // A lost acknowledgement can leave the original brief in the composer.
+  // Keep the copy with the request ID and warn only for that version.
+  const same = assignment && assignment.text === text && assignment.recipients === recipients && !files.length;
+  if (assignment && !same) recovered.push(assignment);
+  if (recipients) setAsideRecipients(picker);
+  if (same) recovered.push(assignment);
+  else if (picker || hasDraft(saved)) recovered.push({text, files, recipient, recipients: recipients || picker});
 }
 
 function recoveryControls() {
@@ -111,22 +200,31 @@ function recoveryControls() {
   box.hidden = !recovered.length;
   if (box.hidden) return;
   const restore = $("#restoreDraft");
-  restore.disabled = prompt.disabled || submitting || Boolean(prompt.value || images().length);
-  restore.title = prompt.value || images().length ? "Clear the message box before restoring a draft." : "Restore into the current chat";
+  restore.disabled = prompt.disabled || submitting || Boolean(hasDraft(currentDraft()));
+  restore.title = hasDraft(currentDraft()) ? "Clear the message box before restoring a draft." : "Restore into the current chat";
   const count = recovered.length === 1 ? "One draft" : recovered.length + " drafts";
-  $("#draftRecovery span").textContent = "Chat changed. " + count + " set aside in this tab.";
+  const warning = recovered.at(-1).requestId ? " Check whether the assignment completed before resending." : "";
+  $("#draftRecovery span").textContent = count + " set aside in this tab." + warning;
 }
 
 $("#restoreDraft").onclick = () => {
-  const {text, files, recipient} = recovered.pop();
-  draft(text, files, "", recipient);
+  const saved = recovered.pop();
+  draft(saved.text, saved.files, "", saved.recipient, saved.recipients);
 };
 $("#discardDraft").onclick = () => {
-  recovered.pop();
-  recoveryControls();
+  const saved = recovered.at(-1);
+  const discard = () => {
+    if (saved !== recovered.at(-1)) return;
+    recovered.pop();
+    recoveryControls();
+  };
+  if (saved.recipients?.targets.some(t => !t.id && t.instructions !== undefined)) {
+    confirmDiscard("Discard this draft?", "The message, agent settings and standing instructions will be lost.", discard);
+  } else discard();
 };
 
-function draft(text, files = [], reminder = "", recipient) {
+function draft(text, files = [], reminder = "", recipient, targets) {
+  recipients = targets;
   prompt.value = text;
   setImages(files, recipient);
   if (reminder) notice(reminder);
@@ -140,7 +238,7 @@ function offerDraft(text, reminder, upload) {
     draft(text, upload?.files, reminder, upload?.recipient);
     if (upload) lastUpload = undefined;
   };
-  if (images().length || (prompt.value.trim() && prompt.value !== text)) confirmDraft(replace);
+  if (recipients || images().length || (prompt.value.trim() && prompt.value !== text)) confirmDraft(replace);
   else replace();
 }
 
@@ -305,7 +403,7 @@ function controls() {
   prompt.disabled = !state || ["new", "load"].includes(active?.action);
   sessionControls(locked || Boolean(active));
   if (state) liveControls(state, locked, changeChat, primary =>
-    closeChat(primary, prompt.value.trim() || images().length || recovered.length, () => changeChat(primaryChat(), "chat", true)));
+    closeChat(primary, hasDraft(currentDraft()) || retry || recovered.length, () => changeChat(primaryChat(), "chat", true)));
   stop.hidden = !active?.cancellable || jobPage(active) !== "chat";
   stop.disabled = locked || Boolean(active?.stopping);
   stop.title = active?.queued ? "Cancel queued job" : active?.action === "chat" ? "Stop response" : "Stop operation";
@@ -318,15 +416,26 @@ function composerControls() {
   const active = state?.active;
   recoveryControls();
   imageControls(prompt.disabled || submitting);
+  const {reason, hint} = agentControls(state, recipients, prompt.disabled || submitting, !online);
+  $("#agentRetry").hidden = !retry;
+  if (retry) {
+    const changed = state.agents?.generation !== retry.generation;
+    const summary = retry.names + " did not finish. " +
+      (changed ? "Settings changed. Select and review recipients before retrying." : "Select again and enter a new brief to retry.");
+    if ($("#agentRetry span").textContent !== summary) $("#agentRetry span").textContent = summary;
+  }
+  $("#selectFailed").textContent = online ? "Select failed recipients" : "View failed recipients";
+  $("#selectFailed").disabled = submitting || Boolean(online && (active || hasDraft(currentDraft()) || state?.pendingInput));
   const running = active?.action === "chat";
   const valid = running ? prompt.value.trim() && !images().length && active.cancellable && !active.stopping :
     !active && (prompt.value.trim() || images().length) && readyToSend();
-  send.disabled = !online || submitting || Boolean(state?.pendingInput) || !valid;
-  guardAction(send, [state?.chatId, state?.conversation, active?.id].join("/"));
-  send.title = running ? "Choose Queue next or Steer" : "Send message";
+  send.disabled = !online || submitting || Boolean(state?.pendingInput || reason) || !valid;
+  guardAction(send, [state?.chatId, state?.conversation, active?.id, recipients ? "agents" : "lead"].join("/"));
+  send.title = reason || (recipients ? "Send to " + recipients.targets.map(t => t.name).join(", ") :
+    active?.direct ? "Queue for the lead" : running ? "Choose Queue next or Steer" : "Send message");
   send.setAttribute("aria-label", send.title);
   send.setAttribute("aria-haspopup", running ? "dialog" : "false");
-  if (state) composerHint(state, images().length);
+  if (state) composerHint(state, images().length, hint);
 }
 
 // Let the message box shrink first, then measure the height its text needs. Typing only
@@ -347,7 +456,7 @@ new ResizeObserver(([entry]) => {
 
 function resize() {
   fitPrompt();
-  $("#draftScope").hidden = !prompt.value.trim() && !images().length;
+  $("#draftScope").hidden = !hasDraft(currentDraft());
   composerControls();
 }
 prompt.oninput = resize;
@@ -396,7 +505,7 @@ function renderTurn(turn, active, index) {
   const logo = element("img");
   logo.src = "/mark.svg";
   logo.alt = "";
-  byline.append(logo, "Mundane");
+  byline.append(logo, turn.direct ? "Agent reports" : "Mundane");
   const answer = element("div", undefined, "answer");
   if (!active && !turn.error) {
     timestamp(byline, "Received", turn.receivedAt);
@@ -409,6 +518,13 @@ function renderTurn(turn, active, index) {
     setupOutput(answer);
   } else if (turn.error) {
     answer.append(element("div", turn.error, "error"));
+    if (!turn.direct) renderReports(answer, turn);
+    // Saved text can include a prior assignment, but cannot safely identify
+    // its recipients. Never turn it into a one-click retry for the lead.
+    if (turn.direct || turn.question?.startsWith("[Agents ")) {
+      answer.append(element("p", "Check the recipients in Agents before sending again."));
+      return article;
+    }
     const retry = element("button", "Edit and retry", "retry");
     retry.onclick = () => {
       if (!turn.imageCount) return offerDraft(turn.question);
@@ -420,7 +536,8 @@ function renderTurn(turn, active, index) {
     };
     answer.append(retry);
   } else {
-    format(answer, turn.answer);
+    if (!turn.direct || !turn.agentReports?.length) format(answer, turn.answer);
+    renderReports(answer, turn);
     writeReceipts(answer, turn.writes, true);
     answer.append(copyButton("Copy response", turn.answer, 2000, "copy"));
   }
@@ -503,12 +620,16 @@ function update(data) {
   if (data.withMerge) mergePage(data, submit);
   if (data.reset) {
     closeFloatingPanels();
-    if ((prompt.value.trim() || images().length) &&
-        (prompt.value !== discardOnSwitch?.text || images() !== discardOnSwitch?.files)) recovered.push(currentDraft());
+    if (prompt.value !== discardOnSwitch?.text || images() !== discardOnSwitch?.files ||
+        recipients !== discardOnSwitch?.recipients) setAside({...currentDraft(), assignment, retry, picker: pickerDraft()});
+    recipients = assignment = retry = undefined;
     prompt.value = "";
     setImages([]);
   }
   if (data.reset || !data.active) discardOnSwitch = undefined;
+  reconcileAssignment(data);
+  $("#agentCleanup").hidden = !data.agents?.cleanupPending;
+  $("#historyWarning").hidden = !(data.completed && data.used > data.historyBudget);
   updateSessions(data);
   // Reuse the live row across preview updates to preserve scroll and focus.
   if (!chat || starting || data.reset || data.chatId !== state?.chatId ||
@@ -564,26 +685,28 @@ function request(path, body, id = state?.chatId) {
 // tab. A load or clear in another tab must not redirect it to a new session.
 function selectChat(data, page, closing) {
   const old = state.chatId;
+  const picker = pickerDraft();
   // Another tab can close this chat while a model picker or confirmation is
   // open. No control in that dialog should target the replacement chat.
   for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
-  if (!closing) parked.set(old, {...currentDraft(), conversation: state.conversation,
+  if (!closing) parked.set(old, {...currentDraft(), assignment, retry, picker, conversation: state.conversation,
     recovered, top: scroll.scrollTop, start: currentPage(), count: state.count});
   const saved = parked.get(data.chatId);
   parked.delete(data.chatId);
   recovered = saved?.recovered || [];
   const same = saved && saved.conversation === data.conversation;
-  if (saved && !same && (saved.text.trim() || saved.files.length)) {
-    recovered.push({text: saved.text, files: saved.files, recipient: saved.recipient});
-  }
+  if (saved && !same) setAside(saved);
   lastUpload = discardOnSwitch = background = undefined;
   clearReviewRequest();
   closeFloatingPanels();
   sessionStorage.setItem("chat", data.chatId);
   showPage(page, data);
-  update({...data, reset: false});
+  recipients = same ? saved.recipients : undefined;
+  assignment = same ? saved.assignment : undefined;
+  retry = same ? saved.retry : undefined;
   prompt.value = same ? saved.text : "";
   setImages(same ? saved.files : [], same ? saved.recipient : undefined);
+  update({...data, reset: false});
   if (same && saved.count === data.count) restorePage(saved.start, saved.top);
   else scroll.scrollTop = scroll.scrollHeight;
 }
@@ -675,9 +798,7 @@ async function poll() {
         // image recipients before those files can be sent to a different chat.
         parked.delete(key);
         recovered.push(...saved.recovered);
-        if (saved.text.trim() || saved.files.length) {
-          recovered.push({text: saved.text, files: saved.files, recipient: saved.recipient});
-        }
+        setAside(saved);
       }
     }
     if (!online) notice();
@@ -705,7 +826,7 @@ async function poll() {
 }
 
 function clearInputDraft(body) {
-  if (body.text === prompt.value && !images().length) draft("");
+  if (body.text === prompt.value && !images().length && !recipients) draft("");
 }
 
 // Wait for acknowledgement, then read the latest state. If contact is lost, Python may
@@ -731,6 +852,7 @@ async function submit(path, body, accepted) {
       if (path === "input") clearInputDraft(body);
       if (leaving) discardOnSwitch = originalDraft;
       if (path === "chat") {
+        if (body.targets) assignment = {...originalDraft, requestId: body.requestId};
         lastUpload = originalDraft.files.length ? {files: originalDraft.files, recipient: originalDraft.recipient,
           index: state.count, conversation: state.conversation} : undefined;
         draft(prompt.value === originalDraft.text ? "" : prompt.value);
@@ -745,6 +867,7 @@ async function submit(path, body, accepted) {
     }
   } catch {
     if (path === "input") unconfirmedInput = {body, chatId: state.chatId};
+    if (body.targets) assignment = {...originalDraft, requestId: body.requestId, uncertain: true};
     notice(path === "chat" && originalDraft.files.length && !body.images ?
       "Cannot read an attachment. Remove it and choose the file again." :
       "Request unconfirmed. Check the current state before resending.");
@@ -759,6 +882,8 @@ $("form").onsubmit = e => {
   e.preventDefault();
   if (send.disabled) return;
   if (state.active) chooseInput(state, prompt.value, submit);
+  else if (recipients) submit("chat", {question: prompt.value, revision: state.revision, conversation: state.conversation,
+    targets: targetsForSend(recipients), requestId: crypto.randomUUID()});
   else submit("chat", { question: prompt.value, revision: state.revision });
 };
 // Start the first read now that the page handlers are in place. Each poll schedules the

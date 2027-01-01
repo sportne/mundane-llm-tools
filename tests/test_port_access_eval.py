@@ -202,6 +202,46 @@ class PortAccessEvaluation(PortCase):
         self.assertEqual(self.state()["final"]["attempts"], 1)
         self.assertEqual(self.target.read_text(), "original!")
 
+    def test_shared_target_review_uses_destination_case_rules(self):
+        windows = PureWindowsPath("C:/dst")
+        for target, alias in ((windows, True), (windows, False), (PurePosixPath("/dst"), False)):
+            with self.subTest(target=target, alias=alias):
+                owner = dict(component("View"), status="complete")
+                writer = dict(component("view"), status="converting")
+                state = dict(components=[owner, writer], files={"dst/View": "old", "dst/view": "old"},
+                             revision=0, current="view", final=dict(failed_edits={"dst/View": "Save not confirmed."}))
+                record = Mock(target=target, state=state)
+                disk = {"dst/View": "changed" if alias else "old", "dst/view": "changed"}
+                host = Mock()
+                host.read.side_effect = disk.__getitem__
+                host.observations.return_value = disk.items()
+                changes.note_edit(record, host, "dst/view", "changed")
+                writer["status"] = "complete"
+                self.assertFalse(changes.refresh_files(record, host))
+                self.assertEqual(owner["status"], "review" if alias else "complete")
+                self.assertEqual(writer["status"], "complete")
+                self.assertEqual("dst/View" in state["final"]["failed_edits"], not alias)
+                self.assertEqual(state["revision"], 1)
+                self.assertNotIn("manual", state)
+
+    def test_recovered_shared_target_correction_rechecks_previous_owner(self):
+        with self.config.open("a", encoding="utf-8") as config:
+            config.write('[worker]\ntype="ssh"\nhost="local-worker"\n')
+        self.target.write_text("original")
+        shared = component("b")
+        shared["targets"] = ["dst/a"]
+        self.port([*NEW, "--worker"], AUTOMATIC, [
+            plan(component("a"), shared), done("a"), passed("a"), done("b"), fix("adjust b"),
+            save("dst/a", "shared", old_text="original")], drop="apply", code=1)
+        self.assertEqual(self.state()["pending_edit"]["content"], "shared")
+        self.assertEqual(self.target.read_text(), "shared")
+        self.port([*RESUME, "--worker"], "", [passed("updated a"), passed("b"), passed("integration")])
+        state = self.state()
+        self.assertNotIn("pending_edit", state)
+        self.assertEqual(state["components"][1]["attempts"], 1)
+        self.assertEqual([(r["id"], r["revision"]) for r in state["reviews"]],
+                         [("a", 0), ("b", 0), ("a", 1), ("b", 1), ("@final", 1)])
+
     def test_lost_command_and_write_replies_across_controller_restarts(self):
         probe = python("with open('runs', 'a') as f: f.write('x')")
         with self.config.open("a", encoding="utf-8") as config:

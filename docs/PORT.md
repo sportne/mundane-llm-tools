@@ -203,8 +203,9 @@ or a lack of progress can leave a review unresolved before the limit.
 
 Port rechecks tracked files when you answer a guided review prompt and
 before recording the final review. If files changed, Port marks old checks
-as outdated and pauses for you to resume. A command that rewrites an
-already reviewed component can also pause integration, even in unattended
+as outdated and pauses for you to resume. When a command or another
+component rewrites a completed component's file, Port reviews that component
+again before integration. This can pause the migration even in unattended
 mode. Resuming keeps the attempts already used by the interrupted review.
 
 Read the generated `report.md` for component status, decisions, blockers,

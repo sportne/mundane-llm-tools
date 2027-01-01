@@ -112,6 +112,23 @@ class RecoveryTests(PortCase):
         self.invoke(RESUME, "", [passed("updated a"), passed("integration")])
         self.assertEqual([review["id"] for review in self.state()["reviews"]], ["a", "b", "a", "@final"])
 
+    def test_shared_target_save_requires_fresh_review_before_integration(self):
+        shared = component("b", "a")
+        shared["targets"] = ["dst/a"]
+        self.invoke(NEW, AUTOMATIC, [
+            plan(component("a"), shared), SAVE_A, done("a"), fix("adjust a"),
+            save("dst/a", "adjusted", old_text="original"), done("adjusted"), passed("a"),
+            save("dst/a", "shared", old_text="adjusted"), done("b"), passed("b")])
+        state = self.state()
+        self.assertEqual([part["status"] for part in state["components"]], ["review", "complete"])
+        self.assertEqual(state["components"][0]["attempts"], 1)
+        self.assertNotIn("dst/a", state.get("manual", {}))
+        self.invoke(RESUME, "", [passed("updated a"), passed("integration")])
+        state = self.state()
+        self.assertEqual([(r["id"], r["revision"]) for r in state["reviews"]],
+                         [("a", 1), ("a", 2), ("b", 3), ("a", 3), ("@final", 3)])
+        self.assertEqual(state["final"]["status"], "complete")
+
     def test_dependency_awaiting_review_does_not_permanently_block_next_component(self):
         self.configure_rewrite()
         self.invoke(NEW, AUTOMATIC, [plan(component("a"), component("b"), component("c", "a")),

@@ -3,7 +3,7 @@
 import difflib
 import re
 from dataclasses import dataclass
-from pathlib import PurePosixPath
+from pathlib import PurePosixPath, PureWindowsPath
 
 from ..interaction import check_cancelled
 from ..tools import Tool, source_lines
@@ -38,6 +38,13 @@ def manual_excerpt(old, new):
     return "\n".join(diff)[:3000]
 
 
+def invalidate_reviews(state, path):
+    """A changed target invalidates every completed component that owns it."""
+    for part in state.get("components", ()):
+        if part["status"] == "complete" and path in part["targets"]:
+            part["status"] = "review"
+
+
 def observe_file(state, path, current):
     saved = state["files"]
     if path in saved and current != saved[path]:
@@ -56,9 +63,7 @@ def observe_file(state, path, current):
                 final["status"] = "review"
                 final.pop("reason", None)
         resolve_failure(state, path)
-        for part in state["components"]:
-            if path in part["targets"] and part["status"] == "complete":
-                part["status"] = "review"
+        invalidate_reviews(state, path)
     saved[path] = current
 
 
@@ -94,10 +99,25 @@ def resolve_failure(state, path):
         item.get("failed_edits", {}).pop(path, None)
 
 
-def note_edit(record, path, content):
+def note_edit(record, host, path, content):
     state = record.state
-    state["files"][path] = content
-    resolve_failure(state, path)
+    saved = state["files"]
+    changed = [path]
+    if isinstance(record.target, PureWindowsPath):
+        # Windows path equality can also match distinct files. Only advance
+        # another spelling's snapshot if it saw the same change on disk.
+        target = PureWindowsPath(path)
+        for key, old in saved.items():
+            if key == path or PureWindowsPath(key) != target:
+                continue
+            if old == saved[path] and host.read(key) == content:
+                changed.append(key)
+    for key in changed:
+        saved[key] = content
+        resolve_failure(state, key)
+        # Integration and repair review their own edits across components.
+        if not state["current"].startswith("@"):
+            invalidate_reviews(state, key)
     for key in dependency_keys(record, path):
         del state["pending_dependencies"][key]
     state["revision"] += 1
@@ -123,7 +143,7 @@ def recover(record, host, ask=None):
         return True
     disk = host.read(path)
     if disk == edit["content"]:
-        note_edit(record, path, disk)
+        note_edit(record, host, path, disk)
         result = "Saved content verified on disk."
     elif disk == state["files"][path]:
         result = "Write did not change the file."
@@ -263,7 +283,7 @@ class SaveTarget(Tool):
                     message = self.refuse(path, str(error), persist=False)
                     record.confirm(f"Rejected {path}: {error}")
                     return message
-            note_edit(record, path, content)
+            note_edit(record, self.host, path, content)
             del state["pending_edit"]
             record.confirm(f"Saved {path}")
         except (ValueError, OSError, RuntimeError) as error:

@@ -348,10 +348,13 @@ previously approved command can run again without a prompt.
   or diagnostics separate for each migration until the tab reloads.
 - Use **Pause** to interrupt work. Pausing a queued creation or the initial
   directory checks leaves no new migration. Once Mundane starts creating
-  the checkpoint, it finishes that step. **Resume** replaces **Pause** in
-  the header. Refreshing the list keeps the same **Resume** action.
-  For unsaved instructions or repair diagnostics it returns
-  to the draft so you can review and resubmit it. To recover plan feedback
+  the checkpoint, it finishes that step. The header shows what happens
+  next. **Continue planning** stays read-only. **Return to draft** lets
+  you review and resubmit unsaved instructions or diagnostics. **Continue
+  repair** uses saved diagnostics. Refreshing the list keeps the same
+  action. Switching migrations and coming back clears the paused action.
+  **Run with saved approvals** can start work immediately. To change
+  permissions first, choose **Change approvals**. To recover plan feedback
   after pausing, choose **Request changes** again. This tab restores
   unsent text only for the same migration, question and plan. Reloading
   the tab clears the draft. The saved checkpoint determines which approvals

@@ -213,11 +213,8 @@ def plan(record, turn, ask, show, *, dry_run):
         errors = graph(state)
         show(display(record))
         action = "save" if dry_run else "approve"
-        try:
-            prompt = f"Plan ({action}, order IDs, exclude IDs, include IDs, tests STRATEGY, revise TEXT, pause):"
-            command = ask(Prompt("dryRun" if dry_run else "plan", prompt)).strip()
-        except EOFError:
-            return False
+        prompt = f"Plan ({action}, order IDs, exclude IDs, include IDs, tests STRATEGY, revise TEXT, pause):"
+        command = ask(Prompt("dryRun" if dry_run else "plan", prompt)).strip()
         if command.lower() in ("", "save", "pause", "no"):
             return False
         if command.lower() in ("approve", "yes"):

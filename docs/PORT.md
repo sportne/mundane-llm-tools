@@ -223,6 +223,9 @@ Press Ctrl+C to interrupt work. Port's decision prompts also accept
 `/pause`, including the dependency question. **At a file Apply prompt,
 use Ctrl+C.** Typing `/pause` there declines the edit and work can continue.
 At a directory prompt it is a path, and during log entry it becomes data.
+Wait for each decision prompt before typing. Port clears queued terminal
+input before asking for approval. Port reads piped answers to decision
+prompts in order. File Apply requires a terminal.
 
 Use `--resume NAME` with the same `--worker`, `--config` and `--workspace`
 options you used originally. If a save was interrupted and Mundane could
@@ -231,7 +234,10 @@ Use `--setup` to inspect the checkpoint.
 
 | Situation | How to continue |
 | --- | --- |
-| Paused or interrupted work | Resume without extra options. Mundane checks tracked files, reconciles uncertain saves and continues from the saved stage. |
+| Saved work, including a repair with saved diagnostics | Plain resume continues from the checkpoint and can run immediately with saved approvals. |
+| Planning only | Repeat `--dry-run` to keep execution disabled. |
+| Interrupted approval change | Repeat `--reapprove` if the new approvals were not saved. |
+| Unsaved instructions or diagnostics | Repeat `--instruct "your instruction"`, `--repair LOG` or `--repair -` and supply the input again. |
 | Blocked component | Resolve unmet dependencies. Use `--reapprove` to choose mode and write policy again and retry blocked work. Execution can continue immediately with prior command approvals. |
 | Unresolved component | Plain resume skips it. Use `--instruct "Retry after fixing the dependency"` with an appropriate instruction. Select its ID, affected blocked dependents and any shared-file owners you need to reopen. Resume again to continue. |
 | Uncertain command outcome | Check for running processes and inspect their effects before acknowledging the prompt. For unattended work use `--reapprove` to get the prompt. Mundane does not replay the uncertain command automatically. |

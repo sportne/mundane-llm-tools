@@ -129,7 +129,7 @@ function draw(planning, changed) {
   if (m.approved) area.append(element("p", "Mode · " + m.mode + "   /   Write approval · " + m.policy));
   if (["pending", "unknown"].includes(m.checkpoint)) {
     const hint = m.needsReapproval ? "Use Change approvals to reconcile this unattended command." :
-      "Resume to reconcile before continuing.";
+      "Port checks this operation first and may continue automatically.";
     area.append(element("p", "Unconfirmed operation · " + m.operation + ". " + hint, "error"));
   }
   if (!planning) components(area);
@@ -257,20 +257,27 @@ export function portPage(data, dispatch, submit) {
   $("#portScene").hidden = Boolean(data.active || data.approval || paused || hasPlan || migration?.approved);
   $("#plan").textContent = hasPlan ? "Edit plan only" : "Plan only";
   const resume = $("#resume");
-  resume.textContent = migration?.approved || paused ? "Resume" : hasPlan ? "Review and start" : "Build and review plan";
-  resume.title = draftTask ? "Return to your draft without running the migration." :
-    paused === "plan" ? "Continue planning without running the migration." :
-    paused === "reapprove" ? "Choose new approvals and retry deferred components." :
-    migration?.approved ? "Continue from the saved checkpoint using existing approvals." :
-    "Review the plan, then choose how to run it and approve file changes.";
-  resume.hidden = !ready || (!paused && migration.final === "complete" &&
+  const resumeTask = migration?.needsReapproval ? "reapprove" : draftTask ? "draft" :
+    ["plan", "reapprove"].includes(paused) ? paused : "resume";
+  resume.hidden = !ready || (!paused && !migration.needsReapproval && migration.final === "complete" &&
     migration.components.every(p => p.excluded || p.status === "complete"));
-  let resumeTask = draftTask ? "draft" : ["plan", "reapprove"].includes(paused) ? paused : "resume";
-  if (migration?.needsReapproval) {
-    resume.hidden = !ready;
+  if (resumeTask === "reapprove") {
     resume.textContent = "Change approvals";
-    resume.title = "Review permissions and reconcile the unknown command outcome before continuing.";
-    resumeTask = "reapprove";
+    resume.title = migration?.needsReapproval ?
+      "Review permissions and reconcile the unknown command outcome before continuing." :
+      "Choose new approvals and retry deferred components.";
+  } else if (resumeTask === "draft") {
+    resume.textContent = "Return to draft";
+    resume.title = "Return to your draft without running the migration.";
+  } else if (resumeTask === "plan") {
+    resume.textContent = "Continue planning";
+    resume.title = "Continue planning without running the migration.";
+  } else if (migration?.approved) {
+    resume.textContent = migration.repairPending ? "Continue repair" : "Run with saved approvals";
+    resume.title = "Continue from the saved checkpoint using existing approvals.";
+  } else {
+    resume.textContent = hasPlan ? "Review and start" : "Build and review plan";
+    resume.title = "Review the plan, then choose how to run it and approve file changes.";
   }
   const name = migration?.name;
   guardActions(resume, () => [...migrationOwner(), resumeTask]);
@@ -279,7 +286,7 @@ export function portPage(data, dispatch, submit) {
     if (resumeTask === "draft") return $("#instructions").focus();
     send(resumeTask, {name});
   };
-  $("#reapprove").hidden = Boolean(migration?.needsReapproval);
+  $("#reapprove").hidden = resumeTask === "reapprove";
   for (const task of ["plan", "reapprove", "instruct", "repair"]) {
     $("#" + task).onclick = () => {
       const args = {name: migration.name};

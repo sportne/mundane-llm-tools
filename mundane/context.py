@@ -8,7 +8,7 @@ and retry once with the same request settings.
 
 from collections import deque
 
-from .client import ContextTooLarge
+from .client import ContextTooLarge, trace_message
 from .images import MAX_IMAGES, count_marker
 from .interaction import activity
 from .message_times import CompactionSummary, now_ms, timestamp
@@ -260,6 +260,8 @@ def take_batch(pending, max_bytes, *, review=False):
 
 def summarize(client, older, task, summary_space, review):
     """Update the notes one batch at a time, advancing only on a valid response."""
+    # Strip replay-only fields before splitting can turn them into plain text.
+    older = [trace_message(message) for message in older]
     window_tokens = request_window(client.model)
     # Allow reasoning overhead on short transcripts and scale with longer ones.
     generation_tokens = max(2048, estimate(older, []) // 5)

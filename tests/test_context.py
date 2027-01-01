@@ -265,6 +265,27 @@ class ContextTests(unittest.TestCase):
                         self.assertIn(path, source)
                         self.assertNotIn(paths[1 - i], source)
 
+    def test_tool_metadata_stays_out_of_summary_requests_even_when_split(self):
+        client = Client(Model("http://localhost", "m", context_window=1800))
+        for manual, size in ((True, 1), (False, 9000)):
+            request = call("read_file", {"path": "example.py" + "x" * size})
+            request["extra_content"] = {"private": "PROVIDER_ONLY"}
+            request["function"]["private"] = "FUNCTION_ONLY"
+            original = {"role": "assistant", "content": None, "tool_calls": [request]}
+            messages = history()
+            messages[2:3] = [original, {"role": "tool", "tool_call_id": "one", "content": "result"}]
+            with (self.subTest(manual=manual),
+                  patch.object(client, "complete", return_value={"content": "Notes"}) as complete):
+                compact(client, messages, [], history_budget(client.model), manual=manual)
+                prompts = "".join(c.args[0][-1]["content"] for c in complete.call_args_list)
+                self.assertEqual(complete.call_count > 1, not manual)
+                self.assertIn("read_file", prompts)
+                self.assertIn("example.py", prompts)
+                self.assertNotIn("PROVIDER_ONLY", prompts)
+                self.assertNotIn("FUNCTION_ONLY", prompts)
+                self.assertEqual(original["tool_calls"][0]["extra_content"]["private"], "PROVIDER_ONLY")
+                self.assertEqual(original["tool_calls"][0]["function"]["private"], "FUNCTION_ONLY")
+
     def test_split_native_call_keeps_id_on_every_fragment(self):
         calls = [call("read_file", {"path": marker * 3000}, marker) for marker in ("A", "B")]
         pending = deque([[{"role": "assistant", "tool_calls": calls}]])

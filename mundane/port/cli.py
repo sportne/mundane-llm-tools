@@ -6,7 +6,7 @@ from datetime import datetime
 from ..client import Client
 from ..config import add_worker_option, credential_values, load_model, resume_hint, warn_permissions
 from ..diagnostics import Diagnostics, redact
-from ..terminal import show_answer
+from ..terminal import discard_pending_input, show_answer
 from .questions import Prompt
 
 
@@ -48,9 +48,16 @@ def ask(prompt):
         text += " Type yes:"
     elif prompt.kind == "reconcile":
         text += " Type yes after confirming it is safe to continue without replay:"
+    if prompt.kind not in ("goal", "tests", "text") and sys.stdin.isatty():
+        try:
+            discard_pending_input()
+        except OSError as error:
+            # Windows also reports NUL as a terminal. Never read an uncleared reply.
+            print("Could not clear pending input.", file=sys.stderr)
+            raise EOFError from error
     print(text, file=sys.stderr, end=" ", flush=True)
     value = input().strip()
-    if value == "/pause":
+    if value == "/pause" or (prompt.kind in ("plan", "dryRun") and value.lower() == "pause"):
         raise EOFError
     return value
 
@@ -107,22 +114,23 @@ def run(args, settings, model, options):
     if (args.repair or args.instruct or args.reapprove) and not args.resume:
         raise ValueError("Specify --resume NAME for repairs, approvals or new instructions.")
     review, retries = settings_for_run(options)
-    try:
-        with connect(settings, baseline=options.get("baseline", ()), model=model) as host:
-            if args.worker:
-                from ..remote_worker import destination
-                print(destination(settings, host.access.workspace, credential_values(host.credentials)), file=sys.stderr)
-                warn_permissions(host.access, remote=settings)
-            migrate(args, host, model, review, retries)
-    except EOFError:
-        print(f"Paused. Reopen the saved migration with {resume_hint(args, 'NAME')}", file=sys.stderr)
+    with connect(settings, baseline=options.get("baseline", ()), model=model) as host:
+        if args.worker:
+            from ..remote_worker import destination
+            print(destination(settings, host.access.workspace, credential_values(host.credentials)), file=sys.stderr)
+            warn_permissions(host.access, remote=settings)
+        migrate(args, host, model, review, retries)
 
 
 def migrate(args, host, model, review, retries):
     from . import store
 
     if all(value is None for value in (args.resume, args.migration_name, args.source, args.target)):
-        args.resume = select(store.choices(host))
+        try:
+            args.resume = select(store.choices(host))
+        except EOFError:
+            print("Paused before selecting a migration.", file=sys.stderr)
+            return
 
     if args.resume is not None:
         if args.source is not None or args.target is not None:
@@ -150,11 +158,28 @@ def migrate(args, host, model, review, retries):
             show_answer("Setup only. No project files changed.")
             return
         from .workflow import ReviewPaused, Workflow
-        diagnostics = read_log(record, host, args.repair) if args.repair else None
         workflow = Workflow(record, host, Client(model, Diagnostics(args.verbose)), review, ask, retries)
         try:
+            diagnostics = read_log(record, host, args.repair) if args.repair else None
             workflow.run(dry_run=args.dry_run, instruction=args.instruct, diagnostics=diagnostics,
                          reapprove=args.reapprove)
+        except EOFError:
+            # Plain resume can start conversion using the previous approvals.
+            # Unattended recovery still needs an interactive decision.
+            reconcile = record.status == "unknown" and record.state.get("mode") == "unattended"
+            repair = record.state.get("repair")
+            task = ""
+            if args.dry_run:
+                task = " --dry-run"
+            elif args.instruct and repair:
+                print("Finish the saved repair before supplying new instructions.", file=sys.stderr)
+            elif args.instruct:
+                task = " --instruct TEXT"
+            elif args.reapprove and (not workflow.reapproved or reconcile):
+                task = " --reapprove"
+            elif args.repair and (not repair or repair.get("context_rejected")):
+                task = " --repair -" if args.repair == "-" else " --repair LOG"
+            print(f"Paused. Continue with {resume_hint(args, 'NAME' + task)}", file=sys.stderr)
         except ReviewPaused as reason:
             print(f"Paused. {reason}", file=sys.stderr)
         parts = [p for p in record.state.get("components", []) if not p["excluded"]]

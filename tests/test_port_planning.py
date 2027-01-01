@@ -93,7 +93,8 @@ class PortPlanningTests(unittest.TestCase):
                 tool.execute(None, tool.validate(args))
             self.assertIsNone(tool.result)
         self.turn.return_value = {"components": [CORE]}
-        self.assertFalse(self.dialogue("Port", "none", EOFError))
+        with self.assertRaises(EOFError):
+            self.dialogue("Port", "none", EOFError)
         state = self.record.state
         self.assertEqual(state["tests"], "none")
         self.assertNotIn("approved", state)

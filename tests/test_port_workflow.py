@@ -37,6 +37,7 @@ class WorkflowTests(unittest.TestCase):
         with (patch("sys.stdin", io.StringIO(answers)), redirect_stdout(output), redirect_stderr(errors)):
             result = main(["port", "--config", str(self.config), "--workspace", str(self.root), *flags])
         self.assertEqual(result, code, errors.getvalue())
+        self.errors = errors.getvalue()
         self.assertFalse(self.provider.steps, errors.getvalue() + output.getvalue())
         return self.provider.requests[start:]
 
@@ -46,6 +47,37 @@ class WorkflowTests(unittest.TestCase):
 
     def state(self):
         return self.checkpoint()["state"]
+
+    def test_pause_guidance_distinguishes_unsaved_choices_from_saved_work(self):
+        self.invoke([*self.new, "--dry-run"], "Port\n\n/pause\n", [plan(component("a"))])
+        self.assertIn("--resume NAME --dry-run", self.errors)
+        self.invoke([*self.resume, "--dry-run"], "pause\n", [])
+        self.assertIn("--resume NAME --dry-run", self.errors)
+        self.invoke([*self.resume, "--reapprove"], "approve\nguided\ndestination\nyes\n/pause\n", [
+            save("dst/a", "first"), done("first"), passed("checked")])
+        self.assertIn("--resume NAME. Reuse the same --config and --workspace.", self.errors)
+        self.invoke([*self.resume, "--instruct", "Preserve IDs"], "/pause\n", [passed("affected")])
+        self.assertIn("--resume NAME --instruct", self.errors)
+        self.assertNotIn("Preserve IDs", self.errors)
+        self.invoke([*self.resume, "--repair", "-"], "unfinished paste\n", [])
+        self.assertIn("--resume NAME --repair -", self.errors)
+        self.invoke([*self.resume, "--reapprove"], "/pause\n", [])
+        self.assertIn("--resume NAME --reapprove", self.errors)
+        self.invoke([*self.resume, "--reapprove"], "guided\ndestination\nyes\n/pause\n", [fix("A")])
+        self.assertIn("--resume NAME. Reuse the same --config and --workspace.", self.errors)
+        self.invoke([*self.resume, "--repair", "-"], "bad output\n.\n/pause\n", [done("repair"), fix("A")])
+        self.assertIn("repair", self.state())
+        self.assertIn("--resume NAME. Reuse the same --config and --workspace.", self.errors)
+
+    def test_pausing_at_unattended_command_reconciliation_still_needs_reapproval(self):
+        with self.config.open("a") as config:
+            config.write(baseline_config("test", [sys.executable, "-c", "pass"]))
+        with patch.object(LocalHost, "command", side_effect=WorkspaceError("Lost reply.")):
+            self.invoke(self.new, "Port\n\napprove\nunattended\nfile\nyes\n", [plan(component("a"))], code=1)
+        self.assertEqual(self.checkpoint()["status"], "unknown")
+        self.invoke([*self.resume, "--reapprove"], "unattended\nfile\n/pause\n", [])
+        self.assertIn("Outcome of test unknown", self.errors)
+        self.assertIn("--resume NAME --reapprove", self.errors)
 
     def test_guided_pause_pasted_repair_and_instruction(self):
         self.invoke(self.new, "Port\n\napprove\nguided\ndestination\nyes\nno\n", [
@@ -298,6 +330,8 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(target.read_bytes(), b"")
         target.write_text("manual repair")
         reapprove = [*self.resume, "--reapprove"]
+        self.invoke(reapprove, "unattended\ndestination\nyes\n/pause\n", [])
+        self.assertIn("--resume NAME --reapprove", self.errors)
         self.invoke(reapprove, "unattended\ndestination\nyes\nno\n", [])
         self.assertEqual(self.checkpoint()["status"], "unknown")
         self.assertEqual(self.state()["files"], checkpoint["state"]["files"])
@@ -315,6 +349,12 @@ class WorkflowTests(unittest.TestCase):
         with patch.object(LocalHost, "apply", side_effect=WorkspaceError("Lost write reply.")):
             self.invoke([*self.resume, "--repair", "-"], "bad output\n.\n", [
                 done("repair"), fix("A"), save("dst/a", "corrected", old_text="original")], code=1)
+        target = self.root / "dst/a"
+        target.write_text("partial")
+        self.invoke([*self.resume, "--instruct", "Preserve IDs"], "/pause\n", [])
+        self.assertIn("Finish the saved repair", self.errors)
+        self.assertIn("--resume NAME. Reuse the same --config and --workspace.", self.errors)
+        target.write_text("original")
         with patch.object(LocalHost, "apply", self.fail), patch("mundane.port.workflow.show_answer") as show:
             self.invoke(self.resume, "", [passed("inspected")])
         state = self.state()

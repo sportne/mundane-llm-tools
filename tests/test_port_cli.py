@@ -39,12 +39,38 @@ class PortCliTests(unittest.TestCase):
         return result
 
     def test_instructions_depend_on_the_question_kind(self):
-        with patch("sys.stderr", io.StringIO()) as output, patch("builtins.input", return_value="yes"):
+        with patch("sys.stderr", io.StringIO()) as output, patch("sys.stdin", io.StringIO("yes\n" * 3)):
             ask(Prompt("text", "Command build?"))
             ask(Prompt("command", "Run tests?"))
             ask(Prompt("reconcile", "Outcome unknown."))
         self.assertEqual(output.getvalue(), "Command build? Run tests? Type yes: Outcome unknown. "
                          "Type yes after confirming it is safe to continue without replay: ")
+
+    def test_terminal_decisions_require_a_fresh_answer(self):
+        for kind in ("select", "plan", "dryRun", "mode", "writes", "destination", "command", "dependency",
+                     "reconcile", "recover", "failures", "correction", "continue", "reopen", "retry"):
+            stream = io.StringIO("yes\n/pause\n")
+            with (self.subTest(kind=kind), patch("sys.stdin", stream), patch("sys.stderr", io.StringIO()),
+                  patch.object(stream, "isatty", return_value=True),
+                  patch("mundane.port.cli.discard_pending_input", side_effect=stream.readline)):
+                with self.assertRaises(EOFError):
+                    ask(Prompt(kind, "Proceed?"))
+
+    def test_failed_terminal_clear_pauses_without_reading_a_reply(self):
+        with (patch("sys.stdin", io.StringIO("yes\n")) as stream, patch("sys.stderr", io.StringIO()),
+              patch.object(stream, "isatty", return_value=True),
+              patch("mundane.port.cli.discard_pending_input", side_effect=OSError)):
+            with self.assertRaises(EOFError):
+                ask(Prompt("command", "Run tests?"))
+            self.assertEqual(stream.tell(), 0)
+
+    def test_scripted_approvals_and_typed_text_keep_pending_input(self):
+        with (patch("sys.stdin", io.StringIO("yes\nmy answer\n")) as stream, patch("sys.stderr", io.StringIO()),
+              patch("mundane.port.cli.discard_pending_input") as discard):
+            self.assertEqual(ask(Prompt("command", "Run tests?")), "yes")
+            with patch.object(stream, "isatty", return_value=True):
+                self.assertEqual(ask(Prompt("text", "Question?")), "my answer")
+            discard.assert_not_called()
 
     def test_independent_paths_and_named_restarts(self):
         first = self.port("--name", "Java port", "--source", "legacy", answers="java\n")

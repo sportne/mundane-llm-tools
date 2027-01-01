@@ -2270,8 +2270,8 @@ function migration() {
   portPage({...data, migration: plan, active: null, result: {pausedTask: "plan", message: "Paused · plan editing"}},
     (_, args) => { resumed = args; });
   check($("#pausePort").hidden && !$("#resume").hidden && $("#resume").parentNode === $("#pausePort").parentNode &&
-    $("#resume").textContent === "Resume" && $("#portStatus").textContent.includes("plan editing"),
-    "Resume replaces Pause beside the paused step");
+    $("#resume").textContent === "Continue planning" && $("#portStatus").textContent.includes("plan editing"),
+    "A paused dry run offers planning only");
   $("#resume").click();
   check(resumed.task === "plan", "Resume keeps a paused dry run read-only");
   portPage({...data, migration: {...complete, checkpoint: "unknown", needsReapproval: true}, active: null},
@@ -2284,19 +2284,32 @@ function migration() {
     portPage({...data, migration: complete, active: null, result: {pausedTask}},
       (_, args) => { resumed = args; });
     $("#resume").click();
-    check(!resumed && document.activeElement === $("#instructions") && $("#portStatus").textContent.includes("retry"),
+    check($("#resume").textContent === "Return to draft" && !resumed &&
+      document.activeElement === $("#instructions") && $("#portStatus").textContent.includes("retry"),
       "Paused " + pausedTask + " returns to the draft without starting conversion");
   }
   portPage({...data, migration: {...complete, repairPending: true}, active: null, result: {pausedTask: "repair"}},
     (_, args) => { resumed = args; });
   $("#resume").click();
-  check(resumed.task === "resume", "A saved repair continues from its checkpoint");
+  check($("#resume").textContent === "Continue repair" && resumed.task === "resume",
+    "A saved repair continues from its checkpoint");
 
   const resume = $("#resume");
   function showResume(name, updated, pausedTask) {
     portPage({...data, active: null, migration: {...first, name, updated}, result: {pausedTask}},
       (_, args) => { resumed = args; });
   }
+  showResume("Sample", 1, "reapprove");
+  resume.click();
+  check(resume.textContent === "Change approvals" && $("#reapprove").hidden && resumed.task === "reapprove",
+    "A paused approval change offers one action to restart it");
+  showResume("Other", 1);
+  showResume("Sample", 1);
+  resumed = null;
+  resume.click();
+  check(resume.textContent === "Run with saved approvals" && !$("#reapprove").hidden &&
+    resumed.task === "resume" && resumed.name === "Sample",
+    "Reopening the same checkpoint distinguishes running with saved approvals from changing them");
   resumed = null;
   showResume("Sample", 1);
   clickAcross($("#reapprove"), () => showResume("Other", 1));

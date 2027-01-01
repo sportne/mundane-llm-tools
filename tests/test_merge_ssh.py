@@ -7,9 +7,11 @@ import sys
 import unittest
 from contextlib import closing, redirect_stderr, redirect_stdout
 from dataclasses import replace
+from threading import Event
 from unittest.mock import Mock, patch
 
 from fake_provider import running_provider
+from mundane import interaction, terminal
 from mundane.__main__ import main
 from mundane.access import Access
 from mundane.client import Client
@@ -188,7 +190,7 @@ class RemoteMerge(unittest.TestCase):
                     self.request("apply", id=plan["id"], index=index)
                     self.assertIn(b"parse_value()", (target / name).read_bytes())
 
-    def test_lost_series_approval_before_write_invalidates_the_caller(self):
+    def draft_series(self):
         target = self.added_series()
         worker = self.start()
         plan = self.request("plan", options=dict(mode="series", source="source", destination="target",
@@ -199,6 +201,36 @@ class RemoteMerge(unittest.TestCase):
         for index in (api, caller):
             item = self.request("draft", id=key, index=index)["items"][index]
             self.assertEqual(item["status"], "proposed")
+        return target, worker, key, api, caller
+
+    def test_stop_before_dispatching_approval_preserves_both_series_drafts(self):
+        target, worker, key, api, _ = self.draft_series()
+        before = store.load(self.access, key)["items"]
+        exchange = worker.channel.exchange
+        stop = Event()
+
+        def cancel(message):
+            if message == {"approved": True}:
+                stop.set()
+            return exchange(message)
+
+        with (interaction.using(terminal, stop), patch.object(worker.channel, "exchange", side_effect=cancel),
+              self.assertRaises(interaction.NotDispatched)):
+            self.request("apply", id=key, index=api)
+        self.assertEqual(list(target.iterdir()), [])
+        self.assertIsNone(worker.uncertain)
+        self.assertEqual(store.load(self.access, key)["items"], before)
+        reopened = self.request("open", id=key)
+        self.assertEqual([item["status"] for item in reopened["items"]], ["proposed", "proposed"])
+        self.approval.assert_called_once()
+        self.approval.return_value = False
+        declined = self.request("apply", id=key, index=api, updated=reopened["updated"])
+        self.assertEqual(self.approval.call_count, 2)
+        self.assertEqual(declined["items"][api]["status"], "rejected")
+        self.assertEqual(list(target.iterdir()), [])
+
+    def test_lost_series_approval_before_write_invalidates_the_caller(self):
+        target, worker, key, api, caller = self.draft_series()
         exchange = worker.channel.exchange
 
         def disconnect(message):

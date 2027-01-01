@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from ..agent import run_turn, system_message
 from ..diagnostics import redact
-from ..interaction import check_cancelled, progress
+from ..interaction import NotDispatched, check_cancelled, progress
 from ..tools import Tool, page_lines, source_lines
 from . import changes, store
 from .store import saved
@@ -234,7 +234,15 @@ def run(client, files, request, emit=None, *, confirm=None):
             if action == "draft":
                 changes.draft(record, index, request, files, client, consult)
             elif action == "apply":
-                changes.apply(record, item, client, files, save)
+                try:
+                    changes.apply(record, item, client, files, save)
+                except NotDispatched:
+                    # Only undo a save the worker could not have started. Publish
+                    # the new checkpoint so a fresh approval can use it immediately.
+                    if item["status"] == "saving":
+                        item["status"] = "proposed"
+                        publish()
+                    raise
             else:
                 changes.set_aside(record, item, "skipped")
             publish(file_saved=action == "apply" and item["status"] == "saved")

@@ -18,7 +18,7 @@ from mundane.__main__ import main
 from mundane.access import Access
 from mundane.client import Client
 from mundane.config import Model
-from mundane.interaction import Cancelled
+from mundane.interaction import Cancelled, NotDispatched
 from mundane.merge import engine, store
 from mundane.merge.host import Files
 from fake_provider import running_provider
@@ -457,6 +457,24 @@ class MergeFlowTests(unittest.TestCase):
         self.assertIs(caught.exception.__cause__, denied)
         self.assertEqual(self.target.read_bytes(), b"timeout_ms = 5000\r\n")
         self.assertEqual(self.request("open", id=key)["items"][0]["status"], "saved")
+
+    def test_undispatched_save_preserves_the_draft_but_not_approval(self):
+        key = self.exact()
+        draft = self.events[-1]
+        approve = Mock(return_value=True)
+        access = replace(self.access, approve=approve)
+        with patch.object(Files, "apply", side_effect=NotDispatched), self.assertRaises(NotDispatched):
+            self.request("apply", id=key, index=0, access=access, updated=draft["updated"])
+        self.assertEqual(self.target.read_bytes(), b"timeout_ms = 2000\r\n")
+        reopened = self.request("open", id=key)
+        self.assertEqual(reopened["items"], draft["items"])
+        self.assertEqual(self.events[-1], reopened)
+        approve.assert_called_once()
+
+        saved = self.request("apply", id=key, index=0, access=access, updated=reopened["updated"])
+        self.assertEqual(approve.call_count, 2)
+        self.assertEqual(saved["items"][0]["status"], "saved")
+        self.assertEqual(self.target.read_bytes(), b"timeout_ms = 5000\r\n")
 
     def test_interrupted_save_reconciles_disk_contents_without_retrying(self):
         checkpoint = session_store.atomic_write

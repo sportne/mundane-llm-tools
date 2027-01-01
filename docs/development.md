@@ -11,6 +11,9 @@ python -B -S -m unittest discover -s tests -q
 python -B -S -m unittest discover -s mundane/browser/tests -q
 ```
 
+After a defect fix lands, [record the correction](defect-history.md#adding-a-fix)
+so future reviews can compare failure patterns across workflows.
+
 Run `python -m unittest discover -s tests -p test_examples.py -v` for
 the [example configurations](../examples/README.md). The CLI and cancellation
 tests also exercise the [scripted sessions](../examples/fake-provider/README.md).

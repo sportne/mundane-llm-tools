@@ -9,6 +9,7 @@ from ..config import credential_values
 from ..diagnostics import redact
 from ..interaction import NotDispatched, check_cancelled, progress
 from ..port.submissions import Submission, array, fields, text, TEXT
+from ..tools import source_lines
 from ..tools.edits import (change_lines, confirm, replace_blocks, to_crlf, uses_crlf,
                            validate_file_text, validate_replacements, writes_enabled)
 from . import proposals, store
@@ -75,9 +76,9 @@ class Proposal(Submission):
                 # entire suffix is quadratic on files with many conflicts.
                 end = pos + len(old)
                 right_end = self.original.find("\n", end)
-                left = self.original[start:pos].splitlines()
-                right = self.original[end:right_end if right_end >= 0 else None].splitlines()
-                lines = new.splitlines()
+                left = source_lines(self.original[start:pos])
+                right = source_lines(self.original[end:right_end + 1 if right_end >= 0 else None])
+                lines = source_lines(new)
                 if lines and ((left and left[-1].strip() and left[-1] == lines[0])
                               or (right and right[0].strip() and right[0] == lines[-1])):
                     raise ValueError("Do not repeat the surrounding lines. Replace only the marked block.")

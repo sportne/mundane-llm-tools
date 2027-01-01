@@ -167,8 +167,9 @@ function table(node, lines, index) {
   return index;
 }
 
-const listItem = /^(\s*)([-+*]|\d{1,9}[.)])\s+(.+)/;
-const fence = /^ {0,3}(\x60{3,}|~{3,})(.*)$/;
+// Lines are already split on LF. Keep Unicode separators inside the line.
+const listItem = /^(\s*)([-+*]|\d{1,9}[.)])\s+(.+)/s;
+const fence = /^ {0,3}(\x60{3,}|~{3,})(.*)$/s;
 const rule = /^ {0,3}(?:-{3,}|\*{3,}|_{3,})\s*$/;
 
 function list(node, lines, index, depth) {
@@ -224,7 +225,7 @@ function blocks(node, lines, depth) {
   while (i < lines.length) {
     const line = lines[i];
     const opening = line.match(fence);
-    const heading = line.match(/^ {0,3}(#{1,6})\s+(.+)/);
+    const heading = line.match(/^ {0,3}(#{1,6})\s+(.+)/s);
     if (opening) {
       flush();
       const code = [];

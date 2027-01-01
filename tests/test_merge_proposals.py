@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from mundane.access import Access
 from mundane.merge import proposals, sources
+from mundane.merge.changes import Proposal
 from scratch import scratch_workspace
 
 
@@ -76,6 +77,17 @@ class Proposals(unittest.TestCase):
         self.assertIsNone(draft("b", "B\n"))
         self.assertEqual(draft("b\n", ""), "a\r\nc")
         self.assertEqual(draft("b\nc", "B\r\nC"), "a\r\nB\r\nC")
+
+    def test_resolution_compares_whole_source_lines_around_conflict(self):
+        block = "<<<<<<< ours\r\nleft\r\n=======\r\nright\r\n>>>>>>> theirs\r\n"
+        before, after = "prefix\u2028left", "right\u2028suffix"
+        original = before + "\r\n" + block + after + "\r\n"
+        proposal = Proposal(original, proposals.conflict_blocks(original))
+        proposal.execute(self.access, dict(reason="Keep both", resolutions=["left\nright"]))
+        self.assertEqual(proposal.result[1], before + "\r\nleft\r\nright\r\n" + after + "\r\n")
+        for repeated in (before, after):
+            with self.subTest(repeated=repeated), self.assertRaisesRegex(ValueError, "surrounding lines"):
+                proposal.execute(self.access, dict(reason="Duplicate", resolutions=[repeated]))
 
     def test_conflicts_keep_final_newlines_and_reject_partial_markers(self):
         first = "<<<<<<< ours\r\n1\r\n||||||| base\r\n0\r\n=======\r\n2\r\n>>>>>>> theirs\r\n"

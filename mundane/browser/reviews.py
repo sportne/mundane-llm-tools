@@ -7,6 +7,7 @@ from itertools import pairwise
 from .. import interaction, remote_worker
 from ..diagnostics import redact
 from ..review import review
+from ..tools import source_lines
 from ..tools.git import revision_error
 from ..workspace import prepare
 from .operations import ERRORS
@@ -42,7 +43,7 @@ def valid_evidence(data, fields=frozenset()):
 # snapshots behind the displayed changes, even if a branch moves.
 def comparison(workspace, refs, mode, sequence):
     files = []
-    for line in workspace.changed.splitlines():
+    for line in source_lines(workspace.changed):
         status, tab, path = line.partition("\t")
         if tab:
             files.append(dict(status=status, path=path))
@@ -79,7 +80,7 @@ def review_details(report):
     # and an explanation can place a comment. Other citations remain shortcuts.
     refs = {m[0]: dict(side=m[1], path=m[2], line=int(m[3])) for m in CITATION.finditer(report)}
     indexes = {citation: i for i, citation in enumerate(refs)}
-    lines = report.splitlines()
+    lines = source_lines(report)
     findings = []
     for start, end in pairwise(headings(lines)):
         match = FINDING.fullmatch(lines[start].rstrip())

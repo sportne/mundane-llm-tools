@@ -91,6 +91,22 @@ class Workflows(BrowserCase):
         self.assertEqual(state["result"]["evidence"]["patch"], preview["text"])
         self.assertEqual(state["count"], 1)
 
+    def test_review_keeps_unicode_line_separator_in_filename(self):
+        self.repo()
+        path = "stock\u2028check.py"
+        (self.root / path).write_bytes(b"check_stock()\n")
+        self.git("-c", "core.autocrlf=false", "add", "--", path)
+        head = self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                        "commit-tree", self.git("write-tree"), "-p", "HEAD", "-m", "Add check")
+        state = self.action("compare", base="HEAD", head=head)
+        pair = state["comparison"]
+        self.assertEqual(pair["files"], [{"path": path, "status": "A"}])
+        self.assertNotIn("evidence", state["result"])  # Nonprintable paths cannot be opened.
+        self.provider.steps.append({"text": f"### Low · Missing argument — `head:{path}:1`\n\nPass a quantity."})
+        review = self.action("review", comparison=pair["id"])["comparison"]
+        self.assertEqual(review["references"], [dict(side="head", path=path, line=1)])
+        self.assertEqual(review["findings"][0]["primary"], 0)
+
     def test_direct_review_keeps_base_only_changes_and_citations(self):
         self.repo()
         pair = self.action("compare", base="release", head="HEAD", mode="direct")["comparison"]

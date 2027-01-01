@@ -2015,6 +2015,15 @@ async function reviews() {
   check($("#report .answer [data-reference='0']") && $("#report .row [data-reference='3']") &&
     $("#report .row [data-reference='4']") && !$("#report .row [data-reference='0']"),
     "Plain citations and repeated display labels stay reachable without duplicating inline links");
+  const path = "stock\u2028check.py";
+  const citation = "head:" + path + ":1";
+  comparison.references.push({side: "head", path, line: 1});
+  comparison.findings.push({severity: "Low", title: "Missing argument", primary: 5, body: "Pass a quantity."});
+  comparison.report += "\n### Low · Missing argument — `" + citation + "`\n- See `" + citation + "`";
+  update({id: 19, action: "review"});
+  check($("#report h5 [data-finding='4']")?.textContent === citation &&
+    $("#report li [data-reference='5']")?.textContent === citation,
+    "Unicode line separators in filenames stay inside heading and list citations");
   $("#chatTab").click();
 }
 
@@ -2056,6 +2065,9 @@ function exportsAndFormatting() {
   format(answer, "- Configure access\n never send tokens\n\n1. Always check\n x > 0");
   check(answer.textContent.includes("never send tokens") && answer.textContent.includes("x > 0"),
     "A short list indent cannot remove the first character");
+  format(answer, "~~~py\u2029example\n### Example\n~~~");
+  check(answer.querySelector("pre code")?.textContent === "### Example",
+    "A Unicode separator in the fence label keeps example headings inside code");
 }
 
 function clickAcross(button, refresh) {

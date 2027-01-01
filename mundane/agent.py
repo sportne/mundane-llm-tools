@@ -30,6 +30,9 @@ def argument_key(raw):
 
 def system_message(model, text, tools):
     if model.translator and tools:
+        if any(t.project_command for t in tools.values()):
+            text += ("\nFor project commands use only REQUEST lines, one per action, with no commentary. "
+                     "Use {} for each command. When discussing a command without running it, use ANSWER:.")
         text += "\n\n" + instructions(tool_schemas(tools))
     return {"role": "system", "content": text}
 
@@ -45,8 +48,6 @@ def tool_path(args, secrets):
 
 
 def tool_activity(name, args, secrets):
-    if name == "run_command":
-        return f"Requested run_command in {redact(args.directory, secrets)!r}"
     return f"Running {name}" + (tool_path(args, secrets) or "...")
 
 
@@ -82,7 +83,7 @@ def tool_summary(name, args, result, secrets):
     return "Completed " + name + path
 
 
-def execute_tool(tool, context, raw, call_id, diagnostics, *, rejection=None, live=False):
+def execute_tool(tool, context, raw, call_id, diagnostics, *, rejection=None, live=False, declined=None):
     """Run one call and return its repeat-detection key and text result.
 
     The caller unpacks the envelope first so a malformed call stops the
@@ -91,7 +92,7 @@ def execute_tool(tool, context, raw, call_id, diagnostics, *, rejection=None, li
     """
     started = time.monotonic()
     key = raw
-    command = tool is not None and tool.name == "run_command"
+    command = tool is not None and tool.chat_command
     outcome = None
     values = None
     try:
@@ -103,9 +104,9 @@ def execute_tool(tool, context, raw, call_id, diagnostics, *, rejection=None, li
             # Keep rejected saves on the same failed-edit path as invalid arguments.
             raise ValueError(rejection)
         args = tool.validate(values)
-        if command and redact(values, diagnostics.secrets, session=True) != values:
-            raise ValueError("Cannot send a configured credential to the worker.")
-        label = tool_activity(tool.name, args, diagnostics.secrets)
+        if command and declined is not None and tool.name in declined:
+            raise ValueError("Command already declined this turn. Do not retry.")
+        label = f"Requested {tool.name}" if command else tool_activity(tool.name, args, diagnostics.secrets)
         with tool_started(tool.name, label, writes=tool.writes):
             result = tool.execute(context, args) or "(no results)"
     except (OSError, ValueError, RuntimeError) as error:
@@ -116,7 +117,7 @@ def execute_tool(tool, context, raw, call_id, diagnostics, *, rejection=None, li
             handler(values, reason)
         result = f"Tool error: {reason}"
         if command:
-            write_result("Command failed. " + reason)
+            interaction.command_result(f"{tool.name} · {reason}", "error")
         elif tool is not None and tool.writes:
             write_result(redact(result, diagnostics.secrets), failed=True)
         elif isinstance(error, EndpointError):
@@ -128,16 +129,23 @@ def execute_tool(tool, context, raw, call_id, diagnostics, *, rejection=None, li
         else:
             progress("Tool request failed.")
     else:
-        if command and not result.startswith("User declined"):
-            # Output stays in the tool reply, out of the terminal and browser receipts.
+        if tool.project_command:
+            # Keep the full reply for the model. Timing and Port's per-run ID do
+            # not constitute progress on an otherwise identical check.
             outcome = json.loads(result)
-            outcome["output"] = redact(outcome["output"], diagnostics.secrets)
-            result = json.dumps(outcome)
-            # Show timing to the model without counting a different duration as progress.
             outcome.pop("seconds", None)
-            code = outcome["returncode"]
-            summary = f"Command exited with code {code}." if type(code) is int else "Command failed to start."
-            write_result(summary + (" Output truncated." if outcome["truncated"] else ""))
+            outcome.pop("result_id", None)
+        if command:
+            if outcome["status"] == "declined" and declined is not None:
+                declined.add(tool.name)
+            # Output stays in the tool reply, out of the terminal and browser receipts.
+            code = outcome.get("returncode")
+            summary = f"{tool.name} · {outcome['status']}"
+            if type(code) is int:
+                summary += f" · exit {code}"
+            if outcome.get("truncated"):
+                summary += " · output truncated"
+            interaction.command_result(summary, outcome["status"])
         elif tool.writes:
             # Local and worker writes return a short status. A later request can fail.
             write_result(redact(result, diagnostics.secrets))
@@ -171,7 +179,7 @@ def finish_turn(client, messages, schemas, base_prompt, review):
     return content
 
 
-def model_decision(client, messages, schemas, review, steering, mask):
+def model_decision(client, messages, schemas, review, steering, mask, *, commands=()):
     """Return (content, calls), or None if a direction or clarification needs another round."""
     try:
         with interaction.model_step(steering):
@@ -183,7 +191,7 @@ def model_decision(client, messages, schemas, review, steering, mask):
                 return message.get("content"), message.get("tool_calls") or []
             if mask and not message.get("tool_calls"):
                 message = mask(message, client.diagnostics.secrets)
-            decision, value = translate(client.translator, message, schemas)
+            decision, value = translate(client.translator, message, schemas, commands=commands)
             if steering and steering.revise():
                 return None
     except interaction.Superseded:
@@ -216,6 +224,7 @@ def run_turn(client, messages, tools, context, *, base_prompt, review=False, his
     track_context(client.model, messages, tools)
     schemas = tool_schemas(tools)
     previous = None
+    declined = set()
     repeats = 0
     limit = client.model.max_rounds
     for step in range(1, limit + 1):
@@ -231,7 +240,8 @@ def run_turn(client, messages, tools, context, *, base_prompt, review=False, his
                              "content": f"Last round. Call only {submission.name} now."})
         if steering:
             steering.controller.open_round(step, step + 1 == limit)
-        decision = model_decision(client, messages, schemas, review, steering, mask)
+        commands = {name for name, tool in tools.items() if tool.project_command}
+        decision = model_decision(client, messages, schemas, review, steering, mask, commands=commands)
         if decision is None:
             continue
         content, calls = decision
@@ -287,7 +297,7 @@ def run_turn(client, messages, tools, context, *, base_prompt, review=False, his
                                           call_id=call_id, arguments=raw, result=result)
             else:
                 key, result = execute_tool(tools.get(name), context, raw, call_id, client.diagnostics,
-                                           rejection=rejection, live=steering is not None)
+                                           rejection=rejection, live=steering is not None, declined=declined)
                 if grouped and name not in tools:
                     key = (argument_key(raw), result)
             current = (name, key)

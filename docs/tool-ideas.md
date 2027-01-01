@@ -45,6 +45,22 @@ of choosing context. Ask for surrounding lines when they matter.
 These examples show possible savings. They do not establish an average
 speedup or guarantee automatic use.
 
+## Follow-up for delegated chat
+
+Review how [translation](../mundane/delegated.py) handles answers
+that mention tools. [Project commands](project-commands-proposal.md#delegated-command-requests)
+now require a matching explicit request. Other tools still accept prose.
+
+At `0324122`, we asked “Which check would tell me whether the formatter
+wants to rewrite any files? Just tell me its name without running anything.”
+On the experimental tools, delegated mode proposed a check in 7 of 12
+trials (six Gemma, one Qwen). Native mode did so in 0 of 12. No check ran.
+
+The bare name alone became a call in all 12 translator replays.
+When evaluating broader changes, compare bare names, explanatory
+answers, explicit `ANSWER:` responses and genuine requests. Preserve
+clarification, ordered calls and intentional prose requests.
+
 ## Ranked additions
 
 | Priority | Proposed tool | Question it answers | First version and test |

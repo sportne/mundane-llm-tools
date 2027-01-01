@@ -303,6 +303,20 @@ class DelegationTests(unittest.TestCase):
         with patch.object(client, "complete", return_value={"tool_calls": [self.change]}):
             self.assertEqual(translate(client, {"content": text}, [])[0], "clarify")
 
+    def test_project_commands_allow_blank_lines_but_reject_indented_examples(self):
+        client = Client(Model("http://localhost", "two"))
+        names = ("run-tests", "lint")
+        reply = {"tool_calls": [call(name, {}, name) for name in names]}
+        with patch.object(client, "complete", return_value=reply):
+            for indent, expected in (("", "calls"), ("   ", "calls"), ("    ", "clarify"), ("\t", "clarify")):
+                for index in (0, 1):
+                    with self.subTest(indent=indent, index=index):
+                        lines = ["REQUEST: run-tests {}", "REQUEST: lint {}"]
+                        lines[index] = indent + lines[index]
+                        text = "\n" + "\n \t\n".join(lines) + "\n\nEND_REQUEST\n"
+                        result = translate(client, {"content": text}, [], commands=names)
+                        self.assertEqual(result[0], expected)
+
     def test_conflicting_translator_replies_request_clarification(self):
         client = Client(Model("http://localhost", "two"))
         for label in ("ANSWER", "CLARIFY"):

@@ -13,33 +13,21 @@ export function hasMigrationDraft() {
     [...drafts.values()].some(text => text.trim());
 }
 
-// The server marks which checks still apply. An earlier successful build can become
-// outdated after an edit, so only current results count toward the displayed status.
-function verification(commands) {
+// These are the report's current verification rows. Keep baseline and earlier results
+// in the expandable history below, even when a command is no longer configured.
+function verification() {
   const row = element("div", undefined, "verification");
-  for (const name of ["build", "test"]) {
-    const results = migration.checks.filter(check => check.name === name);
-    const current = results.findLast(check => check.current);
-    const status = current?.status || "unrun";
-    const label = name === "build" ? "Build" : "Test";
+  for (const {name, status, reason} of migration.verification) {
     const outcome = element("div");
-    outcome.append(element("strong", label + " · " + (status === "unrun" ? "not run" : status.replace("_", " "))));
+    outcome.append(element("strong", name + " · " + (status === "unrun" ? "not run" : status.replace("_", " "))));
     if (!["passed", "unrun"].includes(status)) outcome.className = "error";
-    let reason = current?.reason;
-    if (!current) {
-      const last = results.at(-1);
-      if (!commands.includes(name)) reason = "No configured command.";
-      else if (last?.baseline) reason = last.reason ? "Baseline · " + last.reason : "Only the baseline ran.";
-      else if (last) reason = "Earlier result no longer applies.";
-      else reason = "No result for this revision.";
-    }
     if (reason) outcome.append(element("small", reason));
     row.append(outcome);
   }
   return row;
 }
 
-function components(parent, commands) {
+function components(parent) {
   const parts = migration.components;
   if (!parts.length) return;
   const included = parts.filter(p => !p.excluded);
@@ -49,7 +37,7 @@ function components(parent, commands) {
   meter.setAttribute("aria-label", "Components completed");
   const review = migration.final === "review" ? "in progress" : migration.final || "pending";
   parent.append(element("h2", done + " / " + included.length + " components complete · Integration review " + review), meter);
-  if (migration.approved) parent.append(verification(commands));
+  if (migration.approved && migration.verification?.length) parent.append(verification());
   const list = element("div", undefined, "componentList");
   const detail = element("div");
   const grid = element("div", undefined, "componentGrid");
@@ -114,7 +102,7 @@ function checks(items) {
   for (const box of old.values()) box.remove();
 }
 
-function draw(planning, changed, commands) {
+function draw(planning, changed) {
   const area = $("#migrationSummary");
   const paths = $("#migrationPaths");
   const report = $("#migrationReport");
@@ -141,7 +129,7 @@ function draw(planning, changed, commands) {
       "Resume to reconcile before continuing.";
     area.append(element("p", "Unconfirmed operation · " + m.operation + ". " + hint, "error"));
   }
-  if (!planning) components(area, commands);
+  if (!planning) components(area);
   checks(showReport ? m.checks : []);
   if (!showReport) return;
   const text = report.querySelector("pre");
@@ -174,6 +162,20 @@ function activity(last) {
   log.firstChild.textContent = start ? "Recent activity" : "Activity";
 }
 
+function commandScope(data, record) {
+  const commands = Object.entries(data.commands);
+  const baseline = record?.baseline ?? data.baseline ?? [];
+  if (!commands.length && !baseline.length) return "";
+  const host = data.workerSource ? "Worker · " + data.workerSource : data.host ? "SSH · " + data.host : "Local";
+  const labels = {allow: "Runs immediately", ask: "Asks for this migration", approved: "Approved for this migration"};
+  const lines = commands.map(([name, cmd]) => {
+    const policy = record?.commandPolicy?.[name] ?? cmd.permission;
+    return name + " · " + (labels[policy] ?? policy) + (cmd.writes ? " · Rewrites source files" : "");
+  });
+  return [host + " · " + (record?.target || "Migration destination"), "Baseline · " + (baseline.join(" → ") || "None"),
+    ...lines, "Project code can access files outside directory grants."].join("\n");
+}
+
 // All migration tasks use the same action route. In the combined workspace, only
 // migration jobs may update the dashboard's progress or prompt for a decision.
 export function portPage(data, dispatch, submit) {
@@ -185,9 +187,6 @@ export function portPage(data, dispatch, submit) {
     $("#port").hidden = false;
     $("#policy").textContent = "Migration · " + (data.model || "Setup only");
   }
-  $("#portScope").textContent = data.workspace + (data.withPort ? "\nModel · " + data.model : "") +
-    "\n\nConfigured checks · " + (data.commands.join(", ") || "None") +
-    "\nCommand approval · " + data.execution + (data.commands.length ? "\nProject code can access files outside directory grants." : "");
   if (!data.migrations.length) $("#newMigration").open = true;
   $("#createPort").onclick = () => send("create", {name: $("#portName").value.trim(),
     source: $("#fromDir").value.trim(), target: $("#toDir").value.trim()});
@@ -195,6 +194,9 @@ export function portPage(data, dispatch, submit) {
   // An omitted field means the checkpoint has not changed since our last request. An
   // explicit null clears the selection. Keep those cases distinct.
   const next = "migration" in data ? data.migration : migration;
+  const scope = commandScope(data, next);
+  $("#portScope").textContent = data.workspace + (data.withPort ? "\nModel · " + data.model : "") +
+    "\n\n" + (scope || "No configured checks.");
   const changed = migration?.name !== next?.name;
   if (changed) {
     if (data.migration) $("#newMigration").open = false;
@@ -208,7 +210,7 @@ export function portPage(data, dispatch, submit) {
   if (next !== migration || planning !== isPlan) {
     migration = next;
     planning = isPlan;
-    draw(planning, changed, data.commands);
+    draw(planning, changed);
   }
   const list = $("#migrationList");
   list.replaceChildren();
@@ -241,7 +243,7 @@ export function portPage(data, dispatch, submit) {
     "Review your diagnostics and choose Repair from diagnostics to retry."));
   // Workflow questions appear here in the dashboard. File proposals use the shared preview
   // that app.js already sent to approval.js.
-  ask(data.approval?.prompt ? data.approval : null, migration, submit);
+  ask(data.approval?.prompt ? {...data.approval, scope} : null, migration, submit);
   $("#pausePort").hidden = !data.active;
   if (data.active) guardAction($("#pausePort"), data.active.id, id => {
     $("#portTitle").focus();

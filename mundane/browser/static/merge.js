@@ -18,8 +18,8 @@ export function hasMergeDraft() {
 
 let record, index = 0, busy, dispatch, catalog, readOnly, completion, lastResult;
 const shortTitle = title => title.replace(/\b(?:[0-9a-f]{40}|[0-9a-f]{64})\b/g, id => id.slice(0, 10));
-const workspace = data => (data.workerSource ? "Worker · " + data.workerSource :
-  data.host ? "SSH · " + data.host : "Local") + " · " + data.workspace;
+const workspace = (data, directory = data.workspace) => (data.workerSource ? "Worker · " + data.workerSource :
+  data.host ? "SSH · " + data.host : "Local") + " · " + directory;
 
 function affectsSeries(plan) {
   return plan?.mode === "series" &&
@@ -214,13 +214,21 @@ function proposal(item) {
   editControls();
 }
 
-function checks(commands) {
+function checks(data) {
+  const commands = Object.entries(data.mergeCommands || {});
   const buttons = $("#mergeCommands"), runs = $("#mergeRuns");
   buttons.replaceChildren();
   runs.replaceChildren();
-  for (const name of commands) {
-    const button = element("button", "Run " + name + "…");
-    button.onclick = () => send({action: "check", name, id: record.id, updated: record.updated});
+  const {id, updated, directory} = record;
+  if (commands.length) {
+    const scope = element("small", workspace(data, directory) + " · Project code can change files outside file grants.");
+    scope.id = "mergeCommandScope";
+    buttons.append(scope);
+  }
+  for (const [name, permission] of commands) {
+    const button = element("button", "Run " + name + (permission === "allow" ? " · Runs immediately" : " · Asks first"));
+    button.setAttribute("aria-describedby", "mergeCommandScope");
+    guardAction(button, updated, () => send({action: "check", name, id, updated}));
     buttons.append(button);
   }
   if (record.checks?.length) {
@@ -237,7 +245,7 @@ function checks(commands) {
     runs.append(box);
   }
   if (!runs.childElementCount) runs.append(element("small", "No checks run."));
-  if (!commands.length) buttons.append(element("small", "Launch with --with-port and a configured nonwriting command to run a check."));
+  if (!commands.length) buttons.append(element("small", "No checks available. Configure a nonwriting Merge command in a trusted --config."));
 }
 
 function view(open) {
@@ -380,8 +388,8 @@ export function mergePage(data, submit) {
   if (!confirm.hidden) {
     confirm.querySelector("pre").textContent = pending.prompt;
     const answer = value => submit("reply", {turn: pending.turn, id: pending.id, answer: value});
-    $("#allowMergeCheck").onclick = () => answer("yes");
-    $("#declineMergeCheck").onclick = () => answer("no");
+    guardAction($("#allowMergeCheck"), pending.id, () => answer("yes"));
+    guardAction($("#declineMergeCheck"), pending.id, () => answer("no"));
     if (confirm.dataset.prompt !== pending.id) {
       confirm.dataset.prompt = pending.id;
       $("#merge .desk").scrollTop = 0;
@@ -391,7 +399,7 @@ export function mergePage(data, submit) {
   if (data.merge && data.mergeRevision !== record?.revision) {
     if (replan.open) replan.close();
     showRecord({...data.merge, revision: data.mergeRevision});
-    checks(data.mergeCommands || []);
+    checks(data);
   } else if (record && detail.hidden && fresh && result.task === "open" && !result.error) {
     view(true);
   }

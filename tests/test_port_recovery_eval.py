@@ -2,20 +2,20 @@
 
 import json
 
-from port_case import (AUTOMATIC, NEW, RESUME, PortCase, blocked, component, done,
+from port_case import (baseline_config, AUTOMATIC, NEW, RESUME, PortCase, blocked, component, done,
                        fix, passed, plan, python, save, tools)
 
 
 GUIDED = "Port\n\napprove\nguided\ndestination\nyes\n"
 SAVE_A = save("dst/a", "original")
 FIRST = [plan(component("a")), SAVE_A, done("a"), passed("a")]
-CHECK = {"call": "run_check", "args": {"name": "test"}}
+CHECK = {"call": "test", "args": {}}
 
 
 class RecoveryTests(PortCase):
     def configure_test(self, script):
-        self.provider.write_config(self.root, access='writable_dirs=["dst"]\n[port.commands]\ntest='
-                                   + json.dumps(python(script)))
+        self.provider.write_config(self.root, access='writable_dirs=["dst"]\n'
+                                   + baseline_config("test", python(script)))
 
     def test_only_destination_edits_invalidate_the_recorded_check(self):
         self.configure_test("print('passed')")
@@ -67,7 +67,7 @@ class RecoveryTests(PortCase):
     def test_reopened_component_cannot_edit_target_shared_with_closed_component(self):
         formatter = python("from pathlib import Path; Path('a').write_text('formatted')")
         with self.config.open("a", encoding="utf-8") as config:
-            config.write('[port]\nexecution_approval="never"\n[port.commands.format]\nwrites=true\nargv='
+            config.write('[commands.format]\nport="allow"\ndescription="Format."\nwrites=true\nargv='
                          + json.dumps(formatter))
         shared = component("b")
         shared["targets"].append("dst/a")
@@ -76,10 +76,10 @@ class RecoveryTests(PortCase):
         self.invoke([*RESUME, "--instruct", "Change both"], "b\n", [passed("Affects both")])
         self.invoke(RESUME, "defer\n", [
             save("dst/a", "changed", old_text="original"), save("dst/b", "new", old_text="other"),
-            {"call": "run_check", "args": {"name": "format"}}, done("both"), passed("final")])
+            {"call": "format", "args": {}}, done("both"), passed("final")])
         self.assertEqual(self.target.read_text(), "original")
         self.assertEqual((self.destination / "b").read_text(), "new")
-        self.assertEqual(self.state()["checks"][0]["status"], "unrun")
+        self.assertFalse(self.state().get("checks"))
         self.assertEqual(self.state()["components"][1]["status"], "blocked")
 
     def test_deleted_target_cannot_be_verified_by_pass(self):

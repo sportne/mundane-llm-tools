@@ -202,34 +202,88 @@ See the [complete Docker example](../examples/docker-worker/config.toml).
 - Use the same host project, config directory, launcher, interpreter and
   guest path when resuming. A fresh launch ID does not change session identity.
 
-### Chat commands
+## Project commands
 
-For either type, an explicit trusted config can opt primary chat into a shell.
+Load a single trusted file with `--config FILE`. Commands found through
+automatic configuration discovery stay disabled. Port can still start
+without a baseline. A configured baseline or explicit Merge check needs
+the trusted file. Define each command once. Use a lowercase letter followed
+by up to 63 lowercase letters, digits, underscores or hyphens. Names in
+the chat and Port tool registries and `all` are reserved.
 
 ```toml
-[worker.execution]
-approval = "always"
-timeout_seconds = 120
-output_limit = 16000
+[commands.suite]
+description = "Run the compiled CTest suite and show failed tests."
+argv = ["ctest", "--test-dir", "build", "--output-on-failure"]
+permission = "ask"
+port = "allow"
+timeout_seconds = 180
+output_limit = 12000
+writes = false
 ```
 
-Omitting this section or choosing `"disabled"` removes `run_command`.
-`"always"` asks locally before each dispatch and requires an interactive
-terminal or the browser. `"never"` permits unattended commands. File approval
-settings do not control shell access. **A shell can read or change anything
-the worker account can access**, even outside file grants. On SSH this may
-include the user's home directory. Keep trusted config, scripts, secrets
-and session data out of reach. Tool results go to the configured model.
-Disabling commands later does not remove earlier results from saved chats.
+Only `description` and `argv` are required. Mundane starts the executable
+directly without stdin. Use an executable ending in `.exe` on Windows.
+Bare names use absolute PATH entries. Relative paths such as `./gradlew`
+resolve from the working directory. The last three settings show the
+defaults. The foreground timeout accepts 1–86400 seconds and excludes
+approval time. Combined output retains the head and tail up to
+`output_limit` bytes (1–1000000). Very small limits retain just the
+beginning. Mundane can omit a partial line at the start of the tail to
+keep a header value from appearing without its label.
 
-The timeout covers the foreground command for 1 to 86400 seconds and excludes
-approval time. Background processes may outlive the shell. Use an environment
-that tears down the whole process tree if this matters to your project.
-Combined output is limited to 1–1000000 bytes. Both defaults appear above.
-After a timeout or lost reply, inspect the workspace before retrying.
-Mundane ends the interrupted batch and never automatically replays the command.
-Stopping a command does not undo earlier writes. A replacement worker
-can lose files outside persistent storage.
+Set `permission` to `deny` (default, hidden), `ask` or `allow` (runs
+without prompting). Override it with `chat`, `port` or `merge` as needed.
+
+| Workflow | Working directory | What `ask` approves |
+| --- | --- | --- |
+| Chat | Active workspace | One invocation |
+| [Port](PORT.md#optional-commands-and-baseline) | Migration destination | This definition on this host and destination for this migration |
+| [Merge](merge.md#checks-and-limits) | Plan directory | One manually requested check |
+
+For `allow`, the workspace must match the configured project. Locally,
+put the file at the project root or use its `.mundane/config.toml`.
+With `[worker]`, use `--worker` and the configured `worker.workspace`.
+Command workers also need `worker.host_workspace` set to the absolute
+host project directory, matching the directory mounted into the worker.
+If the trusted directory is missing or differs from the active directory,
+automatic commands are unavailable. Use `ask` or a separate trusted
+configuration for a different project.
+
+**Project code runs with your account's permissions on the execution
+host.** Even a check can modify files outside the directory grants.
+Declare intentional source rewrites with `writes = true`. This excludes
+the command from Merge and Port baselines. Keep scripts and configuration
+trusted. Never put secrets in arguments or descriptions. Output can reach
+the model and saved history. Mundane removes configured credential
+variables from local commands and worker launchers. Remote commands
+inherit the worker account's own environment. Keep credentials out of
+that environment and command output. Redaction cannot reliably identify
+arbitrary secrets or fragments split by truncation.
+
+A reported timeout lets later calls continue. Background processes may
+outlive the timeout. Chat replaces a timed-out worker, so changes outside
+persistent storage may be lost. If the reply itself is lost, inspect
+the workspace and running processes before retrying.
+
+To migrate, replace `[port.commands]` and `[worker.execution]` with
+individual `[commands.NAME]` tables. Replace `port.execution_approval`
+with per-command permissions and list any initial checks in `port.baseline`.
+
+### Chat commands
+
+Use `/tools` or the browser Tools panel to inspect and toggle commands.
+In this example the model sees a tool called `suite` with its description.
+It sends `{}`. Only the configured arguments can run. `ask` needs an
+interactive terminal or the browser. Declining skips further requests for
+that command in the same turn. In delegated mode the primary model must
+explicitly request commands and the translator must preserve the tool
+names, order and number of calls. Other tools use the translated arguments.
+
+A rewriting command also requires workspace-wide write access and
+`write_approval = "never"` because a process cannot preview its edits.
+Command approval still applies. Additional queued local chats can use
+project commands. Read-only parallel chats, review and child agents cannot.
 
 ## SSH workspaces
 
@@ -263,7 +317,7 @@ and service probes always run locally.
 | Store Merge plans, diffs and check history | Local disk beside the active config |
 | Read Merge inputs, inspect Git, simulate and save approved edits | Remote worker |
 | Store migration progress, report and approvals | Local disk beside the active config |
-| Execute approved named Port and Merge commands | Remote worker in the selected project directory |
+| Execute authorized chat, Port and Merge commands | Remote worker in the selected project directory |
 | Resolve grants, read `AGENTS.md`, search files and run Git | Remote worker |
 | Prepare the proposed text, check permissions and apply the edit | Remote worker |
 | Generate and display the diff and ask for approval | Local CLI |
@@ -278,8 +332,8 @@ requires the same host name or alias, workspace and sufficient read access.
 
 An initial connection failure stops the command. If Mundane detects a
 closed connection between calls, it reconnects before the next request. A fresh
-worker must report the same workspace, grants, tools and pinned review
-commits. Mundane never switches to local execution.
+worker must report the same workspace, grants, tools, project commands
+and pinned review commits. Mundane never switches to local execution.
 
 - **Interrupted Merge operation.** Reopen the [plan](merge.md#use-an-ssh-workspace)
   with `merge --worker --open ID` or in the browser. Mundane checks interrupted
@@ -291,6 +345,8 @@ commits. Mundane never switches to local execution.
 - **Interrupted chat, review or Merge read.** The CLI shows the reason and retry count. It uses
   the primary model's `retries` setting (default 2). If retries run out,
   the turn ends and interactive chat accepts another question.
+- **Interrupted chat command.** Inspect the project and any running processes
+  before retrying. The worker never replays the command automatically.
 - **Interrupted chat write.** Mundane never replays a write. If the outcome is
   unknown, ask chat to use `read_file` on the same path. Further edits
   are blocked in that chat until the read succeeds. If the file cannot be

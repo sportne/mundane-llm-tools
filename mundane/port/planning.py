@@ -5,7 +5,10 @@ import re
 from graphlib import CycleError, TopologicalSorter
 
 from ..access import protected, within
+from ..config import credential_values
+from ..diagnostics import redact
 from ..prompts import PORT_PLAN
+from . import checks
 from .questions import Prompt
 
 
@@ -119,6 +122,14 @@ def display(record):
     state = record.state
     rows = [f"Objective: {state['objective']}", f"Source: {record.source}",
             f"Destination: {record.target}", f"Tests: {STRATEGIES[state['tests']]}"]
+    if record.commands or state.get("baseline_plan"):
+        rows.append(f"Project commands on {record.display_host} in {record.target}:")
+        for name, command in record.commands.items():
+            writes = ", rewrites sources" if command["writes"] else ""
+            permission = checks.policy(record, name, command)
+            rows.append(f"  {name} ({permission}{writes}) — {command['description']}")
+        rows.append("Baseline: " + (", ".join(checks.baseline_names(record)) or "none"))
+        rows.append("Project code can access files outside directory grants. Output goes to the model.")
     for item in state["components"]:
         label = " [excluded]" if item["excluded"] else ""
         rows.append(f"{item['id']}{label}  {item['description']}")
@@ -127,7 +138,7 @@ def display(record):
             rows.append("  Requires " + ", ".join(item["depends"]))
     for key, label in (("decisions", "Decision"), ("recommendations", "Proposed"), ("gaps", "Gap")):
         rows.extend(f"{label}: {note}" for note in state.get(key, []))
-    return "\n".join(rows)
+    return redact("\n".join(rows), credential_values(record.workspace.access.credentials))
 
 
 def edit(state, command):

@@ -22,6 +22,7 @@ from mundane.interaction import Cancelled
 from mundane.merge import engine, store
 from mundane.merge.host import Files
 from fake_provider import running_provider
+from port_case import command as definition
 from scratch import scratch_workspace
 from test_client import call
 
@@ -295,7 +296,7 @@ class MergeFlowTests(unittest.TestCase):
         config = self.access.config
         config.write_text('[model]\nbase_url="http://localhost"\nname="test"\n'
                           '[access]\nreadable_dirs=["src", "dst"]\nwritable_dirs=["dst"]\n'
-                          '[port.commands]\ntest=["unused"]\n', encoding="utf-8")
+                          '[commands.test]\ndescription="Check"\nmerge="ask"\nargv=["unused"]\n', encoding="utf-8")
         args = ["merge", "--config", str(config), "--workspace", str(self.root), "--open", key]
         original = self.request("open", id=key)
         self.assertEqual(main([*args, "--item", "1"]), 0)
@@ -596,9 +597,11 @@ class MergeFlowTests(unittest.TestCase):
         command = [sys.executable, "-I", "-B", "-c",
                    "import os; print(os.getcwd(), os.environ.get('MERGE_TOKEN')); "
                    "print('test-' + 'credential'); print('Authori' + 'zation: private')"]
-        files = Files(self.access, {"test": command, "format": dict(argv=command, writes=True),
-                                       "masked": [*command[:-1], "print('Authorization: private')"]},
-                         credentials=("MERGE_TOKEN",))
+        files = Files(replace(self.access, credentials=("MERGE_TOKEN",)), {
+            "test": definition(command),
+            "format": definition(command, writes=True),
+            "masked": definition([*command[:-1], "print('Authorization: private')"], permission="allow"),
+        })
 
         def run(name, confirm, **extra):
             return engine.run(self.client, files, dict(action="check", id=key, name=name, **extra),
@@ -610,6 +613,8 @@ class MergeFlowTests(unittest.TestCase):
                     run(name, self.fail)
             with self.assertRaises((ValueError, PermissionError)):
                 run("test", self.fail, argv=["arbitrary"])
+            with self.assertRaisesRegex(ValueError, "changed during approval"):
+                run("test", lambda prompt: files.commands["test"].update(timeout_seconds=60) or True)
         approvals = []
         with patch.dict(os.environ, MERGE_TOKEN="test-credential"):
             checked = run("test", lambda prompt: approvals.append(prompt) or True)
@@ -633,7 +638,7 @@ class MergeFlowTests(unittest.TestCase):
         approved = replace(self.access, approve=lambda *args: True)
         saved, = self.request("apply", id=key, index=0, access=approved)["items"]
         result = self.target.read_bytes()
-        files = Files(self.access, {"test": [sys.executable, "-I", "-c", "pass"]})
+        files = Files(self.access, {"test": definition([sys.executable, "-I", "-c", "pass"])})
         engine.run(self.client, files, dict(action="check", id=key, name="test"), confirm=lambda _: True)
         self.target.write_bytes(b"manual edit")
         changed = self.request("replan", id=key)

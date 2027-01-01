@@ -12,7 +12,7 @@ from fake_provider import running_provider
 from mundane.__main__ import main
 from mundane.port.host import LocalHost
 from mundane.workspace import WorkspaceError
-from port_case import blocked, component, done, fix, passed, plan, save, say, tools
+from port_case import baseline_config, blocked, component, done, fix, passed, plan, save, say, tools
 from scratch import scratch_workspace
 
 
@@ -206,12 +206,12 @@ class WorkflowTests(unittest.TestCase):
     def test_model_selects_named_check_after_baseline(self):
         argv = [sys.executable, "-c", "import os;print(os.path.exists('a'), 'MY_SERVICE' in os.environ)"]
         with self.config.open("a") as config:
-            config.write('[services.jira]\ntoken_env="MY_SERVICE"\n[port.commands]\ntest=' + json.dumps(argv))
+            config.write('[services.jira]\ntoken_env="MY_SERVICE"\n' + baseline_config("test", argv))
         with patch.dict(os.environ, MY_SERVICE="private"):
             turns = self.invoke(self.new, "Port\n\napprove\nautomatic\ndestination\nyes\nyes\n", [
-                plan(component("a")), save("dst/a", "code"), {"call": "run_check", "args": {"name": "test"}},
+                plan(component("a")), save("dst/a", "code"), {"call": "test", "args": {}},
                 done("a"), passed("a"), passed("all")])
         state = self.state()
         self.assertEqual(state["baseline"]["test"]["output"].strip(), "False False")
         self.assertEqual(state["checks"][0]["output"].strip(), "True False")
-        self.assertNotIn("run_check", tools(turns[-1]))
+        self.assertNotIn("test", tools(turns[-1]))

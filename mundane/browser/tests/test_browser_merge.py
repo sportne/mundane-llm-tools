@@ -7,13 +7,13 @@ from dataclasses import replace
 from unittest.mock import patch
 
 from test_browser import BrowserCase, Chat
+from port_case import command
 from mundane import interaction
 from mundane.browser.demo import repository
 from mundane.browser.server import MAX_BODY
 from mundane.config import WorkerSettings
 from mundane.merge import engine
 from mundane.worker_transport import LAUNCHER
-from mundane.port.host import LocalHost
 
 
 PATCH = """--- a/stock.py
@@ -161,19 +161,18 @@ class BrowserMerge(BrowserCase):
         self.assertEqual(self.file.read_bytes(), original.replace(b" > ", b" >= "))
 
     def test_ssh_merge_reconnect_approval_and_configured_check(self):
-        from mundane.port.host import connect
-
         settings = WorkerSettings("sample", "python3", str(self.root),
-                               {"readable_dirs": ["."], "writable_dirs": ["."]}, self.root / "config.toml", 0)
-        command = [sys.executable, "-I", "-u", "-c", LAUNCHER]
-        self.enterContext(patch("mundane.remote_worker.ssh_command", return_value=command))
-        host = self.enterContext(connect(settings, {"test": [sys.executable, "-I", "-c", "print('ok')"]},
-                                         model=self.chat.client.model))
-        self.chat = self.server.chat = Chat(self.chat.client, settings, migrations=(host, {}))
+                                  {"readable_dirs": ["."], "writable_dirs": ["."]}, self.root / "config.toml", 0,
+                                  commands={"merge": {"test": command([sys.executable, "-I", "-c", "print('ok')"])}})
+        launcher = [sys.executable, "-I", "-u", "-c", LAUNCHER]
+        self.enterContext(patch("mundane.remote_worker.ssh_command", return_value=launcher))
+        self.chat = self.server.chat = Chat(self.chat.client, settings)
         self.addCleanup(self.chat.remote.close)
         self.addCleanup(self.chat.session.reset)
         state = self.request()
         self.assertTrue(state["withMerge"])
+        self.assertNotIn("test", state["availableTools"])
+        self.assertFalse(state["withPort"])
         self.assertEqual(state["host"], "sample")
         plan = self.plan()
         self.chat.remote.close()
@@ -227,12 +226,19 @@ class BrowserMerge(BrowserCase):
         plan = self.plan()
         request = dict(action="check", name="test", id=plan["id"], updated=plan["updated"])
         self.action("merge", status=400, request=request)
-        self.chat.configure_migrations(LocalHost(self.chat.context, {
-            "test": [sys.executable, "-I", "-c", "print('test passed')"],
-            "format": {"argv": ["unused"], "writes": True},
-        }), {})
-        self.assertEqual(self.request()["mergeCommands"], ["test"])
+        commands = {"merge": {
+            "test": command([sys.executable, "-I", "-c", "print('test passed')"]),
+            "unit": command([sys.executable, "-I", "-c", "print('unit passed')"], permission="allow"),
+            "format": command(["unused"], writes=True),
+        }}
+        self.chat = self.server.chat = Chat(self.chat.client, replace(self.chat.context, commands=commands))
+        self.addCleanup(self.chat.session.reset)
+        self.assertEqual(self.request()["mergeCommands"], {"test": "ask", "unit": "allow"})
+        opened = self.merge("open", id=plan["id"])
+        self.assertEqual(opened["merge"]["directory"], str(self.root))
+        self.assertEqual(opened["merge"]["checks"], [])
         self.action("merge", status=400, request=dict(request, name="format"))
+        self.action("merge", status=400, request=dict(request, name=[]))
         self.action("merge", status=400, request=dict(request, argv=["untrusted"]))
         self.start("check", id=plan["id"], name="test", updated=plan["updated"])
         declined = self.respond(["no"])
@@ -244,3 +250,7 @@ class BrowserMerge(BrowserCase):
         self.assertIn("print(", run["command"])
         self.assertTrue(run["started"])
         self.assertFalse(checked["turns"])
+        with patch.object(self.chat, "wait_reply", side_effect=AssertionError("unexpected approval")):
+            allowed = self.merge("check", name="unit", id=plan["id"], updated=checked["merge"]["updated"])
+        self.assertEqual(len(allowed["merge"]["checks"]), 2)
+        self.assertIn("unit passed", allowed["merge"]["checks"][-1]["output"])

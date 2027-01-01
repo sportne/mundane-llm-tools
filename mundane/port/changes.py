@@ -10,7 +10,16 @@ from ..tools import Tool
 from ..tools.edits import confirm, preview, replace_block, validate_file_text
 from ..workspace import WorkspaceError
 from .questions import Prompt
-from . import checks, store
+from . import store
+
+
+def check_targets(record):
+    """A command can depend on files assigned to later components."""
+    targets = dict.fromkeys(record.state.get("files", {}))
+    for item in record.state.get("components", ()):
+        if not item["excluded"]:
+            targets.update(dict.fromkeys(item["targets"]))
+    return targets
 
 
 def observe(record, host, paths=()):
@@ -212,30 +221,3 @@ class SaveTarget(Tool):
             raise WorkspaceError("Checkpoint failed. Resume before continuing.") from error
         self.refusals.pop(path, None)
         return f"Saved {path}."
-
-
-@dataclass
-class Operation:
-    name: str
-
-
-class RunCheck(Tool):
-    name = "run_check"
-    input_model = Operation
-
-    def __init__(self, record, host, ask, *, secrets=()):
-        self.record, self.host, self.ask = record, host, ask
-        self.secrets = secrets
-        self.description = "Run one approved destination operation by name: " + ", ".join(host.commands)
-
-    def execute(self, context, args):
-        if args.name not in self.host.commands:
-            raise ValueError("Unknown destination operation.")
-        # A build can depend on files assigned to later components. Establish
-        # their pre-check contents too, so edits during a pause invalidate it.
-        paths = dict.fromkeys(path for item in self.record.state["components"] if not item["excluded"]
-                              for path in item["targets"])
-        observe(self.record, self.host, paths)
-        result = checks.run(self.record, self.host, args.name, self.ask, secrets=self.secrets)
-        observe(self.record, self.host)
-        return result

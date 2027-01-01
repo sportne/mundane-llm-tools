@@ -87,7 +87,7 @@ depend on its selection events.
 | `revise TEXT` | Request a new proposal, for example to regroup files. |
 | `tests STRATEGY` | Change the test strategy and request a revised plan. |
 | `save` | Stop and keep the plan for later. |
-| `approve` | Accept the plan and choose execution and write policies. |
+| `approve` | Accept the plan and choose the run mode and write policy. |
 
 A dry run saves the plan and stops before approval. It skips destination
 edits and all commands, including the baseline. Resume without `--dry-run`
@@ -133,39 +133,36 @@ The working directory and `writes = false` do not sandbox a process.
 check declared non-writing.
 
 Without configured commands, run your own checks and [supply diagnostics](#pause-repair-and-resume).
-To let Mundane run commands, define `[port.commands]` in the
-[configuration](../config.example.toml).
-The model can select a configured name such as `build`, `test` or `lint`.
-Mundane supplies the fixed arguments and runs it in the destination.
+To let Mundane run commands, use an explicit trusted `--config` with
+[project commands](configuration.md#project-commands). Port runs them in
+the destination. With `port = "ask"`, approval covers the same name and
+execution settings on this host and destination for this migration.
+Unattended runs collect approvals up front and skip operations still
+requiring input. Port saves the mode, write policy and initial approvals
+together. Pausing during reapproval leaves the last completed policy in
+effect. `allow` runs without prompting. Declared rewrites require
+write access to the entire destination and destination-wide approval.
 
-Each command takes an argument array or a table with `argv`,
-`timeout_seconds` (default 180), `output_limit` (default 12000 bytes) and
-`writes` (default false). Mark rewriting tools such as formatters
-with `writes = true`. They require write access to the entire destination
-and destination-wide approval. Use an `.exe` file on Windows.
-Batch launchers are unsupported. Bare names use absolute PATH entries.
-Explicit relative paths resolve from the destination, for example
-`./gradlew` on Linux or macOS.
+Set `baseline = ["compile_targets", "suite"]` under `[port]` to run those
+checks in order after plan approval and before conversion. See the
+[example](../examples/port/config.toml). Omit the list or use `[]` for
+no baseline. No names are special. Each entry must be unique, enabled
+for Port and declared non-writing. Other eligible commands remain
+available to the model during conversion and repair.
 
-Set `execution_approval` under `[port]` independently of write approval.
+Port saves the baseline order and a fingerprint of each execution
+definition before the first check. On resume it skips recorded outcomes
+and ignores additions and reordering. It checks the current permissions
+and skips pending entries removed from the list or changed since the
+baseline started. If tracked destination files have changed, Port skips
+the remaining baseline checks. Declined and skipped checks appear as
+unrun with a reason.
 
-| Value | When commands may run |
-| --- | --- |
-| `migration` (default) | Approve each definition once per host and destination for this migration. A changed definition needs fresh approval. |
-| `always` | Approve each invocation. |
-| `never` | Allow configured commands without prompting. |
-
-Unattended runs can collect migration approvals up front and skip
-operations still requiring input.
-
-Test your commands before approving the plan. After approval and before
-conversion, Mundane runs approved `build` and `test` commands as a
-baseline. Other commands wait for model requests. Missing, declined or
-skipped checks appear as unrun.
 Guided and automatic runs ask whether to continue after a baseline failure.
 Unattended runs record failures and continue. Resuming never reruns a
-recorded baseline check, even if it failed or you declined it. An unrun
-check alone does not stop conversion.
+recorded baseline check, even if it failed or you declined it.
+If reconnection failed before Port sent a command, that entry remains
+eligible on resume. An unrun check alone does not stop conversion.
 
 Later checks depend on model requests. There is no mandatory final run.
 The report compares failures with the baseline where possible. A passing
@@ -176,9 +173,10 @@ changing unplanned files, external dependencies or tools.
 ### Reading a saved check
 
 Conversion, repair and review receive a summary of the baseline and up to
-four recent checks, including the last 1,000 characters of each captured
-result. During conversion and repair the model can use a result ID from
-the summary or a `run_check` reply to call `read_check_output(result_id, start)`.
+four recent checks. Port includes up to the last 1,000 characters per
+result and gives the newest results priority within a 6,000-character
+limit on all excerpts. During conversion and repair the model can use a result ID
+from the summary or a command reply to call `read_check_output(result_id, start)`.
 The tool reads only this migration's retained output, starting at character
 1 and paging via `next_start`. It accepts no paths or command arguments
 and runs nothing. It cannot recover text discarded during capture.
@@ -258,11 +256,11 @@ and command output. Existing records and original logs remain unchanged.
 
 The [software migration specification](SPEC.md#software-migration) describes
 the package boundary. `mundane/port/` owns migration records, stage tools,
-approvals and execution. It reconstructs each stage from records separate
+approvals and command results. It reconstructs each stage from records separate
 from chat history and uses the [shared conversation loop](SPEC.md#one-conversation-loop).
 Stage restrictions apply locally and over SSH, in native and delegated modes.
-Planning and review are read-only. Chat and commit review never gain Port's
-command runner.
+Planning and review are read-only. Chat uses its own command permissions
+and approvals. Commit review cannot run project commands.
 
 ### How a model finishes a stage
 

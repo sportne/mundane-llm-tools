@@ -1,6 +1,7 @@
 """Non-writing submissions and host-owned approval, recovery and checks."""
 
 import re
+from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime, timezone
 
@@ -349,27 +350,35 @@ def apply(record, item, client, files, save):
 
 
 def check(record, request, client, files, ask, save):
-    if ask is None:
-        raise PermissionError("Enable configured checks before running project code.")
     name = request.get("name")
     if (request.keys() - {"action", "id", "name", "updated"} or not isinstance(name, str)
             or name not in files.commands or files.commands[name]["writes"]):
         raise ValueError("Choose a configured non-writing check.")
-    command = files.commands[name]
+    command = deepcopy(files.commands[name])
     directory = record["directory"]
     target = files.directory(directory)
     location = f" on {files.worker.settings.display_host}" if files.access.worker_identity else ""
     prompt = (f"Run {name}{location} in {target!r} once? {command['argv']!r} "
-              f"(timeout {command['timeout_seconds']}s). This runs trusted project code "
+              f"(timeout {command['timeout_seconds']}s, output limit {command['output_limit']} bytes). "
+              "This runs trusted project code "
               "outside the file permission sandbox. It can change files.")
     secrets = sorted(set(client.diagnostics.secrets + credential_values(files.credentials)), key=len, reverse=True)
     if redact(prompt, secrets) != prompt:
         raise ValueError("Cannot safely preview a command containing credentials.")
-    if not ask(prompt):
-        raise PermissionError("Check declined.")
+    if command["permission"] == "ask":
+        if ask is None:
+            raise PermissionError("Check approval requires interactive input.")
+        if not ask(prompt):
+            raise PermissionError("Check declined.")
+    elif command["permission"] != "allow":
+        raise PermissionError("Check unavailable.")
+    else:
+        progress(f"Running {name}{location} in {target!r} without an approval prompt.")
     check_cancelled()
     if files.directory(directory) != target:
         raise ValueError("Check directory changed.")
+    if files.commands.get(name) != command:
+        raise ValueError("Check changed during approval. Request it again.")
     history = record.setdefault("checks", [])
     history.append(dict(name=name, status="unknown", output="Interrupted or unfinished. Verify before retrying.",
                         seconds=0, truncated=False, returncode=None, command=repr(command["argv"]),

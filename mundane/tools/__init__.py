@@ -7,7 +7,7 @@ results within a predictable size and tell the model how to continue.
 """
 
 import json
-from dataclasses import MISSING, fields
+from dataclasses import MISSING, dataclass, fields
 
 
 def tool_map(definitions):
@@ -133,6 +133,8 @@ class Tool:
     """
 
     writes = False
+    project_command = False
+    chat_command = False
 
     def schema(self):
         properties = {}
@@ -159,3 +161,23 @@ class Tool:
             elif field.default == MISSING:
                 raise ValueError(f"Missing argument {name}.")
         return self.input_model(**values)
+
+
+@dataclass
+class NoArguments:
+    pass
+
+
+class ProjectCommand(Tool):
+    """The model chooses a name. The workflow supplies everything else."""
+
+    project_command = True
+    input_model = NoArguments
+
+    def __init__(self, name, description, callback):
+        self.name = name
+        self.description = description
+        self.callback = callback
+
+    def execute(self, context, args):
+        return self.callback(self.name)

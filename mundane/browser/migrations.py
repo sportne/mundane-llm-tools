@@ -65,6 +65,12 @@ def details(record):
     # Do not serialize the checkpoint. It contains full file contents, pending
     # edits, command digests and other data that the dashboard does not need.
     state = record.state
+    verification = checks.rows(record)
+    policies = {name: checks.policy(record, name, cmd) for name, cmd in record.commands.items()}
+    if state.get("mode") == "unattended":
+        for name, policy in policies.items():
+            if policy == "ask":
+                policies[name] = "Skipped until approved for this migration."
     results = []
     for check in [*state.get("baseline", {}).values(), *state.get("checks", [])]:
         fields = ("name", "status", "reason", "comparison", "baseline", "revision", "output")
@@ -74,13 +80,14 @@ def details(record):
         fields = ("id", "description", "status", "sources", "targets", "depends", "excluded", "reason", "summary", "closed")
         parts.append({k: item[k] for k in fields if k in item})
     return dict(name=record.name, source=str(record.source), target=str(record.target),
+                baseline=checks.baseline_names(record), commandPolicy=policies,
                 checkpoint=record.status, operation=record.operation, updated=record.updated,
                 tests=state.get("tests"), gaps=state.get("gaps", []), recommendations=state.get("recommendations", []),
                 objective=state.get("objective"), mode=state.get("mode"), policy=state.get("write_policy"),
-                approved=state.get("approved", False), components=parts, checks=results,
+                approved=state.get("approved", False), components=parts, checks=results, verification=verification,
                 repairPending="repair" in state,
                 needsReapproval=record.status == "unknown" and "command_pending" in state and state.get("mode") == "unattended",
-                final=state.get("final", {}).get("status"), report=report.render(record))
+                final=state.get("final", {}).get("status"), report=report.render(record, verification=verification))
 
 
 class MigrationActions:
@@ -90,17 +97,19 @@ class MigrationActions:
     record = None
     paused_at = ""
 
-    def configure_migrations(self, host, options):
+    def configure_migrations(self, host, run_settings=None):
         access = host.access
         if not self.port and replace(access, approve=None, history_days=0) != replace(
                 self.context, approve=None, history_days=0, agents=access.agents):
             raise ValueError("Migration workspace or permissions differ from chat. Restart with one configuration.")
-        self.reviewer, self.policy, self.retries = settings_for_run(options)
+        self.reviewer, self.retries = run_settings or settings_for_run({})
         self.host = host
         self.credentials[:] = sorted(set(self.credentials).union(credential_values(host.credentials)),
                                      key=len, reverse=True)
         self.info.update(self.workspace_labels(access))
-        self.info.update(withPort=not self.port, execution=self.policy, commands=list(host.commands),
+        self.info.update(withPort=not self.port, baseline=list(host.baseline),
+                         commands={name: dict(permission=cmd["permission"], writes=cmd["writes"])
+                                   for name, cmd in host.commands.items()},
                          migrations=self.choices(), portResult=None, portConnection=self.port_connection())
 
     def port_connection(self):
@@ -203,7 +212,6 @@ class MigrationActions:
                     observe(record, self.host)
                 if task in ("open", "create"):
                     return
-                record.state["execution_approval"] = self.policy
                 # The same workflow runs in the terminal. Here ask_migration displays questions
                 # in the dashboard and self.approve opens the shared file preview.
                 worker = Workflow(record, self.host, self.client, self.reviewer, self.ask_migration,
@@ -290,13 +298,13 @@ class Dashboard(MigrationActions, Operations):
 
     port = True
 
-    def __init__(self, client, host, options):
+    def __init__(self, client, host, run_settings=None):
         super().__init__(client)
         access = host.access
         if access.worker_identity:
             self.remote = host
         self.info = dict(port=True)
-        self.configure_migrations(host, options)
+        self.configure_migrations(host, run_settings)
         self.info["model"] = redact(client.model.name, self.credentials) if client else None
 
     ask = MigrationActions.ask_migration

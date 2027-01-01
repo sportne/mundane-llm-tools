@@ -50,18 +50,13 @@ def workspace_access(request):
                   approve=approve if request["interactive"] else None)
 
 
-def setup(request, access):
+def setup(request, access, chat_commands, merge_commands):
     workspace = prepare(access, request["base"], request["head"], merge_base=request.get("merge_base", False))
-    execution = request.get("execution")
-    if execution and request["base"] is None:
-        from .tools.execution import RunCommand
-        policy = execution["approval"]
-        if policy in ("never", "always"):
-            workspace.tools["run_command"] = RunCommand(execution)
     send(ready={"workspace": str(access.workspace), "windows": os.name == "nt",
                 "python": sys.version_info[:3],
                 "readable": access.relative_roots(access.readable),
                 "writable": access.relative_roots(access.writable),
+                "chat_commands": chat_commands, "merge_commands": merge_commands,
                 "tools": list(workspace.tools), "guidance": workspace.guidance,
                 "base": workspace.base, "head": workspace.head, "changed": workspace.changed})
     return workspace
@@ -71,7 +66,9 @@ def serve(request):
     try:
         if request.get("mode") == "port":
             from .port.host import LocalHost
-            host = LocalHost(workspace_access(request), request["commands"], remote=True)
+            if not isinstance(request.get("baseline"), list):
+                raise ValueError("Expected a Port baseline list.")
+            host = LocalHost(workspace_access(request), request["commands"], baseline=request["baseline"], remote=True)
             send(ready=host.description())
             while True:
                 message = receive()
@@ -85,11 +82,24 @@ def serve(request):
                     send(result=result)
         access = workspace_access(request)
         merger = None
-        if "merge_commands" in request and request["base"] is None:
+        chat_commands = {}
+        merge_commands = {}
+        if request["base"] is not None and ("chat_commands" in request or "merge_commands" in request):
+            raise ValueError("Project commands are unavailable in review.")
+        if "chat_commands" in request:
+            from . import execution
+            # Only the workspace host can resolve the actual write grants.
+            chat_commands = execution.definitions(request["chat_commands"])
+            if not access.allows_command_rewrites:
+                chat_commands = {n: c for n, c in chat_commands.items() if not c["writes"]}
+        if "merge_commands" in request:
             from .merge.host import Files
             merger = Files(access, request["merge_commands"], remote=True)
-        workspace = setup(request, access)
-    except (OSError, RuntimeError, ValueError) as error:
+            merge_commands = merger.commands
+            if any(command["writes"] for command in merge_commands.values()):
+                raise ValueError("Merge checks cannot declare source rewrites.")
+        workspace = setup(request, access, chat_commands, merge_commands)
+    except (OSError, RuntimeError, ValueError, TypeError, KeyError) as error:
         send(error=str(error))
         return
 
@@ -99,6 +109,19 @@ def serve(request):
             if request == {"check_git": True}:
                 workspace.tools["git_status"].git.check_checkout()
                 send(result=True)
+                continue
+            if "chat_command" in request:
+                if request.keys() != {"chat_command"} or request["chat_command"] not in chat_commands:
+                    raise ValueError("Chat command unavailable.")
+                if access.workspace.resolve(strict=True).parts != access.workspace.parts:
+                    raise ValueError("Workspace changed. Restart before continuing.")
+                command = chat_commands[request["chat_command"]]
+                result = execution.execute(command["argv"], access.workspace, monitor_stdin=True,
+                                           timeout_seconds=command["timeout_seconds"],
+                                           output_limit=command["output_limit"])
+                send(result=result)
+                if result["status"] in ("timeout", "cancelled"):
+                    return
                 continue
             if "merge" in request:
                 if merger is None or request.keys() != {"merge", "arguments"}:
@@ -117,9 +140,6 @@ def serve(request):
                 raise ValueError("Tool unavailable for this command.")
             args = tool.validate(request["arguments"])
             result = tool.execute(workspace.context, args)
-        except WorkspaceError as error:
-            send(timeout=str(error))
-            return
         except (OSError, ValueError, RuntimeError, TypeError, KeyError) as error:
             send(error=tool_error(error))
         else:

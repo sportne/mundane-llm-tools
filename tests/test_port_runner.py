@@ -5,15 +5,16 @@ import json
 import os
 import threading
 import unittest
-from contextlib import redirect_stderr
-from unittest.mock import patch
+from contextlib import redirect_stderr, redirect_stdout
+from unittest.mock import Mock, call, patch
 
-from mundane import interaction
+from mundane import execution, interaction
 from mundane.access import Access
-from mundane.port import checks, runner, store
+from mundane.port import checks, planning, store
 from mundane.port.host import LocalHost
+from mundane.port.workflow import Workflow
 from mundane.workspace import WorkspaceError
-from port_case import python
+from port_case import command, python
 from scratch import scratch_workspace
 
 
@@ -21,18 +22,18 @@ class RunnerTests(unittest.TestCase):
     def setUp(self):
         self.root = self.enterContext(scratch_workspace())
 
-    def execute(self, code, *args, **options):
-        cmd = runner.commands({"check": dict(argv=python(code) + list(args), **options)})
-        return runner.execute(cmd["check"], self.root)
+    def execute(self, code, *args, timeout_seconds=180, output_limit=12000, **options):
+        return execution.execute(python(code) + list(args), self.root, timeout_seconds=timeout_seconds,
+                                 output_limit=output_limit, **options)
 
     def test_fixed_command_and_directory(self):
-        self.assertEqual(runner.commands({}), {})
+        self.assertEqual(execution.definitions({}), {})
         for table in (None, ["x"], {"x": "echo"}, {"bad name": ["a"]}, {"x": []}, {"x": [""]},
                       {"x": ["a", None]}, {"x": ["bad\0name"]}, {"x": {"argv": ["a"], "cwd": "."}},
                       {"x": {"argv": ["a"], "writes": "yes"}}, {"x": {"argv": ["a"], "output_limit": -1}},
                       {"x": {"argv": ["a"], "timeout_seconds": True}}):
             with self.subTest(table=table), self.assertRaises(ValueError):
-                runner.commands(table)
+                execution.definitions(table)
         result = self.execute("import os,sys; print(os.getcwd()); print(sys.argv[1]); print(sys.stdin.read())",
                               "literal & $HOME")
         self.assertEqual(result["status"], "passed")
@@ -45,8 +46,33 @@ class RunnerTests(unittest.TestCase):
         self.assertIn("head", result["output"])
         self.assertIn("tail", result["output"])
         self.assertEqual(self.execute("import time; time.sleep(10)", timeout_seconds=1)["status"], "timeout")
-        cmd = runner.commands({"test": ["./not-installed"]})["test"]
-        self.assertEqual(runner.execute(cmd, self.root)["status"], "launch_error")
+        result = execution.execute(["./not-installed"], self.root, timeout_seconds=1, output_limit=100)
+        self.assertEqual(result["status"], "launch_error")
+
+    def capture(self, script, limit):
+        result = self.execute(script, output_limit=limit)
+        self.assertEqual(result["status"], "passed")
+        self.assertTrue(result["truncated"])
+        self.assertLessEqual(len(result["output"]), limit)
+        return result["output"]
+
+    def test_cut_inside_header_omits_partial_line_and_keeps_following_diagnostic(self):
+        script = ("import sys; sys.stdout.buffer.write(b'begin\\n' + b'x' * 90000 + "
+                  "b'\\nAuthorization: Bearer dummy-value\\nfinish\\n')")
+        output = self.capture(script, 80)
+        self.assertTrue(output.startswith("begin"))
+        self.assertIn("[output omitted]", output)
+        self.assertNotIn("dummy-value", output)
+        self.assertTrue(output.endswith("finish\n"))
+
+    def test_tiny_limits_keep_a_contiguous_prefix(self):
+        self.assertEqual(self.capture("print('abcdefghij' + 'x' * 500 + 'other')", 10), "abcdefghij")
+
+    def test_header_split_across_reads_without_a_newline(self):
+        script = "import sys; sys.stdout.write('X-Api-Key: ' + 'x' * 180000 + 'dummy-value')"
+        output = self.capture(script, 80)
+        self.assertNotIn("dummy-value", output)
+        self.assertIn("[output omitted]", output)
 
     def test_pause_during_executable_lookup_prevents_launch(self):
         stop = threading.Event()
@@ -55,29 +81,27 @@ class RunnerTests(unittest.TestCase):
             stop.set()
             return name
 
-        with (interaction.using(None, stop), patch.object(runner, "executable", lookup),
-              patch.object(runner.subprocess, "Popen", side_effect=AssertionError) as launch,
+        with (interaction.using(None, stop), patch.object(execution, "executable", lookup),
+              patch.object(execution.subprocess, "Popen", side_effect=AssertionError) as launch,
               self.assertRaises(interaction.Cancelled)):
             self.execute("pass")
         launch.assert_not_called()
 
     def test_disconnected_worker_does_not_launch_command(self):
-        command = runner.commands({"check": python("pass")})["check"]
-        with (patch.object(runner, "readable", return_value=True),
-              patch.object(runner.subprocess, "Popen", side_effect=AssertionError)):
-            self.assertEqual(runner.execute(command, self.root, monitor_stdin=True)["status"], "cancelled")
+        with (patch.object(execution, "readable", return_value=True),
+              patch.object(execution.subprocess, "Popen", side_effect=AssertionError)):
+            self.assertEqual(self.execute("pass", monitor_stdin=True)["status"], "cancelled")
 
     def test_keyboard_interrupt_stops_child(self):
-        with (patch.object(runner, "readable", side_effect=KeyboardInterrupt),
-              patch.object(runner, "stop", wraps=runner.stop) as stop,
+        with (patch.object(execution, "readable", side_effect=KeyboardInterrupt),
+              patch.object(execution, "stop", wraps=execution.stop) as stop,
               self.assertRaises(KeyboardInterrupt)):
             self.execute("import time; time.sleep(10)")
         self.assertIsNotNone(stop.call_args.args[0].poll())
 
     def test_credential_filter(self):
-        cmd = runner.commands({"test": python("import os; print(os.getenv('MY_TEST_TOKEN'))")})["test"]
         with patch.dict(os.environ, MY_TEST_TOKEN="secret"):
-            result = runner.execute(cmd, self.root, credentials=["MY_TEST_TOKEN"])
+            result = self.execute("import os; print(os.getenv('MY_TEST_TOKEN'))", credentials=["MY_TEST_TOKEN"])
         self.assertEqual(result["output"].strip(), "None")
 
 
@@ -90,9 +114,10 @@ class CheckTests(unittest.TestCase):
         self.target.mkdir()
         access = Access(self.root, (self.root,), (self.target,), self.root / "config.toml")
         self.host = LocalHost(access, {
-            "build": python("import sys; print('pre-existing'); sys.exit(1)"),
-            "test": python("from pathlib import Path; assert not Path('missing').exists()"),
-            "format": {"argv": python("from pathlib import Path; Path('formatted').touch()"), "writes": True}})
+            "build": command(python("import sys; print('pre-existing'); sys.exit(1)")),
+            "test": command(python("from pathlib import Path; assert not Path('missing').exists()")),
+            "format": command(python("from pathlib import Path; Path('formatted').touch()"), writes=True),
+        }, baseline=["build", "test"])
         self.enterContext(redirect_stderr(io.StringIO()))
 
     def create(self):
@@ -100,6 +125,140 @@ class CheckTests(unittest.TestCase):
 
     def resume(self):
         return store.resume(self.host, "new")
+
+    def test_saved_order_and_identity_survive_new_configuration(self):
+        names = ["first", "changed", "dropped", "removed", "last"]
+        commands = {key: command(python("pass")) for key in [*reversed(names), "test"]}
+        self.host = LocalHost(self.host.access, commands, baseline=names)
+        with self.create() as record, self.assertRaises(EOFError):
+            checks.baseline(record, self.host, Mock(side_effect=["no", EOFError]))
+        commands["changed"]["output_limit"] += 1
+        commands["last"].update(permission="allow", description="Updated wording.")
+        del commands["removed"]
+        self.host = LocalHost(self.host.access, commands, baseline=["last", "test", "changed"])
+        with self.resume() as record, patch.object(self.host, "command", wraps=self.host.command) as dispatch:
+            saved = record.state["baseline_plan"]
+            self.assertEqual([name for name, _ in saved], names)
+            record.state.update(objective="convert", tests="none", components=[])
+            self.assertIn("Baseline: " + ", ".join(names), planning.display(record))
+            self.assertTrue(checks.baseline(record, self.host, self.fail))
+            self.assertEqual(dispatch.call_args_list, [call("last")])
+            self.assertEqual(record.state["baseline_plan"], saved)
+            self.assertNotIn("command_approvals", record.state)
+            results = record.state["baseline"]
+            self.assertEqual(list(results), names)
+            self.assertIn("declined", results["first"]["reason"])
+            self.assertIn("changed", results["changed"]["reason"])
+            self.assertIn("eligible", results["dropped"]["reason"])
+            self.assertIn("configured", results["removed"]["reason"])
+            self.assertEqual(results["last"]["status"], "passed")
+            rows = checks.rows(record)
+            self.assertEqual([r["name"] for r in rows], ["last", "test", "changed", "dropped", "first"])
+            self.assertTrue(all(r["status"] == "unrun" for r in rows))
+            report = record.report.read_text(encoding="utf-8")
+            self.assertNotIn("Current removed:", report)
+            self.assertIn("removed at revision 0", report)
+
+    def test_empty_plan_stays_empty_after_interrupted_start(self):
+        self.host = LocalHost(self.host.access, self.host.commands)
+        with self.create() as record, patch.object(self.host, "stage", side_effect=EOFError):
+            with self.assertRaises(EOFError):
+                checks.baseline(record, self.host, self.fail)
+        self.host = LocalHost(self.host.access, self.host.commands, baseline=["test"])
+        with self.resume() as record:
+            self.assertEqual(record.state["baseline_plan"], [])
+            self.assertEqual(checks.baseline_names(record), [])
+            self.assertTrue(checks.baseline(record, self.host, self.fail))
+            self.assertEqual(record.state["baseline"], {})
+
+    def test_manual_edit_during_partial_baseline_skips_remaining_entries(self):
+        with self.create() as record, self.assertRaises(EOFError):
+            part = dict(id="a", description="Port A", sources=["legacy/a"], targets=["project/a"],
+                        depends=[], excluded=False, status="pending")
+            record.state.update(revision=0, components=[part])
+            checks.baseline(record, self.host, Mock(side_effect=["no", EOFError]))
+        (self.target / "a").write_text("manual")
+        with self.resume() as record:
+            self.assertTrue(checks.baseline(record, self.host, self.fail))
+            self.assertEqual(record.state["revision"], 1)
+            self.assertIn("edited", record.state["baseline"]["test"]["reason"])
+
+    def test_edit_while_baseline_approval_is_open_skips_this_and_remaining_entries(self):
+        path = self.target / "a"
+        path.write_text("before")
+
+        def ask(prompt):
+            self.assertEqual(prompt.kind, "command")
+            path.write_text("after")
+            return "yes"
+
+        with self.create() as record, patch.object(self.host, "command", side_effect=AssertionError):
+            record.state.update(revision=0, components=[], files={"project/a": "before"})
+            self.assertTrue(checks.baseline(record, self.host, ask))
+            self.assertEqual(record.state["revision"], 1)
+            results = record.state["baseline"]
+            self.assertEqual(list(results), ["build", "test"])
+            for result in results.values():
+                self.assertEqual(result["status"], "unrun")
+                self.assertIn("edited", result["reason"])
+
+    def test_pause_during_second_grant_preserves_prior_policy_and_grants(self):
+        with self.create() as record:
+            record.state.update(approved=True, objective="convert", tests="none", components=[],
+                                mode="guided", write_policy="file", revision=0, current="")
+            record.save()
+            ask = Mock(side_effect=["unattended", "destination", "yes", "yes", EOFError])
+            workflow = Workflow(record, self.host, None, None, ask, 0)
+            with redirect_stdout(io.StringIO()), self.assertRaises(EOFError):
+                workflow.run(reapprove=True)
+            self.assertEqual([entry.args[0].kind for entry in ask.call_args_list],
+                             ["mode", "writes", "destination", "command", "command"])
+        with self.resume() as record:
+            self.assertEqual(record.state["mode"], "guided")
+            self.assertEqual(record.state["write_policy"], "file")
+            self.assertNotIn("write_roots", record.state)
+            self.assertNotIn("command_approvals", record.state)
+
+    def test_combined_summary_budget_keeps_every_status_and_id(self):
+        names = [f"check-{n}" for n in range(8)]
+        commands = {name: command(python("pass"), permission="allow") for name in names}
+        self.host = LocalHost(self.host.access, commands, baseline=names)
+        capture = dict(output="x" * 12000, seconds=0, returncode=0, status="passed", truncated=False)
+        with self.create() as record, patch.object(self.host, "command", return_value=capture):
+            checks.baseline(record, self.host, self.fail)
+            self.host.stage("repair")
+            checks.run(record, self.host, names[-1], self.fail)
+            rows = checks.verification(record, self.host, include_ids=True)
+            self.assertEqual(sum(len(row["output_tail"]) for row in rows), 6000)
+            self.assertEqual(len({row["result_id"] for row in rows if row["status"] == "passed"}), 9)
+            empty = next(row for row in rows if not row["output_tail"])
+            reader = checks.ReadCheckOutput(record, self.host)
+            page = reader.execute(None, reader.validate({"result_id": empty["result_id"]}))
+            self.assertIn("x" * 1000, page)
+
+    def test_rejects_invalid_worker_evidence_without_confirming(self):
+        invalid = dict(output="", seconds=0, returncode=0, status="passed", truncated=False, name="test")
+        with self.create() as record, patch.object(self.host, "command", return_value=invalid) as dispatch:
+            with self.assertRaisesRegex(WorkspaceError, "Outcome of build unknown"):
+                checks.baseline(record, self.host, lambda _: "yes")
+            dispatch.assert_called_once_with("build")
+            self.assertEqual(record.status, "unknown")
+            self.assertEqual(record.state["command_pending"]["name"], "build")
+
+    def test_changed_destination_during_approval_cannot_receive_a_grant(self):
+        other = self.root / "other"
+        other.mkdir()
+
+        def move(question):
+            self.assertIn(repr(str(self.target)), question.text)
+            self.host.prepare(self.source, other)
+            self.host.stage("baseline")
+            return "yes"
+
+        with self.create() as record, patch.object(self.host, "command", side_effect=AssertionError):
+            checks.baseline(record, self.host, move)
+            self.assertNotIn("command_approvals", record.state)
+            self.assertTrue(all(result["status"] == "unrun" for result in record.state["baseline"].values()))
 
     def test_saved_output_is_masked_before_tail_and_page_slicing(self):
         self.host.credentials = ("TEST_TOKEN",)
@@ -168,7 +327,7 @@ class CheckTests(unittest.TestCase):
         with self.create() as record:
             checks.baseline(record, self.host, lambda _: "yes")
             self.host.stage("conversion")
-            record.state["execution_approval"] = "never"
+            self.host.commands["test"]["permission"] = "allow"
             self.host.commands["test"]["argv"] = python("print('HEAD'+'x'*200+'LOST'+'y'*200+'TAIL')")
             tool = checks.ReadCheckOutput(record, self.host)
             for limit in (80, 10):
@@ -198,14 +357,13 @@ class CheckTests(unittest.TestCase):
                 self.host.commands.pop("test", None)
 
     def test_no_output_distinguishes_skipped_from_quiet_checks(self):
-        del self.host.commands["build"]
         with self.create() as record:
             checks.baseline(record, self.host, lambda _: "no")
             self.host.stage("conversion")
             reader = checks.ReadCheckOutput(record, self.host)
             build = checks.verification(record, self.host, include_ids=True)[0]
             args = reader.validate({"result_id": build["result_id"]})
-            self.assertEqual(json.loads(reader.execute(None, args))["command"], "unconfigured")
+            self.assertEqual(json.loads(reader.execute(None, args))["command"], "unchanged")
             for approval, capture in (("no", "unavailable"), ("yes", "empty")):
                 result = json.loads(checks.run(record, self.host, "test", lambda _: approval))
                 args = reader.validate({"result_id": result["result_id"]})
@@ -279,7 +437,7 @@ class CheckTests(unittest.TestCase):
             self.assertTrue(checks.baseline(record, self.host, self.fail))
             self.assertEqual(record.state["baseline"]["test"]["status"], "unrun")
             self.host.stage("repair")
-            record.state["execution_approval"] = "never"
+            self.host.commands["format"]["permission"] = "allow"
             denied = checks.run(record, self.host, "format", self.fail)
             self.assertIn("per-file", denied)
             record.state["write_policy"] = "destination"
@@ -294,7 +452,7 @@ class CheckTests(unittest.TestCase):
             self.assertTrue(checks.baseline(record, self.host, self.fail))
             self.assertEqual(record.state["baseline"]["build"]["status"], "failed")
             self.host.stage("conversion")
-            record.state["execution_approval"] = "always"
+            self.host.commands["test"]["permission"] = "deny"
             self.assertIn("unrun", checks.run(record, self.host, "test", self.fail))
 
     def test_interrupted_baseline_no_replay_of_completed_or_unknown_work(self):
@@ -305,8 +463,8 @@ class CheckTests(unittest.TestCase):
 
         execute = self.host.command
         with self.create() as record, patch.object(self.host, "command", lost):
-            record.state["execution_approval"] = "never"
-            with self.assertRaises(WorkspaceError):
+            self.host.commands["build"]["permission"] = self.host.commands["test"]["permission"] = "allow"
+            with self.assertRaisesRegex(WorkspaceError, "Outcome of test unknown.*Inspect.*Lost reply"):
                 checks.baseline(record, self.host, self.fail)
         with self.resume() as record, patch.object(self.host, "command", side_effect=AssertionError):
             self.assertEqual(record.status, "unknown")
@@ -322,7 +480,7 @@ class CheckTests(unittest.TestCase):
             stop = threading.Event()
             with (self.subTest(step=step), store.create(self.host, step, self.source, self.target) as record,
                   patch.object(self.host, "command", side_effect=AssertionError) as command):
-                record.state["execution_approval"] = "never"
+                self.host.commands["build"]["permission"] = "allow"
                 original = getattr(record, step)
 
                 def pause(*args):
@@ -339,8 +497,8 @@ class CheckTests(unittest.TestCase):
                 self.assertEqual(record.status, "confirmed")
 
     def test_cancelled_lookup_does_not_count_as_a_baseline(self):
-        with self.create() as record, patch.object(runner, "executable", side_effect=interaction.NotDispatched):
-            record.state["execution_approval"] = "never"
+        with self.create() as record, patch.object(execution, "executable", side_effect=interaction.NotDispatched):
+            self.host.commands["build"]["permission"] = "allow"
             with self.assertRaises(interaction.NotDispatched):
                 checks.baseline(record, self.host, self.fail)
         with self.resume() as record:
@@ -350,14 +508,15 @@ class CheckTests(unittest.TestCase):
 
     def test_interrupt_before_launch_rechecks_approval(self):
         with self.create() as record, patch.object(record, "launch", side_effect=KeyboardInterrupt):
-            record.state["execution_approval"] = "always"
             with self.assertRaises(KeyboardInterrupt):
                 checks.baseline(record, self.host, lambda _: "yes")
         with self.resume() as record, patch.object(self.host, "command", side_effect=AssertionError):
             self.assertEqual(record.status, "pending")
             self.assertTrue(checks.reconcile(record, None))
+            self.host.commands["build"]["permission"] = "deny"
             self.assertTrue(checks.baseline(record, self.host, lambda _: "no"))
-            self.assertEqual(record.state["baseline"]["build"]["reason"], "Developer declined execution.")
+            self.assertEqual(record.state["baseline"]["build"]["reason"], "Command denied in Port.")
+            self.assertEqual(record.state["baseline"]["test"]["reason"], "Developer declined execution.")
 
     def test_no_baseline_after_edits(self):
         with self.create() as record, patch.object(self.host, "command", side_effect=AssertionError):

@@ -408,9 +408,9 @@ class ConcurrentChats(BrowserCase):
         self.turn("Original chat", "Saved")
         self.action("save", name=secret)
         self.action("new")
-        host = LocalHost(self.chat.context, {}, credentials=("REVIEW_TOKEN",))
+        host = LocalHost(replace(self.chat.context, credentials=("REVIEW_TOKEN",)), {})
         with patch.dict(os.environ, REVIEW_TOKEN=secret):
-            self.configure(migrations=(host, {}))
+            self.configure(migrations=(host,), credentials=host.access.credentials)
             other = self.open_chat()
         self.assertTrue(self.request()["withPort"])
         initial = self.on(other)
@@ -481,7 +481,7 @@ class ConcurrentChats(BrowserCase):
 
     def test_cancel_queued_migration_updates_dashboard_and_preserves_paused_plan(self):
         access = replace(self.chat.context, write_approval="always")
-        self.configure(migrations=(LocalHost(access, {}), {}), write_approval="always")
+        self.configure(migrations=(LocalHost(access, {}),), write_approval="always")
         for name in ("legacy", "target"):
             (self.root / name).mkdir()
         created = self.action("port", task="create", name="sample", source="legacy", target="target")
@@ -505,7 +505,7 @@ class ConcurrentChats(BrowserCase):
         access = replace(self.chat.context, write_approval="never" if writes else "disabled",
                          history_days=14 if history else 0)
         model = replace(self.chat.client.model, tokens_per_minute=limit)
-        migrations = (LocalHost(access, {}), {}) if port else None
+        migrations = (LocalHost(access, {}),) if port else None
         self.chat = Chat(Client(model), access, migrations=migrations)
         self.server = self.enterContext(Server(self.chat, parallel=True))
         thread = threading.Thread(target=self.server.serve_forever, args=(0.01,))

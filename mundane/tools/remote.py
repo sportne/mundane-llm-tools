@@ -199,11 +199,15 @@ def check_service(client):
     return "unexpected", "Unexpected API response. Check base_url, API compatibility and sign-in requirements."
 
 
-def service_tools(settings, diagnostics):
+def service_modules():
     from . import bitbucket, confluence, gitlab, jira, sonarqube
 
-    modules = {"gitlab": gitlab, "bitbucket": bitbucket, "jira": jira,
+    return {"gitlab": gitlab, "bitbucket": bitbucket, "jira": jira,
                "confluence": confluence, "sonarqube": sonarqube}
+
+
+def service_tools(settings, diagnostics):
+    modules = service_modules()
     if not isinstance(settings, dict) or settings.keys() - modules.keys():
         raise ValueError("Invalid [services] configuration.")
     tools = []

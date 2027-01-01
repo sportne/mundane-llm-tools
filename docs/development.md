@@ -123,6 +123,17 @@ and disposal on timeout and cancellation while another worker stays usable.
 
 ## Adding a tool
 
+For a fixed command, start with a [project command](configuration.md#project-commands)
+in TOML. The [catalog](../mundane/project_commands.py) selects commands
+for each workflow. Chat and Port bind them to zero-argument tools and
+Merge offers them as manual checks.
+
+A tool that needs typed inputs can validate and authorize its own argument
+list, then call [execute](../mundane/execution.py) with the resolved
+directory, limits and credential variable names. Keep approval and result
+handling in the caller. Worker project commands accept only pinned names.
+See the [executor contract](project-commands-proposal.md#executor-contract).
+
 Follow [FileInfo from schema to execution](../examples/adding-a-tool/README.md)
 or [trace the review command](../examples/adding-a-mode/README.md) to see
 how a mode limits its tools.

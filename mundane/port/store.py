@@ -15,8 +15,12 @@ from typing import BinaryIO
 from .. import session_store
 from ..access import within
 from ..interaction import NotDispatched, check_cancelled
-from ..workspace import Workspace
+from ..workspace import Workspace, WorkspaceError
 from . import report
+
+
+class CommandNotSent(WorkspaceError):
+    """The worker failed before transmission. No result needs reconciliation."""
 
 
 def location(access, name):
@@ -65,6 +69,8 @@ class Migration:
     updated: float = 0
     # Live definitions only. The checkpoint contains digests, never command lines.
     commands: dict = field(default_factory=dict, repr=False)
+    baseline: tuple = ()
+    display_host: str = "local"
 
     @property
     def report(self):
@@ -159,7 +165,7 @@ def dispatch(record, operation, key, details):
     try:
         check_cancelled(NotDispatched)
         yield
-    except NotDispatched:
+    except (NotDispatched, CommandNotSent):
         # No side effect is possible. Resume may retry under normal approvals.
         del record.state[key]
         record.confirm("Interrupted before launch.")
@@ -181,7 +187,8 @@ def create(host, name, source, target, *, before_create=check_cancelled):
         path = directory / "migration.json"
         if path.exists() or path.is_symlink():
             raise ValueError("Migration already exists. Resume it or choose another name.")
-        migration = Migration(name, source, target, workspace, path, writer, commands=host.commands)
+        migration = Migration(name, source, target, workspace, path, writer, commands=host.commands,
+                              baseline=host.baseline, display_host=host.display_host)
         migration._save("idle", "")
         yield migration
 
@@ -221,7 +228,7 @@ def read_record(path, host, name, writer):
             raise ValueError("Missing diagnostic log access.")
     return Migration(name, source, target, workspace, path, writer, status, operation, outcome,
                      state, float(data.get("updated", path.stat().st_mtime)),
-                     commands=host.commands)
+                     commands=host.commands, baseline=host.baseline, display_host=host.display_host)
 
 
 @contextmanager

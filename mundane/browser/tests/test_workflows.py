@@ -12,6 +12,7 @@ from dataclasses import replace
 from unittest.mock import patch
 
 from test_browser import BrowserCase, Chat, EDIT, READ
+from port_case import command
 from mundane.browser.demo import DemoClient, DemoJira, call, repository
 from mundane.browser.reviews import review_details
 from mundane.tools.jira import TOOLS
@@ -465,9 +466,9 @@ Fix the hint."""
 
     # Switch the test server from chat to migration mode. A scripted model runs the normal
     # workflow in the temporary source and target folders.
-    def dashboard(self, commands=None):
-        host = LocalHost(replace(self.chat.context, write_approval="always"), commands or {})
-        self.chat = self.server.chat = Dashboard(DemoClient(self.chat.client.model), host, {})
+    def dashboard(self, commands=None, baseline=()):
+        host = LocalHost(replace(self.chat.context, write_approval="always"), commands or {}, baseline=baseline)
+        self.chat = self.server.chat = Dashboard(DemoClient(self.chat.client.model), host)
         self.enterContext(patch("mundane.browser.demo.pause"))
         for name in ("legacy", "target"):
             (self.root / name).mkdir()
@@ -673,7 +674,7 @@ Fix the hint."""
         self.assertEqual(reopened["migrations"][0]["done"], 2)
 
     def test_pause_during_reapproval_shows_saved_permissions(self):
-        self.dashboard({"test": [sys.executable, "-c", "pass"]})
+        self.dashboard({"test": command([sys.executable, "-c", "pass"])}, ["test"])
         original = self.migrate("resume", ["Convert stock", "extend", "approve", "guided",
                                             "destination", "yes", None])
         self.assertEqual(original["migration"]["policy"], "destination")
@@ -681,7 +682,10 @@ Fix the hint."""
         self.assertIn("Paused", paused["result"]["message"])
         self.assertEqual(paused["result"]["pausedTask"], "reapprove")
         reopened = self.action("port", task="open", name="sample")
-        self.assertEqual(paused["migration"], reopened["migration"])
+        # Opening rechecks the files tracked at baseline start and timestamps the report.
+        def saved_state(page):
+            return {k: v for k, v in page["migration"].items() if k not in ("updated", "report")}
+        self.assertEqual(saved_state(paused), saved_state(reopened))
         self.assertEqual(paused["migration"]["policy"], "destination")
         self.assertEqual(paused["migration"]["mode"], "guided")
 
@@ -723,8 +727,8 @@ Fix the hint."""
         self.assertEqual(failed["migration"]["final"], "complete")
 
     def test_check_approval_and_stop_during_local_command(self):
-        command = "from pathlib import Path; import time; Path('running').touch(); time.sleep(10)"
-        self.dashboard({"test": [sys.executable, "-c", command]})
+        script = "from pathlib import Path; import time; Path('running').touch(); time.sleep(10)"
+        self.dashboard({"test": command([sys.executable, "-c", script])}, ["test"])
 
         def confirm(state, ids):
             self.assertEqual(state["approval"]["kind"], "command")
@@ -744,7 +748,7 @@ Fix the hint."""
         self.assertEqual(result["result"]["message"], "Paused · baseline checks")
 
     def test_check_output_and_approval_scope(self):
-        self.dashboard({"test": [sys.executable, "-c", "print('test complete')"]})
+        self.dashboard({"test": command([sys.executable, "-c", "print('test complete')"])}, ["test"])
         self.chat.diagnostics.verbose = True
         self.action("port", task="resume", name="sample", argv=["untrusted"], status=400)
         with redirect_stderr(io.StringIO()) as log:
@@ -759,9 +763,49 @@ Fix the hint."""
         self.assertIn("test complete", check["output"])
         self.assertNotIn("command_approvals", str(result))
 
+    def test_baseline_is_explicit_and_verification_matches_the_report(self):
+        check = command([sys.executable, "-c", "print('ok')"], permission="allow")
+        state = self.dashboard({"test": check, "unit": check, "lint": check}, ["lint", "unit"])
+        self.assertEqual(state["baseline"], ["lint", "unit"])
+        result = self.migrate("resume", ["Convert stock", "port", "approve", "automatic", "file", True, True])
+        page = result["migration"]
+        self.assertEqual([item["name"] for item in page["checks"]], ["lint", "unit"])
+        self.assertEqual([item["name"] for item in page["verification"]], ["lint", "unit", "test"])
+        self.assertTrue(all(item["status"] == "unrun" for item in page["verification"]))
+        for item in page["verification"]:
+            self.assertIn(item["name"], page["report"])
+
+    def test_reopened_migration_uses_saved_baseline_and_current_grants(self):
+        check = command([sys.executable, "-c", "pass"])
+        commands = {"unit": check, "lint": check, "rewrite": dict(check, permission="allow", writes=True)}
+        self.dashboard(commands, ["unit", "lint"])
+        self.migrate("resume", ["Convert stock", "none", "approve", "guided", "file", "yes", None])
+
+        def reopen(catalog):
+            host = LocalHost(self.chat.host.access, catalog, baseline=["lint", "new", "unit"])
+            self.chat = self.server.chat = Dashboard(self.chat.client, host)
+            state = self.action("port", task="open", name="sample")
+            self.assertEqual(state["baseline"], ["lint", "new", "unit"])
+            self.assertEqual(state["migration"]["baseline"], ["unit", "lint"])
+            self.assertNotIn("command_approvals", str(state))
+            return state["migration"]["commandPolicy"]
+
+        commands["new"] = check
+        policy = reopen(commands)
+        self.assertEqual(policy["unit"], "approved")
+        self.assertEqual(policy["lint"], "ask")
+        self.assertIn("per-file", policy["rewrite"])
+        self.assertEqual(reopen(dict(commands, unit=dict(check, timeout_seconds=99)))["unit"], "ask")
+
+    def test_unattended_command_without_grant_is_shown_as_skipped(self):
+        self.dashboard({"unit": command([sys.executable, "-c", "pass"])}, ["unit"])
+        result = self.migrate("resume", ["Convert stock", "none", "approve", "unattended", "destination", "yes", "no"])
+        self.assertIn("Skipped", result["migration"]["commandPolicy"]["unit"])
+        self.assertEqual(result["migration"]["checks"][0]["status"], "unrun")
+
     def test_port_setup_with_no_model(self):
         host = LocalHost(self.chat.context, {})
-        self.chat = self.server.chat = Dashboard(None, host, {})
+        self.chat = self.server.chat = Dashboard(None, host)
         for name in ("legacy", "target"):
             (self.root / name).mkdir()
         state = self.action("port", task="create", source="legacy", target="target", name="setup")
@@ -801,8 +845,8 @@ Fix the hint."""
         self.enterContext(patch("mundane.remote_worker.ssh_command", return_value=[sys.executable, "-I", "-u", "-c", LAUNCHER]))
         self.enterContext(patch("mundane.browser.demo.pause"))
         client = DemoClient(self.chat.client.model)
-        host = self.enterContext(connect(settings, {}, model=client.model))
-        self.chat = self.server.chat = Dashboard(client, host, {})
+        host = self.enterContext(connect(settings, model=client.model))
+        self.chat = self.server.chat = Dashboard(client, host)
         self.action("port", task="create", name="sample", source="legacy", target="target")
         host.close()
         self.assertEqual(self.request()["connection"], "Disconnected")

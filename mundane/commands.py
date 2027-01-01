@@ -145,11 +145,25 @@ def tools_command(argument, client, messages, tools):
         tools.set_enabled(name, mode == "on", client.model, messages)
         progress(f"Chat tools updated. {len(tools)} of {len(tools.available)} enabled.")
     else:
+        commands = []
         for name, tool in tools.available.items():
             state = "on" if name in tools else "off"
-            progress(f"{name:20} {state:3}  {tool.description}")
-        if "run_command" in tools:
+            row = f"{name:20} {state:3}  {tool.description}"
+            if tool.chat_command:
+                mode = "Runs immediately" if tool.permission == "allow" else "Asks each time"
+                intent = "rewrites source" if tool.rewrites else "no source rewrites declared"
+                commands.append(f"{row}  [{mode}, {intent}]")
+            else:
+                progress(row)
+        if commands:
+            progress("Project commands")
+            for row in commands:
+                progress(row)
             tools.warn_commands()
+        if tools.unavailable_commands:
+            progress("Unavailable project commands")
+            for name, reason in tools.unavailable_commands.items():
+                progress(f"{name:20}  {reason}")
     if client.translator is not None and not tools:
         show_translator(model_state(client), tools)
     elif was_paused:
@@ -226,12 +240,13 @@ def restore(session, client, messages, name=None, *, tools=None):
             show_primary(client, state)
             show_translator(state, enabled)
             policy = "Writes disabled."
-            if any(available[name].writes and name != "run_command" for name in enabled):
+            if any(available[name].writes and not available[name].chat_command
+                   for name in enabled):
                 policy = ("Chat can write to permitted directories without prompting."
                           if session.access.write_approval == "never" else "Writes require approval.")
-            if "run_command" in enabled:
+            if any(available[name].chat_command for name in enabled):
                 policy = "File tools: " + policy
-                tools.warn_commands()
+                tools.warn_commands(enabled)
             progress(f"Chat tools: {len(enabled)} of {len(available)} enabled. {policy}")
         if info and info.agents:
             hint = ("Use /agents to inspect or continue them." if tools is not None and tools.agents.settings.enabled

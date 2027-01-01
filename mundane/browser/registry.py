@@ -64,8 +64,7 @@ class Registry:
                         status = "stopping" if owner.stop.is_set() else "waiting" if owner.pending else "running"
                 rows.append(dict(id=key, name=name, selected=selected, dirty=owner.info.get("dirty", False),
                                  pendingInput=not owner.port and owner.inputs.pending is not None,
-                                 readonly=all(owner.info.get(key, "disabled") == "disabled"
-                                              for key in ("policy", "commandPolicy")),
+                                 readonly=owner.port or not any(tool.writes for tool in owner.tools.values()),
                                  revision=owner.revision, status=status, action=owner.active and owner.active["action"],
                                  position=owner.active and owner.active["position"],
                                  count=len(getattr(owner, "turns", ())), conversation=getattr(owner, "switched", 0)))

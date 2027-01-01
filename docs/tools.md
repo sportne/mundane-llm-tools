@@ -33,23 +33,22 @@ and Port have separate tool lists.
 | Inspect Git | `git_status`, `git_diff` for working-tree and staged changes | `git_changed_files`, `git_diff`, `git_history` between pinned commits |
 | Delegate read-only work | `spawn_agent`, `followup_agent`, `list_agents`, `close_agent` when agents are enabled | Unavailable |
 | Change files | `edit_file` and `write_file` if permitted | Unavailable |
-| Run a shell command | `run_command` in explicitly enabled worker chat | Unavailable |
+| Run project commands | Configured names in local or worker chat, including queued local chats | Unavailable |
 | Look up earlier chat evidence | `search_history` when [interactive history](configuration.md#interactive-history) is enabled | Unavailable |
 | Query remote services | Configured services with tokens | Unavailable |
 
-[`run_command`](configuration.md#chat-commands) takes a command string
-and optional workspace-relative `directory` (default `.`). Each call starts
-a fresh, noninteractive shell with no input. Windows workers use `cmd.exe`
-and require one line. Use `&&` to run the next command on success.
-POSIX workers use `/bin/sh` and accept multiple lines. The tool returns status, exit code,
-elapsed seconds and combined stdout and stderr. Long results retain the
-beginning and end. The directory selects where the command starts and
-does not confine it. Subagents cannot call this tool.
+Each [project command](configuration.md#project-commands) is a separate
+tool with the configured name and description. Call it with `{}`. The
+host supplies the working directory, executable, arguments and limits.
+Results include the status, exit code, elapsed seconds and bounded
+combined stdout and stderr. Review the configured permissions before
+enabling commands. File grants do not confine a process. Read-only
+parallel chats and child agents never receive command tools.
 
 [Port](../examples/port/README.md) uses the five filesystem readers across
 the source and destination, including Git-ignored files within the grants.
 Keep credentials outside both trees. Only conversion and repair can use
-`save_target` on planned destinations, `run_check` for configured commands
+`save_target` on planned destinations, named project commands
 or [`read_check_output`](PORT.md#reading-a-saved-check) for retained
 diagnostics from this migration.
 Each stage ends with a [submission tool](PORT.md#how-a-model-finishes-a-stage).

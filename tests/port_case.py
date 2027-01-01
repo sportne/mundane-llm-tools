@@ -20,6 +20,16 @@ def python(code):
     return [sys.executable, "-I", "-B", "-c", code]
 
 
+def command(argv, *, permission="ask", writes=False, description="Run a project check."):
+    return dict(argv=argv, permission=permission, writes=writes, description=description,
+                timeout_seconds=180, output_limit=12000)
+
+
+def baseline_config(name, argv):
+    return (f'[port]\nbaseline=["{name}"]\n[commands.{name}]\n'
+            f'port="ask"\ndescription="Run {name}."\nargv={json.dumps(argv)}\n')
+
+
 def say(text):
     return {"text": text}
 

@@ -10,7 +10,7 @@ from dataclasses import replace
 
 from ..access import relative_path
 from ..interaction import check_cancelled
-from ..port import runner
+from .. import execution
 from ..tools import text_file, tool_error
 from ..tools.edits import apply_change, write_target
 from ..tools.filesystem import chat_tools
@@ -22,7 +22,8 @@ class CheckNotStarted(ValueError):
 
 
 def checks(table):
-    return {name: cmd for name, cmd in runner.commands(table).items() if not cmd["writes"]}
+    return {name: cmd for name, cmd in table.items()
+            if not cmd["writes"] and cmd.get("permission") in ("ask", "allow")}
 
 
 def fingerprint(content):
@@ -107,12 +108,15 @@ def collect(access, options):
 
 
 class Files:
-    def __init__(self, access, commands=None, credentials=(), *, remote=False):
+    def __init__(self, access, commands=None, *, remote=False):
         if access.worker_identity:
             raise ValueError("Remote Merge requires a connected workspace.")
         self.access = access
-        self.commands = checks(commands) if commands is not None else {}
-        self.credentials = credentials
+        if remote:
+            self.commands = execution.definitions(commands)
+        else:
+            self.commands = checks(access.commands.get("merge", {}) if commands is None else commands)
+        self.credentials = access.credentials
         self.remote = remote
 
     def tools(self):
@@ -160,7 +164,7 @@ class Files:
             # Finish potentially slow Git and series checks before asking the
             # controller to commit the approved bytes. EOF cancels a queued
             # acknowledgement. No next request is legal during this exchange.
-            if not access.approve(name, original, proposed) or runner.readable(sys.stdin.buffer):
+            if not access.approve(name, original, proposed) or execution.readable(sys.stdin.buffer):
                 raise ValueError("Remote write not confirmed. File unchanged.")
         result = apply_change(replace(access, write_approval="never"), name, path, original, proposed)
         if result.startswith("Tool error:"):
@@ -182,8 +186,10 @@ class Files:
             raise CheckNotStarted(tool_error(error)) from error
         if target != expected:
             raise CheckNotStarted("Check directory changed.")
-        return runner.execute(self.commands[name], self.access.workspace / relative_path(directory),
-                              credentials=self.credentials, monitor_stdin=self.remote)
+        command = self.commands[name]
+        return execution.execute(command["argv"], self.access.workspace / relative_path(directory),
+                                 timeout_seconds=command["timeout_seconds"], output_limit=command["output_limit"],
+                                 credentials=self.credentials, monitor_stdin=self.remote)
 
     def dispatch(self, operation, arguments):
         # Never resolve an arbitrary function name from a wire message.

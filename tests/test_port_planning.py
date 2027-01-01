@@ -18,7 +18,7 @@ APP = dict(id="app", description="Use records", sources=["src/main.cpp"],
 
 class PortPlanningTests(unittest.TestCase):
     def setUp(self):
-        self.record = SimpleNamespace(state={}, save=Mock())
+        self.record = SimpleNamespace(state={}, commands={}, save=Mock())
         self.scope(PurePosixPath("/projects"))
         self.output = []
         self.turn = Mock()

@@ -8,33 +8,44 @@ const review = $("#reviewEdit");
 const buttons = [$("#approveEdit"), $("#rejectEdit"), $("#stopEdit")];
 let pending, available = false, sending = false;
 
-export const commandAccess = "Shell commands can read and change files with the worker's permissions, " +
-  "even outside file grants. Output goes to the model.";
+export const commandAccess = "Project commands can read and change files outside file grants. Output goes to the model.";
+export const commandIntent = command => command.writes ? "Rewrites source files" : "No source rewrites declared";
+export const commandScope = data => data.commandHost + " · " + data.commandDirectory;
+
+export function immediateCommands(data, names = data.tools || []) {
+  return names.filter(name => data.chatCommands?.[name]?.permission === "allow");
+}
 
 // The policy names describe when Python asks for approval. For example, "never" means that
 // a permitted write can proceed automatically.
 export function permissions(data) {
-  const commands = data.commandPolicy === "always" || data.commandPolicy === "never";
-  const automatic = data.policy === "never" || data.commandPolicy === "never";
+  const immediate = immediateCommands(data);
+  const ask = data.tools.filter(name => data.chatCommands?.[name]?.permission === "ask");
+  const commands = immediate.length + ask.length;
+  const automatic = data.policy === "never" || Boolean(immediate.length);
+  const details = [immediate.length && "Runs immediately · " + immediate.join(", "),
+    ask.length && "Asks each time · " + ask.join(", "), commandScope(data), commandAccess].filter(Boolean).join("\n");
   const mode = { always: "Ask before writing", never: "Automatic writes", disabled: "Read only" };
   $("#policy").textContent = commands ?
-    (data.commandPolicy === "never" ? "Automatic commands" : "Ask before running") : mode[data.policy];
+    (immediate.length ? immediate.length + " automatic" + (ask.length ? " · " + ask.length + " ask" : "") :
+      "Ask before running") : data.policy === "disabled" ? "File tools read only" : mode[data.policy];
   $(".badge").classList.toggle("automatic", automatic);
   $(".badge use").setAttribute("href", data.writable.length || commands ? "#pencil" : "#lock");
   $("#commandAccess").hidden = !commands;
-  $("#commandAccess").textContent = commands ? commandAccess : "";
+  $("#commandAccess").textContent = commands ? details : "";
   $("#rootCount").textContent = data.roots.length;
   $("#roots").textContent = data.roots.join("\n") || "No readable roots granted";
   $("#writeCount").textContent = data.writable.length;
   $("#writable").textContent = (commands ? mode[data.policy] + "\n" : "") +
     (data.writable.join("\n") || "No writable roots granted");
-  $(".badge").title = commands ? commandAccess + " File tools · " + mode[data.policy] :
+  $(".badge").title = commands ? details + "\nFile tools · " + mode[data.policy] :
     automatic ? "The configured model can write in permitted directories without asking." : "";
   composerHint(data);
   $(".hint").classList.toggle("automatic", automatic);
 }
 
-export function composerHint({active, pendingInput, policy, commandPolicy}, attachments, agentHint) {
+export function composerHint(data, attachments, agentHint) {
+  const {active, pendingInput, policy} = data;
   const running = active?.action === "chat";
   const hint = pendingInput ? "Resolve the pending message before sending another." :
     agentHint ? agentHint :
@@ -42,9 +53,9 @@ export function composerHint({active, pendingInput, policy, commandPolicy}, atta
     running && active.direct ? "Enter to queue a question for the lead · Stop to change the brief" :
     running && active.cancellable && !active.stopping ? "Enter to choose Queue next or Steer · Shift + Enter for a new line" :
     active ? "Draft only while work is in progress" : "Enter to send · Shift + Enter for a new line";
-  const warning = commandPolicy === "never" ?
-    "Without asking, commands can read and change files outside file grants and send output to the model. " :
-    policy === "never" ? "Automatic writes enabled. Files can change without a preview. " : "";
+  const immediate = immediateCommands(data);
+  const warning = (immediate.length ? "Runs immediately · " + immediate.join(", ") + ". " + commandAccess + " " : "") +
+    (policy === "never" ? "Automatic writes enabled. Files can change without a preview. " : "");
   $("#composerHint").textContent = warning + hint;
 }
 
@@ -91,14 +102,16 @@ export function showProposal(change, submit, visible = true) {
   review.lastChild.textContent = change.command ? "Review pending command" : "Review pending change";
   $("#diff").setAttribute("aria-label", change.command ? "Command to run" : "Proposed file changes");
   if (change.command) {
-    $("#approveEdit").lastChild.textContent = "Run command";
-    $("#approvalTitle").textContent = "Review worker command";
+    const command = change.command;
+    $("#approveEdit").lastChild.textContent = "Run once";
+    $("#approvalTitle").textContent = "Run " + change.name + "?";
     $("#editPath").textContent = change.destination;
-    $("#editType").textContent = "Directory · " + change.directory;
+    $("#editType").textContent = "Directory · " + change.directory + "\nTimeout · " + command.timeout_seconds +
+      " s · Output limit · " + command.output_limit + " bytes · " + commandIntent(command);
     $("#added").textContent = $("#removed").textContent = "";
     modal.querySelector(".diffModes").replaceChildren();
     modal.classList.remove("split");
-    $("#diff").replaceChildren(element("pre", change.command));
+    $("#diff").replaceChildren(element("pre", JSON.stringify(command.argv)));
   } else {
     $("#approveEdit").lastChild.textContent = change.dependency ? "Approve dependency" : "Approve and save";
     $("#approvalTitle").textContent = change.dependency ? "Review dependency change" : change.create ? "Review new file" : "Review file change";

@@ -3,21 +3,23 @@
 from dataclasses import replace
 from pathlib import PurePosixPath, PureWindowsPath
 
-from .. import remote_worker
+from .. import execution, remote_worker
 from ..access import Access
 from ..config import credential_values
 from ..diagnostics import redact
 from ..interaction import NotDispatched, notice
 from ..tools import tool_map
 from ..workspace import Workspace, WorkspaceError
-from . import runner, tools
+from . import store, tools
 
 
 class RemoteHost:
-    def __init__(self, settings, commands, model, credentials):
+    def __init__(self, settings, model, *, baseline=()):
         self.settings = settings
-        self.commands = runner.commands(commands)
-        self.credentials = (*settings.credentials, *credentials)
+        self.commands = settings.commands.get("port", {})
+        self.baseline = tuple(baseline)
+        self.display_host = settings.display_host
+        self.credentials = settings.credentials
         self.model = model
         self.timeout = getattr(model, "timeout_seconds", 180)
         self.channel = self.identity = self.scope = None
@@ -63,14 +65,17 @@ class RemoteHost:
 
     def _start(self):
         self.channel = remote_worker.open_channel(self.settings, self.model, self.credentials)
+        commands = {name: execution.fields(cmd) for name, cmd in self.commands.items()}
         header = {"mode": "port", "workspace": self.settings.workspace,
-                  "access": self.settings.access, "interactive": False, "commands": self.commands}
+                  "access": self.settings.access, "interactive": False,
+                  "commands": commands, "baseline": list(self.baseline)}
         reply = self.channel.exchange(header, remote_worker.archive(port=True))
         if "error" in reply:
             reason = redact(str(reply["error"]), credential_values(self.credentials))
             raise WorkspaceError(f"Remote port setup failed: {reason!r}")
         ready = reply.get("ready")
-        if not isinstance(ready, dict) or ready.get("commands") != self.commands:
+        if (not isinstance(ready, dict) or ready.get("commands") != commands
+                or ready.get("baseline") != list(self.baseline)):
             raise WorkspaceError("Invalid remote command definitions.")
         if self.identity is not None and self.identity != ready:
             raise WorkspaceError("Remote workspace or permissions changed. Restart before continuing.")
@@ -89,22 +94,27 @@ class RemoteHost:
     def _exchange(self, op, **arguments):
         # An idle disconnect is safe to recover before sending an operation.
         # Once submitted, leave reconciliation to the durable migration record.
-        if self.channel is None:
-            raise WorkspaceError("Worker connection lost. Resume the migration.")
+        sending = False
         try:
+            if self.channel is None:
+                raise WorkspaceError("Worker connection lost. Resume the migration.")
             if self.channel.process.poll() is not None:
                 self.close()
                 try:
                     self._start()
                 except ValueError as error:
                     raise WorkspaceError("Could not restore remote project scope.") from error
+            sending = True
             return self._send(op, **arguments)
-        except (WorkspaceError, KeyboardInterrupt):
+        except (WorkspaceError, OSError, KeyboardInterrupt) as error:
             self.close(failed=True)
+            if op == "command" and not sending:
+                if isinstance(error, KeyboardInterrupt):
+                    raise NotDispatched from error
+                raise store.CommandNotSent(f"Command not sent. {error}") from error
+            if isinstance(error, OSError):
+                raise WorkspaceError("Worker connection failed. Verify the operation before resuming.") from error
             raise
-        except OSError as error:
-            self.close(failed=True)
-            raise WorkspaceError("Worker connection failed. Verify the operation before resuming.") from error
 
     def _send(self, op, **arguments):
         timeout = self.timeout
@@ -131,7 +141,8 @@ class RemoteHost:
         self.current = "planning"
         self.source, self.target = self.path(scope["source"]), self.path(scope["target"])
         root = self.access.workspace
-        access = replace(self.access, readable=tuple(root / p for p in scope["readable"]),
+        access = replace(self.access, credentials=self.credentials,
+                         readable=tuple(root / p for p in scope["readable"]),
                          writable=tuple(root / p for p in scope["writable"]))
         definitions = tools.read_tools(self.current)
         if scope["tools"] != list(definitions):
@@ -164,4 +175,8 @@ class RemoteHost:
 
     def command(self, name):
         self.require_settled()
+        command = self.commands.get(name)
+        if (not command or command["permission"] not in ("allow", "ask")
+                or self.identity["commands"].get(name) != execution.fields(command)):
+            raise ValueError("Unknown or changed Port command.")
         return self._exchange("command", name=name)

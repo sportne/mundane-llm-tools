@@ -10,10 +10,16 @@ write_approval = "always"
 
 [port]
 correction_retries = 2  # Each component gets up to two fixes after conversion.
-execution_approval = "migration"  # Approve each unchanged command once per migration.
+# baseline = ["compile_targets", "suite"]  # Uncomment with the two commands below.
 
 # No commands run unless you configure them. Enable only for trusted projects.
 # Commands run in the destination and can access files outside the grants.
-# [port.commands]
-# build = ["cmake", "--build", "build"]
-# test = ["ctest", "--test-dir", "build"]
+# [commands.compile_targets]
+# description = "Build the configured CMake targets."
+# argv = ["cmake", "--build", "build"]
+# port = "ask"
+#
+# [commands.suite]
+# description = "Run the compiled CTest suite."
+# argv = ["ctest", "--test-dir", "build"]
+# port = "ask"

@@ -93,6 +93,7 @@ function plan(migration, item, answer, draft) {
   heading.textContent = dryRun ? "Edit the plan" : "Review the plan";
   const strategy = tests.find(([key]) => key === migration.tests);
   content.append(element("p", (strategy?.[1] || "Tests") + " · Changes to this plan are saved as you go."));
+  if (!dryRun && item.scope) content.append(element("p", item.scope));
   const list = element("div", undefined, "planList");
   // Translate an arrow click into the order command understood by the workflow. Rearrange a
   // copy of the IDs and let Python publish the updated plan.
@@ -167,7 +168,7 @@ const decisions = {
   correction: ["Apply a correction?", "Attempt a fix for the review findings under the current write policy.", "Try correction", "Leave unresolved"],
   failures: ["Baseline checks failed", "Inspect the failures below before deciding whether to continue.", "Continue anyway", "Pause here"],
   destination: ["Allow directory writes?", "", "Allow writes for this migration", "Decline"],
-  command: ["Run this configured command?", "", "Approve command", "Decline"],
+  command: ["Allow this configured command?", "", "Approve for this migration", "Decline"],
   reconcile: ["Verify an interrupted command", "", "Verified safe to continue", "Pause here"]
 };
 

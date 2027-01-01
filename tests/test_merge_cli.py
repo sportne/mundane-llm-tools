@@ -45,8 +45,8 @@ class MergeCliTests(unittest.TestCase):
         root = self.enterContext(scratch_workspace())
         provider = self.enterContext(running_provider([{"text": "Plan details"}] * 2))
         commands = {"verify": "print('verified')", "fail": "print('failure'); raise SystemExit(2)"}
-        config = provider.write_config(root, access='[worker]\ntype="ssh"\nhost="fixture"\n[port.commands]\n' + "".join(
-            f"{name}={json.dumps([sys.executable, '-I', '-c', script])}\n" for name, script in commands.items()))
+        config = provider.write_config(root, access='[worker]\ntype="ssh"\nhost="fixture"\n' + "".join(
+            f"[commands.{name}]\ndescription=\"Run check\"\nmerge=\"ask\"\nargv={json.dumps([sys.executable, '-I', '-c', script])}\n" for name, script in commands.items()))
 
         def run(*args, expected=0):
             with redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
@@ -73,3 +73,28 @@ class MergeCliTests(unittest.TestCase):
                 self.assertIn("failure", history)
                 self.assertIn("Plan details", history)
                 self.assertIn("Preserve local units.", history)
+
+    def test_noninteractive_checks_require_manual_request_and_allow(self):
+        root = self.enterContext(scratch_workspace())
+        provider = self.enterContext(running_provider([{"text": "Plan details"}]))
+        argv = [sys.executable, "-I", "-c", "open('runs','a').write('x')"]
+        config = provider.write_config(root, access="".join(
+            f'[commands.{policy}_suite]\ndescription="Record run"\nmerge="{policy}"\nargv={json.dumps(argv)}\n'
+            for policy in ("ask", "allow", "deny")))
+        base = ["merge", "--config", str(config), "--workspace", str(root)]
+        self.enterContext(patch("sys.stdin", io.StringIO()))
+
+        def run(*options, expected=0):
+            with redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(main([*base, *options]), expected, err.getvalue())
+            return out.getvalue()
+
+        plan = run("--text", "Review this behavior.")
+        base.extend(["--open", re.search(r"\[([a-f0-9]{32})\]", plan)[1]])
+        run()
+        run("--check", "ask_suite", expected=1)
+        run("--check", "deny_suite", expected=1)
+        self.assertFalse((root / "runs").exists())
+        run("--check", "allow_suite")
+        self.assertIn("allow_suite", run())
+        self.assertEqual((root / "runs").read_text(), "x")

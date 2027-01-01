@@ -8,7 +8,7 @@ because they may contain material from other requests.
 
 import stat
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePath
 
 
@@ -100,9 +100,17 @@ class Access:
     agents: AgentSettings = AgentSettings()
     credentials: tuple[str, ...] = ()  # Environment variable names only, as for SSH.
 
+    commands: dict = field(default_factory=dict, repr=False)
+    unavailable_commands: dict = field(default_factory=dict, repr=False)
+
     @property
     def session_dir(self):
         return self.config.parent / SESSION_DIR
+
+    @property
+    def allows_command_rewrites(self):
+        """Mundane cannot limit a process to a subdirectory or preview its edits."""
+        return self.write_approval == "never" and "." in self.relative_roots(self.writable)
 
     def relative_roots(self, roots):
         """Express grants inside the workspace as paths for listings and Git.

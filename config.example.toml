@@ -45,27 +45,35 @@ write_approval = "always"        # "never" skips approval. "disabled" blocks edi
 # workspace = "/home/steve/projects/example"  # Or "C:/Projects/example"
 # python = "python3"                         # Or "python" or "py -3" on Windows
 
-## Optional worker-only chat shell. Requires an explicit trusted --config.
-## Commands can change any file accessible to the worker, outside [access].
-# [worker.execution]
-# approval = "disabled"          # "always" asks, "never" runs without asking.
-# timeout_seconds = 120
-# output_limit = 16000           # Combined stdout and stderr in bytes.
+## Project commands require an explicit trusted --config. Use project-specific
+## names. They can run project code outside [access]. See docs/configuration.md.
+# [commands.compile_targets]
+# description = "Compile CMake targets in the existing build directory."
+# argv = ["cmake", "--build", "build"]
+# permission = "ask"           # Default deny. Override per workflow below.
+# merge = "deny"
+# timeout_seconds = 600
+#
+# [commands.suite]
+# description = "Run the compiled CTest suite."
+# argv = ["ctest", "--test-dir", "build"]
+# permission = "ask"
+# output_limit = 12000         # Combined stdout and stderr in bytes.
+#
+# [commands.format]
+# description = "Rewrite src/main.cpp with clang-format."
+# argv = ["clang-format", "-i", "src/main.cpp"]
+# writes = true                # Chat also needs full write access and write_approval = "never".
+# chat = "ask"
 
-## Optional port settings. See docs/PORT.md before enabling commands.
-## Project scripts can run arbitrary code with your account's permissions.
+## Optional Port settings. See docs/PORT.md before enabling commands.
 # [port]
 # correction_retries = 2
-# execution_approval = "migration"   # "always" asks each time, "never" permits automatically.
+# baseline = ["compile_targets", "suite"]   # Ordered. Omit to skip.
 #
 # [port.review_model]
 # name = "gemma4:26b"
 # base_url = "http://127.0.0.1:11434/v1"
-#
-# [port.commands]
-# build = ["cmake", "--build", "build"]
-# test = { argv = ["ctest", "--test-dir", "build"], timeout_seconds = 180, output_limit = 12000 }
-# format = { argv = ["clang-format", "-i", "src/main.cpp"], writes = true }
 
 ## Defaults for CLI and browser chat. Saving the parent always saves private
 ## agent conversations including file reads. Use only trusted model IDs here.

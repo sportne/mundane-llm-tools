@@ -69,7 +69,7 @@ def describe(item):
 
 
 def view(record, client):
-    data = {k: record[k] for k in ("id", "title", "mode", "updated", "instructions")}
+    data = {k: record[k] for k in ("id", "title", "mode", "updated", "instructions", "directory")}
     data["checks"] = record.get("checks", [])
     data["items"] = [describe(item) for item in record["items"]]
     return redact(data, client.diagnostics.secrets)

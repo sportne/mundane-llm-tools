@@ -51,16 +51,11 @@ Enter `save`. Planning leaves both projects unchanged.
 
 ## Optional verification
 
-For a trusted CMake project with a configured build directory, add the
-following table to `port.toml` **before approving the plan** to include
-baseline results. A saved dry run is still early enough. Adapt the
-commands to your project.
-
-```toml
-[port.commands]
-build = ["cmake", "--build", "build"]
-test = { argv = ["ctest", "--test-dir", "build"], timeout_seconds = 120 }
-```
+For a trusted CMake project with a configured build directory, uncomment
+`baseline` under `[port]` and both `[commands.NAME]` tables in
+[the sample file](config.toml) before approving the plan. A saved dry run
+is still early enough. Adapt the commands to your project. Port runs
+`compile_targets` and then `suite` in the destination.
 
 Approval permits project code to run with your account's permissions.
 Directory grants do not sandbox that code. For an unattended run, choose

@@ -2,6 +2,7 @@
 
 import io
 import json
+import os
 import sys
 import unittest
 import zipfile
@@ -14,12 +15,12 @@ from fake_provider import running_provider
 from mundane import interaction, terminal
 from mundane.__main__ import main
 from mundane.access import Access
-from mundane.port import changes, checks, store
+from mundane.port import changes, checks, planning, store
 from mundane.port.host import connect
 from mundane.worker_transport import Disconnected, archive
 from mundane.tools import tool_schemas
 from mundane.workspace import WorkspaceError
-from port_case import done, passed
+from port_case import baseline_config, command, done, passed
 from scratch import scratch_workspace
 from test_access import link_directory
 from test_ssh import LOCAL, execute, settings
@@ -37,18 +38,21 @@ class PortHostTests(unittest.TestCase):
         (self.root / "outside.log").write_text("diagnostic")
         self.remote = replace(settings(self.root), config=self.root.parent / "config.toml")
         self.local = Access(self.root, (self.root,), (self.target,), self.root / "config.toml")
-        self.commands = {"build": [sys.executable, "-c", "import os; print(os.getcwd())"],
-                         "lint": [sys.executable, "-c", "print('lint')"]}
+        self.commands = {"build": command([sys.executable, "-c", "import os; print(os.getcwd())"]),
+                         "lint": command([sys.executable, "-c", "print('lint')"])}
+        self.local = replace(self.local, commands={"port": self.commands})
+        self.remote = replace(self.remote, commands={"port": self.commands})
 
     def open(self, remote=True):
-        host = self.enterContext(connect(self.remote if remote else self.local, self.commands))
+        host = self.enterContext(connect(self.remote if remote else self.local, baseline=["build"]))
         host.prepare("source", "target")
         return host
 
     def test_only_host_modules_shipped(self):
         with zipfile.ZipFile(io.BytesIO(archive(port=True))) as payload:
             names = {Path(p).stem for p in payload.namelist() if p.startswith("mundane/port/")}
-            self.assertEqual(names, {"__init__", "host", "tools", "runner"})
+            self.assertEqual(names, {"__init__", "host", "tools"})
+            self.assertIn("mundane/execution.py", payload.namelist())
             self.assertNotIn("mundane/config.py", payload.namelist())
 
     def test_dry_run_then_resume_with_remote_baseline_and_conversion(self):
@@ -62,12 +66,14 @@ class PortHostTests(unittest.TestCase):
                  "Path('baseline').touch()"]
         config = provider.write_config(self.root.parent, access=(
             f'writable_dirs=["target"]\n[worker]\ntype="ssh"\nhost="box"\nworkspace={json.dumps(str(self.root))}\n'
-            f'[port.commands]\nbuild={json.dumps(probe)}\n'))
+            + baseline_config("build", probe)))
         prefix = ["port", "--worker", "--config", str(config)]
         with (redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()),
               patch("sys.stdin", io.StringIO("Port view\nextend\nsave\n"))):
             self.assertEqual(main([*prefix, "--source", "source", "--target", "target", "--dry-run"]), 0)
         self.assertEqual(list(self.target.iterdir()), [])
+        checkpoint, = (self.root.parent / ".mundane-llm-tools/ports").glob("*/migration.json")
+        self.assertNotIn("baseline_plan", json.loads(checkpoint.read_text())["state"])
         with (redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()),
               patch("sys.stdin", io.StringIO("approve\nautomatic\ndestination\nyes\nyes\n"))):
             self.assertEqual(main([*prefix, "--resume", "target"]), 0)
@@ -107,8 +113,12 @@ class PortHostTests(unittest.TestCase):
 
     def test_worker_rejects_extra_arguments_and_unavailable_operations(self):
         host = self.open()
+        self.assertEqual(host.identity["baseline"], ["build"])
+        self.assertEqual(set(host.identity["commands"]["build"]), {"argv", "writes", "timeout_seconds", "output_limit"})
         host.stage("conversion")
         for message in ({"op": "command", "name": "build", "argv": []},
+                        {"op": "command", "name": "build", "timeout_seconds": 1},
+                        {"op": "command", "name": "build", "output_limit": 12},
                         {"op": "apply", "path": "target/file", "original": None, "proposed": "x", "extra": 1},
                         {"op": "tool", "name": "edit_file", "arguments": {}},
                         {"op": "stage", "name": "chat"},
@@ -116,6 +126,67 @@ class PortHostTests(unittest.TestCase):
             with self.subTest(message=message):
                 self.assertIn("error", host.channel.exchange(message))
         self.assertEqual(list(self.target.iterdir()), [])
+
+    def test_baseline_membership_and_writes_enforced_on_both_hosts(self):
+        self.commands["format"] = command(["formatter"], writes=True)
+        for settings, error in ((self.local, ValueError), (self.remote, WorkspaceError)):
+            for baseline in (["unknown"], ["format"], ["lint", "lint"]):
+                with self.subTest(settings=settings, baseline=baseline), self.assertRaisesRegex(error, baseline[0]):
+                    with connect(settings, baseline=baseline):
+                        self.fail("Invalid baseline accepted")
+            with connect(settings, baseline=["lint"]) as host:
+                host.prepare("source", "target")
+                host.stage("baseline")
+                with self.assertRaises(ValueError):
+                    host.command("build")
+                self.assertEqual(host.command("lint")["status"], "passed")
+
+    def test_worker_rechecks_baseline_and_definitions_on_reconnect(self):
+        host = self.open()
+        host.baseline = ("lint",)
+        with self.assertRaisesRegex(WorkspaceError, "permissions changed"):
+            host.reconnect()
+        host.baseline = ("build",)
+        host.commands["lint"]["timeout_seconds"] = 2
+        with self.assertRaisesRegex(WorkspaceError, "permissions changed"):
+            host.reconnect()
+
+    def test_failed_reconnect_before_baseline_dispatch_keeps_entry_eligible(self):
+        host = self.open()
+
+        def disconnect(prompt):
+            self.assertEqual(prompt.kind, "command")
+            host.channel.process.kill()
+            host.channel.process.wait(timeout=10)
+            return "yes"
+
+        with store.create(host, "app", "source", "target") as record:
+            with (patch.object(host, "_start", side_effect=Disconnected("offline")),
+                  patch.object(host, "_send", wraps=host._send) as send,
+                  self.assertRaisesRegex(WorkspaceError, "Command not sent.*offline")):
+                checks.baseline(record, host, disconnect)
+            self.assertNotIn("command", [entry.args[0] for entry in send.call_args_list])
+            self.assertNotIn("command_pending", record.state)
+            self.assertEqual(record.state["baseline"], {})
+        reopened = self.open()
+        with store.resume(reopened, "app") as record:
+            self.assertTrue(checks.reconcile(record, self.fail))
+            self.assertTrue(checks.baseline(record, reopened, self.fail))
+            self.assertEqual(record.state["baseline"]["build"]["status"], "passed")
+
+    def test_plan_masks_host_label_without_authorizing_a_masked_preview(self):
+        self.remote = replace(self.remote, credentials=("PORT_HOST_LABEL",))
+        with patch.dict(os.environ, PORT_HOST_LABEL=self.remote.host):
+            host = self.open()
+            with store.create(host, "app", "source", "target") as record:
+                record.state.update(objective="convert", tests="none", components=[])
+                self.assertIn("Project commands on [redacted]", planning.display(record))
+                record.save()
+            with store.resume(host, "app") as record:
+                self.assertNotIn(self.remote.host, planning.display(record))
+                with patch.object(host, "command", side_effect=AssertionError):
+                    self.assertTrue(checks.baseline(record, host, self.fail))
+                self.assertIn("credentials", record.state["baseline"]["build"]["reason"])
 
     def test_nested_creation_then_stale_repair_and_no_link_writes(self):
         link_directory(self.source, self.target / "linked")
@@ -243,7 +314,7 @@ class PortHostTests(unittest.TestCase):
             self.assertFalse((self.root / ".mundane-llm-tools").exists())
 
     def test_lost_apply_or_command_reply_never_replays(self):
-        self.commands["build"] = [sys.executable, "-c", "open('runs','a').write('x')"]
+        self.commands["build"]["argv"] = [sys.executable, "-c", "open('runs','a').write('x')"]
         for operation in ("apply", "command"):
             host = self.open()
             host.stage("conversion")

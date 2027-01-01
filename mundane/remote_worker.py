@@ -5,19 +5,20 @@ and ordinary tool results. A connection failure stops the batch unless
 a read can be retried against the same workspace and pinned revisions.
 """
 
-import json
 import sys
 from contextlib import contextmanager, nullcontext
 from dataclasses import asdict
 from pathlib import PurePosixPath, PureWindowsPath
 
+from . import execution
 from .access import Access
 from .config import credential_values
 from .diagnostics import redact
 from .worker_transport import Channel, Disconnected, archive, configured_channel, ssh_command
-from .interaction import NotDispatched, progress, waiting, write_result
+from .interaction import NotDispatched, command_result, progress, waiting
 from .tools import Tool, tool_map
 from .tools.edits import confirm
+from .tools.execution import command_approval, unavailable
 from .tools.filesystem import chat_definitions
 from .tools.review import review_tools
 from .workspace import Workspace, WorkspaceError
@@ -58,6 +59,8 @@ def approve_proposal(name, proposal, approve=None):
 def open_channel(settings, model, credentials):
     timeout = getattr(model, "timeout_seconds", 180)
     if settings.command:
+        if settings.host_workspace.resolve(strict=True).parts != settings.host_workspace.parts:
+            raise WorkspaceError("Worker host workspace changed. Restart before continuing.")
         return configured_channel(settings, timeout, credentials)
     command = ssh_command(settings, getattr(model, "connect_timeout_seconds", 10))
     return Channel(command, timeout, credentials)
@@ -86,15 +89,20 @@ class Worker:
         self.request = {"workspace": settings.workspace, "access": settings.access,
                         "interactive": approve is not None or terminal,
                         "base": base, "head": head, "merge_base": merge_base}
+        self.merge_commands = merge_commands
         if merge_commands is not None:
-            self.request["merge_commands"] = merge_commands
-        if chat and base is None:
-            policy = settings.execution.get("approval")
-            if policy == "never" or (policy == "always" and (approve_command is not None or terminal)):
-                self.request["execution"] = settings.execution
-            elif policy == "always":
-                progress("Command tool unavailable. Approval requires interactive input and stderr.")
-        self.payload = archive(merge=merge_commands is not None, execution="execution" in self.request)
+            self.request["merge_commands"] = {name: execution.fields(c) for name, c in merge_commands.items()}
+        self.chat = chat and base is None
+        if self.chat:
+            approval = command_approval(approve_command)
+            # Only the worker can resolve the configured grants against its workspace.
+            may_rewrite = settings.access.get("write_approval") == "never" and settings.access.get("writable_dirs")
+            commands = {name: execution.fields(c) for name, c in settings.commands.get("chat", {}).items()
+                        if not unavailable(c, approval) and name not in settings.unavailable_commands
+                        and (not c["writes"] or may_rewrite)}
+            if commands:
+                self.request["chat_commands"] = commands
+        self.payload = archive(merge=merge_commands is not None, execution="chat_commands" in self.request)
         self.channel = None
         self.identity = None
         self.uncertain = None
@@ -111,6 +119,11 @@ class Worker:
 
     def start(self, retry=""):
         try:
+            for key in ("chat_commands", "merge_commands"):
+                for name, command in self.request.get(key, {}).items():
+                    preview = [name, command.get("argv")]
+                    if redact(preview, self.secrets) != preview:
+                        raise ValueError("Cannot send a configured credential to the worker.")
             target = (self.destination(self.settings.workspace) if self.settings.command
                       else redact(self.settings.host, self.secrets))
             with waiting(retry or f"Connecting to {target}", keep=bool(retry)):
@@ -137,9 +150,16 @@ class Worker:
             # Reconnect using the resolved IDs, even if branch names moved.
             identity = {k: ready[k] for k in ("workspace", "windows", "readable", "writable",
                                               "tools", "base", "head")}
+            workspace = self.workspace(ready)
+            for key in ("chat_commands", "merge_commands"):
+                expected = self.request.get(key, {})
+                if key == "chat_commands" and not workspace.access.allows_command_rewrites:
+                    expected = {n: c for n, c in expected.items() if not c["writes"]}
+                if ready.get(key, {}) != expected:
+                    raise WorkspaceError("Unexpected worker command definitions. Restart before continuing.")
+                identity[key] = ready.get(key, {})
             if self.identity is not None and identity != self.identity:
                 raise WorkspaceError("Remote workspace changed. Restart before continuing.")
-            workspace = self.workspace(ready)
             version = ready["python"]
             if not isinstance(version, list) or len(version) != 3 or any(type(n) is not int for n in version):
                 raise ValueError
@@ -161,15 +181,12 @@ class Worker:
                         history_days=self.settings.history_days, worker_identity=self.settings.host)
         if self.request["base"] is None:
             definitions = tool_map(chat_definitions())
-            if "execution" in self.request:
-                from .tools.execution import RunCommand
-                definitions["run_command"] = RunCommand(windows=ready["windows"])
         else:
             definitions = review_tools()
         tools = []
         for name in ready["tools"]:
             definition = definitions[name]
-            if definition.writes and name != "run_command" and (
+            if definition.writes and (
                     not access.writable or access.write_approval == "disabled"
                     or (access.write_approval == "always" and not self.request["interactive"])):
                 raise WorkspaceError("Unexpected write tool in workspace response.")
@@ -207,38 +224,34 @@ class Worker:
         yield
         self.uncertain = self._writer = None
 
-    def run_command(self, arguments):
+    def run_command(self, name):
         """One dispatch, authorized on the controller, with whole-workspace effects."""
-        from .tools.execution import confirm_command
-        execution = self.request["execution"]
+        self.require_known()
         channel = self.ensure_channel()
-        if execution["approval"] == "always":
-            label = self.destination(self.identity["workspace"], approval=True)
-            if not (self.approve_command or confirm_command)(
-                    label, arguments["directory"], arguments["command"]):
-                return "User declined command."
+        command = self.identity["chat_commands"].get(name)
+        if not command:
+            raise ValueError("Worker command unavailable.")
         timeout = channel.timeout
         dispatched = False
         try:
             # Clear the live footer before reporting an outcome. A stop while
             # entering the wait has not yet reached the worker.
-            with waiting("Running worker command"):
-                channel.timeout = max(timeout, execution["timeout_seconds"] + 10)
+            with waiting(f"Running {name}"):
+                channel.timeout = max(timeout, command["timeout_seconds"] + 10)
                 dispatched = True
-                reply = channel.exchange({"tool": "run_command", "arguments": arguments})
+                reply = channel.exchange({"chat_command": name})
             if isinstance(reply.get("error"), str):
-                raise ValueError(reply["error"])
-            if isinstance(reply.get("timeout"), str):
-                warning = redact(reply["timeout"], self.secrets)
-                dispatched = False  # The timeout is definitive even if cleanup is interrupted.
-                self._end_command(warning)
-                raise WorkspaceError(warning)
-            result = reply.get("result")
-            if (not isinstance(result, dict) or result.get("status") not in ("passed", "failed", "launch_error")
-                    or type(result.get("truncated")) is not bool or not isinstance(result.get("output"), str)
-                    or "returncode" not in result or type(result["returncode"]) not in (int, type(None))):
-                raise Disconnected("Invalid command result.")
-            return json.dumps(result)
+                raise ValueError(redact(reply["error"], self.secrets))
+            try:
+                result = execution.validate_result(reply.get("result"))
+            except ValueError as error:
+                raise Disconnected("Invalid command result.") from error
+            if result["status"] in ("timeout", "cancelled"):
+                dispatched = False
+                self.close(failed=True)
+                if result["status"] == "cancelled":
+                    raise WorkspaceError(f"{name} cancelled. Inspect the workspace before retrying.")
+            return result
         except NotDispatched:
             if channel.interrupted:
                 self.close(failed=True)
@@ -246,7 +259,7 @@ class Worker:
         except (Disconnected, OSError, KeyboardInterrupt) as error:
             if not dispatched:
                 raise
-            warning = "Command outcome uncertain. Inspect the workspace before retrying."
+            warning = f"Command outcome unknown for {name}. Inspect the workspace before retrying."
             self._end_command(warning, interrupted=isinstance(error, KeyboardInterrupt))
             if isinstance(error, KeyboardInterrupt):
                 raise
@@ -260,13 +273,13 @@ class Worker:
         report = self.approve_command is not None or interrupted
         try:
             if report:
-                write_result(warning)
+                command_result(warning, "unknown")
         finally:
             try:
                 self.close(failed=True)
             except KeyboardInterrupt:
                 if not report:
-                    write_result(warning)
+                    command_result(warning, "unknown")
                 raise
 
     def require_known(self):
@@ -278,8 +291,6 @@ class Worker:
     def execute(self, tool, arguments):
         if tool.writes:
             self.require_known()
-        if tool.name == "run_command":
-            return self.run_command(arguments)
         with self.verifying(arguments["path"] if tool.name == "read_file" else None):
             return self._execute(tool, arguments)
 

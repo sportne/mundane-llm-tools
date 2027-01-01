@@ -114,6 +114,15 @@ def write_result(text, *, failed=False):
         output.write_result(text, failed=failed)
 
 
+def command_result(text, status):
+    """Keep command outcomes separate from file changes, including after Stop."""
+    report = getattr(_output.get(), "command_result", None)
+    if report:
+        report(text, status)
+    else:
+        write_result(text)
+
+
 def tool_started(name, message, *, writes):
     output = _output.get()
     output.tool_started(name, message)

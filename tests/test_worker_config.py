@@ -43,21 +43,21 @@ class WorkerConfigTests(unittest.TestCase):
                 remote = load(parse_args(args + ["--worker", "--workspace", "C:/my project"]))[1]
                 self.assertEqual(remote.host, "fixture")
                 self.assertEqual(remote.workspace, "C:/my project")
-                self.assertEqual(remote.execution, {})
+                self.assertEqual(remote.commands, {})
 
     def test_workspace_identity_and_policy(self):
         text = (COMMAND + 'command=["start", "{workspace}", "{id}"]\ncleanup=["stop", "{id}"]\n'
-                '[worker.execution]\napproval="never"\n')
+                '[commands.inspect_project]\ndescription="Inspect project"\nargv=["inspect"]\nchat="ask"\n')
         worker = self.settings(text)
         self.assertEqual(worker.host_workspace, self.project)
         self.assertEqual(worker.workspace, "/workspace")
         self.assertIn(self.project.name, worker.display_host)
-        self.assertEqual(worker.execution, dict(approval="never", timeout_seconds=120, output_limit=16000))
+        self.assertEqual(worker.commands["chat"]["inspect_project"]["permission"], "ask")
         self.assertEqual(worker.host, self.settings(text, "--workspace", ".").host)
         self.assertNotEqual(worker.host, self.settings(text.replace("start", "other")).host)
         (self.root / "another").mkdir()
         self.assertNotEqual(worker.host, self.settings(text, "--workspace", "../another").host)
-        self.assertEqual(self.settings(SSH + '[worker.execution]\napproval="always"').execution["approval"], "always")
+        self.assertEqual(self.settings(SSH).commands, {})
 
     def test_legacy_ssh_guidance(self):
         self.config.write_text(MODEL + '[ssh]\nhost="fixture"\n')
@@ -99,7 +99,7 @@ class WorkerConfigTests(unittest.TestCase):
             load(parse_args(["chat", "--worker", "--config", str(path)]))
         trusted = self.settings(SSH)
         self.assertEqual(trusted.host, "fixture")
-        self.assertFalse(trusted.execution)
+        self.assertFalse(trusted.commands)
 
     def test_doctor_and_workflows_use_selected_worker(self):
         # Forward stdin and stdout directly to the real bootstrap on this machine.

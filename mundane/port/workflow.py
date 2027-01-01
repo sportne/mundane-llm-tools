@@ -6,10 +6,19 @@ from ..agent import run_turn, system_message
 from ..client import Client, ContextTooLarge
 from ..prompts import PORT_CHANGE, PORT_REVIEW
 from ..interaction import progress, show_answer
+from ..tools import ProjectCommand, tool_map
 from . import checks, planning
-from .changes import RunCheck, SaveTarget, observe, recover
+from .changes import SaveTarget, observe, recover
 from .questions import Prompt
 from .submissions import SubmitConversion, SubmitPlan, SubmitReview, review_text
+from .tools import read_tools
+
+
+def validate_commands(names):
+    """Check the complete registry before permissions or stage filters hide a collision."""
+    commands = (ProjectCommand(name, "", None) for name in names)
+    tool_map([*read_tools("conversion").values(), SaveTarget, checks.ReadCheckOutput,
+              SubmitPlan, SubmitReview, SubmitConversion, *commands])
 
 
 def choose(ask, prompt, options):
@@ -24,7 +33,7 @@ class Workflow:
     """Resume from saved component states with a fresh conversation per stage.
 
     A successful conversion advances to review. A component is complete
-    when review finds no issues and its targets exist. Build and test
+    when review finds no issues and its targets exist. Verification
     results are tracked separately for each destination revision.
     """
 
@@ -45,29 +54,36 @@ class Workflow:
         record, state = self.record, self.state
         self.host.stage(stage)
         workspace = record.workspace
-        tools = workspace.tools.copy()
+        definitions = list(workspace.tools.values())
         client = self.client
         if stage == "review" and self.review_model:
             if not self.reviewer:
                 self.reviewer = Client(self.review_model, client.diagnostics, budget=client.budget)
             client = self.reviewer
         secrets = client.diagnostics.secrets
-        if save:
-            tools[save.name] = save
-            if self.host.commands:
-                tools["run_check"] = RunCheck(record, self.host, self.ask, secrets=secrets)
-        # With no configured commands, baseline can contain only unrun placeholders.
-        if stage in ("conversion", "repair") and (
-                self.host.commands or state.get("checks") or
-                any(r["status"] != "unrun" or r["output"] for r in state.get("baseline", {}).values())):
-            tools["read_check_output"] = checks.ReadCheckOutput(record, self.host, secrets)
         if stage == "planning":
             submission = SubmitPlan(record)
         elif stage == "review":
             submission = SubmitReview()
-        else:
+        elif stage in ("conversion", "repair"):
             submission = SubmitConversion()
-        tools[submission.name] = submission
+            if save:
+                definitions.append(save)
+
+            def run(name):
+                return checks.run(record, self.host, name, self.ask, secrets=secrets)
+
+            for name, command in self.host.commands.items():
+                if checks.restriction(record, command):
+                    continue
+                if state.get("mode") == "unattended" and checks.denial(record, self.host, name, command, None):
+                    continue
+                definitions.append(ProjectCommand(name, command["description"], run))
+            if self.host.commands or state.get("checks") or state.get("baseline"):
+                definitions.append(checks.ReadCheckOutput(record, self.host, secrets))
+        else:
+            raise ValueError(f"No model turn for stage {stage!r}.")
+        tools = tool_map([*definitions, submission])
         access = workspace.access
         scope = {"source": record.source.relative_to(access.workspace).as_posix(),
                  "destination": record.target.relative_to(access.workspace).as_posix(),
@@ -108,7 +124,6 @@ class Workflow:
         if mode == "unattended":
             checks.approve(self.record, self.host, self.ask)
         state["approved"] = True
-        self.record.save()
         return True
 
     def change(self, item, request, stage="conversion"):
@@ -339,6 +354,7 @@ class Workflow:
                 return
             if not self.approve():
                 return
+            self.record.save()
         elif dry_run:
             show_answer(planning.display(self.record))
             return

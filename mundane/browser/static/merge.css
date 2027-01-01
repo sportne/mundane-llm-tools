@@ -61,6 +61,7 @@
 #mergeConfirm { border-radius: 12px; border: 1px solid var(--line); min-width: 0; background: var(--surface) }
 #mergeRuns pre, #mergeConfirm pre, #mergeIdentity p { white-space: pre-wrap; font-size: 13px; max-height: 26vh; overflow: auto }
 #mergeEdit, #mergeChecks { margin-top: 18px; border-top: 1px solid var(--line); font-size: 14px }
+#mergeCommands small { width: 100%; overflow-wrap: anywhere }
 #mergePolicy, #mergeIdentity, #mergeRuns small { color: var(--muted); font-size: 13px }
 #mergeProposal .patch { max-height: max(180px, 40vh); border: 1px solid var(--line); border-radius: 8px }
 #mergeProposal h3 { margin: 0 }

@@ -17,6 +17,7 @@ from mundane.merge.remote import RemoteFiles
 from mundane.remote_worker import Worker
 from mundane.worker_transport import Disconnected, encode
 from mundane.workspace import WorkspaceError
+from port_case import command as definition
 from scratch import scratch_workspace
 from test_ssh import LOCAL, MODEL, settings
 
@@ -26,7 +27,7 @@ class MergeTransport(unittest.TestCase):
         self.root = self.enterContext(scratch_workspace())
         self.enterContext(redirect_stderr(io.StringIO()))
         self.enterContext(patch("mundane.remote_worker.ssh_command", return_value=LOCAL))
-        commands = checks({"verify": [sys.executable, "-I", "-c", "print('ok')"]})
+        commands = checks({"verify": definition([sys.executable, "-I", "-c", "print('ok')"])})
         self.worker = self.enterContext(closing(Worker(settings(self.root), MODEL, None, None,
                                                         approve=self.fail, merge_commands=commands)))
         self.target = self.root / "target"
@@ -143,3 +144,10 @@ class MergeTransport(unittest.TestCase):
             with self.assertRaisesRegex(CheckNotStarted, "offline"):
                 changes.check(record, dict(name="verify"), Client(MODEL), files, lambda _: True, save)
         self.assertEqual(states, ["unknown", "not run"])
+
+    def test_changed_definition_cannot_run_an_earlier_pinned_check(self):
+        files = self.start()
+        files.commands["verify"]["argv"][-1] = "print('different')"
+        with patch.object(self.worker.channel, "exchange", side_effect=AssertionError):
+            with self.assertRaisesRegex(CheckNotStarted, "changed"):
+                files.check("verify", ".", str(self.root))

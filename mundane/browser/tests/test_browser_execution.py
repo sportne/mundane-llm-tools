@@ -2,41 +2,91 @@
 
 import sys
 import time
+from dataclasses import replace
 from unittest.mock import patch
 
 from test_browser import BrowserCase, Chat
+from port_case import command, python
 from mundane.config import WorkerSettings
+
+
+class LocalCommandTests(BrowserCase):
+    def setUp(self):
+        super().setUp()
+        self.log = self.root / "runs"
+        argv = python("with open('runs', 'a') as f: f.write('ran')")
+        commands = {"run_check": command(argv, permission="allow"), "unit": command(argv),
+                    "rewrite": command(argv, writes=True), "hidden": command(argv, permission="deny")}
+        access = replace(self.chat.context, commands={"chat": commands})
+        self.server.parallel = True
+        self.chat = self.server.chat = Chat(self.chat.client, access)
+        self.addCleanup(self.chat.session.reset)
+
+    def test_local_commands_are_not_file_editors_or_parallel_readers(self):
+        state = self.request()
+        self.assertEqual(state["chatCommands"], {"run_check": {"permission": "allow", "writes": False},
+                                                 "unit": {"permission": "ask", "writes": False}})
+        self.assertNotIn("hidden", str(state["chatCommands"]))
+        self.assertIn("write_approval", state["unavailableCommands"]["rewrite"])
+        self.assertNotIn("rewrite", state["availableTools"])
+        self.assertEqual(state["commandDirectory"], str(self.root))
+        self.assertEqual(state["writeTools"], [])
+        self.assertFalse(self.server.registry.can_overlap(self.chat, {"action": "chat"}))
+        key = self.request("/api/chats", {"action": "open"})["id"]
+        other = self.request(**{"X-Mundane-Chat": key})
+        self.assertEqual(other["chatCommands"], {})
+        self.assertNotIn("run_check", other["availableTools"])
+        self.assertNotIn("unit", other["availableTools"])
+
+    def test_allow_runs_once_and_unavailable_or_overridden_calls_never_run(self):
+        with patch.object(self.chat, "wait_reply", side_effect=AssertionError("Unexpected approval")):
+            for call, args in (("hidden", {}), ("rewrite", {}), ("unit", {"argv": []}), ("run_check", {})):
+                self.provider.steps.extend([dict(call=call, args=args), {"text": "Done"}])
+                self.submit()
+                self.chat.run_next()
+            self.assertEqual(self.log.read_text(), "ran")
+            receipt, = self.request()["turns"][-1]["writes"]
+            self.assertEqual(receipt["write"], "command")
+            self.assertIn("run_check · passed", receipt["text"])
+            self.action("tool", name="run_check", enabled=False)
+            self.provider.steps.extend([dict(call="run_check", args={}), {"text": "Done"}])
+            self.submit()
+            self.chat.run_next()
+            self.assertEqual(self.log.read_text(), "ran")
 
 
 class BrowserCommandTests(BrowserCase):
     def setUp(self):
         super().setUp()
+        self.argv = python("from pathlib import Path; Path('created.txt').touch()")
+        definitions = {"run_command": command(self.argv), "slow": command([sys.executable, "-I", "job.py"])}
         settings = WorkerSettings("command:test", "python", str(self.root), {"readable_dirs": []},
                                   self.root.parent / "config.toml", 0, host_workspace=self.root,
                                   command=(sys.executable, "-I", "-u", "-c", "import sys; exec(sys.argv[-1])"),
-                                  execution=dict(approval="always", timeout_seconds=10, output_limit=120))
+                                  commands={"chat": definitions})
         self.chat = self.server.chat = Chat(self.chat.client, settings)
         self.addCleanup(self.chat.remote.close)
         self.addCleanup(self.chat.session.reset)
 
     def test_command_approval_is_independent_of_edit_grants(self):
-        command = "echo test > created.txt"
         state = self.request()
         self.assertEqual(state["policy"], "disabled")
-        self.assertEqual(state["commandPolicy"], "always")
+        self.assertEqual(state["chatCommands"]["run_command"], {"permission": "ask", "writes": False})
         self.assertEqual(state["workerSource"], str(self.root))
         self.assertNotIn("run_command", state["writeTools"])
         path = self.root / "created.txt"
         for allow in (False, True):
             def decide(state, ids):
                 preview = state["approval"]
-                self.assertEqual(preview["command"], command)
+                self.assertEqual(preview["name"], "run_command")
+                self.assertEqual(preview["command"], dict(argv=self.argv, timeout_seconds=180,
+                                                         output_limit=12000, writes=False))
                 self.assertIn(str(self.root.name), preview["destination"])
-                self.assertEqual(preview["directory"], ".")
+                self.assertEqual(preview["directory"], str(self.root))
                 self.assertFalse(path.exists())
                 self.request("/api/approval", dict(ids, approved=allow), status=202)
                 self.request("/api/approval", dict(ids, approved=allow), status=409)
-            self.provider.steps.extend([dict(call="run_command", args=dict(command=command)), {"text": "Done"}])
+            self.provider.steps.extend([dict(call="run_command", args={}), {"text": "Done"}])
             self.submit()
             state = self.respond([decide])
             self.assertEqual(path.exists(), allow)
@@ -47,45 +97,44 @@ class BrowserCommandTests(BrowserCase):
         self.assertEqual(state["roots"], [])
         self.assertEqual(state["writable"], [])
         self.assertFalse(self.request("/api/chats")["chats"][0]["readonly"])
-        description = state["descriptions"]["run_command"]
-        self.assertIn("read and change files", description)
-        self.assertIn("Output goes to the model", description)
+        self.assertEqual(state["descriptions"]["run_command"], "Run a project check.")
         for enabled in (False, True):
-            state = self.action("tool", name="run_command", enabled=enabled)
-            self.assertEqual(state["commandPolicy"], "always" if enabled else "disabled")
+            state = self.action("tool", names=["run_command", "slow"], enabled=enabled)
+            self.assertEqual("run_command" in state["tools"], enabled)
             self.assertEqual(self.request("/api/chats")["chats"][0]["readonly"], not enabled)
 
     def test_masked_command_never_reaches_preview(self):
-        self.chat.client.diagnostics.add_secret("private-string")
-        self.provider.steps.extend([dict(call="run_command", args=dict(command="echo private-string")), {"echo": True}])
+        self.chat.client.diagnostics.add_secret("created.txt")
+        self.provider.steps.extend([dict(call="run_command", args={}), {"echo": True}])
         self.submit()
         self.chat.run_next()
         state = self.request()
-        self.assertNotIn("private-string", str(state))
+        self.assertNotIn("created.txt", str(state))
         self.assertIn("configured credential", state["turns"][-1]["answer"])
 
     def test_stop_before_approval_has_no_uncertain_receipt(self):
-        self.provider.steps.append(dict(call="run_command", args=dict(command="echo test > marker")))
+        self.provider.steps.append(dict(call="run_command", args={}))
         self.submit()
         state = self.respond([None])
-        self.assertFalse((self.root / "marker").exists())
+        self.assertFalse((self.root / "created.txt").exists())
         self.assertEqual(state["turns"][-1]["writes"], [])
 
     def test_stop_during_timeout_cleanup_retains_command_warning(self):
         channel = self.chat.remote.channel
-        warning = "Command timed out. Files may have changed."
-        self.provider.steps.append(dict(call="run_command", args=dict(command="echo test")))
+        timeout = dict(status="timeout", returncode=None, seconds=180, output="", truncated=False)
+        self.provider.steps.append(dict(call="run_command", args={}))
 
         def approve(state, ids):
             self.request("/api/approval", dict(ids, approved=True), status=202)
 
-        with (patch.object(channel, "exchange", return_value={"timeout": warning}),
+        with (patch.object(channel, "exchange", return_value={"result": timeout}),
               patch.object(channel, "force_cleanup", side_effect=self.chat.stop.set)):
             self.submit()
             state = self.respond([approve])
         turn = state["turns"][-1]
         self.assertIn("Stopped", turn["error"])
-        self.assertEqual([item["text"] for item in turn["writes"]], [warning])
+        self.assertEqual([item["write"] for item in turn["writes"]], ["commandFailed"])
+        self.assertIn("timeout", turn["writes"][0]["text"])
 
     def test_stop_after_dispatch_preserves_uncertainty_and_cleanup_warning(self):
         channel = self.chat.remote.channel
@@ -93,7 +142,6 @@ class BrowserCommandTests(BrowserCase):
         (self.root / "job.py").write_text(
             "import pathlib, time\npathlib.Path('started').touch()\ntime.sleep(1.5)\n"
             "pathlib.Path('late').touch()\n")
-        command = f'"{sys.executable}" -I job.py'
 
         def approve_then_stop(state, ids):
             self.request("/api/approval", dict(ids, approved=True), status=202)
@@ -103,13 +151,13 @@ class BrowserCommandTests(BrowserCase):
                 time.sleep(0.01)
             self.request("/api/cancel", {"id": ids["turn"]}, status=202)
 
-        self.provider.steps.append(dict(call="run_command", args=dict(command=command)))
+        self.provider.steps.append(dict(call="slow", args={}))
         self.submit()
         state = self.respond([approve_then_stop])
         turn = state["turns"][-1]
         self.assertIn("Stopped", turn["error"])
         self.assertCountEqual([item["write"] for item in turn["writes"]], ["commandFailed", "cleanup"])
-        self.assertIn("Command outcome uncertain", str(turn["writes"]))
+        self.assertIn("Command outcome unknown", str(turn["writes"]))
         warning = f"Worker {channel.run_id} cleanup"
         self.assertIn(warning, str(state["activity"]["events"]))
         self.assertIsNone(self.chat.remote.channel)

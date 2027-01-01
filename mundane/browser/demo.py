@@ -376,7 +376,7 @@ def main():
             record.save()
             sample = details(record)
         if args.port:
-            chat = Dashboard(client, host, {})
+            chat = Dashboard(client, host)
         else:
             # Chat edits a separate copy so it cannot change the scripted migration's source.
             for name in ("stock.py", "test_stock.py"):
@@ -385,7 +385,7 @@ def main():
             seed(access)
             from ..tools.jira import TOOLS
             jira = DemoJira()
-            chat = Chat(client, access, extra_tools=[tool(jira) for tool in TOOLS], migrations=(host, {}))
+            chat = Chat(client, access, extra_tools=[tool(jira) for tool in TOOLS], migrations=(host,))
             chat.info.update(simulated=True, demoGit=has_git)
         chat.info.update(demo=True, migration=sample)
         chat.diagnostics.verbose = args.verbose

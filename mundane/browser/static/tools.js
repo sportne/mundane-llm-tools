@@ -1,4 +1,4 @@
-import { commandAccess } from "./approval.js";
+import { commandAccess, commandIntent, commandScope, immediateCommands } from "./approval.js";
 import { element } from "./format.js";
 import { guardAction, queueLabel } from "./live.js";
 
@@ -25,6 +25,7 @@ function draw() {
   groups.replaceChildren();
   const services = Object.entries(state.services);
   const available = state.availableTools || state.tools;
+  const commands = Object.keys(state.chatCommands || {});
   $("#writeWarning").hidden = state.configuredPolicy !== "never" || !state.writeTools?.length;
   const remote = new Set(services.flatMap(([, service]) => service.tools));
   function group(label, tools, key, service) {
@@ -34,6 +35,13 @@ function draw() {
     const section = element("section");
     const heading = element("h3", label);
     section.append(heading);
+    if (tools === commands) {
+      const scope = element("small", commandScope(state), "serviceHint");
+      const warning = element("small", commandAccess);
+      scope.id = "toolCommandScope";
+      warning.id = "toolCommandWarning";
+      section.append(scope, warning);
+    }
     if (service) {
       const status = checking !== key ? labels[service.status] || service.status :
         state.active.queued ? queueLabel(state.active) : "Checking…";
@@ -75,8 +83,14 @@ function draw() {
       const label = element("label");
       label.append(toggle, element("code", name));
       const description = element("span", state.descriptions[name]);
-      if (name === "run_command") description.append(element("small",
-        state.configuredCommandPolicy === "never" ? "Runs without approval" : "Asks before each command"));
+      description.id = "tool-description-" + name;
+      toggle.setAttribute("aria-describedby", description.id +
+        (tools === commands ? " toolCommandScope toolCommandWarning" : ""));
+      if (tools === commands) {
+        const cmd = state.chatCommands[name];
+        description.append(element("small", (cmd.permission === "allow" ? "Runs immediately" : "Asks each time") +
+          " · " + commandIntent(cmd)));
+      }
       else if (state.writeTools?.includes(name)) description.append(element("small", "Can write files"));
       row.append(label, description);
       section.append(row);
@@ -88,7 +102,17 @@ function draw() {
   }
   const agents = available.filter(t => ["spawn_agent", "followup_agent", "list_agents", "close_agent"].includes(t));
   group(state.workerSource ? "Worker workspace" : state.host ? "SSH workspace" : "Workspace",
-    available.filter(t => !remote.has(t) && !agents.includes(t) && t !== "search_history"));
+    available.filter(t => !remote.has(t) && !agents.includes(t) && t !== "search_history" && !commands.includes(t)));
+  group("Project commands", commands);
+  const unavailable = element("section");
+  unavailable.append(element("h3", "Unavailable project commands"));
+  for (const [name, reason] of Object.entries(state.unavailableCommands || {})) {
+    const note = name + " · " + reason;
+    if (("unavailable project commands " + note.toLowerCase()).includes(query)) {
+      unavailable.append(element("small", note, "serviceHint"));
+    }
+  }
+  if (unavailable.childElementCount > 1) groups.append(unavailable);
   if (agents.length) group("Agents", agents);
   if (available.includes("search_history")) group("Session history", ["search_history"]);
   if (!groups.childElementCount) groups.append(element("p", "No tools match your filter."));
@@ -105,20 +129,21 @@ function visibleTools() {
 
 function change(targets, enabled, control) {
   const writers = targets.filter(name => state.writeTools?.includes(name) && !state.tools.includes(name));
-  const command = targets.includes("run_command") && !state.tools.includes("run_command") &&
-    state.configuredCommandPolicy === "never";
+  const immediate = immediateCommands(state, targets).filter(name => !state.tools.includes(name));
   const {chatId, revision} = state;
   const apply = () => {
     if (chatId !== state.chatId || revision !== state.revision || locked || state.active) return;
     restoreFocus = control;
     action("tool", {names: targets, enabled});
   };
-  if (!enabled || (!command && (state.configuredPolicy !== "never" || !writers.length))) return apply();
+  if (!enabled || (!immediate.length && (state.configuredPolicy !== "never" || !writers.length))) return apply();
   lockButtons();
-  $("#writerTitle").textContent = command ? "Enable automatic commands?" : "Enable automatic writes?";
-  $("#allowWriters").textContent = command ? "Enable selected tools" : "Enable automatic writes";
-  $("#writerInfo").textContent = (command ?
-    "run_command can run arbitrary commands without asking. " + commandAccess + " " : "") +
+  $("#writerTitle").textContent = immediate.length ? "Enable automatic commands?" : "Enable automatic writes?";
+  $("#allowWriters").textContent = immediate.length ? "Enable selected tools" : "Enable automatic writes";
+  const rewrites = immediate.filter(name => state.chatCommands[name].writes);
+  $("#writerInfo").textContent = (immediate.length ?
+    "Runs immediately · " + immediate.join(", ") + ". " + commandScope(state) + ". " +
+    (rewrites.length ? "Rewrites source files · " + rewrites.join(", ") + ". " : "") + commandAccess + " " : "") +
     (state.configuredPolicy === "never" && writers.length ? writers.join(", ") +
       " can change files in permitted directories without asking. " : "") + "This applies to this chat across tabs.";
   $("#cancelWriters").onclick = () => writerDialog.close();

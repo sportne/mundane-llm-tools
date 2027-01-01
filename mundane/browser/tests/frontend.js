@@ -14,6 +14,10 @@ function check(value, label) {
   results.push("PASS  " + label);
 }
 
+function description(control) {
+  return control.getAttribute("aria-describedby").split(" ").map(id => document.getElementById(id).textContent).join(" ");
+}
+
 function checkNotice(panel, tab) {
   const notice = $("#aiNotice");
   check(document.querySelectorAll("#aiNotice").length === 1 &&
@@ -89,7 +93,8 @@ async function copyFolder(expected, denied = false) {
 async function commandApprovals() {
   const sent = [];
   function render(id) {
-    showProposal({id, turn: 1, command: "echo " + id, destination: "Worker /workspace", directory: "src"},
+    showProposal({id, turn: 1, name: id, command: {argv: ["echo", id], timeout_seconds: 30, output_limit: 1024},
+      destination: "Worker /workspace", directory: "src"},
       (path, body) => sent.push({path, ...body}));
     approvalControls(true, false);
   }
@@ -130,12 +135,14 @@ async function sessions() {
     name: "Fixture", workspace: ".", roots: ["."], writable: [], policy: "disabled",
     setupWarnings: ["Using the local workspace. Pass --worker for the remote workspace.", "Check <test>."],
     sessionRoot: "C:\\Chat data\\sessions\\",
-    tools: ["read_file", "edit_file"], availableTools: ["read_file", "edit_file", "run_command"], writeTools: ["edit_file"],
-    descriptions: {read_file: "Read a file", edit_file: "Edit a file", run_command: "Run a command"},
-    configuredPolicy: "never", configuredCommandPolicy: "never", commandPolicy: "disabled",
+    tools: ["read_file", "edit_file"], availableTools: ["read_file", "edit_file", "lint", "format", "suite"], writeTools: ["edit_file"],
+    descriptions: {read_file: "Read a file", edit_file: "Edit a file", lint: "Check style", format: "Fix style", suite: "Run tests"},
+    configuredPolicy: "never", commandHost: "Local", commandDirectory: "/project",
+    chatCommands: {lint: {permission: "allow"}, format: {permission: "allow", writes: true}, suite: {permission: "ask"}},
+    unavailableCommands: {compile: "Select the trusted workspace."},
     services: {jira: {tools: [], status: "unchecked"}, gitlab: {tools: [], status: "missing"}},
     sessions: [], model: "Offline", defaultModel: "Offline", primaryRevision: 0,
-    withPort: true, withMerge: true, commands: ["build"], migrations: [], execution: "always",
+    withPort: true, withMerge: true, commands: {build: {permission: "ask"}}, baseline: ["build"], migrations: [],
     translator: "Helper", defaultTranslator: "Helper", delegated: true, canDelegate: true, window: 1000, used: 0,
     revision: 0, conversation: 0, turns: [], pageSize: 24, activity: null
   };
@@ -182,7 +189,6 @@ async function sessions() {
       } else if (action === "tool") {
         state.tools = state.availableTools.filter(id => (names || [name]).includes(id) ? enabled : state.tools.includes(id));
         state.policy = state.tools.includes("edit_file") ? "never" : "disabled";
-        state.commandPolicy = state.tools.includes("run_command") ? state.configuredCommandPolicy : "disabled";
         state.writable = state.policy === "never" ? ["."] : [];
         state.result = {id: ++state.revision, action};
       } else if (action === "delegation") {
@@ -261,12 +267,12 @@ async function sessions() {
     "Automatic write warnings preserve the unsent draft indicator");
   const explainsCommands = text => text.includes("read and change files") && text.includes("outside file grants") &&
     text.includes("to the model");
-  permissions({...state, roots: [], commandPolicy: "always"});
+  permissions({...state, roots: [], tools: ["suite"]});
   check($("#policy").textContent === "Ask before running" && $("#roots").textContent.includes("No readable roots") &&
     $("#rootCount").textContent === "0" && !$("#commandAccess").hidden && explainsCommands($("#commandAccess").textContent),
-    "A worker without file grants still discloses shell access");
-  const command = "echo '<tag>'\necho second";
-  const preview = {id: "cmd", turn: 1, command, destination: "Worker /workspace", directory: "src"};
+    "A worker without file grants still discloses project commands");
+  const command = {argv: ["echo", "<tag>", "second\nline"], writes: true, timeout_seconds: 79, output_limit: 512};
+  const preview = {id: "cmd", turn: 1, name: "format", command, destination: "Worker /workspace", directory: "src"};
   let reply, guidance;
   $("#diff").addEventListener("focus", () => { guidance = $("#approvalInfo").textContent; }, {once: true});
   showProposal(preview, (path, body) => { reply = body; });
@@ -275,8 +281,9 @@ async function sessions() {
   approvalControls(true, false);
   check($("#approval").open && $("#editPath").textContent.includes("/workspace") &&
     $("#approval").getAttribute("aria-describedby").split(" ").includes("editType") &&
-    $("#editType").textContent.includes("src") && $("#diff pre").textContent === command &&
-    !$("#diff tag") && !$("#approval .diffModes button") && $("#approveEdit").textContent.includes("Run command"),
+    ["src", "79 s", "512 bytes", "Rewrites source files"].every(v => $("#editType").textContent.includes(v)) &&
+    $("#diff pre").textContent === JSON.stringify(command.argv) && $("#approvalTitle").textContent.includes("format") &&
+    !$("#diff tag") && !$("#approval .diffModes button") && $("#approveEdit").textContent.includes("Run once"),
     "Preview exact worker command as plain text, with target and directory");
   $("#hideEdit").click();
   $("#reviewEdit").click();
@@ -616,7 +623,15 @@ async function sessions() {
   await until(() => $("#toolBadge").textContent === "0" && !$("#enableTools").disabled);
   filterTools("");
   $("#enableTools").click();
-  check($("#writerDialog").open && $("#writerInfo").textContent.includes("edit_file"), "Name automatic writers before bulk activation");
+  check($("#writerDialog").open && ["edit_file", "lint", "format", "/project", "Rewrites source"].every(
+    v => $("#writerInfo").textContent.includes(v)) && !$("#writerInfo").textContent.includes("suite"),
+    "Name all automatic writers and commands before bulk activation");
+  check(["Project commands", "Check style", "Asks each time", "Runs immediately", "Rewrites source files",
+    "Unavailable project commands", "Select the trusted workspace."].every(v => $("#toolGroups").textContent.includes(v)) &&
+    !$("#toolGroups [data-tool=compile]"), "Display per-command permissions and separate unavailable commands");
+  const formatHelp = description($("#toolGroups [data-tool=format]"));
+  check(["Fix style", "/project", "Runs immediately", "Rewrites source files", "outside file grants"].every(
+    text => formatHelp.includes(text)), "Command toggles announce scope, description, permission and rewrite intent");
   $("#cancelWriters").click();
   check(!state.tools.length, "Cancelling writer activation leaves all tools disabled");
   $("#toolGroups [data-tool=edit_file]").click();
@@ -629,20 +644,24 @@ async function sessions() {
   writer.click();
   await until(() => !$(".badge").classList.contains("automatic"));
   check(document.activeElement === writer, "Keyboard focus returns to the updated tool");
-  check($("#policy").textContent === "Read only" && !$(".hint").classList.contains("automatic"),
+  check($("#policy").textContent === "File tools read only" && !$(".hint").classList.contains("automatic"),
     "Disabling the last write tool restores read-only indicators");
-  const shell = $("#toolGroups [data-tool=run_command]");
-  shell.click();
+  const lint = $("#toolGroups [data-tool=lint]");
+  lint.click();
   check($("#writerDialog").open && explainsCommands($("#writerInfo").textContent),
     "Enabling automatic commands explains worker access and output sharing");
   $("#allowWriters").click();
-  await until(() => $("#policy").textContent === "Automatic commands" && !shell.disabled);
+  await until(() => $("#policy").textContent === "1 automatic" && !lint.disabled);
   check(!$("#commandAccess").hidden && explainsCommands($("#commandAccess").textContent) &&
     explainsCommands($("#composerHint").textContent), "Command access is visible with read-only file tools");
-  shell.click();
-  await until(() => $("#policy").textContent === "Read only");
+  $("#toolGroups [data-tool=suite]").click();
+  await until(() => $("#policy").textContent === "1 automatic · 1 ask" && !lint.disabled);
+  check($("#composerHint").textContent.includes("lint") && !$("#composerHint").textContent.includes("suite"),
+    "The composer identifies only the enabled immediate commands");
+  $("#disableTools").click();
+  await until(() => $("#policy").textContent === "File tools read only");
   check($("#commandAccess").hidden && !$("#composerHint").textContent.includes("outside file grants") &&
-    $("#roots").textContent === ".", "Disabling commands clears shell guidance and retains file roots");
+    $("#roots").textContent === ".", "Disabling commands clears command guidance and retains file roots");
   $("#closeTools").click();
   const canvas = document.createElement("canvas");
   const png = await new Promise(resolve => canvas.toBlob(resolve));
@@ -745,7 +764,7 @@ async function sessions() {
   check(cancelled.id === job && $("#portStatus").textContent.includes("Migrations paused."),
     "Pause targets the migration shown in the banner");
   $("#chatTab").click();
-  check($("#port").hidden && input.value === "Chat draft" && $("#policy").textContent === "Read only" &&
+  check($("#port").hidden && input.value === "Chat draft" && $("#policy").textContent === "File tools read only" &&
     !$("#events").textContent.includes("Migrations"), "Chat keeps its draft, permissions and activity");
   state.active = {action: "port", id: ++state.revision, events: [], cancellable: true};
   await until(() => !$("#backgroundJob").hidden);
@@ -1987,7 +2006,8 @@ function exportsAndFormatting() {
 // kept the same expanded controls or replaced them with new ones.
 function migration() {
   const active = {id: 1, events: [{text: "Starting"}]};
-  const data = {workspace: ".", commands: [], migrations: [], active, model: "Fixture"};
+  const data = {workspace: ".", commands: {unit: {permission: "ask"}, lint: {permission: "allow"}},
+    baseline: ["lint", "unit"], migrations: [], active, model: "Fixture"};
   const first = {name: "Sample", components: [], approved: true, report: "Original",
     checks: [{name: "build", current: true, status: "passed", output: "Original output"}]};
   portPage({...data, migration: first});
@@ -2015,19 +2035,31 @@ function migration() {
   const complete = {...first, final: "complete", components: [part], checks: [
     {name: "build", current: true, status: "failed"}, first.checks[0],
     {name: "test", baseline: true, status: "passed"}, {name: "test", current: false, status: "passed"}]};
-  portPage({...data, active: null, commands: ["build", "test"], migration: complete});
+  complete.verification = [{name: "lint", status: "passed"},
+    {name: "unit", status: "unrun", reason: "Earlier result no longer applies."}];
+  portPage({...data, active: null, migration: complete});
   const summary = $("#migrationSummary");
-  check(summary.textContent.includes("Integration review complete") && summary.textContent.includes("Build · passed") &&
-    summary.textContent.includes("Test · not run") && summary.textContent.includes("Earlier result"),
-    "Only the latest current results verify completed work");
-  portPage({...data, migration: {...complete, checks: [
-    {name: "build", current: true, status: "unrun", reason: "Developer declined execution."}]}});
-  check(summary.textContent.includes("Developer declined execution.") && summary.textContent.includes("No configured command."),
+  check(summary.textContent.includes("Integration review complete") && summary.textContent.includes("lint · passed") &&
+    summary.textContent.includes("unit · not run") && summary.textContent.includes("Earlier result") &&
+    !summary.textContent.includes("build") && $("#migrationChecks").textContent.includes("build"),
+    "The report's verification rows are separate from historical checks");
+  portPage({...data, migration: {...complete, verification: [
+    {name: "lint", status: "unrun", reason: "Developer declined execution."}]}});
+  check(summary.textContent.includes("Developer declined execution.") && !summary.textContent.includes("unit"),
     "Unrun checks explain why next to integration status");
 
-  const plan = {...complete, approved: false, final: null, recommendations: [], gaps: ["Move stock before tests."]};
+  const plan = {...complete, target: "/target", approved: false, final: null, recommendations: [], gaps: ["Move stock before tests."]};
+  const resumedPlan = {...complete, baseline: ["unit", "lint"],
+    commandPolicy: {unit: "approved", lint: "Requires destination approval."}};
+  portPage({...data, migration: resumedPlan});
+  check(["unit → lint", "unit · Approved for this migration", "lint · Requires destination approval."].every(
+    text => $("#portScope").textContent.includes(text)), "Reopening a migration shows its saved order, grants and restrictions");
+  portPage({...data, migration: {...resumedPlan, baseline: []}});
+  check($("#portScope").textContent.includes("Baseline · None"), "An empty saved baseline stays empty");
   const prompt = {kind: "plan", id: "invalid", prompt: "Plan", errors: plan.gaps};
   portPage({...data, migration: plan, approval: prompt});
+  check(["Local · /target", "lint → unit", "unit · Asks for this migration", "lint · Runs immediately"].every(
+    v => $("#replyChoices").textContent.includes(v)), "Plan approval shows ordered baseline, permissions and actual destination");
   check($("#replyChoices .primary").disabled && $("#planErrors").textContent.includes(plan.gaps[0]),
     "Plan approval is disabled with the blocking reason");
   portPage({...data, approval: {...prompt, errors: [], id: "warning"}});
@@ -2108,7 +2140,7 @@ function migration() {
 
 function merge() {
   let request, answer, acceptedId = 1;
-  const state = {workspace: ".", model: "Demo", configuredPolicy: "always", mergePlans: [], mergeCommands: ["test"],
+  const state = {workspace: ".", model: "Demo", configuredPolicy: "always", mergePlans: [], mergeCommands: {unit: "allow", lint: "ask"},
     revision: 43, maxActionBytes: 256 * 1024};
   function update() {
     mergePage(state, (path, body, accepted) => {
@@ -2182,8 +2214,15 @@ function merge() {
   acceptedId = null;
   const item = {path: "a", target: "a", kind: "transfer", evidence: "<img src=x>", analysis: "<script>", status: "planned"};
   state.mergeRevision = 2;
-  state.merge = {id: "a".repeat(32), title: "Example", updated: 2, items: [item, {...item, path: "b"}]};
+  state.merge = {id: "a".repeat(32), title: "Example", updated: 2, directory: "/target", items: [item, {...item, path: "b"}]};
   update();
+  check(["Local · /target", "Run unit · Runs immediately", "Run lint · Asks first"].every(
+    v => $("#mergeCommands").textContent.includes(v)), "Merge displays the target and permission before running a check");
+  check([...document.querySelectorAll("#mergeCommands button")].every(button =>
+    description(button).includes("/target") && description(button).includes("outside file grants")),
+    "Merge check buttons announce the resolved directory and command scope");
+  $("#mergeCommands button").click();
+  check(request.action === "check" && request.name === "unit" && request.updated === 2, "Merge requests just the named check and plan version");
   check(!$("#mergeEvidence img") && !$("#mergeAdvice script") && $("#mergeEvidence").textContent.includes("<img"),
     "Untrusted merge evidence and analysis remain text");
   $("#mergeQuestion").value = "Why?";
@@ -2333,7 +2372,7 @@ function workflowCancellation() {
     const submit = (path, body) => sent.push({path, id: body.id});
     function render(id) {
       const active = {id, action, events: [], cancellable: true, startedAt: Date.now()};
-      const data = {active, workspace: ".", commands: [], migrations: []};
+      const data = {active, workspace: ".", commands: {}, migrations: []};
       page(data, null, submit);
       controls(data, false);
     }

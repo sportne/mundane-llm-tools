@@ -4,6 +4,8 @@
 :root.dark { --plus: #94deac; --minus: #ffaaa2; --add-bg: #19392c; --remove-bg: #462727 }
 .badge.automatic, .hint.automatic { color: var(--ink); font-weight: 600 }
 .badge.automatic { background: var(--tint) }
+#commandAccess { white-space: pre-line }
+#composerHint, #approvalTitle, #writerInfo { overflow-wrap: anywhere }
 #reviewEdit { display: flex; align-items: center; gap: 9px; margin: 9px auto 0; background: var(--tint); color: var(--ink); font-size: 14px; font-weight: 600; padding: 8px 14px }
 #approval { border: 1px solid var(--line); border-radius: 17px; padding: 0; width: min(850px, 94vw); max-width: none; max-height: 92dvh; background: var(--surface); color: var(--text); box-shadow: 0 18px 85px #13100948 }
 /* Only lay out the dialog when the browser has set its open attribute. The backdrop is

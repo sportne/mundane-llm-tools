@@ -83,12 +83,11 @@ linked worktree's external Git directory, will be inaccessible.
 
 ## Command access
 
-Try asking chat to run `python3 --version`. Check the command and directory
-before approving. The example asks before each command. To remove the tool,
-set `worker.execution.approval = "disabled"`. Only use `"never"` if you
-accept unattended execution.
+Try asking chat to run `python_version`. Check the fixed arguments
+and directory before approving. The example asks each time. To remove
+the tool, set `chat = "deny"` under `[commands.python_version]`.
 
-**Any approved shell can read, modify or delete the entire mount**, including
+**Project code can read, modify or delete the entire mount**, including
 hidden files and Git metadata. Keep secrets out. Inspect modified scripts and
 hooks before running them on the host. Docker's `--network none` limits the
 container to loopback. The host still sends tool results to the model and

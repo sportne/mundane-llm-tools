@@ -78,7 +78,7 @@ def check_overrides(settings, data, *, discover, command, service):
         if not discover:
             check_endpoint(settings.get("translator"), data.get("translator"), "api_key_env")
     services = settings.get("services")
-    if (command in ("chat", "services", "all") and isinstance(services, dict)
+    if (command in ("chat", "services", "all", "browser") and isinstance(services, dict)
             and isinstance(data.get("services"), dict)):
         for name, override in data["services"].items():
             if service is None or name == service:
@@ -128,13 +128,13 @@ def read_settings(explicit, *, discover, command, service=None):
             raise ValueError(f"Cannot read TOML configuration {source}. Check --config.") from None
         if command != "services" and not isinstance(data.get("access", {}), dict):
             raise ValueError(f"Invalid [access] settings in {source}.")
-        if command in ("chat", "all", "services") and not isinstance(data.get("services", {}), dict):
+        if command in ("chat", "all", "services", "browser") and not isinstance(data.get("services", {}), dict):
             raise ValueError(f"Invalid [services] settings in {source}.")
-        if command == "port" and not isinstance(data.get("port", {}), dict):
+        if command in ("port", "browser") and not isinstance(data.get("port", {}), dict):
             raise ValueError(f"Invalid [port] settings in {source}.")
         if config:
             check_overrides(settings, data, discover=discover, command=command, service=service)
-            if command == "port":
+            if command in ("port", "browser"):
                 check_endpoint(settings.get("port", {}).get("review_model"),
                                data.get("port", {}).get("review_model"), "api_key_env")
         merge(settings, data)
@@ -142,6 +142,12 @@ def read_settings(explicit, *, discover, command, service=None):
     if not config:
         locations = " or ".join(map(diagnostic_text, defaults))
         raise ValueError(f"No configuration found at {locations}. Check --config.")
+    worker = settings.get("worker")
+    if isinstance(worker, dict) and "execution" in worker:
+        raise ValueError("Replace [worker.execution] with named [commands.NAME] in a trusted --config.")
+    port = settings.get("port", {})
+    if isinstance(port, dict) and ("commands" in port or "execution_approval" in port):
+        raise ValueError("Replace port.commands and port.execution_approval with [commands.NAME] and port.baseline.")
     # Standalone configs keep their existing file-relative paths.
     base = launch
     if explicit and not any(p.exists() and config.samefile(p) for p in defaults):
@@ -210,7 +216,8 @@ class WorkerSettings:
     command: tuple[str, ...] = ()
     cleanup: tuple[str, ...] = ()
     host_workspace: Path | None = None
-    execution: dict = field(default_factory=dict)
+    commands: dict = field(default_factory=dict, repr=False)
+    unavailable_commands: dict = field(default_factory=dict, repr=False)
 
     @property
     def display_host(self):
@@ -234,21 +241,6 @@ def credential_values(names):
     return sorted({value for key in names if (value := os.getenv(key))}, key=len, reverse=True)
 
 
-def execution_settings(table):
-    if not isinstance(table, dict) or table.keys() - {"approval", "timeout_seconds", "output_limit"}:
-        raise ValueError("Use approval, timeout_seconds and output_limit in [worker.execution].")
-    approval = table.get("approval", "disabled")
-    timeout = table.get("timeout_seconds", 120)
-    limit = table.get("output_limit", 16000)
-    if approval not in ("disabled", "always", "never"):
-        raise ValueError("worker.execution.approval must be disabled, always or never.")
-    if type(timeout) is not int or not 1 <= timeout <= 86400:
-        raise ValueError("worker.execution.timeout_seconds must be an integer from 1 to 86400.")
-    if type(limit) is not int or not 1 <= limit <= 1_000_000:
-        raise ValueError("worker.execution.output_limit must be an integer from 1 to 1000000.")
-    return {} if approval == "disabled" else dict(approval=approval, timeout_seconds=timeout, output_limit=limit)
-
-
 def worker_argv(table, key):
     values = table.get(key)
     if not isinstance(values, list) or not values or any(
@@ -266,8 +258,8 @@ def worker_settings(args, data, access, config, days):
     kind = table.get("type")
     if kind not in ("ssh", "command"):
         raise ValueError("Set worker.type to ssh or command.")
-    allowed = {"type", "python", "workspace", "execution"}
-    allowed.update({"host"} if kind == "ssh" else {"command", "cleanup"})
+    allowed = {"type", "python", "workspace"}
+    allowed.update({"host"} if kind == "ssh" else {"command", "cleanup", "host_workspace"})
     if table.keys() - allowed:
         raise ValueError(f"Invalid [worker] settings for {kind}." + suggestion(table.keys() - allowed, allowed))
     if getattr(args, "trace", None):
@@ -281,17 +273,20 @@ def worker_settings(args, data, access, config, days):
     if not isinstance(path, str) or not path.isprintable() or not (
             PurePosixPath(path).is_absolute() or PureWindowsPath(path).is_absolute()):
         raise ValueError("Set worker.workspace to an absolute worker path.")
-    execution = execution_settings(table.get("execution", {}))
-    if (execution or kind == "command") and not args.config:
+    if kind == "command" and not args.config:
         raise ValueError("Use an explicit trusted --config for command workers or command execution.")
     if kind == "ssh":
         host = table.get("host")
         if not isinstance(host, str) or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", host):
             raise ValueError("Set worker.host to a host name or SSH config alias.")
-        return WorkerSettings(host, python, path, access, config, days, credential_names(data), execution=execution)
+        return WorkerSettings(host, python, path, access, config, days, credential_names(data))
 
     if not args.worker:
         raise ValueError("Run doctor --worker explicitly to launch a command worker.")
+    if "host_workspace" in table:
+        source = table["host_workspace"]
+        if not isinstance(source, str) or not source.isprintable() or not Path(source).is_absolute():
+            raise ValueError("Set worker.host_workspace to an absolute host project directory.")
     local = directory(Path(args.workspace) if args.workspace is not None else Path.cwd(), "--workspace")
     explicit = Path(os.path.abspath(args.config.expanduser()))
     if config.is_relative_to(local) or explicit.is_relative_to(local):
@@ -304,7 +299,7 @@ def worker_settings(args, data, access, config, days):
     identity = json.dumps([str(local), str(config.parent), command, python])
     host = "command:" + hashlib.sha256(identity.encode()).hexdigest()[:20]
     return WorkerSettings(host, python, path, access, config, days, credential_names(data),
-                          command=command, cleanup=cleanup, host_workspace=local, execution=execution)
+                          command=command, cleanup=cleanup, host_workspace=local)
 
 
 def warning(message):
@@ -323,7 +318,7 @@ def suggestion(unknown, allowed, *, name_typo=False):
 
 
 def warn_sections(data, warn):
-    sections = {"model", "translator", "access", "history", "worker", "services", "port", "agents"}
+    sections = {"model", "translator", "access", "history", "worker", "services", "port", "agents", "commands"}
     unknown = data.keys() - sections
     if "ssh" in unknown:
         warn('Replace [ssh] with [worker], set type = "ssh" and use --worker instead of --ssh.')
@@ -372,23 +367,50 @@ def access_settings(data):
     return access
 
 
-def workspace_settings(args, data, config, base, defaults, *, remote):
+def workspace_settings(args, data, config, base, defaults, *, remote, workflows, warn=warning):
     access = access_settings(data)
     days = history_days(data.get("history", {})) if args.command == "chat" else 0
     if remote:
-        # Remote paths must reach the worker unchanged, even across OSes.
-        return worker_settings(args, data, access, config, days)
-    root = Path(args.workspace) if args.workspace is not None else Path.cwd()
-    return Access(directory(root, "--workspace"), roots(access, "readable_dirs", base),
-                  roots(access, "writable_dirs", base), config, default_configs=defaults,
-                  write_approval=access.get("write_approval", "always"), history_days=days,
-                  credentials=credential_names(data))
+        settings = worker_settings(args, data, access, config, days)
+    else:
+        root = Path(args.workspace) if args.workspace is not None else Path.cwd()
+        settings = Access(directory(root, "--workspace"), roots(access, "readable_dirs", base),
+                          roots(access, "writable_dirs", base), config, default_configs=defaults,
+                          write_approval=access.get("write_approval", "always"), history_days=days,
+                          credentials=credential_names(data))
+    if not workflows:
+        return settings
+    from .project_commands import configure
+    return configure(args, data, settings, workflows, credential_values(settings.credentials), warn)
 
 
 def load(args, *, warn=warning):
     """Return the model, workspace settings and command-specific options."""
+    workflows = (args.command,) if args.command in ("chat", "port") or getattr(args, "check", None) else ()
+    model, access, data = _load(args, warn, workflows)
+    if args.command == "chat":
+        return model, access, data.get("services", {})
+    if args.command == "port":
+        return model, access, data.get("port", {})
+    return model, access, {}
+
+
+def load_browser(args, *, warn=warning):
+    """Use one snapshot for chat, Merge and the optional migration dashboard."""
+    workflows = ("port",) if args.command == "port" else ("chat", "merge")
+    if args.with_port:
+        workflows += ("port",)
+    model, access, data = _load(args, warn, workflows)
+    services = data.get("services", {}) if "chat" in workflows else {}
+    port = data.get("port", {}) if "port" in workflows else None
+    return model, access, services, port
+
+
+def _load(args, warn, workflows):
     discover = args.command == "doctor" and (args.list_models or args.probe_all)
-    data, config, base, defaults = read_settings(args.config, discover=discover, command=args.command)
+    combined = "chat" in workflows and "port" in workflows
+    data, config, base, defaults = read_settings(args.config, discover=discover,
+                                                command="browser" if combined else args.command)
     warn_sections(data, warn)
     remote = args.worker
     if args.command != "doctor" and not remote and "worker" in data:
@@ -401,23 +423,16 @@ def load(args, *, warn=warning):
         model = configured_model(args, data, discover=discover)
     if args.command == "doctor":
         access_settings(data)
-        return model, None, {}
+        return model, None, data
     if args.command not in ("chat", "review", "port", "merge"):
         raise ValueError(f"Unsupported command: {args.command}")
-    permissions = workspace_settings(args, data, config, base, defaults, remote=remote)
+    permissions = workspace_settings(args, data, config, base, defaults, remote=remote, workflows=workflows, warn=warn)
     if args.command == "chat":
         agents = agent_settings(data.get("agents", {}), getattr(args, "agents", None))
         permissions = replace(permissions, agents=agents)
     if not remote:
         warn_permissions(permissions, warn, read_only=args.command == "review")
-    if args.command == "merge" and getattr(args, "check", None):
-        port = data.get("port", {})
-        if not isinstance(port, dict):
-            raise ValueError("Invalid [port] settings.")
-        return model, permissions, dict(commands=port.get("commands", {}), credentials=credential_names(data))
-    if args.command == "port":
-        return model, permissions, dict(data.get("port", {}), credentials=credential_names(data))
-    return model, permissions, data.get("services", {}) if args.command == "chat" else {}
+    return model, permissions, data
 
 
 def load_model(settings, section, args=None, *, discover=False):
@@ -429,6 +444,7 @@ def load_model(settings, section, args=None, *, discover=False):
         allowed.update(("max_rounds", "tokens_per_minute", "compaction_buffer_percent"))
     if not isinstance(settings, dict):
         raise ValueError(f"Invalid [{section}] settings. Use a TOML table.")
+    settings = settings.copy()
     unknown = settings.keys() - allowed
     if unknown:
         raise ValueError(f"Invalid [{section}] settings. Use api_key_env for credentials."

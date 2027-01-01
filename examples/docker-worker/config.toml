@@ -26,8 +26,7 @@ cleanup = ["docker", "rm", "--force", "mundane-{id}"]
 workspace = "/workspace"
 python = "python3"
 
-[worker.execution]
-# Shell commands can read and change the entire mount, including .git.
-approval = "always"  # "disabled" removes the tool. "never" allows unattended runs.
-timeout_seconds = 120
-output_limit = 16000
+[commands.python_version]
+description = "Show the Python version in the container."
+argv = ["python3", "--version"]
+chat = "ask"

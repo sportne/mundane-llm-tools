@@ -5,6 +5,7 @@ from contextlib import nullcontext
 from . import config, remote_worker
 from .client import Client, doctor
 from .diagnostics import Diagnostics, redact
+from .tools.execution import COMMAND_ACCESS, unavailable
 from .tools.remote import SERVICE_NAMES, check_service, service_client
 from .workspace import WorkspaceError, prepare
 
@@ -16,15 +17,8 @@ def settings_check(validate, settings):
 
 def workspace_check(args, data, path, base, defaults):
     remote = args.worker or "worker" in data
-    settings = config.workspace_settings(args, data, path, base, defaults, remote=remote)
+    settings = config.workspace_settings(args, data, path, base, defaults, remote=remote, workflows=("chat", "port"))
     if remote:
-        approval = settings.execution.get("approval", "disabled")
-        if approval == "disabled":
-            print("Chat commands are disabled.")
-        else:
-            print(f"Configured chat command approval: {approval}.")
-            mode = "without approval" if approval == "never" else "after approval"
-            print(f"Chat commands run {mode} with worker account permissions, even outside file grants.")
         # A standalone worker check needs timeouts but no model ID, URL or credentials.
         model = data.get("model")
         timeouts = {}
@@ -45,6 +39,17 @@ def workspace_check(args, data, path, base, defaults):
             connection_type = "Command" if settings.command else "SSH"
             print(f"{connection_type} connected. Worker running Python {workspace.remote.python_version}.")
         config.warn_permissions(access, remote=settings if remote else None)
+        commands = settings.commands.get("chat", {})
+        if not commands and not settings.unavailable_commands:
+            print("Chat commands are disabled.")
+        for name, reason in settings.unavailable_commands.items():
+            print(f"Chat command {name} unavailable. {reason}")
+        for name, command in commands.items():
+            mode = unavailable(command, True, access) or (
+                "Runs immediately." if command["permission"] == "allow" else "Asks each time.")
+            print(f"Chat command {name} - {mode}")
+        if commands:
+            print(COMMAND_ACCESS)
         reads = len(access.relative_roots(access.readable))
         writes = len(access.relative_roots(access.writable))
         print(f"File tools - Read roots: {reads}. Write roots: {writes}. Write approval: {access.write_approval}.")

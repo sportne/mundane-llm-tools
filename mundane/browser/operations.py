@@ -134,12 +134,11 @@ class Operations:
             preview["dependency"] = redact(dependency, self.credentials)
         return self.wait_reply(preview) is True
 
-    def approve_command(self, destination, directory, command):
-        if any(redact(value, self.credentials, session=True) != value for value in (destination, directory, command)):
+    def approve_command(self, name, destination, directory, command):
+        preview = dict(name=name, destination=destination, directory=directory, command=command)
+        if redact(preview, self.credentials, session=True) != preview:
             raise ValueError("Cannot preview this command without exposing a configured credential.")
-        preview = dict(turn=self.sequence, id=secrets.token_urlsafe(24), destination=destination,
-                       directory=directory, command=command)
-        return self.wait_reply(preview) is True
+        return self.wait_reply(dict(preview, turn=self.sequence, id=secrets.token_urlsafe(24))) is True
 
     def wait_reply(self, preview):
         with self.lock:
@@ -196,13 +195,16 @@ class Operations:
             status = "saved"
         elif text.startswith("User declined"):
             status = "rejected"
-        elif text.startswith("Command "):
-            status = "command" if text.startswith("Command exited with code 0.") else "commandFailed"
         else:
             status = "unchanged"
         with self.lock:
             self.add_event(text, write=status, change=self.last_change)
             self.last_change = None
+
+    def command_result(self, text, status):
+        receipt = {"passed": "command", "declined": "rejected"}.get(status, "commandFailed")
+        with self.lock:
+            self.add_event(redact(text, self.credentials), write=receipt)
 
     def track_context(self, model, messages, tools):
         if self.active["action"] == "chat":

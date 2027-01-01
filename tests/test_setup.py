@@ -197,15 +197,16 @@ class SetupTests(unittest.TestCase):
 
     def test_command_policy_is_independent_of_file_grants(self):
         config = ('[access]\nwrite_approval="disabled"\n[worker]\ntype="ssh"\nhost="example"\n'
-                  '[worker.execution]\n')
+                  f'workspace={self.root.as_posix()!r}\n'
+                  '[commands.probe]\nargv=["unused"]\ndescription="Probe build"\n')
         command = [sys.executable, "-I", "-u", "-c", LAUNCHER]
         with (patch("mundane.remote_worker.ssh_command", return_value=command),
               patch("mundane.remote_worker.Worker.run_command") as run):
-            for policy, mode in (("never", "without approval"), ("always", "after approval")):
-                result = self.doctor(config + f'approval="{policy}"', "--worker", "--workspace", str(self.root))
+            for policy, mode in (("allow", "Runs immediately"), ("ask", "Asks each time")):
+                result = self.doctor(config + f'chat="{policy}"', "--worker")
                 self.assertIn("File tools - Read roots: 0. Write roots: 0. Write approval: disabled", result)
-                self.assertIn(f"Configured chat command approval: {policy}", result)
-                self.assertIn(f"{mode} with worker account permissions", result)
+                self.assertIn(f"Chat command probe - {mode}", result)
+                self.assertIn("outside file grants", result)
             run.assert_not_called()
 
     def test_git_check_runs_on_the_workspace_host(self):

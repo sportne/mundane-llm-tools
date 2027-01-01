@@ -11,7 +11,6 @@ from pathlib import Path
 from urllib.parse import parse_qs
 
 from .. import images
-from ..tools.execution import COMMAND_ACCESS
 from . import agents, chat, merges, migrations, reviews
 from .registry import Registry
 
@@ -209,7 +208,7 @@ class Handler(BaseHTTPRequestHandler):
             # New work goes on the queue. Replies, approvals and stops must reach the
             # running job directly because it may already be waiting for this tab.
             if self.path == "/api/reply":
-                if (not owner.host or data.keys() != {"turn", "id", "answer"}
+                if (not (owner.host or owner.info.get("mergeCommands")) or data.keys() != {"turn", "id", "answer"}
                         or type(data["turn"]) is not int or not isinstance(data["id"], str)
                         or not isinstance(data["answer"], str) or "\0" in data["answer"]):
                     raise ValueError
@@ -303,6 +302,23 @@ def run_jobs(chat):
             print(f"Unsaved chat. {hint} Press Ctrl+C again to exit without saving.", file=terminal, flush=True)
 
 
+def access_summary(chat):
+    lines = []
+    if not chat.port:
+        lines.append({"disabled": "File tools are read-only.", "always": "Approval required for each file.",
+                      "never": "Warning! Files can be written without approval."}[chat.info["policy"]])
+    if chat.host:
+        lines.append("Migration dashboard.")
+    commands = [f"Chat · {name} · {cmd['permission']}" for name, cmd in chat.info.get("chatCommands", {}).items()
+                if name in chat.tools]
+    commands.extend(f"Merge · {name} · {policy}" for name, policy in chat.info.get("mergeCommands", {}).items())
+    commands.extend(f"Port · {name} · {cmd['permission']}" for name, cmd in chat.info.get("commands", {}).items())
+    if commands:
+        lines.append("Project commands can read and change files outside file grants. Output may reach the model.")
+        lines.extend(commands)
+    return "\n".join(lines)
+
+
 def serve(chat, *, launch=True, parallel=False):
     with ExitStack() as stack:
         # The launcher owns the migration host. Release the chat worker even if loading
@@ -318,19 +334,7 @@ def serve(chat, *, launch=True, parallel=False):
         try:
             if chat.session and chat.session.history:
                 print("History enabled. Saving plaintext chat and tool results on disk.")
-            mode = ""
-            if not chat.port:
-                mode = {"disabled": "Read-only workspace", "always": "Approval required for each file",
-                        "never": "Warning! Files can be written without approval"}[chat.info["policy"]]
-                if chat.info.get("commandPolicy", "disabled") != "disabled":
-                    if chat.info["policy"] == "disabled":
-                        mode = "File tools are read-only"
-                    approval = "without approval" if chat.info["commandPolicy"] == "never" else "with approval"
-                    mode += f". Arbitrary commands run {approval}. {COMMAND_ACCESS}"
-            if chat.host:
-                mode = (mode + "\nMigration dashboard. Command approval policy: " + chat.policy
-                        + ". Commands can access files outside workspace grants.").strip()
-            print(f"Open {server.url}\n{mode.rstrip('.')}.")
+            print(f"Open {server.url}\n{access_summary(chat)}")
             if parallel:
                 print("Additional chats are read-only. Writes, review and migration run exclusively.")
                 if server.registry.parallel_limit == 1:

@@ -65,8 +65,8 @@ class PortPilots(unittest.TestCase):
             self.assertNotIn("save_target", tools(review))
             self.assertEqual([m["role"] for m in review["messages"]], ["system", "user"])
         self.assertEqual(self.snapshot("src"), self.source)
-        self.assertIn("Current build: unrun", self.report())
-        self.assertIn("Current test: unrun", self.report())
+        self.assertNotIn("Current build:", self.report())
+        self.assertNotIn("Current test:", self.report())
 
     def test_cpp_to_gradle_then_preserve_manual_edit_during_repair(self):
         self.write("src/account.h", "bool covers(unsigned balance, unsigned amount);\n")
@@ -114,7 +114,7 @@ class PortPilots(unittest.TestCase):
         self.assertEqual(self.snapshot("src"), self.source)
         self.assertIn("External change", self.report())
         self.assertIn("## Repairs", self.report())
-        self.assertIn("Current test: unrun", self.report())
+        self.assertNotIn("Current test:", self.report())
 
     def test_bx_dialog_to_qt_with_excluded_gantt_and_preserved_backend(self):
         self.write("src/dialog.uil", "object save : XmPushButton { callbacks { XmNactivateCallback = "

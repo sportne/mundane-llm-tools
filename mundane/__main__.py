@@ -313,11 +313,11 @@ def main(argv=None):
             if args.command == "merge":
                 if args.worker:
                     from .merge.remote import connect as connect_merge
-                    files = stack.enter_context(connect_merge(access, model, options.get("commands", {})))
+                    files = stack.enter_context(connect_merge(access, model))
                     warn_permissions(files.access, remote=access)
                 else:
                     from .merge.host import Files
-                    files = Files(access, **options)
+                    files = Files(access)
                 return merge.run(args, Client(model, diagnostics), files, request)
             if args.command == "doctor":
                 client = Client(model, diagnostics)

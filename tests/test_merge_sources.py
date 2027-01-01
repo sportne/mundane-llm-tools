@@ -241,7 +241,7 @@ class GitSources(unittest.TestCase):
 
         self.diverge()
         self.enterContext(patch("mundane.remote_worker.ssh_command", return_value=LOCAL))
-        files = self.enterContext(connect(settings(self.root), MODEL, {}))
+        files = self.enterContext(connect(settings(self.root), MODEL))
 
         def collect(mode, **options):
             return files.collect(dict(mode=mode, source="project", **options))["items"]

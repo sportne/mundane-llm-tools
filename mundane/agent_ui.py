@@ -223,7 +223,7 @@ def agent_notice(tools):
              "Each assignment uses extra model requests. Saving this chat includes private "
              "agent messages and read results in plaintext.")
     if tools.access.write_approval == "never" and any(
-            tool.writes and tool.name != "run_command" for tool in tools.values()):
+            tool.writes and not tool.chat_command for tool in tools.values()):
         progress("Agents are read-only. The lead can act on their reports without asking before edits.")
     if "spawn_agent" not in tools or "followup_agent" not in tools:
         progress("Some agent tools are disabled. Use /tools to inspect them and /tools on NAME to enable one.")

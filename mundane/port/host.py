@@ -9,32 +9,40 @@ import os
 from contextlib import contextmanager
 from dataclasses import replace
 
+from .. import execution
 from ..access import Access, relative_path, within
 from ..interaction import NotDispatched, check_cancelled
 from ..tools import text_file
 from ..tools.edits import apply_change, validate_file_text
 from ..workspace import WorkspaceError
-from . import runner, tools
+from . import tools
 
 
 @contextmanager
-def connect(settings, commands=None, *, model=None, credentials=()):
-    if commands is None:
-        commands = {}
+def connect(settings, *, baseline=(), model=None):
     if isinstance(settings, Access):
-        yield LocalHost(settings, commands, credentials=credentials)
+        yield LocalHost(settings, settings.commands.get("port", {}), baseline=baseline)
     else:
         from .remote import RemoteHost
-        with RemoteHost(settings, commands, model, credentials) as host:
+        with RemoteHost(settings, model, baseline=baseline) as host:
             yield host
 
 
 class LocalHost:
-    def __init__(self, access, commands, *, remote=False, credentials=()):
+    def __init__(self, access, commands, *, baseline=(), remote=False):
         self.access = access
-        self.commands = runner.commands(commands)
+        self.commands = execution.definitions(commands) if remote else commands
+        self.baseline = tuple(baseline)
+        seen = set()
+        for name in self.baseline:
+            if (not isinstance(name, str) or name in seen or name not in self.commands
+                    or self.commands[name]["writes"]
+                    or not remote and self.commands[name]["permission"] not in ("allow", "ask")):
+                raise ValueError(f"Invalid Port baseline entry: {name!r}")
+            seen.add(name)
+        self.display_host = "local"
         self.remote = remote
-        self.credentials = credentials
+        self.credentials = access.credentials
         self.workspace = None
         self.current = None
 
@@ -107,23 +115,26 @@ class LocalHost:
         access = self._ready()
         if self.current not in ("baseline", "conversion", "repair"):
             raise PermissionError("Commands unavailable at this stage.")
-        if name not in self.commands or (self.current == "baseline" and name not in ("build", "test")):
+        definition = self.commands.get(name)
+        if (not definition or not self.remote and definition["permission"] not in ("allow", "ask")
+                or self.current == "baseline" and (name not in self.baseline or definition["writes"])):
             raise ValueError("Unknown command for this stage.")
         if self.target.resolve(strict=True).parts != self.target.parts or not self.target.is_dir():
             raise PermissionError("Destination directory changed.")
-        definition = self.commands[name]
         if definition["writes"] and (access.write_approval == "disabled" or
                                      not any(within(self.target, grant) for grant in access.writable)):
             raise PermissionError("Destination writes are disabled.")
-        return runner.execute(definition, self.target, monitor_stdin=self.remote,
-                              credentials=self.credentials)
+        return execution.execute(definition["argv"], self.target, timeout_seconds=definition["timeout_seconds"],
+                                 output_limit=definition["output_limit"], monitor_stdin=self.remote,
+                                 credentials=self.credentials)
 
     def description(self):
         return {"workspace": str(self.access.workspace), "windows": os.name == "nt",
                 "readable": self.access.relative_roots(self.access.readable),
                 "writable": self.access.relative_roots(self.access.writable),
                 "write_approval": self.access.write_approval,
-                "commands": self.commands}
+                "commands": {name: execution.fields(cmd) for name, cmd in self.commands.items()},
+                "baseline": list(self.baseline)}
 
     def dispatch(self, request):
         """Validate the wire envelope separately from model-supplied tool arguments."""

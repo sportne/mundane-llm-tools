@@ -14,7 +14,9 @@ from dataclasses import replace
 from unittest.mock import Mock, patch
 
 from mundane import interaction, terminal
+from mundane.chat import prepare_chat
 from mundane.config import WorkerSettings
+from mundane.diagnostics import Diagnostics
 from mundane.remote_worker import Worker
 from mundane.worker_transport import Channel, Disconnected
 from mundane.workspace import WorkspaceError
@@ -54,7 +56,15 @@ class CommandWorkerTests(unittest.TestCase):
     def start(self, config=None, model=MODEL, **options):
         worker = Worker(config or self.config, model, None, None, **options)
         self.addCleanup(worker.close)
-        return worker.start()
+        workspace = worker.start()
+        if options.get("chat"):
+            workspace.tools = prepare_chat(workspace, Diagnostics(), {}, None)
+        return workspace
+
+    def configured(self, script="print('test')", *, permission="allow", timeout=5, **changes):
+        job = dict(argv=[sys.executable, "-I", "-c", script], description="Test fixed command",
+                   timeout_seconds=timeout, output_limit=1000, permission=permission, writes=False)
+        return replace(self.config, commands={"chat": {"probe": job}}, **changes)
 
     def calls(self):
         events = []
@@ -76,47 +86,74 @@ class CommandWorkerTests(unittest.TestCase):
         self.assertEqual(self.calls(), [("start", first), ("start", second)])
 
     def test_masked_destination_on_connect_reconnect_and_approval(self):
-        config = replace(self.config, execution=dict(approval="always", timeout_seconds=5, output_limit=100))
+        config = self.configured(permission="ask")
         approve = Mock(return_value=True)
         with patch.dict(os.environ, MUNDANE_SECRET=self.host.name):
             workspace = self.start(config, chat=True, approve_command=approve)
             workspace.remote.close()
             with self.assertRaisesRegex(ValueError, "configured credential"):
-                execute(workspace, "run_command", command="echo test")
+                execute(workspace, "probe")
             approve.assert_not_called()
         self.assertNotIn(self.host.name, self.err.getvalue())
         self.assertIn("[redacted]", self.err.getvalue())
 
-    def test_multiline_validation_uses_worker_os_before_approval(self):
-        config = replace(self.config, execution=dict(approval="always", timeout_seconds=5, output_limit=100))
+    def test_worker_never_receives_a_credential_in_a_command_definition(self):
+        config = self.configured("print('private')")
+        with self.assertRaisesRegex(ValueError, "configured credential"):
+            self.start(config, chat=True)
+        self.assertFalse(self.events.exists())
+
+    def test_argument_overrides_rejected_on_both_sides_and_catalog_pinned(self):
+        config = self.configured(permission="ask")
         approve = Mock(return_value=False)
         workspace = self.start(config, chat=True, approve_command=approve)
         worker = workspace.remote
-        ready = dict(worker.identity, changed="", guidance="", workspace="C:/work", windows=True)
-        arguments = dict(command="echo first\nexit 7")
-        windows = worker.workspace(ready)
-        self.assertIn("cmd.exe", windows.tools["run_command"].description)
-        with self.assertRaisesRegex(ValueError, "one line"):
-            execute(windows, "run_command", **arguments)
+        self.assertEqual(worker.request["chat_commands"]["probe"].keys(),
+                         {"argv", "timeout_seconds", "output_limit", "writes"})
+        for extra in (dict(argv=["x"]), dict(command="x"), dict(directory=".."), dict(timeout_seconds=4)):
+            with self.assertRaisesRegex(ValueError, "Unknown tool argument"):
+                execute(workspace, "probe", **extra)
+            self.assertIn("error", worker.channel.exchange(dict(chat_command="probe", **extra)))
+        self.assertIn("error", worker.channel.exchange(dict(chat_command="missing")))
+        self.assertIn("error", worker.channel.exchange(dict(tool="run_command", arguments={"command": "x"})))
         approve.assert_not_called()
-        posix = worker.workspace(dict(ready, workspace="/work", windows=False))
-        self.assertIn("/bin/sh", posix.tools["run_command"].description)
-        self.assertEqual(posix.tools["run_command"].validate(arguments).command, arguments["command"])
-        # Check the independent validation inside the actual packaged worker too.
-        reply = worker.channel.exchange(dict(tool="run_command", arguments=arguments))
-        if os.name == "nt":
-            self.assertIn("one line", reply["error"])
-        else:
-            self.assertEqual(reply["result"]["returncode"], 7)
+        worker.close()
+        worker.request["chat_commands"]["probe"]["argv"][-1] = "print('changed')"
+        with self.assertRaisesRegex(WorkspaceError, "workspace changed"):
+            execute(workspace, "probe")
+        approve.assert_not_called()
+
+    def test_shared_worker_keeps_chat_and_merge_commands_separate(self):
+        config = self.configured("print('chat')")
+        merge = {"verify": self.configured("print('merge')").commands["chat"]["probe"]}
+        workspace = self.start(config, chat=True, merge_commands=merge)
+        worker = workspace.remote
+        self.assertNotIn("verify", workspace.tools)
+        self.assertIn("error", worker.channel.exchange({"chat_command": "verify"}))
+        self.assertEqual(json.loads(execute(workspace, "probe"))["output"].strip(), "chat")
+        check = dict(name="probe", directory=".", expected=str(self.host))
+        self.assertIn("not_started", worker.channel.exchange(dict(merge="check", arguments=check))["result"])
+        check["name"] = "verify"
+        self.assertIn("error", worker.channel.exchange(dict(merge="check", arguments=dict(check, output_limit=99))))
+        self.assertEqual(worker.channel.exchange(dict(merge="check", arguments=check))["result"]["output"].strip(),
+                         "merge")
+
+    def test_uncertain_save_blocks_chat_command_before_approval(self):
+        approve = Mock(return_value=True)
+        workspace = self.start(self.configured(permission="ask"), chat=True, approve_command=approve)
+        workspace.remote.uncertain = "readme"
+        with self.assertRaisesRegex(WorkspaceError, "uncertain write"):
+            execute(workspace, "probe")
+        approve.assert_not_called()
 
     def test_interrupt_at_live_footer_boundaries(self):
-        config = replace(self.config, execution=dict(approval="never", timeout_seconds=5, output_limit=100))
+        config = self.configured("open('marker', 'w').close()")
         workspace = self.start(config, chat=True)
         with patch("mundane.remote_worker.waiting", side_effect=interaction.Cancelled):
             with self.assertRaises(interaction.Cancelled):
-                execute(workspace, "run_command", command="echo before > marker")
+                execute(workspace, "probe")
         self.assertFalse((self.host / "marker").exists())
-        self.assertNotIn("outcome uncertain", self.err.getvalue())
+        self.assertNotIn("outcome unknown", self.err.getvalue())
 
         @contextmanager
         def final_poll(label):
@@ -125,9 +162,9 @@ class CommandWorkerTests(unittest.TestCase):
             raise KeyboardInterrupt
 
         with patch("mundane.remote_worker.waiting", final_poll), self.assertRaises(KeyboardInterrupt):
-            execute(workspace, "run_command", command="echo after > marker")
+            execute(workspace, "probe")
         self.assertTrue((self.host / "marker").exists())
-        self.assertIn("footer cleared\nCommand outcome uncertain", self.err.getvalue())
+        self.assertIn("footer cleared\nCommand outcome unknown", self.err.getvalue())
         self.assertIsNone(workspace.remote.channel)
 
     def test_startup_validation_failure_cleans_its_own_worker(self):
@@ -148,8 +185,8 @@ class CommandWorkerTests(unittest.TestCase):
         self.assertNotIn("private details", str(error.exception) + self.err.getvalue())
 
     def test_cancel_stops_foreground_command_and_reports_failed_cleanup(self):
-        config = replace(self.config, execution=dict(approval="never", timeout_seconds=10, output_limit=1000),
-                         cleanup=command(LOG + "sys.exit(7)", "cleanup"))
+        config = self.configured("exec(open('job.py').read())", timeout=10,
+                                 cleanup=command(LOG + "sys.exit(7)", "cleanup"))
         ws = self.start(config, chat=True)
         channel = ws.remote.channel
         (self.host / "job.py").write_text("""
@@ -162,7 +199,7 @@ Path("finished").touch()
         stop = Mock(spec=threading.Event)
         stop.is_set.side_effect = (self.host / "started").exists
         with interaction.using(terminal, stop), self.assertRaises(interaction.Cancelled):
-            execute(ws, "run_command", command=f'"{sys.executable}" -I job.py')
+            execute(ws, "probe")
         self.assertIsNone(ws.remote.channel)
         self.assertEqual(channel.process.returncode, 0)
         self.assertEqual(self.calls()[-1], ("cleanup", channel.run_id))
@@ -172,7 +209,7 @@ Path("finished").touch()
         self.assertFalse((self.host / "finished").exists())
 
     def test_cleanup_interrupt_preserves_lost_command_warning_and_id(self):
-        config = replace(self.config, execution=dict(approval="never", timeout_seconds=5, output_limit=100))
+        config = self.configured("print('once', file=open('marker', 'a'))")
         ws = self.start(config, chat=True)
         channel = ws.remote.channel
         exchange = channel.exchange
@@ -183,9 +220,9 @@ Path("finished").touch()
 
         with (patch.object(channel, "exchange", side_effect=lose),
               patch("subprocess.run", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt)):
-            execute(ws, "run_command", command="echo once >> marker")
+            execute(ws, "probe")
         self.assertEqual((self.host / "marker").read_text().strip(), "once")
-        self.assertEqual(self.err.getvalue().count("Command outcome uncertain"), 1)
+        self.assertEqual(self.err.getvalue().count("Command outcome unknown"), 1)
         self.assertIn(f"Worker {channel.run_id} cleanup", self.err.getvalue())
 
     def test_flushed_save_waits_for_surviving_writer_before_verification(self):
@@ -348,8 +385,8 @@ print('private banner')
         self.assertFalse(self.events.exists())
 
     def test_command_approval_and_lost_reply_are_never_replayed(self):
-        config = replace(self.config, execution=dict(approval="always", timeout_seconds=30, output_limit=1000))
-        self.assertNotIn("run_command", self.start(config).tools)
+        config = self.configured("print('once', file=open('out', 'a'))", permission="ask", timeout=30)
+        self.assertNotIn("probe", self.start(config).tools)
         approve = Mock(side_effect=[False, True])
         ws = self.start(config, chat=True, approve_command=approve)
         channel = ws.remote.channel
@@ -362,12 +399,12 @@ print('private banner')
             raise Disconnected("Lost reply.")
 
         with patch.object(channel, "exchange", side_effect=lose) as dispatch:
-            self.assertIn("declined", execute(ws, "run_command", command="echo once >>out"))
+            self.assertIn("declined", execute(ws, "probe"))
             dispatch.assert_not_called()
-            with self.assertRaisesRegex(WorkspaceError, "outcome uncertain"):
-                execute(ws, "run_command", command="echo once >>out")
+            with self.assertRaisesRegex(WorkspaceError, "outcome unknown"):
+                execute(ws, "probe")
             dispatch.assert_called_once()
-        self.assertIn(self.host.name, approve.call_args.args[0])
+        self.assertIn(self.host.name, approve.call_args.args[1])
         self.assertEqual((self.host / "out").read_text().strip(), "once")
         self.assertIsNone(ws.remote.channel)
         self.assertEqual(self.calls()[-1], ("cleanup", run_id))

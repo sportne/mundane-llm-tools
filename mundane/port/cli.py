@@ -85,17 +85,16 @@ def read_log(record, host, path):
 
 
 def settings_for_run(options):
-    unknown = options.keys() - {"commands", "execution_approval", "correction_retries", "review_model", "credentials"}
+    unknown = options.keys() - {"baseline", "correction_retries", "review_model"}
     if unknown:
         raise ValueError(f"Unknown port settings: {sorted(unknown)}")
     retries = options.get("correction_retries", 2)
-    policy = options.get("execution_approval", "migration")
-    if type(retries) is not int or retries < 0 or policy not in ("always", "migration", "never"):
-        raise ValueError("Use nonnegative port.correction_retries and execution_approval always, migration or never.")
+    if type(retries) is not int or retries < 0:
+        raise ValueError("Use a nonnegative integer for port.correction_retries.")
     if not isinstance(options.get("review_model", {}), dict):
         raise ValueError("Use a [port.review_model] table.")
     review = load_model(options["review_model"], "review_model") if "review_model" in options else None
-    return review, policy, retries
+    return review, retries
 
 
 def run(args, settings, model, options):
@@ -107,20 +106,19 @@ def run(args, settings, model, options):
         raise ValueError("Specify nonempty instructions or a diagnostic path.")
     if (args.repair or args.instruct or args.reapprove) and not args.resume:
         raise ValueError("Specify --resume NAME for repairs, approvals or new instructions.")
-    review, policy, retries = settings_for_run(options)
-    credentials = options["credentials"]
+    review, retries = settings_for_run(options)
     try:
-        with connect(settings, options.get("commands", {}), model=model, credentials=credentials) as host:
+        with connect(settings, baseline=options.get("baseline", ()), model=model) as host:
             if args.worker:
                 from ..remote_worker import destination
                 print(destination(settings, host.access.workspace, credential_values(host.credentials)), file=sys.stderr)
                 warn_permissions(host.access, remote=settings)
-            migrate(args, host, model, review, policy, retries)
+            migrate(args, host, model, review, retries)
     except EOFError:
         print(f"Paused. Reopen the saved migration with {resume_hint(args, 'NAME')}", file=sys.stderr)
 
 
-def migrate(args, host, model, review, policy, retries):
+def migrate(args, host, model, review, retries):
     from . import store
 
     if all(value is None for value in (args.resume, args.migration_name, args.source, args.target)):
@@ -152,7 +150,6 @@ def migrate(args, host, model, review, policy, retries):
             show_answer("Setup only. No project files changed.")
             return
         from .workflow import Workflow
-        record.state["execution_approval"] = policy
         diagnostics = read_log(record, host, args.repair) if args.repair else None
         workflow = Workflow(record, host, Client(model, Diagnostics(args.verbose)), review, ask, retries)
         workflow.run(dry_run=args.dry_run, instruction=args.instruct, diagnostics=diagnostics,

@@ -130,7 +130,7 @@ Allow pausing creation until directory checks finish and before writing
 the first checkpoint. Never accept a command definition
 over HTTP. Explain blocking plan errors at the approval action. Name the
 next guided step and keep resume actions beside the paused state. Show
-build and test outcomes separately from integration review completion.
+configured check outcomes separately from integration review completion.
 Show components, dependencies, recovery state, approvals and reports.
 Permit standalone setup and inspection without a model.
 
@@ -156,7 +156,7 @@ a save or check with an uncertain outcome.
 Only the port package owns migration state and approvals. Each stage
 starts a fresh turn with a restricted set of tools. Planning and review
 are read-only. Conversion and repair can edit approved destinations and
-request configured commands. Chat and commit review never gain these tools.
+request Port commands. Keep migration tools out of chat and commit review.
 For a missing or empty planned file, accept full contents. For a nonempty
 file, require a unique exact block to replace.
 
@@ -641,8 +641,12 @@ the delegated primary during investigation and the delegated doctor
 probe. An output token cap does not determine whether to use them.
 
 Only the application executes tools. It enforces the same validation and
-permissions in both modes without comparing translated tool names or
-arguments with the primary response. With `write_approval = "never"`,
+permissions in both modes. If a translated batch includes a project
+command, require one explicit primary request per call, with matching
+names, order and count. Ignore blank lines and reject indented code
+examples. Require empty argument objects for the commands on both sides.
+For other tools the translator supplies the arguments, even in a mixed
+batch. With `write_approval = "never"`,
 a permitted translated write can run without a preview even when the
 primary used prose. Doctor and live turns validate the same tool call
 fields, including a nonempty call ID. Doctor expects exactly one probe call.
@@ -817,10 +821,12 @@ Page GitLab merge request patches by formatting each diff line separately
 so the model can request the rest of a large patch with `start`. Preserve
 line endings so changes between CRLF and LF remain visible across pages.
 
-Model arguments may select data and predefined operations. Only an explicitly
-enabled worker chat shell accepts arbitrary commands. Keep host launcher
-and cleanup arguments outside model control. Apply these limits equally
-to native and translated calls.
+Model arguments may select data and predefined operations. Expose one
+zero-argument tool per eligible [project command](configuration.md#project-commands).
+Keep executable arguments, working directories, limits and worker launch
+and cleanup outside model control. Require an explicit matching primary
+request for a translated batch containing commands before any call runs.
+Apply the same workflow permissions to native and translated calls.
 
 Resolve Git when opening a working tree or repository and when a Merge
 proposal needs Git. Search absolute PATH
@@ -848,12 +854,17 @@ cleanup is configured.
 Keep a stable command destination identity across reconnects and distinguish
 host projects mounted at identical guest paths.
 
-Only primary worker chat may register `run_command` when explicitly enabled.
-Ask for command approval on the controller before sending an approved call.
-Leave the worker protocol's stdin unavailable to children. Limit runtime and
-output. Discard an interrupted connection and end the batch without replay.
-Treat the whole worker environment as writable even under read-only file grants.
-Keep Merge and Port named commands separate.
+Authorize project commands on the controller. Use a trusted explicit
+config and bind automatic execution to the configured workspace. Pin
+separate chat, Merge and Port execution definitions at worker startup
+and verify them on reconnect. Dispatch by name only after rechecking
+the target. Keep the process [executor](../mundane/execution.py)
+independent of authorization and tool schemas. Leave protocol stdin
+unavailable to children. Limit runtime and output. On a lost reply, discard the connection and end the batch
+without replay. A reported process timeout is a known result. Later
+calls may continue under their own permissions. Chat retires the timed-out
+worker and rechecks its replacement before the next call. Treat the whole
+worker environment as writable even under read-only file grants.
 
 ## SSH workspaces
 
@@ -983,7 +994,7 @@ internally to do their work.
 Directory listings, file discovery and Git status may show names of
 files that the model cannot read or change. A name grants no access.
 
-Configured [Port commands](PORT.md#optional-commands-and-baseline) and
+Configured [project commands](configuration.md#project-commands) and
 [Merge checks](merge.md#checks-and-limits) run with the executing account's
 permissions. File grants cannot restrict what these processes read, write
 or include in their output. Even a command declared `writes = false` can
@@ -1075,6 +1086,6 @@ each model, resulting files, exit status and recovery after interruption.
 Keep the [port acceptance cases](PORT.md#integration-and-acceptance)
 independent of live models and external builds.
 
-Out of scope are a database, a hosted web service, user accounts, local
-chat shell execution, repository indexing, plugin discovery and a separate
+Out of scope are a database, a hosted web service, user accounts, arbitrary
+shell execution, repository indexing, plugin discovery and a separate
 workflow engine.

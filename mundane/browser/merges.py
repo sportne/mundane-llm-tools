@@ -31,7 +31,8 @@ def valid_request(data, checks):
     if action == "replan":
         return request.keys() == fields
     if action == "check":
-        return request.keys() == fields | {"name"} and request["name"] in checks
+        return (request.keys() == fields | {"name"} and isinstance(request["name"], str)
+                and request["name"] in checks)
     if type(request.get("index")) is not int or request["index"] < 0:
         return False
     fields.add("index")
@@ -60,7 +61,7 @@ def execute_merge(chat, request):
     def publish(record):
         # The engine emits display fields only. Publish an independent copy
         # so the next item cannot change a snapshot during serialization.
-        view = redact(record, chat.credentials)
+        view = redact(dict(record, directory=str(chat.context.workspace / record["directory"])), chat.credentials)
         with chat.lock:
             if view != chat.info.get("merge"):
                 chat.revision += 1

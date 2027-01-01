@@ -16,7 +16,7 @@ def quote(value):
     return f"{mark} {text} {mark}"
 
 
-def render(record):
+def render(record, *, verification=None):
     state = record.state
     version = state.get("revision", 0)
     lines = [f"# Migration — {quote(record.name)}", "", quote(state.get("objective", "Awaiting instructions.")),
@@ -57,10 +57,8 @@ def render(record):
     if not state.get("reviews"):
         lines.append("No reviews recorded.")
     lines.extend(["", "## Verification", ""])
-    for kind in ("build", "test"):
-        latest = next((c for c in reversed(state.get("checks", []))
-                       if c["name"] == kind and checks.current(record, c)), None)
-        lines.append(f"- Current {kind}: {latest['status'] if latest else 'unrun'}")
+    for row in checks.rows(record) if verification is None else verification:
+        lines.append(f"- Current {row['name']}: {row['status']} {quote(row['reason'])}")
     for title, items in (("Baseline", state.get("baseline", {}).values()),
                          ("Subsequent checks", state.get("checks", []))):
         lines.extend(["", f"### {title}", ""])

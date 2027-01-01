@@ -64,6 +64,21 @@ review tab requires Git and is hidden in that case.
   or a commit patch. The tab remembers the choice. Very large patches
   use a plain unified view to keep the interface responsive.
 
+## Project commands
+
+Launch with a trusted `--config` to use [project commands](../../docs/configuration.md).
+In **Tools** → **Project commands**, each toggle controls one fixed command.
+Check the host, directory and rewrite policy. Commands marked **Runs
+immediately** can run whenever the model requests them. The composer lists
+enabled automatic commands. When enabling several at once, review the
+list before confirming. Unavailable commands appear separately with a reason.
+
+For **Asks each time**, inspect the argument list, time and output limits,
+then choose **Run once** or **Reject**. Rejection blocks further attempts at
+that command for the turn. Even commands without declared source rewrites
+can access and change files outside the file grants. Output goes to the model.
+After an unknown outcome, inspect the workspace before retrying.
+
 ## Ask subagents
 
 In a real chat, open **Agents** beside **Tools** to enable or disable
@@ -226,11 +241,12 @@ the primary chat's model and workspace permissions, outside chat history.
   and refreshes analysis. Saved files stay on disk.
 - **Stop** interrupts a running job. Reopen a checkpoint under **Saved plans**.
   Plans and exported JSON can contain plaintext project code.
-- Launch with `--with-port` for **Workspace checks**. Only approve trusted
-  commands. Even commands marked nonwriting run project code with the
-  account's permissions and can access files beyond the grants. Check the
-  directory before approval. The history shows files saved at check time.
-  Run a fresh check after editing.
+- **Workspace checks** lists configured Merge commands even without the
+  Migration tab. Check the host and plan directory before clicking.
+  **Runs immediately** starts the check on that click. **Asks first**
+  requests approval for one run. Opening or saving a plan never runs a
+  check. The history shows files saved at check time. Run a fresh check
+  after editing.
 
 ## Workspace workers
 
@@ -239,16 +255,14 @@ python -m mundane.browser --worker --config your-config.toml
 ```
 
 Configure [SSH or a command worker](../../docs/configuration.md#workspace-workers)
-as for the CLI. Command launchers and shell access require a trusted
-`--config`. When chat commands are enabled, review the command and starting
-directory. Commands can change files outside the edit grants. Use **Tools**
-to disable `run_command`. The header shows the destination and worker
+as for the CLI. Command launchers and project commands require a trusted
+`--config`. The header shows the destination and worker
 connection status. The server and the model client stay local. Workspace
 tools run remotely. The session store and approval decisions stay local.
 Merge shows the host and workspace in its sidebar. File paths, Git operations,
 simulations and approved checks all use that host. Plans stay beside the
 local configuration. Reopen a plan after an interrupted save to verify
-the destination. Use `--worker --with-port` to enable configured checks.
+the destination. Use `--worker --with-port` for remote migrations.
 A remote review uses a separate worker pinned to the comparison's
 effective base and head commits.
 An idle worker may reconnect during the next tool request. If Chat loses
@@ -286,8 +300,12 @@ Without either option the regular server rejects migration requests. Anyone
 with the dashboard link can interact with migrations, including approving
 configured commands. **Commands run project code with the account's
 permissions and can access files outside the directory grants.** Use a
-trusted project and configuration. Check `execution_approval` before
-resuming, especially when it is set to `never`.
+trusted project and configuration. Check each command's permission and
+the migration destination before approving the plan or resuming.
+After the baseline starts, the dashboard shows its saved order, even
+when the configuration changes. The command list reflects approvals
+for this migration and explains when a command is unavailable. A
+previously approved command can run again without a prompt.
 
 - The scripted demo opens **Inventory** with a sample goal. Select
   **Build and review plan**, then **Extend coverage**. Each choice
@@ -303,10 +321,11 @@ resuming, especially when it is set to `never`.
   Inspect the diff and choose **Approve and save** or **Reject**.
   After component review, continue to the named component or the final
   review, or choose **Pause here**. The demo writes disposable files
-  and runs no configured checks. Look beside the progress bar for the
-  separate build and test results. A completed review can have unrun checks.
-  On real projects, inspect the command and approval scope before
-  selecting **Approve command**.
+  and runs no configured checks. On real projects, Port runs the checks in
+  `port.baseline` in order before edits. **Approve for this migration**
+  covers repeated requests for the same command on that host and destination.
+  The progress area shows current verification results. Pre-edit checks and
+  older results stay in the history. A completed review can have unrun checks.
 - The activity list shows the latest 60 events. Expanded checks stay open
   during progress updates. Switching migrations keeps unsent instructions
   or diagnostics separate for each migration until the tab reloads.
@@ -347,8 +366,9 @@ chat shares the same files, so the comparison would already be fixed.
 
 The demo writes only in its disposable project. For your own project,
 configure [writable directories and approval](../../docs/configuration.md#workspace-and-directory-permissions).
-The header reports **Read only** with no effective write grant or when
-writes are disabled. **Ask before writing** is the default with a grant.
+The header reports **File tools read only** with no effective write grant
+or when file edits are disabled. Project commands in chat, Merge and
+Port have separate permissions. **Ask before writing** is the default with a grant.
 **Automatic writes** means `write_approval = "never"` and permits the
 model to change files without asking.
 

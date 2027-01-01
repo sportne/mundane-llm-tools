@@ -540,10 +540,10 @@ class ReviewCliTests(GitFixture):
     def test_migration_tools_and_storage_are_isolated(self):
         for command in (("chat",), ("review", self.base, self.head)):
             result, requests = session(self.root, [{"text": "ok"}], command=command,
-                                       questions="inspect\n", access='[port.commands]\ntest=["unused"]\n')
+                                       questions="inspect\n", access='[commands.verify_port]\ndescription="Check port"\nport="ask"\nargv=["unused"]\n')
             self.assertEqual(result.returncode, 0, result.stderr)
             names = {t["function"]["name"] for t in requests[0]["tools"]}
-            self.assertTrue({"save_target", "run_check"}.isdisjoint(names))
+            self.assertTrue({"save_target", "verify_port"}.isdisjoint(names))
             self.assertFalse((self.root / ".mundane-llm-tools/ports").exists())
 
     def test_delegated_review_can_gather_two_results_in_one_round(self):

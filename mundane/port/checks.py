@@ -5,20 +5,29 @@ import json
 import re
 from dataclasses import dataclass
 
+from .. import execution
 from ..access import within
 from ..config import credential_values
 from ..diagnostics import redact
 from ..interaction import NotDispatched, progress, timed
 from ..tools import PAGE_LIMIT, Tool
 from ..workspace import WorkspaceError
+from . import changes, store
 from .questions import Prompt
-from . import store
 
 
 def signature(record, name, command):
     """Bind permission to this host, directory, operation and complete definition."""
-    identity = [record.workspace.access.worker_identity, str(record.target), name, command]
+    identity = [record.workspace.access.worker_identity, str(record.target), name,
+                execution.fields(command) if command else None]
     return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+
+
+def baseline_names(record):
+    """Display the actual saved order, even if the current config has changed."""
+    if "baseline_plan" in record.state:
+        return [name for name, _ in record.state["baseline_plan"]]
+    return list(record.baseline)
 
 
 def current(record, result):
@@ -30,8 +39,36 @@ def current(record, result):
             and result.get("definition") == signature(record, name, record.commands[name]))
 
 
-def denial(record, host, name, command, ask):
-    """Return a reason when the operation cannot run, or empty text for approval."""
+def rows(record):
+    """Summarize only the live catalog. Keep pre-edit and stale results in history."""
+    latest = {}
+    applicable = {}
+    for _, result in saved_results(record):
+        latest[result["name"]] = result
+        if current(record, result):
+            applicable[result["name"]] = result
+    summaries = []
+    for name in dict.fromkeys((*record.baseline, *record.commands)):
+        if name not in record.commands:
+            continue
+        result = applicable.get(name)
+        last = latest.get(name)
+        if result:
+            reason = result["reason"]
+        elif last and last["baseline"]:
+            reason = "Baseline · " + last["reason"] if last["reason"] else "Only the baseline ran."
+        elif last:
+            reason = "Earlier result no longer applies."
+        else:
+            reason = "No result for this revision."
+        summaries.append(dict(name=name, status=result["status"] if result else "unrun", reason=reason))
+    return summaries
+
+
+def restriction(record, command):
+    """Apply the current policy even when the migration has an old approval."""
+    if command["permission"] not in ("allow", "ask"):
+        return "Command denied in Port."
     access = record.workspace.access
     state = record.state
     if command["writes"]:
@@ -41,36 +78,67 @@ def denial(record, host, name, command, ask):
             return "A rewriting command needs write permission for the entire destination."
         if state.get("write_policy") != "destination":
             return "A rewriting command cannot provide per-file approval."
-    digest = signature(record, name, command)
-    policy = state.get("execution_approval", "migration")
-    approvals = state.setdefault("command_approvals", {})
-    if policy == "never" or (policy == "migration" and approvals.get(name) == digest):
+    return ""
+
+
+def same_target(record, host):
+    return (host.target.parts == record.target.parts
+            and host.access.worker_identity == record.workspace.access.worker_identity)
+
+
+def policy(record, name, command):
+    """Describe this migration's effective permission without exposing the grant."""
+    reason = restriction(record, command)
+    if reason:
+        return reason
+    if command["permission"] == "allow":
+        return "allow"
+    grant = record.state.get("command_approvals", {}).get(name)
+    if grant and grant == signature(record, name, command):
+        return "approved"
+    return "ask"
+
+
+def denial(record, host, name, command, ask, *, baseline=False):
+    """Return a reason when the operation cannot run, or empty text for approval."""
+    if not same_target(record, host):
+        return "Command host or destination changed."
+    permission = policy(record, name, command)
+    if permission not in ("allow", "ask", "approved"):
+        return permission
+    prompt = (f"Command {name} on {host.display_host} in {str(record.target)!r}: "
+              f"{command['argv']!r} (timeout {command['timeout_seconds']}s, "
+              f"output limit {command['output_limit']} bytes, writes={command['writes']}).\n"
+              "Project code can access files outside the destination and directory grants. "
+              "Output goes to the model. Approve for this migration?")
+    if redact(prompt, credential_values(host.credentials)) != prompt:
+        return "Cannot safely preview a command containing credentials."
+    if permission != "ask":
         return ""
     if not ask:
         return "Execution approval required."
-    period = "for this migration" if policy == "migration" else "once"
-    location = host.settings.display_host if access.worker_identity else "local"
-    prompt = (f"Command {name} on {location} in {str(record.target)!r}: "
-              f"{command['argv']!r} (timeout {command['timeout_seconds']}s, writes={command['writes']}).\n"
-              "Project code can access files outside the destination and directory grants. "
-              f"Approve {period}?")
-    if redact(prompt, credential_values(host.credentials)) != prompt:
-        return "Cannot safely preview a command containing credentials."
+    digest = signature(record, name, command)
     if ask(Prompt("command", prompt)).strip().lower() != "yes":
         return "Developer declined execution."
-    if policy == "migration":
-        approvals[name] = digest
-        record.save()
+    if (not same_target(record, host) or digest != signature(record, name, host.commands.get(name))
+            or restriction(record, host.commands[name])):
+        return "Command changed during approval."
+    # Setup commits the grants together with the write policy. During execution,
+    # the dispatch checkpoint persists the grant before the command can start.
+    record.state.setdefault("command_approvals", {})[name] = digest
+    if baseline and record.state.get("files"):
+        changes.observe(record, host)
+        if record.state.get("revision", 0):
+            return "Destination already edited."
     return ""
 
 
 def approve(record, host, ask):
-    """An unattended migration can collect one-time approvals during setup."""
-    if record.state.get("execution_approval", "migration") == "migration":
-        for name, command in host.commands.items():
-            reason = denial(record, host, name, command, ask)
-            if reason:
-                progress(f"{name}: {reason}")
+    """Collect migration approvals before unattended execution."""
+    for name, command in host.commands.items():
+        reason = denial(record, host, name, command, ask)
+        if reason:
+            progress(f"{name}: {reason}")
 
 
 def compare(result, before):
@@ -78,7 +146,7 @@ def compare(result, before):
         return "Passed."
     if result["status"] != "failed":
         return "No conclusive comparison."
-    if before and result["definition"] == before.get("definition"):
+    if before and result["name"] == before["name"] and result["definition"] == before.get("definition"):
         if before["status"] == "passed":
             return "New failure since the baseline."
         if (before["status"] == "failed" and result["output"].strip()
@@ -129,7 +197,7 @@ def masked_output(result, host, secrets):
     return redact(result["output"], sorted(values - {""}, key=len, reverse=True))
 
 
-def perform(record, host, name, ask, *, before, secrets=()):
+def perform(record, host, name, ask, *, before, expected=None, secrets=()):
     state = record.state
     command = host.commands.get(name)
     if state.get("command_pending") or record.status in ("pending", "unknown"):
@@ -137,28 +205,36 @@ def perform(record, host, name, ask, *, before, secrets=()):
     if state.get("mode") == "unattended":
         ask = None
     result = dict(name=name, component=state.get("current", ""), revision=state.get("revision", 0),
-                  definition=signature(record, name, command), writes=bool(command and command["writes"]),
+                  definition=expected or signature(record, name, command),
+                  writes=bool(command and command["writes"]),
                   status="unrun", output="", seconds=0, returncode=None, comparison="", baseline=before,
                   truncated=False, reason="", tracked=not before)
     if before and state.get("revision", 0):
         result["reason"] = "Destination already edited."
     elif not command:
         result["reason"] = "No configured command."
+    elif before and (name not in host.baseline or command["writes"]):
+        result["reason"] = "No longer eligible for the Port baseline."
+    elif expected and expected != signature(record, name, command):
+        result["reason"] = "Command definition changed since baseline start."
     else:
-        result["reason"] = denial(record, host, name, command, ask)
+        result["reason"] = denial(record, host, name, command, ask, baseline=before)
     if not result["reason"]:
-        progress(f"Running {name}...")
+        progress(f"Running {name} ({command['permission']}) on {host.display_host} in {record.target}...")
         with store.dispatch(record, f"Run {name}", "command_pending", result):
             try:
                 with timed("command", name):
-                    response = host.command(name)
+                    response = execution.validate_result(host.command(name))
             except KeyboardInterrupt as error:
                 if not record.workspace.access.worker_identity and not isinstance(error, NotDispatched):
                     result.update(status="cancelled", reason="Interrupted locally.")
                     finish(record, result)
                 raise
-            except (ValueError, RuntimeError, OSError) as error:
-                raise WorkspaceError(f"Check the outcome of {name} before continuing. {error}") from error
+            except store.CommandNotSent:
+                raise
+            except (WorkspaceError, ValueError, RuntimeError, OSError) as error:
+                raise WorkspaceError(f"Outcome of {name} unknown. Inspect the destination and running processes "
+                                     f"before resuming. {error}") from error
         result.update(response)
         result["output"] = masked_output(result, host, secrets)
     finish(record, result)
@@ -166,15 +242,21 @@ def perform(record, host, name, ask, *, before, secrets=()):
 
 
 def baseline(record, host, ask, *, secrets=()):
-    """Run configured build and test once before edits, retaining each outcome."""
+    """Freeze order and execution signatures before dispatch, including an empty list."""
     state = record.state
     if state.get("baseline_decision"):
         return True
-    host.stage("baseline")
     original = state.setdefault("baseline", {})
-    for name in ("build", "test"):
+    if "baseline_plan" not in state:
+        state["baseline_plan"] = [[name, signature(record, name, host.commands[name])]
+                                  for name in host.baseline]
+        record.save()
+    host.stage("baseline")
+    for name, digest in state["baseline_plan"]:
         if name not in original:
-            perform(record, host, name, ask, before=True, secrets=secrets)
+            # A previous operation or a manual edit during a pause may have changed a target.
+            changes.observe(record, host, changes.check_targets(record))
+            perform(record, host, name, ask, before=True, expected=digest, secrets=secrets)
     failures = [r for r in original.values() if r["status"] not in ("passed", "unrun")]
     if failures and state.get("mode") != "unattended":
         for result in failures:
@@ -192,7 +274,11 @@ def run(record, host, name, ask, *, secrets=()):
         raise ValueError("Unknown port command.")
     if not record.state.get("baseline_decision"):
         raise ValueError("Complete baseline checks before running commands.")
+    if host.current not in ("conversion", "repair"):
+        raise ValueError("Port commands require a conversion or repair.")
+    changes.observe(record, host, changes.check_targets(record))
     result = perform(record, host, name, ask, before=False, secrets=secrets)
+    changes.observe(record, host)
     # Digests are for approval and baseline identity, not diagnostic evidence.
     reply = {k: result[k] for k in ("name", "component", "revision", "writes", "status", "seconds",
                                     "returncode", "comparison", "baseline", "truncated", "reason", "tracked")}
@@ -211,14 +297,19 @@ def saved_results(record, *, recent=False):
 
 def verification(record, host, secrets=(), *, include_ids=False):
     summaries = []
-    for slot, result in saved_results(record, recent=True):
+    remaining = 6000
+    # Give recent diagnostics priority when a large baseline fills the budget.
+    for slot, result in reversed(list(saved_results(record, recent=True))):
+        limit = min(1000, remaining)
+        tail = masked_output(result, host, secrets)[-limit:] if limit else ""
+        remaining -= len(tail)
         summary = dict(name=result["name"], status=result["status"], baseline=result["baseline"],
                        current=current(record, result), revision=result["revision"],
-                       comparison=result["comparison"], output_tail=masked_output(result, host, secrets)[-1000:])
+                       comparison=result["comparison"], output_tail=tail)
         if include_ids:
             summary["result_id"] = record.check_id(slot)
         summaries.append(summary)
-    return summaries
+    return summaries[::-1]
 
 
 @dataclass
@@ -233,7 +324,7 @@ class CheckOutput:
 
 class ReadCheckOutput(Tool):
     name = "read_check_output"
-    description = ("Read saved output by result_id from verification or run_check without rerunning. "
+    description = ("Read saved output by result_id from verification or a project command without rerunning. "
                    "Start at character 1 or the previous next_start.")
     input_model = CheckOutput
 
@@ -246,7 +337,7 @@ class ReadCheckOutput(Tool):
         for slot, result in saved_results(self.record):
             if self.record.check_id(slot) == args.result_id:
                 return self.page(result, args)
-        raise ValueError("Unknown result_id. Use a result_id from verification or run_check.")
+        raise ValueError("Unknown result_id. Use a result_id from verification or a project command.")
 
     def page(self, result, args):
         record = self.record

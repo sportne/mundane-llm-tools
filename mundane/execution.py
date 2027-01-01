@@ -1,9 +1,6 @@
-"""Run fixed Port and Merge commands, or an explicitly authorized chat command.
+"""Run authorized processes on the execution host."""
 
-This module also ships in the packaged worker. Keep configuration loading and
-interactive decisions on the client. The working directory is not a sandbox.
-"""
-
+import math
 import os
 import re
 import signal
@@ -13,21 +10,30 @@ import time
 from contextlib import suppress
 from pathlib import Path
 
-from ..interaction import NotDispatched, check_cancelled
+from .interaction import NotDispatched, check_cancelled
 
 
-def commands(table):
-    """Normalize [port.commands] to the same plain data on both hosts."""
+EXECUTION_FIELDS = ("argv", "timeout_seconds", "output_limit", "writes")
+
+
+def fields(command):
+    """Project a client definition onto the fields permitted on a worker."""
+    fixed = {key: command[key] for key in EXECUTION_FIELDS if key in command}
+    if isinstance(fixed.get("argv"), list):
+        fixed["argv"] = fixed["argv"].copy()
+    return fixed
+
+
+def definitions(table):
+    """Validate fixed definitions at the configuration and worker boundaries."""
     if not isinstance(table, dict):
-        raise ValueError("Expected a [port.commands] table.")
+        raise ValueError("Expected a [commands] table.")
     result = {}
     for name, value in table.items():
-        if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", name):
-            raise ValueError(f"Invalid port command name {name!r}.")
-        if isinstance(value, list):
-            value = {"argv": value}
-        if not isinstance(value, dict) or value.keys() - {"argv", "timeout_seconds", "output_limit", "writes"}:
-            raise ValueError(f"Invalid port.commands.{name} settings.")
+        if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", name) or name == "all":
+            raise ValueError("Invalid project command name. Use lowercase names other than 'all'.")
+        if not isinstance(value, dict) or value.keys() - set(EXECUTION_FIELDS):
+            raise ValueError(f"Invalid commands.{name} settings.")
         argv = value.get("argv")
         timeout = value.get("timeout_seconds", 180)
         limit = value.get("output_limit", 12000)
@@ -35,14 +41,28 @@ def commands(table):
         if (not isinstance(argv, list) or not argv
                 or any(not isinstance(arg, str) or "\0" in arg for arg in argv)
                 or not argv[0].strip()):
-            raise ValueError(f"port.commands.{name} requires a fixed argv list.")
+            raise ValueError(f"commands.{name} requires a fixed argv list.")
         if type(timeout) is not int or not 1 <= timeout <= 86400:
-            raise ValueError(f"port.commands.{name}.timeout_seconds must be 1 to 86400.")
+            raise ValueError(f"commands.{name}.timeout_seconds must be 1 to 86400.")
         if type(limit) is not int or not 1 <= limit <= 1_000_000:
-            raise ValueError(f"port.commands.{name}.output_limit must be 1 to 1000000 bytes.")
+            raise ValueError(f"commands.{name}.output_limit must be 1 to 1000000 bytes.")
         if type(writes) is not bool:
-            raise ValueError(f"port.commands.{name}.writes must be boolean.")
+            raise ValueError(f"commands.{name}.writes must be boolean.")
         result[name] = dict(argv=argv.copy(), timeout_seconds=timeout, output_limit=limit, writes=writes)
+    return result
+
+
+def validate_result(result):
+    """Accept only process evidence. Worker replies cannot set workflow fields."""
+    if (not isinstance(result, dict)
+            or result.keys() != {"status", "output", "seconds", "returncode", "truncated"}
+            or result["status"] not in ("passed", "failed", "timeout", "cancelled", "launch_error")
+            or not isinstance(result["output"], str) or type(result["truncated"]) is not bool
+            or type(result["seconds"]) not in (int, float) or not 0 <= result["seconds"] < math.inf
+            or type(result["returncode"]) not in (int, type(None))
+            or (result["status"] == "passed" and result["returncode"] != 0)
+            or (result["status"] == "failed" and not result["returncode"])):
+        raise ValueError("Invalid command result.")
     return result
 
 
@@ -91,12 +111,15 @@ def stop(process):
     process.wait()
 
 
-def execute(command, target, *, monitor_stdin=False, credentials=(), shell_command=None):
+def execute(argv, cwd, *, timeout_seconds, output_limit, credentials=(), monitor_stdin=False):
     """Capture bounded head and tail evidence while draining both output streams."""
     started = time.monotonic()
-    deadline = started + command["timeout_seconds"]
-    limit = command["output_limit"]
+    deadline = started + timeout_seconds
+    limit = output_limit
+    marker = b"\n[output omitted]\n"
+    keep = limit - len(marker)
     output = bytearray()
+    has_fields = False
     truncated = False
     code = None
     check_cancelled(NotDispatched)
@@ -104,26 +127,19 @@ def execute(command, target, *, monitor_stdin=False, credentials=(), shell_comma
     for key in credentials:
         env.pop(key.upper() if os.name == "nt" else key, None)
     try:
-        if shell_command is None:
-            argv = command["argv"].copy()
-            argv[0] = executable(argv[0], target)
-        elif os.name == "nt":
-            # cmd parses a command string, not the C runtime's quoted argv.
-            shell = Path(os.environ["SystemRoot"]) / "System32" / "cmd.exe"
-            argv = f'"{shell}" /d /s /c "{shell_command}"'
-        else:
-            argv = ["/bin/sh", "-c", shell_command]
+        argv = [executable(argv[0], cwd), *argv[1:]]
         check_cancelled(NotDispatched)
         if monitor_stdin and readable(sys.stdin.buffer):
             return dict(status="cancelled", returncode=None, truncated=False, output="",
                         seconds=round(time.monotonic() - started, 3))
-        child = subprocess.Popen(argv, cwd=target, shell=False, env=env, bufsize=0,
+        child = subprocess.Popen(argv, cwd=cwd, shell=False, env=env, bufsize=0,
                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                  stderr=subprocess.STDOUT, start_new_session=os.name != "nt",
                                  creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
     except (OSError, ValueError) as error:
         status = "launch_error"
         output.extend(str(error).encode("utf-8", "replace"))
+        has_fields = b":" in output
         truncated = len(output) > limit
     else:
         with child.stdout as pipe:
@@ -139,10 +155,14 @@ def execute(command, target, *, monitor_stdin=False, credentials=(), shell_comma
                         break
                     done = child.poll() is not None
                     if readable(pipe) and (chunk := pipe.read(65536)):
+                        has_fields = has_fields or b":" in chunk
                         output.extend(chunk)
                         if len(output) > limit:
                             truncated = True
-                            del output[limit // 2 : len(output) - (limit - limit // 2)]
+                            if keep > 1:
+                                del output[limit // 2 : len(output) - (limit - limit // 2)]
+                            else:
+                                del output[limit:]
                     elif done:
                         status = "failed" if child.returncode else "passed"
                         break
@@ -153,10 +173,14 @@ def execute(command, target, *, monitor_stdin=False, credentials=(), shell_comma
                     stop(child)
                 code = child.returncode
     if truncated:
-        marker = b"\n[output omitted]\n"
-        keep = limit - len(marker)
         if keep > 1:
-            output = output[:keep // 2] + marker + output[-(keep - keep // 2):]
+            start = len(output) - (keep - keep // 2)
+            # The controller masks header values by their labels. If the cut can
+            # separate a field from its label, resume at the next complete line.
+            if has_fields and output[start - 1] not in b"\r\n":
+                start = output.find(b"\n", start)
+                start = len(output) if start < 0 else start + 1
+            output = output[:keep // 2] + marker + output[start:]
         else:
             output = output[:limit]
     return dict(status=status, returncode=code, truncated=truncated,

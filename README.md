@@ -84,7 +84,8 @@ Start with [running from a checkout](examples/README.md), then choose a task.
 | Plan a port, convert components and repair failures | [Port walkthrough](examples/port/README.md) · [Migration reference](docs/PORT.md) |
 | Use a reasoning model with a separate tool caller | [Delegated chat](examples/delegated-chat/README.md) |
 | Limit tools to part of another project | [Project overrides](examples/project-overrides/README.md) |
-| Run a disposable offline worker with optional shell commands | [Docker walkthrough](examples/docker-worker/README.md) |
+| Configure build, test or other project commands | [Project commands](docs/configuration.md#project-commands) |
+| Run a disposable offline worker with optional project commands | [Docker walkthrough](examples/docker-worker/README.md) |
 | Use Chat, Review, Merge or Port on a Linux or Windows host | [SSH walkthrough](examples/ssh-workspace/README.md) · [Remote Port](examples/port/README.md#ssh-workspaces) · [Execution and recovery](docs/configuration.md#ssh-workspaces) |
 
 By default Mundane reads `~/.mundane/config.toml` and then the launch

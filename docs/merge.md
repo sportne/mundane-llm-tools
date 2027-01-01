@@ -187,8 +187,11 @@ relying on an earlier result.
 
 ## Checks and limits
 
-Use `--open ID --check test` for a [configured command](PORT.md#optional-commands-and-baseline)
-declared non-writing. In the browser launch with `--with-port`. Only run
+Use `--open ID --check suite` to run a non-writing
+[project command](configuration.md#project-commands) named `suite`.
+The browser also offers checks without `--with-port`. An `allow` check
+starts immediately, even in a noninteractive CLI. An `ask` check requires
+approval each time. Opening or saving a plan never runs a check. Only run
 trusted project code. A command declared `writes = false` can still read
 or modify files outside the directory grants with your account's permissions.
 

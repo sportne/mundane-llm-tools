@@ -19,6 +19,7 @@ from mundane.merge.remote import RemoteFiles
 from mundane.remote_worker import Worker
 from mundane.worker_transport import Disconnected
 from mundane.workspace import WorkspaceError
+from port_case import command as definition
 from scratch import scratch_workspace
 from test_client import call
 from test_ssh import LOCAL, MODEL, settings
@@ -219,7 +220,7 @@ class RemoteMerge(unittest.TestCase):
         self.assertEqual(list(target.iterdir()), [])
 
     def test_lost_read_retries_but_lost_check_stays_unknown(self):
-        worker = self.start({"test": [sys.executable, "-I", "-c", "print('ok')"]})
+        worker = self.start({"test": definition([sys.executable, "-I", "-c", "print('ok')"])})
         with patch.object(worker.channel, "exchange", side_effect=Disconnected("lost")):
             self.assertEqual(self.files.read("file"), "old\n")
         key = self.draft()
@@ -253,7 +254,7 @@ class RemoteMerge(unittest.TestCase):
         self.assertEqual(self.target.read_bytes(), b"manual\n")
 
     def test_check_on_file_host_only_after_confirmation(self):
-        self.start({"check": [sys.executable, "-I", "-c", "print(open('file').read())"],
+        self.start({"check": definition([sys.executable, "-I", "-c", "print(open('file').read())"]),
                     "format": {"argv": ["unused"], "writes": True}})
         self.assertEqual(list(self.files.commands), ["check"])
         key = self.draft()

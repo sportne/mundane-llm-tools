@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 from dataclasses import replace
 
+from ..execution import fields, validate_result
 from ..interaction import NotDispatched, progress, waiting
 from ..remote_worker import Worker
 from ..worker_transport import Disconnected
@@ -11,7 +12,8 @@ from .host import CheckNotStarted, checks
 
 
 @contextmanager
-def connect(settings, model, commands):
+def connect(settings, model):
+    commands = settings.commands.get("merge", {})
     worker = Worker(settings, model, None, None, merge_commands=checks(commands))
     try:
         workspace = worker.start()
@@ -26,7 +28,7 @@ class RemoteFiles:
         self.worker = worker
         self.access = replace(workspace.access, approve=worker.approve)
         self.readers = {k: v for k, v in workspace.tools.items() if not v.writes}
-        self.commands = worker.request["merge_commands"]
+        self.commands = worker.merge_commands
         self.credentials = worker.settings.credentials
 
     def tools(self):
@@ -120,6 +122,8 @@ class RemoteFiles:
         self._require_check_ready()
         if name not in self.commands or self.commands[name]["writes"]:
             raise CheckNotStarted("Choose a configured non-writing check.")
+        if fields(self.commands[name]) != self.worker.identity["merge_commands"].get(name):
+            raise CheckNotStarted("Worker check changed. Restart before continuing.")
         values = dict(name=name, directory=directory, expected=expected)
         dispatched = False
         try:
@@ -128,9 +132,10 @@ class RemoteFiles:
                 result = _result(channel.exchange(dict(merge="check", arguments=values)))
                 if isinstance(result, dict) and isinstance(result.get("not_started"), str):
                     raise CheckNotStarted(result["not_started"])
-                if not isinstance(result, dict) or "status" not in result:
-                    raise Disconnected("Missing worker check result.")
-                return result
+                try:
+                    return validate_result(result)
+                except ValueError as error:
+                    raise Disconnected("Invalid worker check result.") from error
         except NotDispatched:
             raise
         except (WorkspaceError, KeyboardInterrupt, OSError) as error:

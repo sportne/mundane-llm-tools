@@ -11,6 +11,7 @@ import json
 import re
 
 from .prompts import DELEGATED, TRANSLATE
+from .tools import ARGUMENTS, unpack_call
 
 
 STOP = ["END_REQUEST", "\nTool result for "]
@@ -35,11 +36,36 @@ def has_tool_request(text, schemas, *, line_start=False, readers=None):
         prefix = r"\A\s*"
     else:
         prefix = r"^[ \t]*" if line_start else r"\b"
-    labels = re.findall(prefix + r'REQUEST\s*:\s*(\w+)\s*(\{(?![\w.-]+\}/))?', text, re.I | re.M)
+    labels = re.findall(prefix + r'REQUEST\s*:\s*([\w-]+)\s*(\{(?![\w.-]+\}/))?', text, re.I | re.M)
     return any(brace or name.lower() in names for name, brace in labels)
 
 
-def translate(translator, message, schemas):
+def requested_commands(text, calls, commands):
+    """Before any side effect, require one explicit, ordered batch for project commands."""
+    try:
+        batch = [unpack_call(call) for call in calls]
+        if not any(name in commands for _, name, _ in batch):
+            return True  # Other tools still accept ordinary prose.
+        # Preserve indentation so Markdown code examples cannot authorize commands.
+        lines = [line for line in text.splitlines() if line.strip()]
+        if lines and lines[-1].strip() == "END_REQUEST":
+            lines.pop()
+        if len(lines) != len(batch):
+            return False
+        for line, (_, name, raw) in zip(lines, batch):
+            match = re.fullmatch(r" {0,3}REQUEST:\s*([\w-]+)\s+(\{.*\})\s*", line)
+            if not match or match[1] != name:
+                return False
+            if not isinstance(arguments := ARGUMENTS.decode(match[2]), dict):
+                return False
+            if name in commands and (arguments or ARGUMENTS.decode(raw) != {}):
+                return False
+    except (ValueError, RuntimeError, RecursionError):
+        return False
+    return True
+
+
+def translate(translator, message, schemas, *, commands=()):
     """Return the original answer, an ordered list of native calls, or a clarification request."""
     text = message.get("content")
     if message.get("tool_calls") or not isinstance(text, str) or not text.strip():
@@ -58,6 +84,9 @@ def translate(translator, message, schemas):
     label = label.strip().upper()
     explicit_answer = re.match(r"\s*ANSWER\s*:", text, re.I)
     if calls and not explicit_answer and isinstance(calls, list) and label not in ("ANSWER", "CLARIFY"):
+        if commands and not requested_commands(text, calls, commands):
+            return "clarify", (CLARIFY + " For project commands send only REQUEST lines in order, "
+                               "one per action, with {} for each command and no commentary.")
         return "calls", calls
     if not calls and label == "ANSWER":
         # The translator can miss a request after a prose preamble.

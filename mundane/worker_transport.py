@@ -70,11 +70,9 @@ def archive(*, port=False, merge=False, execution=False):
     package = Path(__file__).parent
     modules = MODULES
     if port or merge or execution:
-        modules += ("port/__init__", "port/runner")
+        modules += ("execution",)
     if port:
-        modules += ("port/tools", "port/host")
-    if execution:
-        modules += ("tools/execution",)
+        modules += ("port/__init__", "port/tools", "port/host")
     if merge:
         modules += ("merge/__init__", "merge/host", "merge/sources", "merge/patches",
                     "merge/proposals", "merge/git_sources", "merge/simulation")
@@ -170,7 +168,7 @@ def ssh_hint(detail, status):
 
 def configured_channel(settings, timeout, credentials):
     """Only trusted host settings enter these arguments. Expand each placeholder once."""
-    from .port.runner import executable
+    from .execution import executable
     cwd = settings.config.parent
     run_id = secrets.token_hex(16)
     values = {"id": run_id, "workspace": str(settings.host_workspace)}

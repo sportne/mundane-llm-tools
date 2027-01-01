@@ -6,9 +6,11 @@ from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
 
+from ..access import AgentSettings
 from ..client import Client
-from ..config import add_agent_option, add_worker_option, diagnostic_text, load, warn_permissions
+from ..config import add_agent_option, add_worker_option, diagnostic_text, load_browser, warn_permissions
 from ..diagnostics import redact
+from ..tools.remote import service_tools
 from ..workspace import WorkspaceError
 from .chat import Chat
 from .server import serve
@@ -20,7 +22,7 @@ def main(argv=None):
     add_agent_option(parser)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--port", action="store_true", help="Open only the migration dashboard")
-    modes.add_argument("--with-port", action="store_true", help="Enable the Migration tab and configured commands")
+    modes.add_argument("--with-port", action="store_true", help="Enable the Migration tab")
     parser.add_argument("--workspace", help="Local project root or absolute remote root for SSH workers")
     parser.add_argument("--config", type=Path, help="Use only this TOML file")
     parser.add_argument("--model", dest="name", help="Override the configured model name")
@@ -44,27 +46,27 @@ def main(argv=None):
         # Use the same settings as the terminal command. Here --port selects a code
         # migration. The operating system chooses the network port separately in server.py.
         args.command = "port" if args.port else "chat"
-        model, access, options = load(args, warn=warn)
+        model, access, options, settings = load_browser(args, warn=warn)
+        # Validate configured endpoints and credentials before starting either worker.
+        client = Client(model) if model else None
+        services = service_tools(options, client.diagnostics) if not args.port and options else None
         with ExitStack() as stack:
             migrations = None
-            if args.port or args.with_port:
+            if settings is not None:
+                from ..port.cli import settings_for_run
                 from ..port.host import connect
                 from .migrations import Dashboard
-                port_access, settings = access, options
-                if args.with_port:
-                    # Apply both commands' credential and endpoint checks. Refuse a
-                    # configuration change between reads, before opening either worker.
-                    port_args = argparse.Namespace(**(vars(args) | {"command": "port"}))
-                    port_model, port_access, settings = load(port_args, warn=warn)
-                    if port_model != model or port_access != replace(access, history_days=0, agents=port_access.agents):
-                        raise ValueError("Chat and migration settings differ. Restart with one configuration.")
-                host = stack.enter_context(connect(port_access, settings.get("commands", {}), model=model,
-                                                   credentials=settings["credentials"]))
-                migrations = host, settings
+                run_settings = settings_for_run(settings)
+                review, _ = run_settings
+                if review and client:
+                    Client(review, client.diagnostics, "review")
+                port_access = replace(access, history_days=0, agents=AgentSettings())
+                host = stack.enter_context(connect(port_access, baseline=settings.get("baseline", ()), model=model))
+                migrations = host, run_settings
             if args.port:
-                chat = Dashboard(Client(model) if model else None, *migrations)
+                chat = Dashboard(client, *migrations)
             else:
-                chat = Chat(Client(model), access, options, migrations=migrations)
+                chat = Chat(client, access, options, migrations=migrations, service_registry=services)
             if args.worker:
                 warn_permissions(host.access if args.port else chat.context, warn, access)
             if warnings:

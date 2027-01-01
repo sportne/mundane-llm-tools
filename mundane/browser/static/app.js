@@ -608,9 +608,10 @@ function update(data) {
     portPage({...data, active: migrating ? data.active : null, approval: migrating ? data.approval : null,
       result: data.portResult}, action, submit);
   }
-  if (!state || state.chatId !== data.chatId || state.policy !== data.policy ||
-      state.commandPolicy !== data.commandPolicy || state.active?.action !== data.active?.action) permissions(data);
-  if (!state || JSON.stringify(state.tools) !== JSON.stringify(data.tools)) {
+  const toolsChanged = !state || JSON.stringify(state.tools) !== JSON.stringify(data.tools);
+  if (toolsChanged || state.chatId !== data.chatId || state.policy !== data.policy ||
+      state.active?.action !== data.active?.action) permissions(data);
+  if (toolsChanged) {
     if (data.demo) demoSuggestions(data);
     $("#toolCount").textContent = data.tools.length;
     $("#toolsList").replaceChildren();

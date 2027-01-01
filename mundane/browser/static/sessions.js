@@ -1,5 +1,5 @@
 import { element } from "./format.js";
-import { jobPage, ownerOf, queueLabel, sessionLocation, sessionPath } from "./live.js";
+import { guardActions, jobPage, ownerOf, queueLabel, sessionLocation, sessionPath } from "./live.js";
 
 const $ = selector => document.querySelector(selector);
 const dialog = $("#dialog");
@@ -96,11 +96,17 @@ function ask(title, description, action, accept, value, danger = false, localDra
 }
 
 input.oninput = () => nameError();
-input.onkeydown = event => { if (event.key === "Enter" && !event.isComposing) confirm.click(); };
+input.onkeydown = event => { if (event.key === "Enter" && !event.repeat && !event.isComposing) confirm.click(); };
 $("#dismiss").onclick = () => dialog.close();
 
 // Discovery is optional. Some endpoints accept a model ID but do not offer a catalog.
 let role, restoreFocus;
+const sessionOwner = () => [state?.chatId, state?.conversation, state?.selected, current?.name, current?.kept];
+guardActions($("#newChat"), sessionOwner);
+guardActions($("#chatbar"), sessionOwner);
+guardActions($("#historyWarning"), sessionOwner);
+guardActions($("#compact"), sessionOwner);
+guardActions($("#modelPicker"), () => [...sessionOwner(), role, state?.model, state?.translator]);
 const modelName = $("#modelName");
 function selectedModel(data = state) {
   return role === "primary" ? data.model : data.translator;
@@ -305,7 +311,7 @@ export function setupSessions(data, action, change) {
   }
   modelName.oninput = modelControls;
   modelName.onkeydown = event => {
-    if (event.key === "Enter" && !event.isComposing) $("#applyModel").click();
+    if (event.key === "Enter" && !event.repeat && !event.isComposing) $("#applyModel").click();
   };
   $("#discoverModels").onclick = () => action("models", {role});
   $("#applyModel").onclick = () => action("model", {role, name: modelName.value.trim()});

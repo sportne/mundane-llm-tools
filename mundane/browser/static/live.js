@@ -14,27 +14,58 @@ export function jobPage(job) {
   return "chat";
 }
 
-// A poll can replace a job or pending message between pressing and
-// releasing a button. Enter activates on keydown, Space on keyup.
-export function guardAction(button, id, action) {
-  button.onpointerdown = () => { button.dataset.pressed = id; };
-  button.onkeydown = event => {
-    if (event.repeat && (event.key === " " || event.key === "Enter")) event.preventDefault();
-    else if (event.key === " ") button.dataset.space = id;
-  };
-  button.onkeyup = event => {
-    if (event.key !== " ") return;
-    if (button.dataset.space !== String(id)) event.preventDefault();
-    delete button.dataset.space;
-  };
-  button.onclick = event => {
-    if (event.detail > 1 || (event.detail && button.dataset.pressed !== String(id))) {
-      event.preventDefault();
-      return;
-    }
-    action?.(id);
-  };
+// Buttons inherit the nearest action area's owner. Read stable IDs at both ends
+// of a press: either a poll or a local selection can change the target.
+const owners = new WeakMap();
+export function guardActions(area, read) {
+  owners.set(area, read);
 }
+
+export function guardAction(button, id, action) {
+  guardActions(button, () => [id]);
+  button.onclick = () => action?.(id);
+}
+
+let pointer, space;
+function guardPress(event) {
+  const button = event.target.closest?.("button");
+  let area = button;
+  while (area && !owners.has(area)) area = area.parentElement;
+  if (!area) return;
+  const owner = [button, area, ...owners.get(area)()];
+  const matches = press => press?.length === owner.length && owner.every((value, i) => value === press[i]);
+  if (event.type === "pointerdown") {
+    pointer = {id: event.pointerId, owner};
+    return;
+  }
+  if (event.type === "click") {
+    // Keyboard and assistive activation have no preceding pointer press.
+    if (!event.detail) return;
+    // Only the most recent pointer can complete its press. Older browsers
+    // expose click as a MouseEvent without a pointer ID.
+    const same = event.pointerId === undefined || event.pointerId === pointer?.id;
+    const valid = same && event.detail === 1 && matches(pointer?.owner);
+    if (same) pointer = null;
+    if (valid) return;
+  } else if (event.type === "keydown") {
+    if (!event.repeat && event.key === " ") space = owner;
+    if (!event.repeat || ![" ", "Enter"].includes(event.key)) return;
+  } else {
+    if (event.key !== " ") return;
+    const valid = matches(space);
+    space = null;
+    if (valid) return;
+  }
+  // Cancel native submission and stop the event before the button's handler.
+  event.preventDefault();
+  event.stopImmediatePropagation();
+}
+for (const type of ["pointerdown", "click", "keydown", "keyup"]) {
+  document.addEventListener(type, guardPress, true);
+}
+document.addEventListener("pointercancel", event => {
+  if (pointer?.id === event.pointerId) pointer = null;
+}, true);
 
 export function primaryChat() {
   return directory?.primary;
@@ -103,6 +134,7 @@ export function liveControls(state, busy, change, close) {
   if (other) {
     const text = other.name + " needs your attention";
     if ($("#otherChat span").textContent !== text) $("#otherChat span").textContent = text;
+    guardActions($("#otherChat"), () => [other.id, jobPage(other)]);
     $("#otherChat button").onclick = () => change(other.id, jobPage(other));
     $("#otherChat button").disabled = busy;
   }

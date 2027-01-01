@@ -1,12 +1,15 @@
 import { renderPatch } from "./diff.js";
 import { element } from "./format.js";
-import { guardAction } from "./live.js";
+import { guardAction, guardActions } from "./live.js";
 
 const $ = selector => document.querySelector(selector);
 const modal = $("#approval");
 const review = $("#reviewEdit");
 const buttons = [$("#approveEdit"), $("#rejectEdit"), $("#stopEdit")];
 let pending, available = false, sending = false;
+for (const button of [review, $("#pendingPort"), $("#mergePending")]) {
+  guardActions(button, () => [pending?.id]);
+}
 
 export const commandAccess = "Project commands can read and change files outside file grants. Output goes to the model.";
 export const commandIntent = command => command.writes ? "Rewrites source files" : "No source rewrites declared";

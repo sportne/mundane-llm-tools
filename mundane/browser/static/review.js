@@ -1,6 +1,6 @@
 import { renderPatch } from "./diff.js";
 import { activityItem, element, format, reportActions } from "./format.js";
-import { guardAction, jobPage } from "./live.js";
+import { guardAction, guardActions, jobPage } from "./live.js";
 
 const $ = selector => document.querySelector(selector);
 // Compare asks Python for the committed changes, Review requests model feedback, and
@@ -10,6 +10,8 @@ const mode = $("#compareMode");
 const comparisonName = value => value === "merge-base" ? "Common ancestor" : "Branch tips";
 let current, action, request, rendered, lastResult;
 const refs = () => [$("#base").value.trim(), $("#head").value.trim()];
+guardActions($(".reviewBar"), () => [current?.id]);
+guardActions($("#compare"), () => [...refs(), mode.value]);
 
 const patch = $("#changes .patch");
 const report = $("#report");

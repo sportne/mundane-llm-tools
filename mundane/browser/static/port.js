@@ -1,11 +1,14 @@
 import { ask, hasAnswerDraft } from "./port-prompts.js";
 import { element, reportActions } from "./format.js";
-import { guardAction } from "./live.js";
+import { guardAction, guardActions } from "./live.js";
 
 const $ = selector => document.querySelector(selector);
 // migration holds the latest checkpoint summary from Python. The selected component and
 // unsent instruction drafts belong to this page.
 let migration, selected;
+const migrationOwner = () => [migration?.name, migration?.updated];
+guardActions($("#port .bar"), migrationOwner);
+guardActions($("#portActions"), migrationOwner);
 const drafts = new Map();
 
 export function hasMigrationDraft() {
@@ -266,16 +269,20 @@ export function portPage(data, dispatch, submit) {
     "Review the plan, then choose how to run it and approve file changes.";
   resume.hidden = !ready || (!paused && migration.final === "complete" &&
     migration.components.every(p => p.excluded || p.status === "complete"));
-  resume.onclick = () => {
-    if (draftTask) return $("#instructions").focus();
-    send(["plan", "reapprove"].includes(paused) ? paused : "resume", {name: migration.name});
-  };
+  let resumeTask = draftTask ? "draft" : ["plan", "reapprove"].includes(paused) ? paused : "resume";
   if (migration?.needsReapproval) {
     resume.hidden = !ready;
     resume.textContent = "Change approvals";
     resume.title = "Review permissions and reconcile the unknown command outcome before continuing.";
-    resume.onclick = () => send("reapprove", {name: migration.name});
+    resumeTask = "reapprove";
   }
+  const name = migration?.name;
+  guardActions(resume, () => [...migrationOwner(), resumeTask]);
+  resume.onclick = () => {
+    if (resume.hidden) return;
+    if (resumeTask === "draft") return $("#instructions").focus();
+    send(resumeTask, {name});
+  };
   $("#reapprove").hidden = Boolean(migration?.needsReapproval);
   for (const task of ["plan", "reapprove", "instruct", "repair"]) {
     $("#" + task).onclick = () => {

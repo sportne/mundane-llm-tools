@@ -5,8 +5,10 @@ import { mergeApproval, mergeControls, mergePage } from "/merge.js";
 import { format } from "/format.js";
 import { clearReviewRequest, reviewPage, reviewControls, reviewText } from "/review.js";
 import { approvalControls, permissions, showProposal, writeReceipts } from "/approval.js";
+import { liveControls, openChats } from "/live.js";
 
 const $ = selector => document.querySelector(selector);
+const pageButtons = [...document.querySelectorAll("button")];
 const results = [];
 let finished = false;
 function check(value, label) {
@@ -110,6 +112,17 @@ async function commandApprovals() {
   keyAllowed("keydown", " ");
   render("replacement");
   check(keyAllowed("keyup", " "), "Polling preserves Space on the same command");
+
+  const pointer = (type, pointerId) => approve.dispatchEvent(new PointerEvent(type, {pointerId, detail: 1}));
+  pointer("pointerdown", 1);
+  render("next");
+  pointer("pointerdown", 2);
+  pointer("click", 1);
+  check(!sent.length, "An earlier pointer cannot borrow another press to approve a new command");
+  pointer("pointercancel", 1);
+  pointer("click", 2);
+  check(sent.shift()?.id === "next", "Cancelling another pointer preserves the current approval press");
+  await until(() => !approve.disabled);
 
   for (const button of [approve, $("#rejectEdit"), $("#stopEdit")]) {
     const id = button.id;
@@ -302,13 +315,19 @@ async function sessions() {
   check($("#dialog").open && input.value === "private draft", "A starter asks before replacing a draft");
   $("#dismiss").click();
   check(!$("#draftScope").hidden && input.value === "private draft", "Cancel keeps the draft and its scope visible");
+  $("#send svg").dispatchEvent(new PointerEvent("pointerdown"));
+  $("#newChat").dispatchEvent(new KeyboardEvent("keydown", {key: " "}));
   switchChat(); // Another tab switched the shared conversation.
   await until(() => !$("#draftRecovery").hidden);
+  check(!$("#newChat").dispatchEvent(new KeyboardEvent("keyup", {key: " ", cancelable: true})),
+    "New chat cannot clear a replacement conversation");
   check(warnsBeforeLeaving(), "A set-aside draft still needs a warning");
   check(!input.value && $("#send").disabled, "A remote switch cannot send the old draft in the new chat");
   scenes.add(scene());
   input.value = "new text";
   input.dispatchEvent(new Event("input"));
+  check(!$("#send").dispatchEvent(new MouseEvent("click", {detail: 1, cancelable: true})) && !sent,
+    "A send press on the icon cannot submit a replacement conversation's draft");
   check($("#restoreDraft").disabled, "Restoring cannot overwrite newer text");
   input.value = "";
   input.dispatchEvent(new Event("input"));
@@ -435,6 +454,8 @@ async function sessions() {
   $("#dismiss").click();
   $("#save").click();
   const name = $("#sessionName");
+  name.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", repeat: true}));
+  check($("#dialog").open && !name.readOnly, "Holding Enter on Save cannot confirm the suggested name");
   name.value = "stock-boundary";
   $("#confirm").click();
   check($("#dialog").open, "Save keeps the name dialog open while the server checks");
@@ -443,8 +464,11 @@ async function sessions() {
     $("#nameError").textContent.includes("already in use"), "Duplicate name feedback stays inline and focuses the attempted name");
   name.value = "other";
   name.dispatchEvent(new Event("input"));
+  $("#save").dispatchEvent(new KeyboardEvent("keydown", {key: " "}));
   $("#confirm").click();
   await until(() => !$("#dialog").open && $("#chatName").textContent === "other");
+  check(!$("#save").dispatchEvent(new KeyboardEvent("keyup", {key: " ", cancelable: true})),
+    "A press to name a chat cannot turn into a direct save");
   check($("#chatName").title.endsWith(state.sessionRoot + state.selected) &&
     $("#sessionList .current .openChat").title.endsWith(state.sessionRoot + state.selected),
     "Saving updates the chat title and sidebar with the session folder");
@@ -504,19 +528,24 @@ async function sessions() {
   $("#resetModel").click();
   await until(() => $("#model").textContent === "Translated · Offline + Helper");
   check($("#modelName").value === "Offline", "Change and reset the primary without model discovery");
-  $("#modelRoles [data-role=translator]").click();
+  check(!spaceAcross($("#discoverModels"), () => $("#modelRoles [data-role=translator]").click()),
+    "A held discovery request cannot switch model roles");
   $("#discoverModels").focus();
   $("#discoverModels").click();
   await until(() => $("#modelList td button"));
   check(document.activeElement === $("#discoverModels"), "Model discovery restores keyboard focus");
   $("#modelList td button").click();
+  $("#modelName").dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", repeat: true}));
   check($("#nativeMode").disabled && $("#translatedMode").disabled && $("#modeInfo").textContent.includes("Use model"),
     "Resolve an unapplied translator ID before switching modes");
   check($("#modelName").value === "translator-choice" && state.translator === "Helper",
     "Catalog selection previews the translator before applying");
   $("#applyModel").focus();
+  $("#send").dispatchEvent(new KeyboardEvent("keydown", {key: " "}));
   $("#applyModel").click();
   await until(() => $("#model").textContent === "Translated · Offline + translator-choice");
+  check(!$("#send").dispatchEvent(new KeyboardEvent("keyup", {key: " ", cancelable: true})),
+    "A held Send cannot follow a change of translator");
   check(document.activeElement === $("#modelName"), "Applying a model returns focus to its ID");
   check(state.model === "Offline", "Translator selection leaves the primary unchanged");
   $("#nativeMode").focus();
@@ -614,7 +643,8 @@ async function sessions() {
     $("#toolSearch").value = value;
     $("#toolSearch").dispatchEvent(new Event("input"));
   };
-  filterTools("read_file");
+  check(!spaceAcross($("#enableTools"), () => filterTools("read_file")),
+    "A held bulk tool action cannot affect a different set of tools");
   check($("#enableTools").textContent === "Enable 1 shown", "Bulk scope identifies the number of matches");
   $("#enableTools").click();
   await until(() => $("#toolBadge").textContent === "1" && !$("#disableTools").disabled);
@@ -704,11 +734,15 @@ async function sessions() {
   $("#restoreDraft").click();
   await until(() => $("#thumbnails img")?.naturalWidth && !$("#send").disabled);
   state.primaryRevision++;
-  state.primaryVision = "No";
   state.model = "Other";
   state.revision++;
   $("#refreshList").click();
   await until(() => !$("#allowImages").hidden && !$("#allowImages").disabled);
+  $("#allowImages").dispatchEvent(new PointerEvent("pointerdown"));
+  state.primaryVision = "No";
+  state.revision++;
+  await until(() => $("#imageHint").textContent.includes("no vision"));
+  $("#allowImages").dispatchEvent(new MouseEvent("click", {detail: 1}));
   check($("#send").disabled && $("#imageHint").textContent.includes("Other") &&
     $("#imageHint").textContent.includes("no vision"), "Changed recipient and negative vision need a deliberate choice");
   paste(photo);
@@ -1819,6 +1853,15 @@ async function reviews() {
     reviewControls(data, false);
   }
   update({id: 9, action: "compare", evidence});
+  clickAcross($("#runReview"), () => {
+    comparison.id = 8;
+    update({id: 8, action: "compare", evidence});
+  });
+  check(!requested, "Run review cannot switch to another comparison during a press");
+  comparison.id = 9;
+  update({id: 9, action: "compare", evidence});
+  clickAcross($("#runReview"), () => update());
+  check(requested?.comparison === 9, "Run review survives a poll for the same comparison");
   checkNotice("#review", "Review");
   check(!$("#changes").hidden && $("#changes .plus") && $("#files").children.length === 3,
     "Comparison opens the first patch in place");
@@ -2002,6 +2045,37 @@ function exportsAndFormatting() {
     "A short list indent cannot remove the first character");
 }
 
+function clickAcross(button, refresh) {
+  button.dispatchEvent(new PointerEvent("pointerdown"));
+  refresh();
+  button.dispatchEvent(new MouseEvent("click", {detail: 1, bubbles: true, cancelable: true}));
+}
+
+function spaceAcross(button, refresh) {
+  button.dispatchEvent(new KeyboardEvent("keydown", {key: " "}));
+  refresh();
+  return button.dispatchEvent(new KeyboardEvent("keyup", {key: " ", cancelable: true}));
+}
+
+// Check the original markup after the fixtures have exercised conditional
+// bindings. Guarded actions suppress repeated Enter before any handler runs.
+function actionCoverage() {
+  const exempt = new Set([
+    // Navigation, local views and commands with no replaceable target.
+    "refreshList", "older", "newer", "latest", "openPreviousReport",
+    "overviewTab", "changesTab", "reviewReady", "prevFinding", "nextFinding", "backToReview",
+    "reloadPorts", "createPort", "newMerge", "refreshMerge", "mergeGit", "mergeTransfer", "startMerge",
+    // Dialog controls close a view or use the target pinned when it opened.
+    "cancelReplan", "doReplan", "closePreviousReport", "closeTools", "cancelWriters", "allowWriters",
+    "cancelInput", "queueInput", "steerInput", "dismiss", "confirm", "hideEdit"
+  ]);
+  for (const button of pageButtons) {
+    if (exempt.has(button.id) || button.closest("header, .suggestions, #exportMenu")) continue;
+    check(!button.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", repeat: true, cancelable: true})),
+      "Action has an owner or an explicit exemption: " + (button.id || button.textContent.trim()));
+  }
+}
+
 // Hold on to the original page elements. Checking isConnected tells us whether a refresh
 // kept the same expanded controls or replaced them with new ones.
 function migration() {
@@ -2095,6 +2169,38 @@ function migration() {
     (_, args) => { resumed = args; });
   $("#resume").click();
   check(resumed.task === "resume", "A saved repair continues from its checkpoint");
+
+  const resume = $("#resume");
+  function showResume(name, updated, pausedTask) {
+    portPage({...data, active: null, migration: {...first, name, updated}, result: {pausedTask}},
+      (_, args) => { resumed = args; });
+  }
+  resumed = null;
+  showResume("Sample", 1);
+  clickAcross($("#reapprove"), () => showResume("Other", 1));
+  check(!resumed, "Change approvals cannot switch migrations during a press");
+  showResume("Sample", 1);
+  clickAcross(resume, () => showResume("Other", 1));
+  check(!resumed, "A held Resume cannot start another migration");
+  showResume("Other", 1, "instruct");
+  clickAcross(resume, () => showResume("Other", 1));
+  check(!resumed, "A press to review a draft cannot turn into conversion");
+  check(!spaceAcross(resume, () => showResume("Other", 2)),
+    "Held Space cannot resume a newer checkpoint");
+  clickAcross(resume, () => showResume("Other", 2));
+  check(resumed?.name === "Other" && resumed.task === "resume", "Polling preserves Resume on the same checkpoint");
+
+  // A new action in a guarded area needs no special click handler.
+  const extra = document.createElement("button");
+  extra.append(document.createElement("span"));
+  $("#portActions").append(extra);
+  let clicks = 0;
+  extra.onclick = () => clicks++;
+  clickAcross(extra.firstChild, () => showResume("Other", 3));
+  check(!clicks, "Nested clicks on a new button inherit the action area's checkpoint");
+  clickAcross(extra.firstChild, () => showResume("Other", 3));
+  check(clicks === 1, "An unchanged area permits a nested click exactly once");
+  extra.remove();
 
   // Only an accepted reply gets the acknowledgement callback before the next poll.
   const replies = [];
@@ -2369,10 +2475,52 @@ function merge() {
   state.mergeRevision++;
   update();
   check(!followup.value && $("#askMerge").disabled, "A matching success clears the question even after redaction");
+
+  const skip = $("#mergeSkip");
+  function showPlan(id, updated) {
+    state.merge = {...state.merge, id, updated};
+    state.mergeRevision++;
+    update();
+  }
+  request = null;
+  const apply = $("#mergeApply");
+  state.merge = {...state.merge, items: [item, {...item, path: "b"}].map(change => ({...change, status: "proposed"}))};
+  showPlan("first", 1);
+  clickAcross(apply, () => showPlan("second", 1));
+  check(!request, "Review and save cannot target another plan");
+  clickAcross($("#mergeDraft"), () => $("#mergeItems button:last-child").click());
+  check(!request, "Draft cannot follow a local selection change without a poll");
+  clickAcross(apply, () => showPlan("second", 2));
+  check(!request, "Review and save cannot follow a newer checkpoint without a redraw");
+  clickAcross(apply, () => showPlan("second", 2));
+  check(request?.action === "apply" && request.index === 1 && request.updated === 2,
+    "A fresh press after a rejected click still applies the selected change");
+  request = null;
+  showPlan("first", 1);
+  clickAcross(skip, () => showPlan("second", 1));
+  check(!request, "A held Skip cannot skip a change in another plan");
+  check(!spaceAcross(skip, () => $("#mergeItems button:last-child").click()),
+    "Held Space cannot skip a newly selected change");
+  clickAcross(skip, () => showPlan("second", 2));
+  check(!request, "A held Skip cannot discard newer drafts even when the selected change looks identical");
+  clickAcross(skip, () => showPlan("second", 2));
+  check(request?.action === "skip" && request.id === "second" && request.index === 1 && request.updated === 2,
+    "Polling preserves Skip on the same plan, change and checkpoint");
 }
 
 // Press on one job, then release on the next after a poll refreshes the same button.
 function workflowCancellation() {
+  let opened;
+  function waiting(id) {
+    openChats({limit: 3, chats: [{id, name: id, status: "waiting"}]});
+    liveControls({chatId: "current"}, false, target => { opened = target; });
+  }
+  waiting("first");
+  clickAcross($("#otherChat button"), () => waiting("second"));
+  check(!opened, "A held Go to chat cannot open another chat's approval");
+  clickAcross($("#otherChat button"), () => waiting("second"));
+  check(opened === "second", "Go to chat still opens the same waiting chat");
+
   const screens = [
     ["review", "#stopReview", reviewPage, reviewControls],
     ["merge", "#stopMerge", (data, _, submit) => mergePage(data, submit), mergeControls],
@@ -2423,6 +2571,7 @@ try {
   migration();
   merge();
   workflowCancellation();
+  actionCoverage();
   document.title = "Passed " + results.length + " browser checks";
 } catch (error) {
   document.title = "Browser checks failed";

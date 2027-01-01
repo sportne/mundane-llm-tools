@@ -1,6 +1,6 @@
 import { commandAccess, commandIntent, commandScope, immediateCommands } from "./approval.js";
 import { element } from "./format.js";
-import { guardAction, queueLabel } from "./live.js";
+import { guardAction, guardActions, queueLabel } from "./live.js";
 
 const $ = selector => document.querySelector(selector);
 const menu = $("#toolMenu");
@@ -126,6 +126,7 @@ let locked;
 function visibleTools() {
   return [...menu.querySelectorAll("[data-tool]")].map(box => box.dataset.tool);
 }
+guardActions($("#toolActions"), () => [state?.chatId, ...visibleTools()]);
 
 function change(targets, enabled, control) {
   const writers = targets.filter(name => state.writeTools?.includes(name) && !state.tools.includes(name));

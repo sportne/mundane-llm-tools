@@ -1,6 +1,6 @@
 import { activityItem, downloadText, element, format } from "./format.js";
 import { renderPatch } from "./diff.js";
-import { guardAction } from "./live.js";
+import { guardAction, guardActions } from "./live.js";
 
 const $ = selector => document.querySelector(selector);
 const form = $("#mergeForm"), mode = $("#mergeMode"), question = $("#mergeQuestion");
@@ -17,6 +17,12 @@ export function hasMergeDraft() {
 }
 
 let record, index = 0, busy, dispatch, catalog, readOnly, completion, lastResult;
+const planOwner = () => [record?.id, record?.updated];
+const itemOwner = () => [...planOwner(), index];
+guardActions($("#merge .bar"), planOwner);
+guardActions($("#mergeProgress"), planOwner);
+guardActions($("#mergeEdit"), itemOwner);
+guardActions($("#mergeAskBox"), itemOwner);
 const shortTitle = title => title.replace(/\b(?:[0-9a-f]{40}|[0-9a-f]{64})\b/g, id => id.slice(0, 10));
 const workspace = (data, directory = data.workspace) => (data.workerSource ? "Worker · " + data.workerSource :
   data.host ? "SSH · " + data.host : "Local") + " · " + directory;

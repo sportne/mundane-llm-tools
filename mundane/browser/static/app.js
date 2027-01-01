@@ -9,7 +9,7 @@ import { portPage, portControls, hasMigrationDraft } from "./port.js";
 import { mergePage, mergeControls, mergeApproval, hasMergeDraft } from "./merge.js";
 import { copyButton, element, format } from "./format.js";
 import { setupSessions, updateSessions, sessionControls, confirmDraft, confirmDiscard, closeChat } from "./sessions.js";
-import { openChats, primaryChat, liveControls, queueLabel, isOpen, jobPage, guardAction } from "./live.js";
+import { openChats, primaryChat, liveControls, queueLabel, isOpen, jobPage, guardAction, guardActions } from "./live.js";
 import { permissions, composerHint, approvalControls, showProposal, writeReceipts } from "./approval.js";
 import { chooseInput, inputControls } from "./chat-input.js";
 import { setupOutput, updateOutput, updateActivity } from "./chat-output.js";
@@ -93,6 +93,18 @@ let recovered = [];
 const parked = new Map();
 let discardOnSwitch, lastUpload, unconfirmedInput;
 let recipients, assignment, retry;
+
+// Tab-local drafts and recipient selections keep their identity across polls.
+const chatOwner = () => [state?.chatId, state?.conversation];
+guardActions($("form"), chatOwner);
+guardActions(send, () => [...chatOwner(), state?.active?.id, state?.primaryRevision ?? state?.model,
+  state?.delegated && state.translator, recipients, images()]);
+guardActions($("#allowImages"), () => [...chatOwner(), state?.primaryRevision ?? state?.model,
+  state?.primaryVision === "No", images()]);
+guardActions($("#draftRecovery"), () => [...chatOwner(), recovered.at(-1)]);
+guardActions($("#agentRetry"), () => [...chatOwner(), retry, online]);
+guardActions($("#agentMenu"), () => [...chatOwner(), state?.agents?.generation, state?.count]);
+guardActions($("#backgroundJob"), () => [...chatOwner(), background?.id, state?.approval?.id, state?.pendingInput?.id]);
 
 function hasDraft(item) {
   return item.text.trim() || item.files.length || item.recipients;
@@ -432,7 +444,6 @@ function composerControls() {
   const valid = running ? prompt.value.trim() && !images().length && active.cancellable && !active.stopping :
     !active && (prompt.value.trim() || images().length) && readyToSend();
   send.disabled = !online || submitting || Boolean(state?.pendingInput || reason) || !valid;
-  guardAction(send, [state?.chatId, state?.conversation, active?.id, recipients ? "agents" : "lead"].join("/"));
   send.title = reason || (recipients ? "Send to " + recipients.targets.map(t => t.name).join(", ") :
     active?.direct ? "Queue for the lead" : running ? "Choose Queue next or Steer" : "Send message");
   send.setAttribute("aria-label", send.title);

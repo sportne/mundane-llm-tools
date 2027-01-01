@@ -353,14 +353,12 @@ class Chat(MigrationActions, Operations):
             if len(self.messages) == 1:
                 raise ValueError("There is no conversation to compact.")
             session.readable_scope()
-            copy = self.messages.copy()
-            if compact(self.client, copy, self.schemas, history_budget(self.client.model), manual=True):
+            compacted = self.messages.copy()
+            if compact(self.client, compacted, self.schemas, history_budget(self.client.model), manual=True):
                 self.commit()
-                if session.autosave:
-                    session.save(copy)
-                self.messages = copy
+                session.commit_compaction(self.messages, compacted)
                 self.dirty = not session.autosave
-                used = estimate(copy, self.schemas)
+                used = estimate(self.messages, self.schemas)
                 result["message"] = f"Context reduced from {self.used:,} to {used:,} tokens."
             else:
                 result["message"] = "The summary was longer. Context unchanged."

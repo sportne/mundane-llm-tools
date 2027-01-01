@@ -436,8 +436,15 @@ class Session:
             prefix = prefix[:19].rstrip("-") or "chat"
         return info, prefix
 
-    def save(self, messages, *, client=None, name=None):
-        """Explicit saves can supply a name or ask the client to suggest one."""
+    def commit_compaction(self, messages, compacted):
+        """Replace live context only when its summary is ready to use."""
+        if self.autosave:
+            self.save(compacted, into=messages)
+        else:
+            messages[:] = compacted
+
+    def save(self, messages, *, client=None, name=None, into=None):
+        """Publish a snapshot and optionally adopt it into the live conversation."""
         self.verify_recovery()
         self.retry_cleanup()
         readable = self.readable_scope()
@@ -482,6 +489,10 @@ class Session:
                            readable=readable)
 
             def saved(published):
+                # Adoption can be retried before a later save. Keep the caller's
+                # current system prompt and use the original, unredacted summary.
+                if into is not None:
+                    into[1:] = messages[1:]
                 if self.history:
                     self.history.attach(log, published.boundary, published.count)
                 if changes:

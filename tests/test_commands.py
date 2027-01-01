@@ -338,6 +338,22 @@ class SessionTests(unittest.TestCase):
             commands.run("/compact", self.client, self.messages, {}, self.session)
         self.assertEqual(self.messages, before)
 
+    def test_retry_after_interrupted_compaction_adopts_summary_before_saving(self):
+        self.messages[-1]["content"] = "Long answer. " * 100
+        self.session.save(self.messages, name="notes")
+        self.client.complete.return_value = {"content": "Brief recap with hidden-key"}
+        with (patch.object(self.session, "finish_publication", side_effect=KeyboardInterrupt),
+              self.assertRaises(KeyboardInterrupt)):
+            commands.run("/compact", self.client, self.messages, {}, self.session)
+        with self.assertRaisesRegex(ValueError, "Retry the save"):
+            self.session.sent("Next")
+        self.messages[0] = {"role": "system", "content": "Updated tools"}
+        self.session.save(self.messages)
+        self.assertEqual(self.messages[0]["content"], "Updated tools")
+        self.assertIn("Brief recap with hidden-key", self.messages[1]["content"])
+        stored, = self.session.load(self.client, "notes")
+        self.assertIn("Brief recap with [redacted]", stored["content"])
+
     def test_no_save_or_load_through_directory_link(self):
         other = self.directory.parent / "other"
         other.mkdir()

@@ -403,9 +403,7 @@ def run(question, client, messages, tools, session, *, draft=None):
             compacted = messages.copy()
             if compact(client, compacted, schemas, history_budget(model), manual=True):
                 progress(f"Compacted from ~{used:,} to ~{estimate(compacted, schemas):,} tokens.")
-                if session.autosave:
-                    session.save(compacted)
-                messages[:] = compacted
+                session.commit_compaction(messages, compacted)
                 draft.dirty = not session.autosave
             else:
                 progress("Summary did not reduce context. Kept the original conversation.")

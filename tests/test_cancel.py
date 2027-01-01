@@ -19,6 +19,8 @@ from unittest.mock import patch
 
 from fake_provider import DEMO, EDIT, STOCK, Handler, example_steps, running_provider
 from mundane.__main__ import main
+from mundane.session_store import CONTEXTS, metadata
+from mundane.snapshots import read_snapshot
 from scratch import scratch_workspace
 from test_client import call
 from test_image_inputs import PNG
@@ -228,6 +230,24 @@ class CancellationTests(unittest.TestCase):
         self.assertIn("Cancelled. Back to chat.", self.err.getvalue())
         self.assertEqual([m["content"] for m in requests[-1]["messages"][1:]],
                          ["First", "First answer", "Next"])
+
+    def test_interrupt_during_cleanup_keeps_published_compaction(self):
+        unlink = Path.unlink
+        published = []
+
+        def interrupt(path, *args, **kwargs):
+            if path.name in CONTEXTS and not published:
+                current = metadata(path.parent).context
+                published.extend(read_snapshot(path.parent / current))
+                raise KeyboardInterrupt
+            return unlink(path, *args, **kwargs)
+
+        steps = [{"text": s} for s in ("Long answer. " * 100, "notes", "Brief recap", "Done")]
+        with patch.object(Path, "unlink", interrupt):
+            requests = self.chat("First\n/save\n/compact\nNext\n/exit\n", steps)
+        summary, = published
+        self.assertIn("Brief recap", summary["content"])
+        self.assertEqual(requests[-1]["messages"][1:], [summary, {"role": "user", "content": "Next"}])
 
     def test_cancelled_save_and_compaction_leave_history_intact(self):
         steps = [{"text": s} for s in ("First answer", "late-name", "late summary", "Done")]

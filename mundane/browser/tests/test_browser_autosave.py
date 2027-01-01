@@ -9,6 +9,36 @@ from test_browser import BrowserCase, Chat
 
 
 class BrowserAutosaveTests(BrowserCase):
+    def test_compaction_switches_live_context_at_publication(self):
+        self.turn("First", "Long answer. " * 100)
+        before = self.action("save", name="notes")
+        folder = self.chat.session.root / before["selected"]
+        original = metadata(folder)
+        self.provider.steps.append({"text": "Discarded recap"})
+        with patch("mundane.session_store.publish", side_effect=OSError("Disk full")):
+            failed = self.action("compact")
+        self.assertIn("Disk full", failed["result"]["error"])
+        self.assertEqual(metadata(folder), original)
+        self.assertEqual(failed["used"], before["used"])
+
+        unlink = Path.unlink
+
+        def cleanup(path, *args, **kwargs):
+            if path == folder / original.context:
+                self.assertIn("Brief recap", self.chat.messages[1]["content"])
+                raise OSError("Context file busy")
+            return unlink(path, *args, **kwargs)
+
+        self.provider.steps.append({"text": "Brief recap"})
+        with patch.object(Path, "unlink", cleanup):
+            saved = self.action("compact")
+        self.assertNotIn("error", saved["result"])
+        self.assertFalse(saved["dirty"])
+        self.assertEqual(saved["turns"], before["turns"])
+        self.assertLess(saved["used"], before["used"])
+        self.turn("Next", "Done")
+        self.assertIn("Brief recap", self.provider.requests[-1]["messages"][1]["content"])
+
     def test_unsaved_turn_and_compaction_leave_catalog_to_explicit_refresh(self):
         self.turn("Saved", "One")
         selected = self.action("save", name="notes")["selected"]

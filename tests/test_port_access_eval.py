@@ -14,7 +14,7 @@ from mundane.port import changes, store
 from mundane.port.host import LocalHost
 from mundane.worker_transport import Channel, Disconnected
 from port_case import (baseline_config, AUTOMATIC, NEW, RESUME, PortCase, blocked, component, done,
-                       passed, plan, python, save)
+                       fix, passed, plan, python, save)
 from test_ssh import LOCAL
 
 
@@ -184,6 +184,23 @@ class PortAccessEvaluation(PortCase):
             save(path, "changed", old_text="original"), blocked("no access")])
         self.assertIn("writable", requests[-1]["messages"][-1]["content"].lower())
         self.assertEqual((self.root / path).read_text(), "original")
+
+    def test_lost_rewrite_reply_keeps_integration_attempt_through_reapproval(self):
+        rewrite = python("from pathlib import Path; p = Path('a'); p.write_text(p.read_text() + '!')")
+        with self.config.open("a", encoding="utf-8") as config:
+            config.write('[worker]\ntype="ssh"\nhost="local-worker"\n[port]\ncorrection_retries=1\n'
+                         '[commands.format]\nport="ask"\ndescription="Format."\nwrites=true\nargv='
+                         + json.dumps(rewrite))
+        self.port([*NEW, "--worker"], "Port\n\napprove\nunattended\ndestination\nyes\nyes\n", [
+            plan(component("a")), save("dst/a", "original"), done("a"), passed("a"),
+            fix("format a"), {"call": "format", "args": {}}], drop="command", code=1)
+        self.assertEqual(self.state()["command_pending"]["name"], "format")
+        self.assertEqual(self.state()["final"]["attempts"], 1)
+        self.port([*RESUME, "--worker", "--reapprove"], "unattended\ndestination\nyes\nyes\n",
+                  [passed("rewritten a"), fix("different issue")])
+        self.assertEqual(self.state()["final"]["status"], "unresolved")
+        self.assertEqual(self.state()["final"]["attempts"], 1)
+        self.assertEqual(self.target.read_text(), "original!")
 
     def test_lost_command_and_write_replies_across_controller_restarts(self):
         probe = python("with open('runs', 'a') as f: f.write('x')")

@@ -31,7 +31,14 @@ def observe_file(state, path, current):
         state.setdefault("changes", []).append(detail)
         state.setdefault("manual", {})[path] = "\n".join(diff)[:3000]
         state["revision"] += 1
-        state.pop("final", None)
+        # Only a completed integration starts a new cycle. A command may
+        # rewrite files mid-correction, so keep attempts and unrelated failures.
+        if final := state.get("final"):
+            if final["status"] == "complete":
+                del state["final"]
+            else:
+                final["status"] = "review"
+                final.pop("reason", None)
         resolve_failure(state, path)
         for part in state["components"]:
             if path in part["targets"] and part["status"] == "complete":
@@ -39,12 +46,19 @@ def observe_file(state, path, current):
     saved[path] = current
 
 
-def observe(record, host, paths=()):
-    """Compare tracked files with disk before continuing a migration."""
+def refresh_files(record, host, paths=()):
+    """Update tracked snapshots and report whether existing evidence changed."""
+    revision = record.state.get("revision", 0)
     saved = record.state.setdefault("files", {})
     for path in paths or list(saved):
         observe_file(record.state, path, host.read(path))
     check_cancelled()
+    return revision != record.state.get("revision", 0)
+
+
+def observe(record, host, paths=()):
+    """Compare tracked files with disk before continuing a migration."""
+    refresh_files(record, host, paths)
     record.save()
 
 

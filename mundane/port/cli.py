@@ -149,11 +149,14 @@ def migrate(args, host, model, review, retries):
         if model is None:
             show_answer("Setup only. No project files changed.")
             return
-        from .workflow import Workflow
+        from .workflow import ReviewPaused, Workflow
         diagnostics = read_log(record, host, args.repair) if args.repair else None
         workflow = Workflow(record, host, Client(model, Diagnostics(args.verbose)), review, ask, retries)
-        workflow.run(dry_run=args.dry_run, instruction=args.instruct, diagnostics=diagnostics,
-                     reapprove=args.reapprove)
+        try:
+            workflow.run(dry_run=args.dry_run, instruction=args.instruct, diagnostics=diagnostics,
+                         reapprove=args.reapprove)
+        except ReviewPaused as reason:
+            print(f"Paused. {reason}", file=sys.stderr)
         parts = [p for p in record.state.get("components", []) if not p["excluded"]]
         done = sum(p["status"] == "complete" for p in parts)
         final = record.state.get("final", {}).get("status", "pending")

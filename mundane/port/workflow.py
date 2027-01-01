@@ -8,7 +8,7 @@ from ..prompts import PORT_CHANGE, PORT_REVIEW
 from ..interaction import progress, show_answer
 from ..tools import ProjectCommand, tool_map
 from . import checks, planning
-from .changes import SaveTarget, observe, recover
+from .changes import SaveTarget, observe, recover, refresh_files
 from .questions import Prompt
 from .submissions import SubmitConversion, SubmitPlan, SubmitReview, review_text
 from .tools import read_tools
@@ -27,6 +27,10 @@ def choose(ask, prompt, options):
         if value in options:
             return value
         show_answer("Choose " + ", ".join(options))
+
+
+class ReviewPaused(Exception):
+    """The saved migration needs a fresh review before continuing."""
 
 
 class Workflow:
@@ -147,6 +151,11 @@ class Workflow:
             return False, "Planned destination files are missing."
         return True, reply
 
+    def check_revision(self, paths=()):
+        if refresh_files(self.record, self.host, paths):
+            self.record.save()
+            raise ReviewPaused("Destination files changed. Resume to review the updated files.")
+
     def fresh_review(self, item):
         """Record one model assessment against the current destination revision."""
         state = self.state
@@ -158,6 +167,9 @@ class Workflow:
             task += "\nCheck against the external diagnostic evidence:\n" + item["diagnostics"]
         progress(f"Review — {item['id']}")
         review = self.turn(PORT_REVIEW, task, stage="review")
+        # Check the same files used for the existence check below. Integration
+        # also depends on tracked files outside its editable targets.
+        self.check_revision(() if item["id"] == "@final" else item["targets"])
         reply = review_text(review)
         state.setdefault("reviews", []).append(dict(id=item["id"], result=reply, **review,
                                                      revision=state["revision"]))
@@ -168,15 +180,21 @@ class Workflow:
         """Checkpoint findings before requesting a correction or starting another turn."""
         state = self.state
         while True:
+            # A command in a later component or an integration correction
+            # can reopen a component the conversion loop already passed.
+            if item["id"] == "@final" and any(part["status"] == "review" for part in state["components"]):
+                self.record.save()
+                raise ReviewPaused("Resume to review rewritten components before integration.")
             # A paused approval belongs to the reviewed revision. An intervening
             # edit requires a fresh review and does not count as a failed fix.
-            pending = item.pop("pending_correction", None)
+            pending = item.get("pending_correction")
             previous = item.get("finding") if pending is None else None
             if pending == state["revision"]:
                 reply = item["finding"]
                 needs_fix = True  # Only actionable findings pause for approval.
             else:
                 reply, needs_fix = self.fresh_review(item)
+            item.pop("pending_correction", None)
             show_answer(reply)
             if not needs_fix:
                 # A correction can be interrupted after a failed save but before
@@ -184,7 +202,7 @@ class Workflow:
                 if item.get("failed_edits"):
                     item["reason"] = "\n".join(item["failed_edits"].values())
                     break
-                missing = [path for path in item["targets"] if self.host.read(path) is None]
+                missing = [path for path in item["targets"] if state["files"][path] is None]
                 if missing:
                     item["reason"] = "Missing destination files: " + ", ".join(missing)
                     break
@@ -202,6 +220,7 @@ class Workflow:
                 item["pending_correction"] = state["revision"]
                 self.record.save()
                 answer = self.ask(Prompt("correction", "Apply a correction?"))
+                self.check_revision()
                 del item["pending_correction"]
                 if answer != "yes":
                     item["reason"] = "Correction declined. " + reply
@@ -310,6 +329,9 @@ class Workflow:
                 continue
             blocked = [key for key in item["depends"] if parts[key]["status"] != "complete"]
             if blocked:
+                # A rewritten dependency can pass on plain resume. Keep this item pending.
+                if any(parts[key]["status"] == "review" for key in blocked):
+                    raise ReviewPaused("Resume to review changed dependencies before continuing.")
                 self.defer(item, "Unmet dependencies: " + ", ".join(blocked))
                 continue
             if item["status"] != "review":
@@ -335,7 +357,9 @@ class Workflow:
                 self.record.save()
             self.review(item)
             if state["mode"] == "guided":
-                if self.ask(Prompt("continue", "Continue to next component or final review?")) != "yes":
+                answer = self.ask(Prompt("continue", "Continue to next component or final review?"))
+                self.check_revision()
+                if answer != "yes":
                     return
         final = state.setdefault("final", dict(id="@final", status="review"))
         if final["status"] == "review":
@@ -368,9 +392,13 @@ class Workflow:
                 if part["status"] == "blocked":
                     part["status"] = "pending"
                     part.pop("reason", None)
-            # An interrupted integration save still belongs to this review.
-            if not state.get("pending_edit"):
+            # Keep interrupted corrections, but a finding awaiting approval
+            # predates any retried components, even if no files change.
+            final = state.get("final", {})
+            if final.get("status") != "review":
                 state.pop("final", None)
+            elif final.pop("pending_correction", None) is not None:
+                final.pop("finding", None)
             self.record.save()
             # A pause from here on should not repeat approvals or retry blocked work again.
             self.reapproved = True

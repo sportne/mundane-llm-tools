@@ -802,6 +802,35 @@ Fix the hint."""
         for item in page["verification"]:
             self.assertIn(item["name"], page["report"])
 
+    def test_edit_at_guided_continue_retires_passing_check_before_final_review(self):
+        script = "from pathlib import Path; assert '>=' in Path('stock.js').read_text()"
+        self.dashboard({"verify": command([sys.executable, "-c", script], permission="allow")})
+
+        def verify_after_save(messages, name, **args):
+            if name == "submit_conversion" and messages[-2]["tool_calls"][0]["function"]["name"] == "save_target":
+                return call(messages, "verify")
+            return call(messages, name, **args)
+
+        def edit(state, ids):
+            self.assertEqual(state["approval"]["kind"], "continue")
+            self.assertEqual(state["migration"]["verification"][0]["status"], "passed")
+            (self.root / "target/stock.js").write_text("manual change")
+            self.request("/api/reply", dict(ids, answer="yes"), status=202)
+
+        with patch("mundane.browser.demo.call", verify_after_save):
+            result = self.migrate("resume", ["Port stock", "none", "approve", "guided", "file", True, edit])
+        page = result["migration"]
+        self.assertEqual(page["verification"][0]["status"], "unrun")
+        self.assertFalse(page["checks"][0]["current"])
+        self.assertIn("Current verify: unrun", page["report"])
+        self.assertEqual(page["components"][0]["status"], "review")
+        self.assertIsNone(page["final"])
+        self.assertIn("Destination files changed", result["result"]["message"])
+        self.assertEqual(result["result"]["pausedTask"], "resume")
+        resumed = self.migrate("resume", ["yes"])["migration"]
+        self.assertEqual(resumed["final"], "complete")
+        self.assertEqual(resumed["verification"][0]["status"], "unrun")
+
     def test_reopened_migration_uses_saved_baseline_and_current_grants(self):
         check = command([sys.executable, "-c", "pass"])
         commands = {"unit": check, "lint": check, "rewrite": dict(check, permission="allow", writes=True)}

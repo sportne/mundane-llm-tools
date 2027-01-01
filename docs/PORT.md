@@ -201,6 +201,12 @@ nonnegative integer to change the limit.
 Attempts survive interruption. Repeated findings, a declined correction
 or a lack of progress can leave a review unresolved before the limit.
 
+Port rechecks tracked files when you answer a guided review prompt and
+before recording the final review. If files changed, Port marks old checks
+as outdated and pauses for you to resume. A command that rewrites an
+already reviewed component can also pause integration, even in unattended
+mode. Resuming keeps the attempts already used by the interrupted review.
+
 Read the generated `report.md` for component status, decisions, blockers,
 review findings, repairs and verification results. Keep annotations
 elsewhere because Mundane regenerates the report. A completed integration

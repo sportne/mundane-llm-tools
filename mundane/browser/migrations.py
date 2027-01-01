@@ -9,7 +9,7 @@ from ..diagnostics import redact
 from ..port import checks, planning, report, store
 from ..port.changes import observe
 from ..port.cli import settings_for_run
-from ..port.workflow import Workflow
+from ..port.workflow import ReviewPaused, Workflow
 from .operations import ERRORS, Operations
 
 
@@ -219,6 +219,8 @@ class MigrationActions:
                 text = redact(data.get("text"), self.credentials)
                 worker.run(dry_run=task == "plan", instruction=text if task == "instruct" else None,
                            diagnostics=text if task == "repair" else None, reapprove=task == "reapprove")
+            except ReviewPaused as reason:
+                self.paused_at = str(reason)
             except interaction.Cancelled:
                 if task not in ("create", "open"):
                     self.paused_at = self.paused_at or checkpoint_step(record.state, task)

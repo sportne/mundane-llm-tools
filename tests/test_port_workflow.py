@@ -11,7 +11,9 @@ from unittest.mock import patch
 
 from fake_provider import running_provider
 from mundane.__main__ import main
+from mundane.port import cli
 from mundane.port.host import LocalHost
+from mundane.port.workflow import Workflow
 from mundane.workspace import WorkspaceError
 from port_case import baseline_config, blocked, component, done, fix, passed, plan, save, say, tools
 from scratch import scratch_workspace
@@ -99,6 +101,53 @@ class WorkflowTests(unittest.TestCase):
                                       fix("C"), passed("integration")])
         self.assertEqual(self.state()["components"][0]["attempts"], 2)
         self.assertEqual((self.root / "dst/a").read_text(), "c")
+
+    def edit_during_review(self, text, *, final=False):
+        turn = Workflow.turn
+
+        def edit(workflow, prompt, task, **kwargs):
+            result = turn(workflow, prompt, task, **kwargs)
+            if kwargs.get("stage") == "review" and (not final or "Final review of all components" in task):
+                (self.root / "dst/a").write_text(text)
+            return result
+
+        return patch.object(Workflow, "turn", edit)
+
+    def test_edit_during_correction_prompt_does_not_spend_approval_or_attempt(self):
+        target = self.root / "dst/a"
+        ask = cli.ask
+
+        def edit(prompt):
+            if prompt.kind == "correction" and target.read_text() == "first fix":
+                target.write_text("manual")
+            return ask(prompt)
+
+        with patch.object(cli, "ask", edit):
+            self.invoke(self.new, "Port\n\napprove\nguided\ndestination\nyes\nyes\nyes\n", [
+                plan(component("a")), save("dst/a", "original"), done("a"), fix("first"),
+                save("dst/a", "first fix", old_text="original"), done("fixed"), fix("second")])
+        part, = self.state()["components"]
+        self.assertEqual(part["attempts"], 1)
+        self.assertEqual(target.read_text(), "manual")
+        with self.edit_during_review("updated"):
+            self.invoke(self.resume, "", [fix("second")])
+        # This finding has not been attempted, even if the fresh review agrees.
+        self.invoke(self.resume, "yes\nyes\n", [fix("second"), save("dst/a", "fixed", old_text="updated"),
+                                               done("second fix"), passed("verified"), passed("integration")])
+        self.assertEqual(self.state()["components"][0]["attempts"], 2)
+        self.assertEqual(target.read_text(), "fixed")
+
+    def test_edit_during_final_review_discards_stale_verdict(self):
+        with self.edit_during_review("manual", final=True):
+            self.invoke(self.new, "Port\n\napprove\nautomatic\ndestination\nyes\n", [
+                plan(component("a")), save("dst/a", "original"), done("a"), passed("a"), passed("obsolete")])
+        state = self.state()
+        self.assertEqual(state["files"]["dst/a"], "manual")
+        self.assertEqual(state["components"][0]["status"], "review")
+        self.assertEqual(state["final"]["status"], "review")
+        self.assertEqual([review["id"] for review in state["reviews"]], ["a"])
+        self.invoke(self.resume, "", [passed("manual fix"), passed("integration")])
+        self.assertEqual(self.state()["final"]["status"], "complete")
 
     def test_interrupted_failed_correction_cannot_pass_on_resume(self):
         self.invoke(self.new, "Port\n\napprove\nautomatic\ndestination\nyes\n", [
@@ -213,6 +262,16 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(final["status"], "unresolved")
         self.assertIn("dst/a: Save not confirmed", final["reason"])
         self.assertEqual(target.read_text(), original)
+
+    def test_reapproval_refreshes_pending_integration_finding_when_scope_changes(self):
+        for name in ("a", "b"):
+            (self.root / "dst" / name).write_text("existing")
+        self.invoke(self.new, "Port\n\napprove\nguided\ndestination\nyes\nyes\ndefer\n/pause\n", [
+            plan(component("a"), component("b")), done("a"), passed("a"), blocked("deferred"), fix("b absent")])
+        turns = self.invoke([*self.resume, "--reapprove"], "automatic\ndestination\nyes\n",
+                            [done("b"), passed("b"), passed("integration")])
+        self.assertIn("submit_review", tools(turns[-1]))
+        self.assertEqual(self.state()["final"]["status"], "complete")
 
     def test_reapproval_includes_retried_component_in_interrupted_integration_review(self):
         target = self.root / "dst/a"

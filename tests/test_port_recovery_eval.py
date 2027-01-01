@@ -82,6 +82,58 @@ class RecoveryTests(PortCase):
         self.assertFalse(self.state().get("checks"))
         self.assertEqual(self.state()["components"][1]["status"], "blocked")
 
+    def configure_rewrite(self):
+        rewrite = python("from pathlib import Path; p = Path('a'); p.write_text(p.read_text() + '!')")
+        with self.config.open("a", encoding="utf-8") as config:
+            config.write('[port]\ncorrection_retries=1\n[commands.format]\nport="allow"\n'
+                         'description="Format."\nwrites=true\nargv=' + json.dumps(rewrite))
+
+    def test_rewriting_command_keeps_integration_retry_limit_across_resume(self):
+        self.configure_rewrite()
+        self.invoke(NEW, AUTOMATIC, [*FIRST, fix("format a"), {"call": "format", "args": {}}, done("formatted")])
+        state = self.state()
+        self.assertEqual(state["components"][0]["status"], "review")
+        self.assertEqual(state["final"]["attempts"], 1)
+        self.assertEqual(state["final"]["status"], "review")
+        self.invoke(RESUME, "", [passed("checked rewritten a"), fix("different issue")])
+        self.assertEqual(self.invoke(RESUME, "", []), [])
+        final = self.state()["final"]
+        self.assertEqual(final["attempts"], 1)
+        self.assertEqual(final["status"], "unresolved")
+        self.assertIn("different issue", final["reason"])
+        self.assertEqual(len(self.state()["checks"]), 1)
+        self.assertEqual(self.target.read_text(), "original!")
+
+    def test_later_component_rewrites_earlier_target_before_integration(self):
+        self.configure_rewrite()
+        self.invoke(NEW, AUTOMATIC, [plan(component("a"), component("b")), SAVE_A, done("a"), passed("a"),
+                                     save("dst/b", "b"), {"call": "format", "args": {}}, done("b"), passed("b")])
+        self.assertEqual(self.state()["components"][0]["status"], "review")
+        self.invoke(RESUME, "", [passed("updated a"), passed("integration")])
+        self.assertEqual([review["id"] for review in self.state()["reviews"]], ["a", "b", "a", "@final"])
+
+    def test_dependency_awaiting_review_does_not_permanently_block_next_component(self):
+        self.configure_rewrite()
+        self.invoke(NEW, AUTOMATIC, [plan(component("a"), component("b"), component("c", "a")),
+                                     SAVE_A, done("a"), passed("a"), save("dst/b", "b"),
+                                     {"call": "format", "args": {}}, done("b"), passed("b")])
+        self.assertEqual(self.state()["components"][2]["status"], "pending")
+        self.invoke(RESUME, "", [passed("updated a"), save("dst/c", "c"), done("c"), passed("c"), passed("all")])
+        self.assertEqual(self.state()["components"][2]["status"], "complete")
+        self.assertEqual(self.state()["final"]["status"], "complete")
+
+    def test_edit_after_completed_integration_starts_a_new_correction_budget(self):
+        with self.config.open("a", encoding="utf-8") as config:
+            config.write('[port]\ncorrection_retries=1\n')
+        self.invoke(NEW, AUTOMATIC, [*FIRST, fix("first"), save("dst/a", "fixed", old_text="original"),
+                                     done("fixed"), passed("integration")])
+        self.target.write_text("manual")
+        self.invoke(RESUME, "", [passed("manual"), fix("new issue"), save("dst/a", "new", old_text="manual"),
+                                 done("new fix"), passed("integration")])
+        self.assertEqual(self.target.read_text(), "new")
+        self.assertEqual(self.state()["final"]["attempts"], 1)
+        self.assertEqual(self.state()["final"]["status"], "complete")
+
     def test_deleted_target_cannot_be_verified_by_pass(self):
         self.invoke(NEW, AUTOMATIC, [*FIRST, passed("integration")])
         self.target.unlink()

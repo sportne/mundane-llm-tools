@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 176" fill="none">
+  <title>Joining formation</title>
+  <desc>Two fighters bank into formation above a carrier group, their vapor trails converging.</desc>
+  <defs>
+    <linearGradient id="sun" x2="0" y2="1">
+      <stop stop-color="#ffce7e"/><stop offset=".6" stop-color="#ff8846"/><stop offset="1" stop-color="#d95631"/>
+    </linearGradient>
+    <pattern id="shade" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(34)">
+      <path d="M1 0v4" stroke="#142d3d" stroke-width="1.5"/>
+    </pattern>
+    <g id="parked" fill="#1c3343">
+      <path d="M0 0h14l6-7h6l4 4h7l9 3-9 2H2l-5-1Zm7 0L2-11h5l8 11z"/>
+      <path d="M12 1v4m19-4v4" stroke="#1c3343" stroke-width="2"/>
+    </g>
+  </defs>
+  <circle fill="url(#sun)" cx="259" cy="76" r="72"/>
+  <path stroke="#ffde98" stroke-width="2" d="M188 70h142M188 79h142M189 88h140M191 97h136M194 106h130"/>
+  <g transform="translate(306 85) scale(1.12)">
+    <path fill="#f7b16b" d="M0 0h32l13-7h21l10 7h25l-6 3H7Z"/>
+    <path stroke="#e88c4e" stroke-width="2" d="M14 10h40m9-1h15m5-17h21" stroke-linecap="round"/>
+  </g>
+  <g transform="translate(40 55) scale(0.79)">
+    <path fill="#f7b16b" d="M0 0h32l13-7h21l10 7h25l-6 3H7Z"/>
+    <path stroke="#e88c4e" stroke-width="2" d="M14 10h40m9-1h15m5-17h21" stroke-linecap="round"/>
+  </g>
+  <g transform="translate(15 112) scale(0.9)">
+    <path fill="#f7b16b" d="M0 0h32l13-7h21l10 7h25l-6 3H7Z"/>
+    <path stroke="#e88c4e" stroke-width="2" d="M14 10h40m9-1h15m5-17h21" stroke-linecap="round"/>
+  </g>
+  <g transform="translate(0 134)">
+    <path stroke="#e37d47" stroke-width="2" d="M11 0h418" stroke-linecap="round"/>
+    <path fill="#e98047" d="M8 5H432L385 22 211 33 87 25Z"/>
+    <path fill="#ffca79" d="M22 8h164l-49 9-86-3ZM254 9l155-2-37 10-88 3Z"/>
+  </g>
+  <g transform="translate(395 133) scale(-.69 .69)">
+    <path fill="#844e3d" d="M0 0l21-2 4-9h12l4 6h9l3-13h8l6 12h12l4-6h6l2 6 20 2-11 10H10Z"/>
+    <path stroke="#844e3d" stroke-width="2" d="M57-14v-21m-10 9h20m-27 6h34M30-9v-8"/>
+    <path stroke="#ffda93" stroke-width="2" d="M54-12h9M13 0h26"/>
+  </g>
+  <g transform="translate(15 100) scale(0.31)">
+    <g stroke="#203744" stroke-width="2">
+      <path d="M132 69V21m-14 26h28m-34 10h41m-29-17h17m-39 31V49m65 23V47m-10 8h20m-59-7v-9m28 9V37"/>
+      <path d="M126 28h13m-18 34 11-26 12 26" stroke-width="4"/>
+      <path d="m76 91 56-60 54 55" stroke-width="1"/>
+    </g>
+    <path stroke="#8aabba" stroke-width="1.6" d="M133 34V21m-7 5h13m-15 13h17m-23 7h28m-34 10h41m7-2h20"/>
+    <path fill="#223945" d="M91 96V76h8V66h13l-3-8h44l-3 8h19l-3 10h9v16ZM94 60a8 8 0 0 1 16 0Zm67-9a6 6 0 0 1 12 0Z"/>
+    <path fill="#5e7c89" d="M95 93V79h22V68h24v22Zm20-33h28v5h-26z"/>
+    <path fill="#f6ac69" d="M144 68h21l-2 7h-19zm1 10h23v11h-23z"/>
+    <path stroke="#1d3443" stroke-width="3" stroke-dasharray="5 2" d="M115 71h49"/>
+    <path stroke="#ffe4ac" stroke-width="1.8" d="M128 79h-6v9h6v-5h-6m10 0h6v-4h-6v9h6v-5"/>
+    <use href="#parked" transform="translate(47 92) scale(.85)"/>
+    <use href="#parked" transform="translate(172 86) scale(.8)"/>
+    <use href="#parked" transform="translate(207 85) scale(.7)"/>
+
+    <!-- Flared hull, deck overhang and catapult tracks -->
+    <path fill="#192e3c" d="m31 98 276-13 97 14-16 10-30 4-26 27-182-1-90-15-5-13-17-3Z"/>
+    <path fill="#486675" d="m60 106 196 6 16 22-203-12Zm219 6 82-6-34 29-36 4Z"/>
+    <path fill="url(#shade)" d="m60 106 196 6 16 22-203-12Z"/>
+    <path fill="#dc8047" d="m301 112 85-9-38 12-16 20h-9l15-22Z"/>
+    <path fill="#1a3343" d="M81 109h38v11H81zm58 3h41v11h-41zm62 1h38v13h-38z"/>
+    <path stroke="#bcd1ca" stroke-width="2" stroke-dasharray="6 6" d="m70 105 175 4"/>
+    <path fill="#778d93" d="m24 97 246-15 61 2 80 14-143 9-229-6Z"/>
+    <path fill="#354d5d" d="m45 97 225-13 56 1 74 12-131 7Z"/>
+    <path stroke="#ffce85" stroke-width="1.8" d="m59 97 212-10 98 10M137 98l170-7 46 7m-109 7 164-7"/>
+    <path stroke="#fff3cc" stroke-width="1.8" stroke-dasharray="9 5" d="m98 97 182-8"/>
+    <path fill="#e98d46" d="m181 96 76 3 39-2-81-2z"/>
+  </g>
+  <g transform="translate(0 41) scale(1 .75)">
+    <path fill="#fff0c4" d="m39 141 39-12-13-10 26 9-6-10 25 11 18-2 31 8 31-2 14 4 52-3 15-6-5 5 33-17-9 12 31-9-10 9 45 5-89 16-148-5Z"/>
+    <path fill="#739ea9" d="m8 137 45-4 36 4-11-8 29 7-6-8 30 8 54 4 50-2 44-3 28-8-8 8 28-5 23 7 36-4 49 2-92 15-146 11-93-10Z"/>
+    <path fill="#25495e" d="m29 142 81-4 43 5-20 3 75 4 37-2-18-3 69-5 25 2 14-7 29 5 43-2-74 13-139 10-103-9Z"/>
+    <path fill="#ffbf67" d="m141 142 77-1 61-4-18 6-33 1-20 3zm36 11 62-3 40 2 34-5-17 8-47-1-28 4Z"/>
+    <path stroke="#ee8c48" stroke-width="2.6" stroke-linecap="round" d="M150 161h32m17 4h39m-14 6h20m5-9h53m8-6h22"/>
+    <path stroke="#9bc2c6" stroke-width="2.5" stroke-linecap="round" d="m56 141 29 2m16 5 40 2m165-4 29-3m12 4 22-3"/>
+    <path stroke="#ffbd71" stroke-width="2.4" stroke-linecap="round" d="m62 115 9 4m35-7 10 8m31-6 12 9m138-12-6 6m29-10-10 6"/>
+  </g>
+
+  <!-- Curved vapor trails and twin jets -->
+  <path fill="#ffb761" d="M16 32C88 25 111 85 190 59L190 65C112 95 74 40 16 32ZM52 113C124 116 138 84 279 101L279 106C138 95 130 126 52 113Z"/>
+  <path stroke="#fff1c4" stroke-width="3.2" d="M52 38C106 53 123 85 190 62M76 115C147 109 163 91 279 104"/>
+  <g transform="translate(189 60) rotate(-11) scale(1.01)">
+    <path fill="#172f40" d="M4-5l-9-26h9l28 24 18-1-20-32h12L99-9l19-3q13-4 25 3l33 6q-10 6-38 8l-40 2-57 34H27L51 8 19 6-6 17h-9L2 2l-18-6-3-4Z"/>
+    <path fill="#557989" d="M6-4L-1-26 26-5Zm29-33h6L92-9 60-7ZM4-2l65-6 35 1 59 5-62 4-37-2-51 4Zm52 9h33L35 37Z"/>
+    <path fill="url(#shade)" d="M38-35l45 25-25 1Zm17 47 20-4-38 27Z"/>
+    <path fill="#84a9b0" d="M3-3l75-5 18 1-21 3ZM53 8l38-3-49 28 20-20Z"/>
+    <path fill="#ffda93" d="M103-9q21-11 38 1l-23 1Zm41 2 28 4-21-1Z"/>
+    <path fill="#f3823e" d="M-5-31h9l7 6H-3ZM30-40h12l9 5H34Z"/>
+    <path stroke="#172f40" stroke-width="2" d="M121-13l-4 6m10-6 4 5"/>
+    <path stroke="#fff1c4" stroke-width="1.8" d="M11-5l29 1m21-3 27-2M50 21l14-6"/>
+    <g transform="translate(69 -18) scale(0.78)">
+      <g transform="translate(0 0)">
+        <path fill="#fff1c4" d="M0-6 1.5-2 6-2 2.5 1 4 5 0 2.5-4 5-2.5 1-6-2-1.5-2Z"/>
+      </g>
+    </g>
+  </g>
+  <g transform="translate(278 105) rotate(-8) scale(0.65)">
+    <path fill="#172f40" d="M4-5l-9-26h9l28 24 18-1-20-32h12L99-9l19-3q13-4 25 3l33 6q-10 6-38 8l-40 2-57 34H27L51 8 19 6-6 17h-9L2 2l-18-6-3-4Z"/>
+    <path fill="#557989" d="M6-4L-1-26 26-5Zm29-33h6L92-9 60-7ZM4-2l65-6 35 1 59 5-62 4-37-2-51 4Zm52 9h33L35 37Z"/>
+    <path fill="url(#shade)" d="M38-35l45 25-25 1Zm17 47 20-4-38 27Z"/>
+    <path fill="#84a9b0" d="M3-3l75-5 18 1-21 3ZM53 8l38-3-49 28 20-20Z"/>
+    <path fill="#ffda93" d="M103-9q21-11 38 1l-23 1Zm41 2 28 4-21-1Z"/>
+    <path fill="#f3823e" d="M-5-31h9l7 6H-3ZM30-40h12l9 5H34Z"/>
+    <path stroke="#172f40" stroke-width="2" d="M121-13l-4 6m10-6 4 5"/>
+    <path stroke="#fff1c4" stroke-width="1.8" d="M11-5l29 1m21-3 27-2M50 21l14-6"/>
+    <g transform="translate(69 -18) scale(0.78)">
+      <g transform="translate(0 0)">
+        <path fill="#fff1c4" d="M0-6 1.5-2 6-2 2.5 1 4 5 0 2.5-4 5-2.5 1-6-2-1.5-2Z"/>
+      </g>
+    </g>
+  </g>
+</svg>

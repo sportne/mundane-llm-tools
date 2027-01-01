@@ -1,0 +1,133 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 176" fill="none">
+  <title>Sweep the channel</title>
+  <desc>A minesweeper tows a sonar device past a moored mine in the channel below.</desc>
+  <defs>
+    <linearGradient id="sun" x2="0" y2="1">
+      <stop stop-color="#ffce7e"/><stop offset=".6" stop-color="#ff8846"/><stop offset="1" stop-color="#d95631"/>
+    </linearGradient>
+    <pattern id="shade" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(34)">
+      <path d="M1 0v4" stroke="#142d3d" stroke-width="1.5"/>
+    </pattern>
+    <linearGradient id="water" x2="0" y2="1"><stop stop-color="#60949c"/><stop offset=".55" stop-color="#28516a"/><stop offset="1" stop-color="#162f42"/></linearGradient>
+  </defs>
+  <circle fill="url(#sun)" cx="138" cy="66" r="60"/>
+  <path stroke="#ffde98" stroke-width="2" d="M79 60h118M79 69h118M80 78h116M82 87h112M87 96h102"/>
+  <g transform="translate(18 52) scale(0.8)">
+    <path fill="#f7b16b" d="M0 0h32l13-7h21l10 7h25l-6 3H7Z"/>
+    <path stroke="#e88c4e" stroke-width="2" d="M14 10h40m9-1h15m5-17h21" stroke-linecap="round"/>
+  </g>
+  <g transform="translate(337 44) scale(0.89)">
+    <path fill="#f7b16b" d="M0 0h32l13-7h21l10 7h25l-6 3H7Z"/>
+    <path stroke="#e88c4e" stroke-width="2" d="M14 10h40m9-1h15m5-17h21" stroke-linecap="round"/>
+  </g>
+  <g transform="translate(75 27) scale(0.76)">
+    <path stroke="#b65e38" stroke-width="2.2" d="M0 7q8-1 13 5 3-7 11-8m11-10q7 0 10 4 2-5 9-6m-23 22q5 0 8 4 2-4 6-5" stroke-linecap="round"/>
+  </g>
+  <g transform="translate(18 76) scale(0.6)">
+    <path fill="#bc653c" d="M0 0l31-11 27-2 17-12 15 4 17-7 29 19 22-1 26 10Z"/>
+    <path fill="#834d3d" d="M51 0l45-11 24 2 29-4 35 13Z"/>
+  </g>
+
+  <!-- Waterline and underwater light -->
+  <path fill="url(#water)" d="M6 80 45 76 96 81 153 75 226 79 298 74 364 79 431 76 411 112 373 141 310 154 272 164 178 168 101 155 48 132Z"/>
+  <path fill="#8fc4bd" d="M63 80h45l-36 60-14-13ZM122 78h19l-51 67-9-5ZM198 80h52l-89 76-37-4ZM307 79h21l-68 45Z" opacity=".29"/>
+  <path fill="#84a9b0" d="M5 79l31-6 25 4 28-3 33 3 24-4 46 4 48-4 44 2 29-4 27 5 51-5 41 4-70 7-31-3-53 5-47-3-29 5-80-4-28 3-39-5Z"/>
+  <path stroke="#fff1c4" stroke-width="2.6" d="M22 77l16-2 17 3m224 0 33-5 24 5m30-2 22-3 24 2" stroke-linecap="round"/>
+  <path stroke="#84a9b0" stroke-width="2.5" d="M86 149l41 10m10-1 27 5m126-1 35-8m16-1 25-8" stroke-linecap="round"/>
+  <path stroke="#28495c" stroke-width="2.5" d="M146 166h24m11 6h56m12-4h31m9-1h11" stroke-linecap="round"/>
+
+  <!-- Sweeping gear and towfish -->
+  <path fill="#172f40" d="M203 60l39-2 11-8 4-18h13l5 17 14-2 6-16h41l-3 12 9 5 1 5 55-6-16 22-16 9H211Z"/>
+  <path fill="#557989" d="M208 62l94-4 88-9-16 15-61 8H213ZM252 55l6-16h9l6 14 18-4 3-12 17 2v16Z"/>
+  <path fill="url(#shade)" d="M255 54l5-14h7l4 12 28-5-3 6ZM214 65l64-3-18 9h-46Z"/>
+  <path fill="#84a9b0" d="M295 33h38l-4 10h-34Zm-2 12h39l7 8-48 2Z"/>
+  <path stroke="#172f40" stroke-width="4" d="M298 38h33m-25 11h20" stroke-dasharray="5 3"/>
+  <path stroke="#ffda93" stroke-width="2" d="M211 60l80-3 101-9m-77-15h18"/>
+  <path stroke="#172f40" stroke-width="2" d="M296 31V16m31 14V20m-51 25V29m-9 9h18M353 49V39h14l4 9"/>
+  <path stroke="#172f40" stroke-width="3" d="M362 41l19-5M250 65l54-4" stroke-dasharray="6 4"/>
+  <g transform="translate(312 32) scale(0.65)">
+    <path stroke="#172f40" stroke-width="2" d="M0 0V-42m-10 9h20m-25 9h30m-27 0v-6m23 6v-6M-8 0l8-28L8 0"/>
+    <path stroke="#84a9b0" stroke-width="1.4" d="M1-42v9m-13 8H9"/>
+    <path fill="#172f40" d="M-13-25h26l-4 5H-9ZM-5-39h10v4H-5Z"/>
+    <path fill="#f3823e" d="M2-33l19 3-19 4Z"/>
+  </g>
+  <circle fill="#172f40" cx="292" cy="27" r="6"/>
+  <path fill="#ffb761" d="M289 26q1-5 7-1ZM386 51l-8 12-13 4 6-12Z"/>
+  <path stroke="#172f40" stroke-width="3.6" d="M242 59l-24-33-31 17m31-17v34"/>
+  <path stroke="#172f40" stroke-width="2" d="M188 43Q182 87 120 112"/>
+  <g transform="translate(170 78) scale(0.53)">
+    <path fill="#fff1c4" d="M0 0l34-9-7-6 23 6-9-12 29 13-3-6 21 11 31 6-87 1Z"/>
+    <path fill="#84a9b0" d="M5 3l30-8 12 3-6-6 22 7 12-1 27 6Z"/>
+    <path stroke="#ffda93" stroke-width="2.5" d="M19-18l6 4m12-14 8 4m9 1 5 4m20 2 7 5" stroke-linecap="round"/>
+  </g>
+  <g transform="translate(402 76) scale(-.54 .5)">
+    <path fill="#fff1c4" d="M0 0l34-9-7-6 23 6-9-12 29 13-3-6 21 11 31 6-87 1Z"/>
+    <path fill="#84a9b0" d="M5 3l30-8 12 3-6-6 22 7 12-1 27 6Z"/>
+    <path stroke="#ffda93" stroke-width="2.5" d="M19-18l6 4m12-14 8 4m9 1 5 4m20 2 7 5" stroke-linecap="round"/>
+  </g>
+  <path fill="#172f40" d="M81 101l13 9 32-4 19 6-13 7-38-1-11 7 3-12Z"/>
+  <path fill="#f3823e" d="M92 113l35-4 11 3-12 4H94Z"/>
+  <path stroke="#ffda93" stroke-width="3" d="M115 110v6M108 111v6"/>
+  <path stroke="#ffcf7e" stroke-width="2.4" d="M152 105q9 8 0 17m9-24q17 14 0 30m10-37q24 22 0 43" stroke-linecap="round"/>
+
+  <!-- Moored contact mine -->
+  <path stroke="#172f40" stroke-width="4" d="M256 135l-4 28"/>
+  <g transform="translate(257 120) scale(0.97)">
+    <g transform="rotate(0)">
+      <path fill="#172f40" d="M-5-23l2-12h6l2 12Z"/>
+      <path stroke="#84a9b0" stroke-width="1.6" d="M-2-33v7"/>
+    </g>
+    <g transform="rotate(40)">
+      <path fill="#172f40" d="M-5-23l2-12h6l2 12Z"/>
+      <path stroke="#84a9b0" stroke-width="1.6" d="M-2-33v7"/>
+    </g>
+    <g transform="rotate(80)">
+      <path fill="#172f40" d="M-5-23l2-12h6l2 12Z"/>
+      <path stroke="#84a9b0" stroke-width="1.6" d="M-2-33v7"/>
+    </g>
+    <g transform="rotate(120)">
+      <path fill="#172f40" d="M-5-23l2-12h6l2 12Z"/>
+      <path stroke="#84a9b0" stroke-width="1.6" d="M-2-33v7"/>
+    </g>
+    <g transform="rotate(160)">
+      <path fill="#172f40" d="M-5-23l2-12h6l2 12Z"/>
+      <path stroke="#84a9b0" stroke-width="1.6" d="M-2-33v7"/>
+    </g>
+    <g transform="rotate(200)">
+      <path fill="#172f40" d="M-5-23l2-12h6l2 12Z"/>
+      <path stroke="#84a9b0" stroke-width="1.6" d="M-2-33v7"/>
+    </g>
+    <g transform="rotate(240)">
+      <path fill="#172f40" d="M-5-23l2-12h6l2 12Z"/>
+      <path stroke="#84a9b0" stroke-width="1.6" d="M-2-33v7"/>
+    </g>
+    <g transform="rotate(280)">
+      <path fill="#172f40" d="M-5-23l2-12h6l2 12Z"/>
+      <path stroke="#84a9b0" stroke-width="1.6" d="M-2-33v7"/>
+    </g>
+    <g transform="rotate(320)">
+      <path fill="#172f40" d="M-5-23l2-12h6l2 12Z"/>
+      <path stroke="#84a9b0" stroke-width="1.6" d="M-2-33v7"/>
+    </g>
+    <circle fill="#172f40" cx="0" cy="0" r="27"/>
+    <circle fill="#557989" cx="-2" cy="-2" r="22"/>
+    <circle fill="url(#shade)" cx="-2" cy="-2" r="22"/>
+    <path fill="#172f40" d="M-26-2Q-6 8 22-9L18 16-1 24-22 15Z"/>
+    <path stroke="#ffb761" stroke-width="2.5" d="M-19-10Q-14-22 3-22M-23-1Q0 6 22-7"/>
+    <path stroke="#84a9b0" stroke-width="3" d="M-17 8Q3 10 17 2" stroke-dasharray="3 5"/>
+  </g>
+  <g transform="translate(311 128) scale(0.78)">
+    <circle fill="none" cx="0" cy="0" r="3" stroke="#b5d0c9" stroke-width="1.6"/>
+    <circle fill="#84a9b0" cx="-6" cy="-8" r="1.6"/>
+    <circle fill="none" cx="3" cy="-16" r="2" stroke="#84a9b0" stroke-width="1.4"/>
+    <circle fill="#b5d0c9" cx="8" cy="-23" r="1.3"/>
+  </g>
+  <g transform="translate(64 112) scale(0.7)">
+    <circle fill="none" cx="0" cy="0" r="3" stroke="#b5d0c9" stroke-width="1.6"/>
+    <circle fill="#84a9b0" cx="-6" cy="-8" r="1.6"/>
+    <circle fill="none" cx="3" cy="-16" r="2" stroke="#84a9b0" stroke-width="1.4"/>
+    <circle fill="#b5d0c9" cx="8" cy="-23" r="1.3"/>
+  </g>
+  <path fill="#172f40" d="M81 139l47 5 21 8 47-4 28 7 32-5 14 5 23-8 20 2 29-21 21 3 23-12-8 13-65 22-57 12-89-2Z"/>
+  <path stroke="#557989" stroke-width="2.5" d="M121 144l27 9 48-5 22 6m84-6 10 1 29-21 19 3" stroke-linecap="round"/>
+</svg>

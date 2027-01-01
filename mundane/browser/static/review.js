@@ -1,5 +1,5 @@
 import { renderPatch } from "./diff.js";
-import { activityItem, element, format, reportActions } from "./format.js";
+import { activityItem, element, format, reportActions, sceneRotation } from "./format.js";
 import { guardAction, guardActions, jobPage } from "./live.js";
 
 const $ = selector => document.querySelector(selector);
@@ -15,6 +15,8 @@ guardActions($("#compare"), () => [...refs(), mode.value]);
 
 const patch = $("#changes .patch");
 const report = $("#report");
+const art = $("#reviewScene");
+const nextScene = sceneRotation(art);
 let selected, pending, comparing, findingIndex = -1, locked;
 
 // Clear local navigation intent on rejection, completion or a new comparison.
@@ -77,6 +79,7 @@ function overview(demo, reviewing) {
   report.replaceChildren();
   const intro = element("div", undefined, "intro");
   if (!current?.report) {
+    intro.append(art);
     if (!current) {
       intro.append(element("h3", "Choose two commits"),
         element("p", "Compare local branches, tags or commit IDs. Only committed files are reviewed. Your chat stays separate."));
@@ -406,7 +409,11 @@ export function reviewPage(data, dispatch, submit, read) {
   if (updated || rendered.firstReview !== firstReview) {
     if (changed) clearReviewRequest();
     else if (updated && pending?.kind === "references") clearEvidence();
-    if (changed) newComparison(data.demo);
+    if (changed) {
+      // Carry the initial illustration through the first comparison and its review.
+      if (!current?.report && (!art.src || rendered?.id != null)) nextScene();
+      newComparison(data.demo);
+    }
     rendered = {id: current?.id, report: current?.report, firstReview};
     overview(data.demo, firstReview);
     if (current && updated) {

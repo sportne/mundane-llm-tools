@@ -7,7 +7,7 @@ import { updateConversation, currentPage, restorePage } from "./conversation.js"
 import { clearReviewRequest, reviewPage, reviewControls } from "./review.js";
 import { portPage, portControls, hasMigrationDraft } from "./port.js";
 import { mergePage, mergeControls, mergeApproval, hasMergeDraft } from "./merge.js";
-import { copyButton, element, format } from "./format.js";
+import { copyButton, element, format, sceneRotation } from "./format.js";
 import { setupSessions, updateSessions, sessionControls, confirmDraft, confirmDiscard, closeChat } from "./sessions.js";
 import { openChats, primaryChat, liveControls, queueLabel, isOpen, jobPage, guardAction, guardActions } from "./live.js";
 import { permissions, composerHint, approvalControls, showProposal, writeReceipts } from "./approval.js";
@@ -563,18 +563,7 @@ function action(action, options) {
   return submit("action", {action, ...options, revision: state.revision});
 }
 
-// Draw without replacement so every illustration gets a turn.
-let remainingScenes = [];
-function welcomeScene() {
-  const art = $("#welcome .art");
-  if (!remainingScenes.length) remainingScenes = art.dataset.scenes.split(" ");
-  const last = sessionStorage.getItem("welcomeScene");
-  const choices = remainingScenes.filter(scene => scene !== last);
-  const next = choices[Math.floor(Math.random() * choices.length)] || remainingScenes[0];
-  remainingScenes = remainingScenes.filter(scene => scene !== next);
-  sessionStorage.setItem("welcomeScene", next);
-  art.src = next;
-}
+const welcomeScene = sceneRotation($("#welcomeScene"));
 
 // Apply one snapshot from Python. Measure the distance from the bottom before changing the
 // page so new activity can follow the conversation without moving someone reading older

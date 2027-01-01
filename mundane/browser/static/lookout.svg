@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 176" fill="none">
+  <title>On the lookout</title>
+  <desc>A sailor scans the horizon through mounted binoculars from the bridge wing.</desc>
+  <defs>
+    <linearGradient id="sun" x2="0" y2="1">
+      <stop stop-color="#ffce7e"/><stop offset=".6" stop-color="#ff8846"/><stop offset="1" stop-color="#d95631"/>
+    </linearGradient>
+    <pattern id="shade" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(34)">
+      <path d="M1 0v4" stroke="#142d3d" stroke-width="1.5"/>
+    </pattern>
+  </defs>
+
+  <!-- Setting sun and banks of cloud -->
+  <circle fill="url(#sun)" cx="205" cy="79" r="74"/>
+  <path stroke="#ffde98" stroke-width="2" d="M132 73h146M132 82h146M132 91h146M135 100h140M138 109h134"/>
+  <g transform="translate(16 71)">
+    <path fill="#f7b16b" d="M0 0h32l13-7h21l10 7h25l-6 3H7Z"/>
+    <path stroke="#e88c4e" stroke-width="2" d="M14 10h40m9-1h15m5-17h21" stroke-linecap="round"/>
+  </g>
+  <g transform="translate(315 73) scale(0.97)">
+    <path fill="#f7b16b" d="M0 0h32l13-7h21l10 7h25l-6 3H7Z"/>
+    <path stroke="#e88c4e" stroke-width="2" d="M14 10h40m9-1h15m5-17h21" stroke-linecap="round"/>
+  </g>
+  <g transform="translate(159 35) scale(0.8)">
+    <path fill="#f7b16b" d="M0 0h32l13-7h21l10 7h25l-6 3H7Z"/>
+    <path stroke="#e88c4e" stroke-width="2" d="M14 10h40m9-1h15m5-17h21" stroke-linecap="round"/>
+  </g>
+  <path stroke="#ef9251" stroke-width="2" d="M22 103h37m9-4h22m210-7h32m24 9h57" stroke-linecap="round"/>
+  <g transform="translate(331 45) scale(0.9)">
+    <path stroke="#b65e38" stroke-width="2.2" d="M0 7q8-1 13 5 3-7 11-8m11-10q7 0 10 4 2-5 9-6m-23 22q5 0 8 4 2-4 6-5" stroke-linecap="round"/>
+  </g>
+  <g transform="translate(294 112) scale(0.98)">
+    <path fill="#844e3d" d="M0 0l21-2 4-9h12l4 6h9l3-13h8l6 12h12l4-6h6l2 6 20 2-11 10H10Z"/>
+    <path stroke="#844e3d" stroke-width="2" d="M57-14v-21m-10 9h20m-27 6h34M30-9v-8"/>
+    <path stroke="#ffda93" stroke-width="2" d="M54-12h9M13 0h26"/>
+  </g>
+  <g transform="translate(0 119)">
+    <path stroke="#e37d47" stroke-width="2" d="M11 0h418" stroke-linecap="round"/>
+    <path fill="#e98047" d="M8 5H432L385 22 211 33 87 25Z"/>
+    <path fill="#ffca79" d="M22 8h164l-49 9-86-3ZM254 9l155-2-37 10-88 3Z"/>
+  </g>
+  <g transform="translate(0 12) scale(1 .9)">
+    <path fill="#ffe2a5" d="m18 127 39-10 29 7 67 6 35-4 67 9 28-8 35 3 11-9 10 4 27-12-8 12 33-5-38 21-211 5Z"/>
+    <path fill="#547d8c" d="m5 131 39-9 31 8 28-1 34 9 35-8 58 8 39-4 32 4 25-8 12 1 16-6-6 7 35-5 15 3 38-5-30 11-87 13-120 8-74-9Z"/>
+    <path fill="#213e50" d="m43 139 65-3-15 4 76 4-10-6 50 7 22-4 41 4 47-7-4 5 83-9-67 14-109 12-121-11Z"/>
+    <path fill="#ffb965" d="m217 148 77-8-10 5 49 1-43 5-19-2-3 4-52 2 34-6z"/>
+    <path stroke="#e9894d" stroke-linecap="round" stroke-width="2.5" d="M129 155h22m31 8h75m8-3h37m-52 10h22m43-16h20"/>
+    <path stroke="#9dbfc2" stroke-linecap="round" stroke-width="2.5" d="m58 132 28 1m16 13 29 2m58 1 29 2m133-10 22-4"/>
+  </g>
+
+  <!-- Guardrail and mount -->
+  <path stroke="#172f40" stroke-width="5" d="M20 110l131 10 265 9M42 112v27m261-14v25m94-21v9"/>
+  <path stroke="#84a9b0" stroke-width="1.6" d="M22 109l117 9 273 10"/>
+  <path fill="#172f40" d="M211 61h10v23h-10ZM208 78h18l7 12-10 8v39l17 6v8h-47v-9l14-6V99l-10-11Z"/>
+  <path fill="#557989" d="M214 66h4v14h-4ZM212 99h6v36h-6ZM203 86h25l-9 10h-8Z"/>
+
+  <!-- Sailor, collar and watch cap -->
+  <path fill="#172f40" d="M58 133l15-21 36-25 9-15-10-21 4-21 16-11 30 1 17 14 2 21 8 12-8 4-2 14-7 4-14-1-2 12 14 8 11 33-28 14-45-4Z"/>
+  <path fill="#bf673c" d="M147 42l25-5 2 21 7 8-7 3-5 15-15-2-9-14-6-12Z"/>
+  <path fill="#ffb761" d="M163 40l8 2 2 15 8 9-8 2-6 15h-10l9-7-5-4 7-7-9-8Z"/>
+  <path fill="#557989" d="M64 131l21-23 30-14 21 19-23 34-29-7Z"/>
+  <path fill="url(#shade)" d="M74 128l22-21 12 5-6 24-22-1Z"/>
+  <path fill="#172f40" d="M104 43l-4-22q37-16 73-8l6 23-11 6-53 10Z"/>
+  <path fill="#ffebbd" d="M103 23q34-13 68-8l3 12-66 11Z"/>
+  <path fill="#84a9b0" d="M105 26l33-7-5 11-25 6Z"/>
+  <path fill="#557989" d="M109 43l64-13 3 5-65 12Z"/>
+  <path fill="#172f40" d="M101 83l19-9 34 23 1 18Z"/>
+  <path stroke="#b5d0c9" stroke-width="2.2" d="M102 86l50 26m-45-30 43 21"/>
+
+  <!-- Binoculars and gloved hand -->
+  <g transform="translate(167 54) rotate(-5)">
+    <path fill="#172f40" d="M-3-5h17l8-6h24l6-11h32l4 25-28 11H25l-9-6H-3Z"/>
+    <path fill="#557989" d="M22-7h29l6-12h23L68-2 21 2Z"/>
+    <ellipse fill="#172f40" cx="83" cy="-7" rx="9" ry="16"/>
+    <ellipse fill="#f3823e" cx="85" cy="-7" rx="5" ry="12"/>
+    <path fill="#ffda93" d="M83-14q5-7 5 4l-7 7Z"/>
+    <path fill="#172f40" d="M19 3l27-8 24-2 3 25-32 1-22-6Z"/>
+    <path fill="#557989" d="M28 4l36-7-6 10-30 3Z"/>
+    <ellipse fill="#172f40" cx="70" cy="6" rx="10" ry="15"/>
+    <ellipse fill="#ffb761" cx="72" cy="6" rx="6" ry="12"/>
+    <path fill="#fff1c4" d="M68 5l7-8 1 6-7 8Z"/>
+    <path stroke="#84a9b0" stroke-width="2" d="M30 4l26-5M24-6h21"/>
+  </g>
+  <path fill="#172f40" d="M98 136q1-26 17-30l20 1 40-27 2-13 6-7 14-3 7 5-3 13-11 11-29 53-30 16-25-5Z"/>
+  <path fill="#557989" d="M115 124l57-35 9 6-31 34-30 12Z"/>
+  <path fill="url(#shade)" d="M116 124l49-28-22 28-23 15Z"/>
+  <path fill="#ffb761" d="M176 79l4-13 14-6 3 4-12 5-1 10Z"/>
+  <path stroke="#b5d0c9" stroke-width="2.5" d="M170 84l15 9m-18-5 15 9"/>
+  <path stroke="#84a9b0" stroke-width="2.6" d="M76 121l11-12m58 36 15-11m49-31v22" stroke-linecap="round"/>
+</svg>

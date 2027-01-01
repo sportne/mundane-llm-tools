@@ -27,6 +27,12 @@
 }
 #mergeStart .mergeGrid svg { color: var(--ink); width: 23px; height: 23px }
 #mergeStart small { font-weight: 400; font-size: 14px }
+/* Leave room for both choices when they stack below the illustration. */
+@media (max-height: 720px) {
+  #mergeScene { margin-block: 8px }
+  #mergeStart h2 { margin-block: 8px }
+  #mergeStart .mergeGrid button { padding: 11px 14px; gap: 4px }
+}
 #mergeStart p, #mergeProgress, #mergeSummary, #mergeActivity { color: var(--muted); font-size: 14px }
 #mergeProgress { display: flex; align-items: center; gap: 10px }
 #mergeProgress:has(#stopMerge:not([hidden])) {

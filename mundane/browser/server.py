@@ -23,7 +23,10 @@ PUBLIC_FILES = {
         "format.js", "images.js", "live.js", "merge.js", "port-prompts.js", "port.js", "review.js",
         "sessions.js", "tools.js",
     ),
-    "image/svg+xml": ("carrier.svg", "launch.svg", "mark.svg", "rescue.svg", "submarine.svg"),
+    "image/svg+xml": (
+        "carrier.svg", "charting.svg", "dry-dock.svg", "formation.svg", "inspection-leak.svg", "launch.svg",
+        "lookout.svg", "mark.svg", "replenishment.svg", "rescue.svg", "submarine.svg", "sweep.svg",
+    ),
 }
 ASSETS = {"/": ("index.html", "text/html")}
 ASSETS.update({"/" + name: (name, mime) for mime, names in PUBLIC_FILES.items() for name in names})

@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 176" fill="none">
+  <title>In dry dock</title>
+  <desc>A ship rests on blocks while a dockyard crane lowers a new bridge module into place.</desc>
+  <defs>
+    <linearGradient id="sun" x2="0" y2="1">
+      <stop stop-color="#ffce7e"/><stop offset=".6" stop-color="#ff8846"/><stop offset="1" stop-color="#d95631"/>
+    </linearGradient>
+    <pattern id="shade" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(34)">
+      <path d="M1 0v4" stroke="#142d3d" stroke-width="1.5"/>
+    </pattern>
+    <g id="radar" fill="#20323d">
+      <path d="M-2 0h4v7h-4zM-5 0v-3a5 5 0 0 1 10 0v3Z"/>
+      <path fill="#fbc792" d="M-4-2q0-5 5-5l-3 2v3z"/>
+    </g>
+  </defs>
+
+  <!-- Setting sun and banks of cloud -->
+  <circle fill="url(#sun)" cx="204" cy="79" r="70"/>
+  <path stroke="#ffde98" stroke-width="2" d="M135 73h138M135 82h138M136 91h136M138 100h132M141 109h126"/>
+  <g transform="translate(16 60)">
+    <path fill="#f7b16b" d="M0 0h32l13-7h21l10 7h25l-6 3H7Z"/>
+    <path stroke="#e88c4e" stroke-width="2" d="M14 10h40m9-1h15m5-17h21" stroke-linecap="round"/>
+  </g>
+  <g transform="translate(315 87) scale(0.97)">
+    <path fill="#f7b16b" d="M0 0h32l13-7h21l10 7h25l-6 3H7Z"/>
+    <path stroke="#e88c4e" stroke-width="2" d="M14 10h40m9-1h15m5-17h21" stroke-linecap="round"/>
+  </g>
+  <g transform="translate(193 28) scale(0.8)">
+    <path fill="#f7b16b" d="M0 0h32l13-7h21l10 7h25l-6 3H7Z"/>
+    <path stroke="#e88c4e" stroke-width="2" d="M14 10h40m9-1h15m5-17h21" stroke-linecap="round"/>
+  </g>
+  <path stroke="#ef9251" stroke-width="2" d="M22 103h37m9-4h22m210-7h32m24 9h57" stroke-linecap="round"/>
+  <g transform="translate(423 128) scale(-1.18 1.2)">
+    <path fill="#172f40" d="M0 0l14-63h22L48 0h-9L29-54h-8L8 0ZM-5-61h52v-9H-5Zm20-9 10-31h5l7 31Z"/>
+    <path stroke="#28495c" stroke-width="2" d="M-3-68l30-33 90 29M7-11l30-29m-29 0 33 30M29-60l-17 20 26 1Z"/>
+    <path fill="#28495c" d="M15-66l109-13-2 11-102 9Z"/>
+    <path fill="#84a9b0" d="M21-66l101-12-2 4-93 10Z"/>
+    <path fill="#172f40" d="M26-60v14h20v-17Z"/>
+    <path fill="#ffb761" d="M30-57h13v7H30Z"/>
+    <path stroke="#f3823e" stroke-width="3" d="M52-66l54-6" stroke-dasharray="7 5"/>
+    <path stroke="#172f40" stroke-width="2" d="M111-69v9h5v-10m-8 9h11m-6 0v5"/>
+  </g>
+  <g transform="translate(19 132) scale(1.04)">
+    <path fill="#172f40" d="M0 0l14-63h22L48 0h-9L29-54h-8L8 0ZM-5-61h52v-9H-5Zm20-9 10-31h5l7 31Z"/>
+    <path stroke="#28495c" stroke-width="2" d="M-3-68l30-33 90 29M7-11l30-29m-29 0 33 30M29-60l-17 20 26 1Z"/>
+    <path fill="#28495c" d="M15-66l109-13-2 11-102 9Z"/>
+    <path fill="#84a9b0" d="M21-66l101-12-2 4-93 10Z"/>
+    <path fill="#172f40" d="M26-60v14h20v-17Z"/>
+    <path fill="#ffb761" d="M30-57h13v7H30Z"/>
+    <path stroke="#f3823e" stroke-width="3" d="M52-66l54-6" stroke-dasharray="7 5"/>
+    <path stroke="#172f40" stroke-width="2" d="M111-69v16h5v-17m-8 16h11m-6 0v5"/>
+  </g>
+  <g transform="translate(67 22) scale(0.62)">
+    <path stroke="#b65e38" stroke-width="2.2" d="M0 7q8-1 13 5 3-7 11-8m11-10q7 0 10 4 2-5 9-6m-23 22q5 0 8 4 2-4 6-5" stroke-linecap="round"/>
+  </g>
+  <path fill="#cd6b3f" d="M13 125h416l-34 18H45Z"/>
+
+  <!-- Suspended bridge section -->
+  <path stroke="#172f40" stroke-width="1.8" d="M289 61l-24 14m24-14 23 14"/>
+  <g transform="translate(260 73) scale(.95 .82)">
+    <path fill="#172f40" d="M0 0h59l-5 10v9H4v-9Z"/>
+    <path fill="#557989" d="M4 2h27v14H7Z"/>
+    <path fill="#ffb761" d="M33 2h22l-4 14H33Z"/>
+    <path stroke="#172f40" stroke-width="4" d="M8 6h43" stroke-dasharray="6 3"/>
+  </g>
+
+  <!-- Keel blocks, ship and dock walls -->
+  <path stroke="#172f40" stroke-width="11" d="M113 125h193" stroke-dasharray="18 12"/>
+  <g transform="translate(44 5) scale(.88 .85)">
+    <g transform="translate(-23 0)">
+      <g stroke="#1b303c">
+        <path stroke-width="1.3" d="m124 87 79-42 50 47m-101-9 51-44m-77 48V64m-65 53V97"/>
+        <path stroke-width="2.5" d="M202 29v49m-16-25h33m-40 11h47m-37-11v-9m26 9v-9m-32 20v-7m38 7v-8m-108 26h27"/>
+        <path stroke-width="4" d="M196 36h13m-16 47 9-37 10 38"/>
+      </g>
+      <path fill="#20323d" d="M179 62h47l-7 6h-34zm6-11h34l-7 5h-20zm-62 37 3-20 5 20z"/>
+      <path fill="#ec7744" d="m60 98-17 3 6 3-9 4 20-3z"/>
+      <use href="#radar" x="111" y="90"/>
+      <use href="#radar" x="182" y="79"/>
+      <use href="#radar" x="233" y="75"/>
+      <path fill="#1b303c" d="m134 100 5-23h19l4 23zm25-5 5-25h15l3 25Z"/>
+      <path fill="#657985" d="m139 97 2-14h10l-3 14zm24-4 3-17h6l-1 17Z"/>
+      <path fill="#ee9e60" d="M152 83h5l2 13h-9zm22-7h5l2 15h-8Z"/>
+
+      <path fill="#203541" d="M86 116v-6h11l4-16h34l7 5h14l4-10h24l3-12h31l5 5 4-6h15l4 5 12 2-3 7 6 16 18 4-2 8Z"/>
+      <path fill="#687e89" d="M99 111l4-15h24l-1 15zm36-10h18v10h-22zm24 9 4-17h19l-4 17zm24 0 6-29h26l-3 9-10 2-3 17Z"/>
+      <path fill="url(#shade)" d="M99 111l4-15h24l-1 15zm61-1 4-16h16l-5 16zm23 0 6-29h26l-3 9-10 2-3 17Z"/>
+      <path fill="#f9ad68" d="M215 84h40l-3 6h-35zm-3 9h39l6 13-50 3z"/>
+      <path fill="#9d6851" d="m212 93 16-1-1 16-20 1z"/>
+      <path fill="#283e4c" d="M213 85h14v5h-12zm17 0h7v5h-7zm10 0h6v5h-6zm9 0h6l-3 5h-3zm-16 12h13l3 6-18 1z"/>
+    </g>
+
+    <path fill="#182e3b" d="m51 112 164-3 177-12-28 40-42 6-255-5z"/>
+    <path fill="#526b79" d="m55 114 160-3 162-11-79 23-226 3Z"/>
+    <path fill="#324956" d="m58 116 194 1-26 7-155 4z"/>
+    <path fill="#a8674e" d="m305 115 82-16-22 32-14 3 11-19z"/>
+    <path fill="#f3a364" d="m308 106 82-9-13 13-26 2 16-6z"/>
+    <path fill="url(#shade)" d="m220 136 142-22-20 23Z"/>
+    <path stroke="#142a36" stroke-width="3" stroke-dasharray="5 5" d="M92 118h48m18-1h23"/>
+    <path stroke="#ffce8e" stroke-width="2" d="m204 110 95-6m-241 9 64-1"/>
+  </g>
+  <path fill="#172f40" d="M11 126h69v9h278v-9h71l-25 16-62 5-134 14-128-11-48-10Z"/>
+  <path fill="#557989" d="M18 129h59v10h280l12-10h49l-24 10-122 6-118-2-99-4Z"/>
+  <path fill="url(#shade)" d="M49 141h319l-172 14Z"/>
+  <path stroke="#ffda93" stroke-width="3" d="M26 129h43m303 1h35" stroke-dasharray="8 6"/>
+  <path stroke="#f3823e" stroke-width="2.5" d="M64 147h26m8 6h49m11 9h58m-19 8h44m-9-5h29m18-6h47m8-7h20" stroke-linecap="round"/>
+</svg>

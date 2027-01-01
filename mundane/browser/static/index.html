@@ -125,10 +125,8 @@
       <button id="reviewEdit" hidden><svg><use href="#pencil"/></svg>Review pending change</button>
       <div id="scroll">
         <section id="welcome">
-          <!-- The data-scenes attribute is a list for welcomeScene() to choose from. It
-               sets the image source when a new chat opens. Empty alt marks the art as
-               decorative. -->
-          <img class="art" data-scenes="/launch.svg /carrier.svg /submarine.svg /rescue.svg" alt="">
+          <!-- Each start screen draws from its own list. Empty alt marks the art as decorative. -->
+          <img id="welcomeScene" class="art" data-scenes="/launch.svg /carrier.svg /submarine.svg /rescue.svg /charting.svg" alt="">
           <h1>Explore your workspace</h1>
           <p id="intro">Ask about the code, trace a workflow, or find a place to start.</p>
           <div class="suggestions">
@@ -253,9 +251,11 @@
         <button id="reviewReady" hidden>Review ready · Open overview →</button>
       </div>
       <div id="evidenceStatus" role="status" hidden></div>
-      <!-- These containers start empty. JavaScript fills them with the response from
-           Python. tabindex="0" lets a keyboard user focus and scroll the patch. -->
-      <div id="report" tabindex="0" role="region" aria-label="Review overview"></div>
+      <!-- JavaScript replaces the introduction when a report arrives.
+           tabindex="0" lets a keyboard user focus and scroll the patch. -->
+      <div id="report" tabindex="0" role="region" aria-label="Review overview">
+        <img id="reviewScene" class="art" data-scenes="/lookout.svg /inspection-leak.svg /sweep.svg" alt="">
+      </div>
       <section id="changes" hidden>
         <div class="codeBar">
           <strong id="patchName"></strong>
@@ -304,6 +304,7 @@
       </fieldset>
       <div id="migration">
         <details id="migrationPaths" hidden><summary>Source and destination</summary><pre></pre></details>
+        <img id="portScene" class="art" src="/dry-dock.svg" loading="lazy" alt="" hidden>
         <div id="migrationSummary"></div>
         <div id="migrationChecks"></div>
         <details id="migrationReport" hidden><summary>Migration report and findings</summary><pre></pre></details>
@@ -353,6 +354,7 @@
           <button class="primary" id="allowMergeCheck">Run once</button></div>
       </fieldset>
       <section id="mergeStart">
+        <img id="mergeScene" class="art" data-scenes="/replenishment.svg /formation.svg" alt="">
         <h2>What would you like to do?</h2>
         <div class="mergeGrid">
           <button id="mergeGit"><svg><use href="#join"/></svg>Help with a Git merge

@@ -336,7 +336,7 @@ async function sessions() {
   $(".suggestions button").click();
   $("#confirm").click();
   check(input.value.startsWith("Give me a tour") && document.activeElement === input, "Confirm replaces the draft without sending");
-  for (let i = 0; i < 2; i++) {
+  for (let i = 0; i < 3; i++) {
     const before = scene();
     $("#newChat").click();
     if (i === 0) {
@@ -348,7 +348,8 @@ async function sessions() {
     scenes.add(scene());
   }
   check(!input.value && $("#draftRecovery").hidden, "An explicit local discard clears the draft");
-  check(scenes.size === 4, "Each welcome illustration appears once per cycle");
+  check(scenes.size === 5 && [...scenes].some(url => url.endsWith("/charting.svg")),
+    "Each of the five Chat illustrations appears once per cycle");
   switchChat();
   state.turns.push({retained: ["First", "Second"], question: null, answer: "Recap\n".repeat(150), writes: []});
   for (let i = 1; i <= 24; i++) state.turns.push({question: String(i), answer: "Done", writes: []});
@@ -1852,15 +1853,25 @@ async function reviews() {
     reviewPage(data, (_, args) => { requested = args; }, null, read);
     reviewControls(data, false);
   }
+  const scene = () => $("#report .intro img").getAttribute("src");
+  const firstScene = scene();
   update({id: 9, action: "compare", evidence});
+  check(scene() === firstScene, "The initial review illustration stays through the first comparison");
+  const scenes = new Set([firstScene]);
   clickAcross($("#runReview"), () => {
     comparison.id = 8;
     update({id: 8, action: "compare", evidence});
+    scenes.add(scene());
   });
   check(!requested, "Run review cannot switch to another comparison during a press");
   comparison.id = 9;
   update({id: 9, action: "compare", evidence});
+  const thirdScene = scene();
+  scenes.add(thirdScene);
+  check(["/lookout.svg", "/inspection-leak.svg", "/sweep.svg"].every(path => scenes.has(path)),
+    "New comparisons rotate through the three review illustrations");
   clickAcross($("#runReview"), () => update());
+  check(scene() === thirdScene, "Polling the same comparison keeps its illustration");
   check(requested?.comparison === 9, "Run review survives a poll for the same comparison");
   checkNotice("#review", "Review");
   check(!$("#changes").hidden && $("#changes .plus") && $("#files").children.length === 3,
@@ -1870,6 +1881,7 @@ async function reviews() {
   const at = Date.UTC(2026, 1, 8, 18, 12);
   const running = {action: "review", startedAt: at - 1000, events: [{text: "Reading one.py", at}], cancellable: true};
   update(null, running);
+  check(scene() === thirdScene, "Starting the review keeps the comparison illustration");
   const panel = $("#reviewActivity");
   const latest = $("#latestReviewEvent");
   check(!panel.open && latest.getBoundingClientRect().height && latest.textContent.includes("Reading one.py") &&
@@ -1930,6 +1942,7 @@ async function reviews() {
   comparison.report = "Overall.\n### High · Before — `base:one.py:1`\nSee `head:test.py:3` and `head:one.py:1`";
   reviewActivity = {startedAt: running.startedAt, finishedAt: at + 1000, events: running.events};
   update({id: 12, action: "review"});
+  check(!$("#report img"), "A completed report replaces the review illustration");
   checkReadingArea("#changes .patch", "The committed patch");
   const answer = $("#report .answer");
   await checkCopy($("#report .row:last-child button"), reviewText(comparison));
@@ -2084,7 +2097,13 @@ function migration() {
     baseline: ["lint", "unit"], migrations: [], active, model: "Fixture"};
   const first = {name: "Sample", components: [], approved: true, report: "Original",
     checks: [{name: "build", current: true, status: "passed", output: "Original output"}]};
+  portPage({...data, active: null, migration: null});
+  check(!$("#portScene").hidden && $("#portScene").getAttribute("src") === "/dry-dock.svg",
+    "The empty migration dashboard shows the dry dock");
+  portPage({...data, active: null, migration: {name: "New", components: [], approved: false}});
+  check(!$("#portScene").hidden, "A new migration keeps the dry dock until planning starts");
   portPage({...data, migration: first});
+  check($("#portScene").hidden, "The migration illustration clears for work in progress");
   const box = $("#migrationChecks details");
   const log = $("#portLog pre");
   const report = $("#migrationReport");
@@ -2112,6 +2131,7 @@ function migration() {
   complete.verification = [{name: "lint", status: "passed"},
     {name: "unit", status: "unrun", reason: "Earlier result no longer applies."}];
   portPage({...data, active: null, migration: complete});
+  check($("#portScene").hidden, "A completed migration leaves the report free of welcome art");
   const summary = $("#migrationSummary");
   check(summary.textContent.includes("Integration review complete") && summary.textContent.includes("lint · passed") &&
     summary.textContent.includes("unit · not run") && summary.textContent.includes("Earlier result") &&
@@ -2269,7 +2289,17 @@ function merge() {
     mergeControls(state, false);
   }
   update();
+  const art = $("#mergeScene");
+  const firstScene = art.getAttribute("src");
+  update();
+  check(!art.hidden && art.getAttribute("src") === firstScene, "Polling preserves Merge start art");
+  $("#newMerge").click();
+  const scenes = new Set([firstScene, art.getAttribute("src")]);
+  check(scenes.has("/formation.svg") && scenes.has("/replenishment.svg"), "New plans alternate Merge illustrations");
+  $("#newMerge").click();
+  check(art.getAttribute("src") === firstScene, "Merge avoids repeats across cycles");
   $("#mergeTransfer").click();
+  check(art.hidden, "Choosing a merge workflow leaves space for its form");
   $("#mergeFields textarea").value = "Use the inclusive comparison.\n";
   $("#mergeForm").requestSubmit();
   check(request.action === "plan" && request.options.mode === "text" && request.options.text.endsWith("\n"),

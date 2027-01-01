@@ -1,0 +1,141 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 176" fill="none">
+  <title>Finding the leak</title>
+  <desc>An orange UUV follows a stream of bubbles to a split pipe beside a red valve on the seabed.</desc>
+  <defs>
+    <linearGradient id="sun" x2="0" y2="1">
+      <stop stop-color="#ffd280"/><stop offset=".48" stop-color="#ff873d"/><stop offset="1" stop-color="#c64d32"/>
+    </linearGradient>
+    <linearGradient id="depth" x2=".1" y2="1">
+      <stop stop-color="#81b6b6"/><stop offset=".36" stop-color="#38677c"/><stop offset="1" stop-color="#142e43"/>
+    </linearGradient>
+    <linearGradient id="beam">
+      <stop stop-color="#ffefb4" stop-opacity=".15"/><stop offset="1" stop-color="#ffde8d" stop-opacity=".93"/>
+    </linearGradient>
+    <linearGradient id="pipe" x2="0" y2="1">
+      <stop stop-color="#c4d9cd"/><stop offset=".24" stop-color="#6997a4"/><stop offset=".6" stop-color="#395b70"/><stop offset="1" stop-color="#18354b"/>
+    </linearGradient>
+    <pattern id="shade" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(34)">
+      <path d="M1 0v4" stroke="#152c3d" stroke-width="1.6"/>
+    </pattern>
+    <g id="flange">
+      <path fill="#112b3c" d="M-9-24h16l6 4v40l-6 4H-9l-4-5v-38Z"/>
+      <path fill="#729eac" d="M-9-20h6v40h-6Zm11 0h5v40H2Z"/>
+      <path stroke="#162e40" stroke-width="3.5" d="M-11-10H9m-20 19H9"/>
+      <path stroke="#f5c67a" stroke-width="2.3" d="M-9-18H7M-9-14v12"/>
+      <path stroke="#172f41" stroke-width="2.5" d="M-2 19h8"/>
+    </g>
+    <g id="bubble">
+      <circle r="5" fill="#42869a" stroke="#d8f4df" stroke-width="1.5"/>
+      <path fill="#fff2c6" d="M-4 1Q-4-4 1-4L-2-2Z"/>
+    </g>
+  </defs>
+
+  <!-- A supply boat and the platform above the inspection site. -->
+  <circle fill="url(#sun)" cx="126" cy="67" r="62"/>
+  <path fill="#f8b573" d="M10 40h32l13-6h18l11 6h26l-7 3H16Zm146-15h41l12-6h15l11 6h22l-6 3h-90Z"/>
+  <path stroke="#ffdf96" stroke-width="2" d="M68 44h115M66 51h120M65 58h123"/>
+  <path stroke="#e48a50" stroke-width="2" stroke-linecap="round" d="M24 28h25m7-4h12m111 13h47m9-4h19M12 51h247"/>
+  <path stroke="#ad5938" stroke-width="2" stroke-linecap="round" d="M97 24q6-1 10 4 4-6 9-6m12-6q6-1 9 3 2-4 7-5m-14 19q4-1 7 3 3-4 6-4"/>
+  <path fill="#774b40" d="M34 47h19l4-9h17l4 7 20-2-10 11H42Z"/>
+  <path stroke="#774b40" stroke-width="2" d="M65 40V23m-7 6h13M47 48l-8-15-7 9"/>
+  <path stroke="#ffce81" stroke-width="3" stroke-dasharray="4 2" d="M59 41h15"/>
+
+
+  <path fill="#f3ab62" d="M265 23h39l14-7h27l9 7h53l-5 3H271Z"/>
+  <path stroke="#ed8c4d" stroke-width="2" stroke-linecap="round" d="M258 34h32m90-1h36m-30 11h19M240 51h188"/>
+  <path fill="#8a503e" d="M275 35h89l-7 7h-76Zm6-9h21v10h-21Zm40-8h21v20h-21Zm27 7h12v12h-12Z"/>
+  <path stroke="#744639" stroke-width="3" d="M288 40l-3 18m17-18v17m37-17v18m12-18 3 18M284 28l-30-16M306 36l9-30 7 30m7-16V8m25 19V14"/>
+  <path stroke="#744639" stroke-width="1.5" d="M254 13l35 6 7 9m-39-15v12h3m27-1V12m24 5h8m-11 9h12m9-15h7m-47 41 12-11m39 11 11-11"/>
+  <path stroke="#ffd182" stroke-width="3" stroke-dasharray="4 2" d="M284 30h14m26-7h15m-15 6h15"/>
+  <path fill="#fb7134" d="M353 14q-5-5 2-11-1 4 3 6l1-3q3 7-6 8Z"/>
+  <!-- Sunlight, distant supports and the rocky seabed. -->
+  <path fill="url(#depth)" d="M5 58l39-4 45 5 65-6 62 5 54-6 54 5 109-4-6 31-11 10 5 1-17 31 5 3-15 9-32 10-43 11-37 2-84 3-52-5-54-9-39-17 13 1-31-29 8-1-18-20 9 1Z"/>
+  <path fill="#b1d6ca" opacity=".33" d="M49 56h27L41 99l-13-15Zm50 4h12l-55 63-10-5Zm25-5h45L77 138l-3-11Zm56 0h18l-91 79ZM227 60h27l-98 89Z"/>
+  <path fill="#ffd586" opacity=".55" d="M84 56h103l-39 11 11 1-61 10 12-6-38 1 40-10Z"/>
+
+  <path stroke="#306075" stroke-width="3" opacity=".6" d="M286 56l-9 51m24-51-4 48m43-48v40m14-40 15 58m-86-45 14 23m3-25-21 25m62-25 21 22m-22 2 17-22"/>
+  <path fill="#709ba8" d="M7 56l38-4 31 3 31-4 26 4 42-6 32 7 26-2 21-5 45 5 49-6 46 6 41-3-12 7-31 1-35-5-40 6-39-2-24-4-26 7-35-2-20-4-29 6-51-3-21 3-54-2Z"/>
+  <path fill="#fff0c0" d="M12 55l40-4 26 4-30-1Zm69 3 24-8 21 5-23-1Zm58-4 36-6 28 6-29-2Zm79 2 38-9 28 5-29-1Zm82-3 48-7 17 4-19-1Zm83 0 40-3-22 5Z"/>
+
+
+  <path fill="#254a60" d="M51 129l49-6 64 9 42-13 12 3 29-12 31 8 29-21 35 7 40-20 30 11-16 29-83 20-168 8-71-16Z"/>
+  <path fill="#153145" d="M68 142l34-7 9 3 38-6 15 7 25-8 20 6 24-18 42 8 21-12 34 4 27-16 19 6 21-13-11 40-58 20-104 10-107-10Z"/>
+  <path fill="#50778b" d="M77 142l24-7 10 3 38-6-16 9-15 3-9-3Zm98-6 14-5 19 5-22 2-15 6Zm198-29 22-10-7 14-11-2Z"/>
+
+  <!-- Flanged steel line and shutoff valve. -->
+  <g transform="translate(273 122) rotate(-6)">
+    <path fill="#112938" d="M-64-17h194l-20 33H-64Z"/>
+    <path fill="url(#pipe)" d="M-61-14h186l-15 27H-61Z"/>
+    <path fill="url(#shade)" d="M-56 3h166l-2 10H-56Z"/>
+    <path stroke="#d4e7cf" stroke-width="2" d="M-51-10h40m25 0h24m48 0h24"/>
+    <path fill="#e3793f" d="M-40-14h8v27h-8zm128 0h7v27h-7Z"/>
+    <path fill="#172f41" d="M35-12l8-13h24l11 13v22l-9 11H43l-8-9Z"/>
+    <path fill="#46697b" d="M38-10l8-12h18l8 12v20l-13 7H46l-8-7Z"/>
+    <path fill="#82aeb0" d="M40-10l7-10h14l-7 6-9 5v13Z"/>
+    <use href="#flange" x="-52"/>
+    <use href="#flange" x="26"/>
+    <use href="#flange" x="81"/>
+    <path stroke="#122c3f" stroke-width="10" d="M54-19v-25"/>
+    <path stroke="#84abb5" stroke-width="3" d="M52-20v-26"/>
+    <path fill="#172f40" d="M39-32h30v10H39Z"/>
+    <path stroke="#ffb763" stroke-width="3" d="M42-28h17"/>
+    <g transform="translate(54 -42) scale(1 .61)">
+      <path stroke="#182f40" stroke-width="9" d="M-24 0h48m-36-20 24 40m-24 0 24-40"/>
+      <path stroke="#e65c31" stroke-width="4.5" d="M-24 0h48m-36-20 24 40m-24 0 24-40"/>
+      <circle r="23" stroke="#162d3f" stroke-width="11"/>
+      <circle r="23" stroke="#f57335" stroke-width="6"/>
+      <path stroke="#ffcb79" stroke-width="3" d="M-24 0Q-18-32 16-18"/>
+      <circle r="7" fill="#182f40"/><circle r="4" fill="#ffba6d"/>
+    </g>
+  </g>
+
+  <!-- A jagged split under the rising bubbles. -->
+  <path fill="url(#beam)" d="M171 86l82 9 24 28-29 14-71-30Z"/>
+  <path fill="#fff3c4" opacity=".85" d="M170 87l87 17 6 12Zm3 19 89 8-6 14Z"/>
+  <path fill="#112637" d="M250 106l17-2-7 10 14 6-11 9 6 11-17 1-5-11 11-8-17-5Z"/>
+  <path fill="#ffae53" d="M246 106l6-1-7 11 17 5-11 10 4 10-5-1-5-11 9-7-16-4Zm22-3-5 10 14 7-12 10 3 9-8-10 11-9-13-6Z"/>
+  <path stroke="#fff1c4" stroke-width="2.3" d="M250 105l-9 12 17 5-10 8 4 10m16-37-7 11 13 6"/>
+  <use href="#bubble" transform="translate(258 96) scale(.65)"/>
+  <use href="#bubble" transform="translate(247 86) scale(.95)"/>
+  <use href="#bubble" transform="translate(261 77) scale(1.25)"/>
+  <use href="#bubble" transform="translate(243 66) scale(.7)"/>
+  <path fill="#d5ece2" d="M265 90l2-3 3 2-2 3Zm-30-13 2-3 2 2-1 3Zm17-12 2-3 2 2-2 3Z"/>
+
+  <!-- Tether, flotation pack, ducted thruster and camera. -->
+  <path stroke="#142b3e" stroke-width="5" d="M33 43C19 91 78 71 110 84"/>
+  <path stroke="#ffb559" stroke-width="2" d="M33 43C19 91 78 71 110 84"/>
+  <g transform="translate(127 95) rotate(4) scale(.9)">
+    <path fill="#132a3b" d="M-61-10l12-5 10-13 22-1 4-8H4l5 8h27l16 10 6 33-16 14h-91l-8-13Z"/>
+    <path fill="#f27633" d="M-51-11l13-14h67l14 8-10 8Z"/>
+    <path fill="#ffcc73" d="M-48-15l11-10h62l-17 6h-43Z"/>
+    <path fill="#ffb457" d="M24-24l12 1 11 6-10 9H26Z"/>
+    <path fill="#527987" d="M-44-7h71v25h-70Z"/>
+    <path fill="url(#shade)" d="M-44-7h66v23h-66Z"/>
+    <path stroke="#f59b48" stroke-width="3" d="M-51 11l6 11h76l12-8m-31 7V-6m-20-4v31"/>
+    <path stroke="#152e40" stroke-width="4" stroke-dasharray="5 3" d="M-26-15h26"/>
+    <path stroke="#a1c2c5" stroke-width="2.4" d="M-10-32h11m-43 57h41m8 0h23m-80-18h-8"/>
+    <circle fill="#192f40" cx="-32" cy="3" r="20"/>
+    <circle stroke="#88b0b9" stroke-width="2.5" cx="-32" cy="3" r="16"/>
+    <path fill="#628b9b" d="M-34 4q-13-12 2-14l2 10q12-11 11 3l-10 2q9 11-4 11l-2-10q-12 8-10-3Z"/>
+    <circle fill="#132a3b" cx="-32" cy="3" r="6"/>
+    <circle fill="#ffa755" cx="-32" cy="3" r="3"/>
+    <path fill="#142b3d" d="M27-18l27-3 9 8-2 28-12 5-21-3Z"/>
+    <path fill="#6a909e" d="M30-14h17L39-3l6 15-14 3Z"/>
+    <circle fill="#11283a" stroke="#85b4bd" stroke-width="2" cx="40" cy="1" r="11"/>
+    <circle fill="#3e717e" cx="42" cy="1" r="6"/>
+    <circle fill="#dcf0dc" cx="44" cy="-1" r="3"/>
+    <path stroke="#182e3e" stroke-width="5" d="M21 23l21 13 20-11 12 3"/>
+    <path stroke="#82a8b1" stroke-width="2" d="M23 22l19 12 18-10"/>
+    <path stroke="#94b8bf" stroke-width="2.5" d="M68 27l8-5 7 2m-15 4 5 6 9-1"/>
+    <circle fill="#ffa553" cx="42" cy="35" r="3"/>
+    <g fill="#fff9d6" stroke="#ffbb60" stroke-width="2">
+      <circle cx="54" cy="-13" r="5"/><circle cx="54" cy="12" r="5"/>
+    </g>
+  </g>
+
+  <!-- Angular stones overlap the base of the pipe. -->
+  <path fill="#102a3d" d="M375 118l11-17 17-9-4 9 9 4-10 21-30 1ZM111 151l35-12 18 6 33-11 19 6 18-3 22 7 38-8 20 5 28-16 11 4 23-13 28 7-32 17-58 15-73 8-66-2Z"/>
+  <path fill="#456e83" d="M375 118l11-17 17-9-13 13-3 8ZM125 149l21-10 16 5-14-1Zm46-5 26-10 19 6-19-1-9 6Zm68-4 17 4 38-8-6 6-31 7Zm80-2 23-13 11 4-12 1-10 8Zm39-11 18-11 20 5-22 1Z"/>
+  <path stroke="#87b3b7" stroke-width="2.3" stroke-linecap="round" d="M75 146l25 6m14 2 19 5m64-9 26 2m108 3 26-7m10-2 23-10"/>
+  <path stroke="#1d3a4b" stroke-width="2.5" stroke-linecap="round" d="M108 161h19m15 4h33m8 6h50m14-3h24m6-1h26m12-6h13"/>
+</svg>

@@ -259,6 +259,7 @@ export function portPage(data, dispatch, submit) {
   $("#portActions").hidden = !ready || !migration.approved;
   $("#plan").hidden = !ready || migration.approved || Boolean(paused);
   const hasPlan = migration?.components.length > 0;
+  $("#portScene").hidden = Boolean(data.active || data.approval || paused || hasPlan || migration?.approved);
   $("#plan").textContent = hasPlan ? "Edit plan only" : "Plan only";
   const resume = $("#resume");
   resume.textContent = migration?.approved || paused ? "Resume" : hasPlan ? "Review and start" : "Build and review plan";

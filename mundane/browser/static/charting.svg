@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 176" fill="none">
+  <title>Charting the unknown</title>
+  <desc>A survey vessel maps the contours of a submerged ridge with repeating sonar pulses.</desc>
+  <defs>
+    <linearGradient id="sun" x2="0" y2="1">
+      <stop stop-color="#ffce7e"/><stop offset=".6" stop-color="#ff8846"/><stop offset="1" stop-color="#d95631"/>
+    </linearGradient>
+    <pattern id="shade" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(34)">
+      <path d="M1 0v4" stroke="#142d3d" stroke-width="1.5"/>
+    </pattern>
+    <linearGradient id="water" x2="0" y2="1"><stop stop-color="#60949c"/><stop offset=".55" stop-color="#28516a"/><stop offset="1" stop-color="#162f42"/></linearGradient>
+  </defs>
+  <circle fill="url(#sun)" cx="264" cy="68" r="63"/>
+  <path stroke="#ffde98" stroke-width="2" d="M202 62h124M202 71h124M203 80h122M205 89h118M209 98h110"/>
+  <g transform="translate(21 42) scale(0.94)">
+    <path fill="#f7b16b" d="M0 0h32l13-7h21l10 7h25l-6 3H7Z"/>
+    <path stroke="#e88c4e" stroke-width="2" d="M14 10h40m9-1h15m5-17h21" stroke-linecap="round"/>
+  </g>
+  <g transform="translate(317 56)">
+    <path fill="#f7b16b" d="M0 0h32l13-7h21l10 7h25l-6 3H7Z"/>
+    <path stroke="#e88c4e" stroke-width="2" d="M14 10h40m9-1h15m5-17h21" stroke-linecap="round"/>
+  </g>
+  <g transform="translate(335 32) scale(0.8)">
+    <path stroke="#b65e38" stroke-width="2.2" d="M0 7q8-1 13 5 3-7 11-8m11-10q7 0 10 4 2-5 9-6m-23 22q5 0 8 4 2-4 6-5" stroke-linecap="round"/>
+  </g>
+  <g transform="translate(27 73) scale(0.42)">
+    <path fill="#bc653c" d="M0 0l31-11 27-2 17-12 15 4 17-7 29 19 22-1 26 10Z"/>
+    <path fill="#834d3d" d="M51 0l45-11 24 2 29-4 35 13Z"/>
+  </g>
+
+  <!-- Waterline and underwater light -->
+  <path fill="url(#water)" d="M6 80 45 76 96 81 153 75 226 79 298 74 364 79 431 76 411 112 373 141 310 154 272 164 178 168 101 155 48 132Z"/>
+  <path fill="#8fc4bd" d="M63 80h45l-36 60-14-13ZM122 78h19l-51 67-9-5ZM198 80h52l-89 76-37-4ZM307 79h21l-68 45Z" opacity=".29"/>
+  <path fill="#84a9b0" d="M5 79l31-6 25 4 28-3 33 3 24-4 46 4 48-4 44 2 29-4 27 5 51-5 41 4-70 7-31-3-53 5-47-3-29 5-80-4-28 3-39-5Z"/>
+  <path stroke="#fff1c4" stroke-width="2.6" d="M22 77l16-2 17 3m224 0 33-5 24 5m30-2 22-3 24 2" stroke-linecap="round"/>
+  <path stroke="#84a9b0" stroke-width="2.5" d="M86 149l41 10m10-1 27 5m126-1 35-8m16-1 25-8" stroke-linecap="round"/>
+  <path stroke="#28495c" stroke-width="2.5" d="M146 166h24m11 6h56m12-4h31m9-1h11" stroke-linecap="round"/>
+
+  <!-- Survey ship and transducer -->
+  <g transform="translate(94 77) scale(0.82)">
+    <path fill="#172f40" d="M0 0l6-25h63l12-13h16l5-20h66l5 9 15 2-5 12 6 6 43-6-25 34-34 6H18Z"/>
+    <path fill="#557989" d="M9-22h69v12H7ZM84-35h41v15H81Zm19-20h26v18h-29Z"/>
+    <path fill="url(#shade)" d="M11-21h65v9H9Zm93-34h22v18H101Z"/>
+    <path fill="#ffda93" d="M134-54h31l4 8h15l-4 9h-46Zm-4 20h49l3 6-52 6Z"/>
+    <path stroke="#172f40" stroke-width="5" d="M137-42h43" stroke-dasharray="6 3"/>
+    <path stroke="#172f40" stroke-width="3" d="M108-49h17M86-30h35" stroke-dasharray="4 3"/>
+    <path fill="#87a7ae" d="M5-19l90 3 128-16-20 23L6-6Z"/>
+    <path fill="#28495c" d="M6-11l166-7-36 12L6-4Z"/>
+    <path fill="#f3823e" d="M171-23l29-5-17 24-24 1Z"/>
+    <path stroke="#fff1c4" stroke-width="2" d="M8-20l84 3 132-16M164-22l-12 16"/>
+    <path stroke="#172f40" stroke-width="3" d="M17-15h43m44 1 26-4" stroke-dasharray="5 5"/>
+    <g transform="translate(138 -56) scale(0.77)">
+      <path stroke="#172f40" stroke-width="2" d="M0 0V-42m-10 9h20m-25 9h30m-27 0v-6m23 6v-6M-8 0l8-28L8 0"/>
+      <path stroke="#84a9b0" stroke-width="1.4" d="M1-42v9m-13 8H9"/>
+      <path fill="#172f40" d="M-13-25h26l-4 5H-9ZM-5-39h10v4H-5Z"/>
+      <path fill="#f3823e" d="M2-33l19 3-19 4Z"/>
+    </g>
+    <path stroke="#172f40" stroke-width="2" d="M113-57v-16m-7 8h15m36 10v-9M10-26v-9h57v9M26-35v8m22-8v8"/>
+    <circle fill="#172f40" cx="112" cy="-73" r="6"/>
+    <path fill="#ffda93" d="M108-74q2-6 8-1Z"/>
+  </g>
+  <g transform="translate(61 79) scale(0.55)">
+    <path fill="#fff1c4" d="M0 0l34-9-7-6 23 6-9-12 29 13-3-6 21 11 31 6-87 1Z"/>
+    <path fill="#84a9b0" d="M5 3l30-8 12 3-6-6 22 7 12-1 27 6Z"/>
+    <path stroke="#ffda93" stroke-width="2.5" d="M19-18l6 4m12-14 8 4m9 1 5 4m20 2 7 5" stroke-linecap="round"/>
+  </g>
+  <g transform="translate(303 79) scale(-.6 .5)">
+    <path fill="#fff1c4" d="M0 0l34-9-7-6 23 6-9-12 29 13-3-6 21 11 31 6-87 1Z"/>
+    <path fill="#84a9b0" d="M5 3l30-8 12 3-6-6 22 7 12-1 27 6Z"/>
+    <path stroke="#ffda93" stroke-width="2.5" d="M19-18l6 4m12-14 8 4m9 1 5 4m20 2 7 5" stroke-linecap="round"/>
+  </g>
+  <path fill="#172f40" d="M181 79h22l-5 9h-13Z"/>
+  <circle fill="#ffda93" cx="192" cy="88" r="3"/>
+  <path fill="#7bb5b8" d="M192 88 101 143l92 17 92-18Z" opacity=".35"/>
+  <path stroke="#ffda93" stroke-width="2.4" d="M178 98q14 11 28 0m-42 9q28 25 56 0m-70 10q42 38 84 0m-98 10q56 51 112 0" stroke-linecap="round"/>
+
+  <!-- Seafloor -->
+  <path fill="#172f40" d="M44 123l23-5 17 8 24-4 20 15 26-3 25 20 38-6 24-19 18 3 43-36 27 13 12-3 15 12 41-8-26 26-59 17-91 13-99-8-52-19Z"/>
+  <path fill="#557989" d="M55 123l12-5 17 8 24-4 16 13-19-6-14 9Zm162 25 25-19 17 3 43-36-21 33 9-3-11 12-26-1Z"/>
+  <path stroke="#ffb761" stroke-width="2.3" d="M83 126l25-4 20 15 26-3 25 20 38-6 24-19 18 3 43-36 27 13 12-3 15 12" stroke-linecap="round"/>
+  <g transform="translate(84 111) scale(0.8)">
+    <circle fill="none" cx="0" cy="0" r="3" stroke="#b5d0c9" stroke-width="1.6"/>
+    <circle fill="#84a9b0" cx="-6" cy="-8" r="1.6"/>
+    <circle fill="none" cx="3" cy="-16" r="2" stroke="#84a9b0" stroke-width="1.4"/>
+    <circle fill="#b5d0c9" cx="8" cy="-23" r="1.3"/>
+  </g>
+  <g transform="translate(370 104) scale(0.6)">
+    <circle fill="none" cx="0" cy="0" r="3" stroke="#b5d0c9" stroke-width="1.6"/>
+    <circle fill="#84a9b0" cx="-6" cy="-8" r="1.6"/>
+    <circle fill="none" cx="3" cy="-16" r="2" stroke="#84a9b0" stroke-width="1.4"/>
+    <circle fill="#b5d0c9" cx="8" cy="-23" r="1.3"/>
+  </g>
+</svg>

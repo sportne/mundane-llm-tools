@@ -33,6 +33,10 @@
 #files b { font: bold 12px monospace; border-radius: 5px; padding: 3px 6px; color: var(--ink); background: var(--tint) }
 #files .statusA { color: var(--ok); background: var(--soft) }
 .desk { padding: 30px max(4%, (100% - 880px)/2) 55px; overflow: auto }
+.work .art { aspect-ratio: 5 / 2; object-fit: contain }
+#mergeScene, #portScene { margin-top: 4vh }
+#mergeScene:not([hidden]) + h2 { justify-content: center }
+#portScene:not([hidden]) + #migrationSummary { text-align: center }
 .bar, .row, .pair { display: flex; align-items: center; flex-wrap: wrap; gap: 9px }
 .bar { margin-bottom: 24px }
 .bar h1, .bar h2 { margin: 0 auto 0 0; font-size: 27px; letter-spacing: -.035em }

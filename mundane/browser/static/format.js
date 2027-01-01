@@ -8,6 +8,21 @@ export function element(tag, text, className) {
   return node;
 }
 
+// Each start screen draws without replacement from its own local SVGs. Remember
+// the last choice across reloads so the next cycle never starts with a repeat.
+export function sceneRotation(art) {
+  let remaining = [];
+  return () => {
+    if (!remaining.length) remaining = art.dataset.scenes.split(" ");
+    const last = sessionStorage.getItem(art.id);
+    const choices = remaining.filter(scene => scene !== last);
+    const next = choices[Math.floor(Math.random() * choices.length)] || remaining[0];
+    remaining = remaining.filter(scene => scene !== next);
+    sessionStorage.setItem(art.id, next);
+    art.src = next;
+  };
+}
+
 // Use the time Python published the event, even after polling or reloading.
 export function activityItem(text, at, className) {
   const item = element("li", text, className);

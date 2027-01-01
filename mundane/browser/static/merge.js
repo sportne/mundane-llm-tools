@@ -1,10 +1,12 @@
-import { activityItem, downloadText, element, format } from "./format.js";
+import { activityItem, downloadText, element, format, sceneRotation } from "./format.js";
 import { renderPatch } from "./diff.js";
 import { guardAction, guardActions } from "./live.js";
 
 const $ = selector => document.querySelector(selector);
 const form = $("#mergeForm"), mode = $("#mergeMode"), question = $("#mergeQuestion");
 const start = $("#mergeStart"), detail = $("#mergeDetail");
+const art = $("#mergeScene");
+const nextScene = sceneRotation(art);
 const questions = new Map(), inputs = new Map(), drafts = new Map();
 const target = $("#mergeTarget"), notes = $("#mergeNotes");
 const strategy = $("#mergeStrategy input");
@@ -56,6 +58,7 @@ const transfer = [
 ];
 
 function choose(choices) {
+  art.hidden = true;
   $("#mergeGit").setAttribute("aria-pressed", String(choices === git));
   $("#mergeTransfer").setAttribute("aria-pressed", String(choices === transfer));
   form.hidden = false;
@@ -266,6 +269,8 @@ function view(open) {
 }
 $("#newMerge").onclick = () => {
   view(false);
+  nextScene();
+  art.hidden = false;
   $("#mergeGit").focus();
 };
 
@@ -344,6 +349,7 @@ function showRecord(next) {
 }
 
 export function mergePage(data, submit) {
+  if (!data.merge && !record && !art.src) nextScene();
   dispatch = (request, onSuccess) => {
     const body = {action: "merge", request, revision: data.revision};
     // Count the same UTF-8 JSON sent by fetch, including escaping and metadata.

@@ -337,8 +337,10 @@ class Workflow:
             if state["mode"] == "guided":
                 if self.ask(Prompt("continue", "Continue to next component or final review?")) != "yes":
                     return
-        final = state.setdefault("final", dict(id="@final", status="review", targets=self.active_targets()))
+        final = state.setdefault("final", dict(id="@final", status="review"))
         if final["status"] == "review":
+            # Reapproval can finish deferred components while resuming an interrupted review.
+            final["targets"] = self.active_targets()
             self.review(final)
 
     def defer(self, item, reason):
@@ -366,7 +368,9 @@ class Workflow:
                 if part["status"] == "blocked":
                     part["status"] = "pending"
                     part.pop("reason", None)
-            state.pop("final", None)
+            # An interrupted integration save still belongs to this review.
+            if not state.get("pending_edit"):
+                state.pop("final", None)
             self.record.save()
             # A pause from here on should not repeat approvals or retry blocked work again.
             self.reapproved = True
@@ -375,13 +379,15 @@ class Workflow:
             raise ValueError("Destination writes are disabled. Restore access to continue.")
         if state["write_policy"] == "destination" and access.relative_roots(access.writable) != state["write_roots"]:
             raise ValueError("Destination permissions changed. Restore the approved grants to continue.")
-        interactive = reapprove or state["mode"] != "unattended"
+        ask = self.ask if reapprove or state["mode"] != "unattended" else None
         # Resolve interrupted commands and edits before treating differences
         # on disk as external changes or running any baseline commands.
-        if not checks.reconcile(self.record, self.ask if interactive else None):
+        if not checks.reconcile(self.record, ask):
             progress("Command outcome unknown. Verify it, then use --resume NAME --reapprove.")
             return
-        recover(self.record, self.host)
+        if not recover(self.record, self.host, ask):
+            progress("Paused. The interrupted save remains unconfirmed.")
+            return
         if not checks.baseline(self.record, self.host, self.ask, secrets=self.client.diagnostics.secrets):
             return
         observe(self.record, self.host)

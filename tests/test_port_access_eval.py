@@ -199,7 +199,12 @@ class PortAccessEvaluation(PortCase):
         self.assertEqual(json.loads(self.record())["status"], "unknown")
         self.assertEqual((self.destination / "a").read_text(), "converted")
         (self.destination / "a").write_text("manual fix")
-        self.port(resume, "", [done("retained manual fix"), passed("checked"), passed("integrated")])
+        # A lost reply gives the next controller no way to tell a manual fix
+        # from a partial write. EOF must leave the choice open.
+        checkpoint = self.record()
+        self.assertEqual(self.port(resume, "", []), [])
+        self.assertEqual(self.record(), checkpoint)
+        self.port(resume, "yes\n", [done("retained manual fix"), passed("checked"), passed("integrated")])
         saved = json.loads(self.record())
         self.assertEqual(saved["status"], "confirmed")
         self.assertEqual(saved["state"]["baseline"]["build"]["status"], "unknown")

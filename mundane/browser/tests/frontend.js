@@ -2136,6 +2136,18 @@ function migration() {
   clickChoice("Revise plan");
   check(replies.length === 2 && !openRevision(27).value && $("#replyChoices .primary").disabled,
     "An accepted revision clears the submitted draft");
+
+  for (const [label, answer] of [["Pause here", "no"], ["Accept inspected file", "yes"]]) {
+    const approval = {kind: "recover", id: "recover-" + answer, turn: active.id, prompt: "Inspect target/stock.js"};
+    const snapshot = {...data, migration: complete, approval};
+    portPage(snapshot, null, submit);
+    portControls(snapshot, false);
+    clickChoice(label);
+    const reply = replies.pop();
+    check($("#replyChoices").textContent.includes(approval.prompt) && reply.path === "reply" &&
+      reply.id === approval.id && reply.turn === active.id && reply.answer === answer,
+      "Interrupted save shows the file and sends the right answer for " + label);
+  }
 }
 
 function merge() {

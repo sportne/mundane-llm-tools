@@ -419,11 +419,19 @@ exec(sys.argv[-1])
             channel.errors.join(timeout=4)
         reply = channel.interrupted.result(timeout=1)
         with store.resume(host, "app") as record:
-            changes.recover(record, host)
+            if mode == "rb":
+                self.assertFalse(changes.recover(record, host, lambda prompt: "no"))
+                self.assertEqual(record.status, "unknown")
+                self.assertEqual(record.state["files"][path], "old")
+                self.assertEqual(record.state["pending_edit"]["content"], "late")
+                self.assertTrue(changes.recover(record, host, lambda prompt: "yes"))
+            else:
+                changes.recover(record, host, self.fail)
             self.assertEqual(record.status, "confirmed")
             if mode == "rb":
                 self.assertIn("Stale", reply["error"])
                 self.assertIn("Preserve", record.outcome)
+                self.assertEqual(record.state["files"][path], "external")
             else:
                 self.assertEqual(reply, {"result": None})
                 self.assertEqual(record.state["files"][path], "late")

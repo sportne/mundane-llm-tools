@@ -6,6 +6,7 @@ import os
 import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
 from unittest.mock import patch
 
 from fake_provider import running_provider
@@ -37,9 +38,12 @@ class WorkflowTests(unittest.TestCase):
         self.assertFalse(self.provider.steps, errors.getvalue() + output.getvalue())
         return self.provider.requests[start:]
 
-    def state(self):
+    def checkpoint(self):
         path, = (self.root / ".mundane-llm-tools/ports").glob("*/migration.json")
-        return json.loads(path.read_text())["state"]
+        return json.loads(path.read_text())
+
+    def state(self):
+        return self.checkpoint()["state"]
 
     def test_guided_pause_pasted_repair_and_instruction(self):
         self.invoke(self.new, "Port\n\napprove\nguided\ndestination\nyes\nno\n", [
@@ -138,6 +142,112 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(part["status"], "complete")
         self.assertFalse(part.get("failed_edits"))
         self.assertEqual((self.root / "dst/a").read_text(), "corrected")
+
+    def partial_correction(self, length, mode="automatic", *, integration=False):
+        target = self.root / "dst/a"
+        original = "local data " * 680 + "unique ending"
+        target.write_text(original)
+        open_file = Path.open
+
+        class FailedFlush(io.StringIO):
+            def close(self):
+                super().close()
+                raise OSError("Flush failed")
+
+        def fail_write(path, mode="r", *args, **kwargs):
+            stream = open_file(path, mode, *args, **kwargs)
+            if path == target and mode == "w":
+                if length == 0:
+                    # Opening truncated the real file. The buffered write fails on close.
+                    stream.close()
+                    return FailedFlush()
+                write = stream.write
+
+                def partial(text):
+                    write(text[:length])
+                    raise OSError("Disk full")
+
+                stream.write = partial
+            return stream
+
+        reviews = [passed("component")] if integration else []
+        with patch.object(Path, "open", fail_write):
+            self.invoke(self.new, f"Port\n\napprove\n{mode}\ndestination\nyes\n", [
+                plan(component("a")), done("a"), *reviews, fix("A"),
+                save("dst/a", "corrected", old_text=original)], code=1)
+        self.assertEqual(target.read_text(), "corrected"[:length])
+        self.assertEqual(self.checkpoint()["status"], "unknown")
+        self.assertEqual(self.state()["files"]["dst/a"], original)
+        self.assertEqual(self.state()["pending_edit"]["content"], "corrected")
+        return target
+
+    def test_partial_correction_preserves_both_versions_until_verified(self):
+        target = self.partial_correction(4)
+        checkpoint = self.checkpoint()
+        with patch.object(LocalHost, "apply", self.fail):
+            self.invoke([*self.resume, "--setup"], "", [])
+            self.assertEqual(self.checkpoint(), checkpoint)
+            for answer in ("no\n", "/pause\n"):
+                self.assertEqual(self.invoke(self.resume, answer, []), [])
+                self.assertEqual(self.checkpoint(), checkpoint)
+                self.assertEqual(target.read_text(), "corr")
+            target.write_bytes(b"corr\xe2\x82")  # Truncated UTF-8 character.
+            self.assertEqual(self.invoke(self.resume, "yes\n", [], code=1), [])
+            self.assertEqual(self.checkpoint(), checkpoint)
+            target.write_text("corrected")
+            self.invoke(self.resume, "", [passed("inspected"), passed("integration")])
+        state = self.state()
+        self.assertNotIn("pending_edit", state)
+        self.assertFalse(state["components"][0]["failed_edits"])
+        self.assertEqual(state["files"]["dst/a"], "corrected")
+        self.assertEqual(state["final"]["status"], "complete")
+
+    def test_reapproval_keeps_failed_integration_save_when_original_restored(self):
+        target = self.partial_correction(4, integration=True)
+        original = self.state()["files"]["dst/a"]
+        self.invoke([*self.resume, "--reapprove"], "automatic\ndestination\nyes\nno\n", [])
+        self.assertEqual(self.state()["pending_edit"]["content"], "corrected")
+        target.write_text(original)
+        self.invoke(self.resume, "", [passed("integration")])
+        final = self.state()["final"]
+        self.assertEqual(final["status"], "unresolved")
+        self.assertIn("dst/a: Save not confirmed", final["reason"])
+        self.assertEqual(target.read_text(), original)
+
+    def test_reapproval_includes_retried_component_in_interrupted_integration_review(self):
+        target = self.root / "dst/a"
+        target.write_text("old")
+        with patch.object(LocalHost, "apply", side_effect=WorkspaceError("Lost write reply.")):
+            self.invoke(self.new, "Port\n\napprove\nautomatic\ndestination\nyes\ndefer\n", [
+                plan(component("a"), component("b")), done("a"), passed("a"), blocked("deferred"),
+                fix("correct a"), save("dst/a", "fixed", old_text="old")], code=1)
+        target.write_text("fixed")
+        self.invoke([*self.resume, "--reapprove"], "automatic\ndestination\nyes\n", [
+            save("dst/b", "initial"), done("b"), passed("b"), fix("correct b"),
+            save("dst/b", "corrected", old_text="initial"), done("fixed b"), passed("integration")])
+        final = self.state()["final"]
+        self.assertEqual((self.root / "dst/b").read_text(), "corrected")
+        self.assertEqual(final["targets"], ["dst/a", "dst/b"])
+        self.assertEqual(final["attempts"], 2)
+        self.assertEqual(final["status"], "complete")
+
+    def test_failed_flush_needs_explicit_acceptance_of_manual_repair(self):
+        target = self.partial_correction(0, "unattended")
+        checkpoint = self.checkpoint()
+        self.assertEqual(self.invoke(self.resume, "yes\n", [], code=1), [])
+        self.assertEqual(self.checkpoint(), checkpoint)
+        self.assertEqual(target.read_bytes(), b"")
+        target.write_text("manual repair")
+        reapprove = [*self.resume, "--reapprove"]
+        self.invoke(reapprove, "unattended\ndestination\nyes\nno\n", [])
+        self.assertEqual(self.checkpoint()["status"], "unknown")
+        self.assertEqual(self.state()["files"], checkpoint["state"]["files"])
+        turns = self.invoke(reapprove, "unattended\ndestination\nyes\nyes\n",
+                            [passed("inspected"), passed("integration")])
+        self.assertIn("External change to dst/a", turns[0]["messages"][1]["content"])
+        self.assertEqual(target.read_text(), "manual repair")
+        self.assertEqual(self.state()["files"]["dst/a"], "manual repair")
+        self.assertNotIn("pending_edit", self.state())
 
     def test_interrupted_external_repair_keeps_unresolved_outcome(self):
         self.invoke(self.new, "Port\n\napprove\nautomatic\ndestination\nyes\n", [

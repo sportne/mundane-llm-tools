@@ -226,6 +226,17 @@ Use `--setup` to inspect the checkpoint.
 | Uncertain command outcome | Check for running processes and inspect their effects before acknowledging the prompt. For unattended work use `--reapprove` to get the prompt. Mundane does not replay the uncertain command automatically. |
 | External build failure | Use `--repair replacement/build.log` for a readable workspace-relative log with no links, or `--repair -` to paste diagnostics. Finish pasted text with a single dot on a line. |
 
+**Interrupted file save.** If the file matches neither the original nor the
+proposal, it may be incomplete. Port keeps both versions in `migration.json`
+under `state.files[path]` and `state.pending_edit.content`. A `null` original
+means the file did not exist. If the save stopped mid-character, restore
+valid UTF-8 before resuming. Inspect the file before continuing.
+Restore either version and resume, or explicitly accept
+a manual repair. Only the proposed version counts as a verified save.
+Accepting a manual repair replaces the saved original and discards the
+proposal. To keep both copies, pause and back up the checkpoint first.
+For unattended runs, use `--resume NAME --reapprove` to get the prompt.
+
 **Reopening work.** On an approved plan, `--instruct` assesses the change
 and lists eligible IDs. Enter the IDs to reopen, separated by spaces.
 Their attempt counts reset. **Every other listed component is closed**,

@@ -342,6 +342,10 @@ previously approved command can run again without a prompt.
   deferred components. Resolve uncertain operations before continuing.
   An unattended command with an unknown outcome requires **Change approvals**
   so you can confirm what happened before work resumes.
+- If an interrupted save left unexpected contents, choose **Pause here**
+  to keep the original and proposed versions in the checkpoint. Inspect
+  the file before choosing **Accept inspected file**. For unattended runs,
+  use **Change approvals** to confirm a [manual repair](../../docs/PORT.md#pause-repair-and-resume).
 - Paste diagnostics to **Repair from diagnostics**, or use **Assess
   instructions** for plan changes. Expand **Migration report and findings**
   to inspect the current report. Download a Markdown copy to keep it.

@@ -17,7 +17,7 @@ PAUSE_STEPS = {
     "goal": "migration goal", "tests": "test strategy", "text": "clarification",
     "dryRun": "plan editing", "plan": "plan approval", "mode": "run mode",
     "writes": "write policy", "destination": "directory approval", "command": "command approval",
-    "failures": "baseline failures", "reconcile": "command reconciliation",
+    "failures": "baseline failures", "reconcile": "command reconciliation", "recover": "save recovery",
     "retry": "retry instructions", "correction": "correction approval", "reopen": "component selection",
 }
 
@@ -180,7 +180,7 @@ class MigrationActions:
         else:
             self.paused_at = PAUSE_STEPS.get(kind, "setup")
         value = super().wait_reply(preview)
-        if value != "/pause" and not (kind in ("continue", "failures", "reconcile") and value == "no"):
+        if value != "/pause" and not (kind in ("continue", "failures", "reconcile", "recover") and value == "no"):
             self.paused_at = ""
         return value
 

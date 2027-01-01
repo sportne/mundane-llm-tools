@@ -22,25 +22,28 @@ def check_targets(record):
     return targets
 
 
+def observe_file(state, path, current):
+    saved = state["files"]
+    if path in saved and current != saved[path]:
+        old = saved[path] or ""
+        diff = difflib.unified_diff(old.splitlines(), (current or "").splitlines(), n=1)
+        detail = f"External change to {path}. Preserve it and apply relevant corrections elsewhere."
+        state.setdefault("changes", []).append(detail)
+        state.setdefault("manual", {})[path] = "\n".join(diff)[:3000]
+        state["revision"] += 1
+        state.pop("final", None)
+        resolve_failure(state, path)
+        for part in state["components"]:
+            if path in part["targets"] and part["status"] == "complete":
+                part["status"] = "review"
+    saved[path] = current
+
+
 def observe(record, host, paths=()):
     """Compare tracked files with disk before continuing a migration."""
-    state = record.state
-    saved = state.setdefault("files", {})
+    saved = record.state.setdefault("files", {})
     for path in paths or list(saved):
-        current = host.read(path)
-        if path in saved and current != saved[path]:
-            old = saved[path] or ""
-            diff = difflib.unified_diff(old.splitlines(), (current or "").splitlines(), n=1)
-            detail = f"External change to {path}. Preserve it and apply relevant corrections elsewhere."
-            state.setdefault("changes", []).append(detail)
-            state.setdefault("manual", {})[path] = "\n".join(diff)[:3000]
-            state["revision"] += 1
-            state.pop("final", None)
-            resolve_failure(state, path)
-            for part in state["components"]:
-                if path in part["targets"] and part["status"] == "complete":
-                    part["status"] = "review"
-        saved[path] = current
+        observe_file(record.state, path, host.read(path))
     check_cancelled()
     record.save()
 
@@ -71,23 +74,23 @@ def note_edit(record, path, content):
     state.setdefault("changes", []).append(f"Revision {state['revision']} — {state['current']} saved {path}")
 
 
-def recover(record, host):
-    """Read back an interrupted write. Never infer success from a missing reply."""
+def recover(record, host, ask=None):
+    """Reconcile an interrupted save before observation can replace the original."""
     state = record.state
     edit = state.get("pending_edit")
     if not edit:
         if record.status in ("pending", "unknown"):
             raise WorkspaceError("An operation needs reconciliation before continuing.")
-        return
+        return True
     path = edit["path"]
     # Older checkpoints did not record the failure alongside pending_edit.
-    # A verified save or an observed manual change clears it as usual.
+    # Only a verified save or an accepted manual change can clear it here.
     for item in edit_items(state):
         if item.get("id") == state.get("current") and path in item.get("targets", ()):
             item.setdefault("failed_edits", {}).setdefault(path, f"{path}: Save not confirmed.")
     if record.status == "pending":
         record.cancel_pending("pending_edit")
-        return
+        return True
     disk = host.read(path)
     if disk == edit["content"]:
         note_edit(record, path, disk)
@@ -95,10 +98,26 @@ def recover(record, host):
     elif disk == state["files"][path]:
         result = "Write did not change the file."
     else:
-        result = "Destination changed during interruption. Preserve the current file."
+        # A partial write is indistinguishable from a manual repair. Keep both
+        # versions in the unknown checkpoint until the user resolves it.
+        warning = (f"The interrupted save to {path!r} may have left a partial file. "
+                   "Inspect it before continuing.")
+        if ask is None:
+            raise WorkspaceError(f"{warning} Restore the original or proposed contents and resume, "
+                                 "or use --reapprove (Change approvals) to accept a manual repair.")
+        prompt = Prompt("recover", f"{warning} Accept the current file as a manual change "
+                                   "and discard the saved original and proposal?")
+        if ask(prompt).strip().lower() != "yes":
+            return False
+        if host.read(path) != disk:
+            raise WorkspaceError(f"{path!r} changed during confirmation. Resume to inspect it again.")
+        # Publish the inspected contents and invalidate old checks in the same checkpoint.
+        observe_file(state, path, disk)
+        result = "Developer confirmed a manual change. Preserve the current file."
     state.setdefault("changes", []).append(f"{path}: {result}")
     del state["pending_edit"]
     record.confirm(result)
+    return True
 
 
 def dependency_change(path, original, proposed):

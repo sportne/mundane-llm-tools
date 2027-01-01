@@ -44,7 +44,7 @@ def project_path(value, label):
 
 def ask(prompt):
     text = prompt.text
-    if prompt.kind in ("command", "destination", "failures", "correction", "continue"):
+    if prompt.kind in ("command", "destination", "failures", "correction", "continue", "recover"):
         text += " Type yes:"
     elif prompt.kind == "reconcile":
         text += " Type yes after confirming it is safe to continue without replay:"

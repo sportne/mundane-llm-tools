@@ -169,6 +169,7 @@ const decisions = {
   failures: ["Baseline checks failed", "Inspect the failures below before deciding whether to continue.", "Continue anyway", "Pause here"],
   destination: ["Allow directory writes?", "", "Allow writes for this migration", "Decline"],
   command: ["Allow this configured command?", "", "Approve for this migration", "Decline"],
+  recover: ["Inspect an interrupted save", "", "Accept inspected file", "Pause here"],
   reconcile: ["Verify an interrupted command", "", "Verified safe to continue", "Pause here"]
 };
 

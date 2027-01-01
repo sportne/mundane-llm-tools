@@ -673,6 +673,33 @@ Fix the hint."""
         reopened = self.action("port", task="open", name="sample")
         self.assertEqual(reopened["migrations"][0]["done"], 2)
 
+    def test_port_save_recovery_requires_confirmation_of_the_inspected_file(self):
+        self.dashboard()
+        target = self.root / "target/stock.js"
+
+        def interrupt(path, original, proposed):
+            target.write_text(proposed[:4])
+            raise Disconnected("Interrupted save")
+
+        with patch.object(self.chat.host, "apply", interrupt):
+            failed = self.migrate("resume", ["Port stock", "extend", "approve", "automatic", "file", True])
+        self.assertEqual(failed["migration"]["checkpoint"], "unknown")
+        paused = self.migrate("resume", ["no"])
+        self.assertEqual(paused["result"]["message"], "Paused · save recovery")
+        self.assertEqual(paused["migration"], failed["migration"])
+
+        def edit_during_confirmation(state, ids):
+            self.assertEqual(state["approval"]["kind"], "recover")
+            self.assertIn("target/stock.js", state["approval"]["prompt"])
+            self.assertNotIn("export const", str(state["approval"]))
+            target.write_text("manual repair")
+            self.request("/api/reply", dict(ids, answer="yes"), status=202)
+
+        changed = self.migrate("resume", [edit_during_confirmation])
+        self.assertIn("changed during confirmation", changed["result"]["error"])
+        self.assertEqual(changed["migration"]["checkpoint"], "unknown")
+        self.assertEqual(target.read_text(), "manual repair")
+
     def test_pause_during_reapproval_shows_saved_permissions(self):
         self.dashboard({"test": command([sys.executable, "-c", "pass"])}, ["test"])
         original = self.migrate("resume", ["Convert stock", "extend", "approve", "guided",

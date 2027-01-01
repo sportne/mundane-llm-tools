@@ -178,7 +178,10 @@
           <textarea rows="1" aria-label="Message Mundane" placeholder="Ask about your workspace…" maxlength="40000" disabled></textarea>
           <div class="controls">
             <button id="models" type="button" title="Choose models and tool calling mode" aria-haspopup="dialog"><svg><use href="#chip"/></svg><span id="model">Connecting…</span><svg><use href="#down"/></svg></button>
-            <button type="button" id="tools" disabled aria-haspopup="dialog" title="Chat tools and connection status"><svg><use href="#wrench"/></svg>Tools <span id="toolBadge"></span></button>
+            <button type="button" id="tools" disabled aria-haspopup="dialog" title="Chat tools and connection status">
+              <svg><use href="#wrench"/></svg>Tools <span id="toolBadge"></span>
+              <b id="toolIssue" role="img" aria-label="Service issue" title="Service issue">!</b>
+            </button>
             <button type="button" id="agents" hidden aria-haspopup="dialog" title="Manage agents for this chat"><svg><use href="#team"/></svg>Agents <span></span></button>
             <button type="button" id="attach" disabled title="Attach or paste images · PNG, JPEG or WebP · Up to 4 images and 6 MiB total" aria-label="Attach images"><svg><use href="#image"/></svg><span>Images</span></button>
             <button id="stopChat" type="button" hidden><svg><use href="#stop"/></svg>Stop</button>

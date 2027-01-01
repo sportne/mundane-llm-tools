@@ -195,6 +195,7 @@ $("#tools").onclick = () => {
   $("#toolSearch").value = "";
   draw();
   menu.showModal();
+  menu.scrollTop = 0;
   $("#toolGroups").scrollTop = 0;
 };
 $("#closeTools").onclick = () => menu.close();

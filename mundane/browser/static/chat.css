@@ -6,6 +6,8 @@
 #exportChat:disabled, #paging button:disabled { opacity: .5 }
 #toolBadge { font-size: 12px; padding: 0 6px; background: var(--soft); border-radius: 6px }
 #tools.issue #toolBadge { color: var(--ink); background: var(--tint) }
+#tools:not(.issue) #toolIssue { display: none }
+#toolIssue { font-size: 13px; line-height: 16px; width: 18px; border: 1px solid; border-radius: 50%; color: var(--ink) }
 .chatDialog { color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 16px; width: min(660px, 94vw); max-height: 86vh; padding: 22px 24px }
 .chatDialog::backdrop { background: #1117 }
 .chatDialog .bar { margin: 0 0 14px }
@@ -44,13 +46,16 @@
 .writeDetails { color: var(--muted); font-size: 13px; margin: 12px 0 4px }
 .writeDetails summary { width: fit-content }
 .writeDetails[open] summary { margin-bottom: 8px }
-#toolMenu[open] { display: flex; flex-direction: column }
 #writerDialog { max-width: 440px }
 #allowWriters { border: 1px solid var(--ink); color: var(--ink) }
-#toolSearch { font: inherit; color: inherit; padding: 9px 13px; border-radius: 8px; border: 1px solid var(--line); background: var(--paper) }
-/* The tool list scrolls inside its dialog, keeping the search field above it. tools.js
-   adds a section for each group and marks service status with a class. */
-#toolGroups { overflow: auto; padding-right: 8px; margin-top: 12px }
+#toolSearch { width: 100%; font: inherit; color: inherit; padding: 9px 13px; border-radius: 8px; border: 1px solid var(--line); background: var(--paper) }
+#toolGroups { padding-right: 8px; margin-top: 12px }
+/* Keep search in view when there is room. In short windows scroll the whole
+   dialog so the controls above the list cannot squeeze it down to zero. */
+@media (min-height: 541px) {
+  #toolMenu[open] { display: flex; flex-direction: column }
+  #toolGroups { overflow: auto }
+}
 #toolActions { margin: 12px 0 4px; font-size: 13px; color: var(--muted); flex-wrap: wrap }
 #toolSummary { flex: 1; min-width: 130px }
 #toolActions button { border: 1px solid var(--line); color: var(--text); padding: 5px 10px }
@@ -68,6 +73,10 @@
 #toolGroups button { margin-left: auto; border: 1px solid var(--line); padding: 5px 12px; font-size: 13px }
 #toolGroups button:disabled { opacity: .5 }
 #toolGroups section > div { display: grid; grid-template-columns: minmax(150px, 37%) 1fr; gap: 15px; margin-top: 12px; overflow-wrap: anywhere; font-size: 13px; color: var(--muted) }
+@media (max-width: 480px) {
+  #toolGroups h3 { flex-wrap: wrap }
+  #toolGroups section > div { grid-template-columns: 1fr; gap: 2px }
+}
 #toolGroups code { color: var(--text); font-size: 12px }
 #toolGroups small, #exportMenu small { display: block; margin-top: 5px; color: var(--muted); font-size: 13px }
 #toolGroups .serviceHint { color: var(--ink); overflow-wrap: anywhere }

@@ -143,6 +143,23 @@ async function commandApprovals() {
   showProposal(null);
 }
 
+function checkCompactTools(frame) {
+  frame.style.cssText = "position: fixed; width: 512px; height: 300px";
+  frame.hidden = false;
+  const doc = frame.contentDocument;
+  const warning = doc.querySelector("#toolIssue");
+  check(warning.offsetWidth && warning.textContent === "!" && !doc.querySelector("#toolBadge").offsetWidth,
+    "A service warning stays visible when the tool count is hidden");
+  doc.querySelector("#tools").click();
+  const boxes = doc.querySelectorAll("#toolGroups [data-tool]");
+  for (const box of [boxes[0], boxes[boxes.length - 1]]) {
+    box.scrollIntoView({block: "center"});
+    const rect = box.getBoundingClientRect();
+    check(doc.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) === box,
+      "A short Tools dialog can scroll to " + box.dataset.tool);
+  }
+}
+
 // Start the real app in a fresh document for each configuration. The frames
 // share sessionStorage with this tab, just like reloading a saved page.
 async function navigation(state) {
@@ -182,7 +199,9 @@ async function navigation(state) {
         !find("#mergeScope").textContent && sessionStorage.getItem("page") === "chat",
         "A stale page cannot initialize unavailable workflows");
     }
-    if (page !== "chat") {
+    if (page === "chat") {
+      checkCompactTools(frame);
+    } else {
       find("#" + page + "Tab").click();
       await until(() => !find("#" + page).hidden && !find("#chatTab").disabled);
       check(find("#layout").hidden && sessionStorage.getItem("chat") === "first", page + " opens on the primary chat");
@@ -652,6 +671,11 @@ async function sessions() {
   $("#tools").click();
   check($("#toolGroups").textContent.includes("services.gitlab.token_env") && !$("[data-check=gitlab]") &&
     $("#toolGroups").textContent.includes("Not checked"), "Missing tokens offer a setup hint without automatic checks");
+  const toolCount = $("#toolBadge").textContent;
+  state.services.gitlab.status = "verified";
+  state.revision++;
+  await until(() => $("#gitlab-status").textContent === "Connected");
+  check(!$("#toolIssue").offsetWidth, "The Tools warning clears when no service has an issue");
   const jira = () => $("[data-check=jira]");
   jira().focus();
   jira().click();
@@ -684,7 +708,9 @@ async function sessions() {
   state.active = null;
   state.revision++;
   await until(() => $("#toolGroups").textContent.includes("<certificate>"));
-  check(!$("#toolGroups certificate") && $("#tools").classList.contains("issue") &&
+  check($("#toolIssue").offsetWidth && $("#toolBadge").textContent === toolCount,
+    "A failed check shows a warning even when the tool count stays the same");
+  check(!$("#toolGroups certificate") &&
     jira().getAttribute("aria-describedby").split(" ").includes($(".serviceHint").id) && document.activeElement === $("#toolSearch"),
     "Service failure hints describe the Check button as plain text without stealing focus");
   $("#disableTools").click();

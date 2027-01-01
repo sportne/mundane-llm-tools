@@ -179,17 +179,12 @@ function commandScope(data, record) {
     ...lines, "Project code can access files outside directory grants."].join("\n");
 }
 
-// All migration tasks use the same action route. In the combined workspace, only
-// migration jobs may update the dashboard's progress or prompt for a decision.
+// All migration tasks use the same action route. Only migration jobs may
+// update the dashboard's progress or prompt for a decision.
 export function portPage(data, dispatch, submit) {
   // The three dots copy the fields from options into a new object alongside task. For
   // example, opening a migration also supplies its name.
   const send = (task, options = {}) => dispatch("port", {task, ...options});
-  if (!data.withPort) {
-    $("#layout").hidden = $("#toggle").hidden = $("#toggleSessions").hidden = true;
-    $("#port").hidden = false;
-    $("#policy").textContent = "Migration · " + (data.model || "Setup only");
-  }
   if (!data.migrations.length) $("#newMigration").open = true;
   $("#createPort").onclick = () => send("create", {name: $("#portName").value.trim(),
     source: $("#fromDir").value.trim(), target: $("#toDir").value.trim()});
@@ -198,7 +193,7 @@ export function portPage(data, dispatch, submit) {
   // explicit null clears the selection. Keep those cases distinct.
   const next = "migration" in data ? data.migration : migration;
   const scope = commandScope(data, next);
-  $("#portScope").textContent = data.workspace + (data.withPort ? "\nModel · " + data.model : "") +
+  $("#portScope").textContent = data.workspace + "\nModel · " + data.model +
     "\n\n" + (scope || "No configured checks.");
   const changed = migration?.name !== next?.name;
   if (changed) {

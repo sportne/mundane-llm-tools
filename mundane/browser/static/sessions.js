@@ -300,8 +300,9 @@ export function setupSessions(data, action, change) {
   $("#newChat").onclick = () => leave();
   $("#refreshList").onclick = () => action("refresh");
   $("#models").onclick = () => {
+    const workflows = $("#switch").hidden ? "" : " Other workspace views use the primary chat's model.";
     ask("Models and tool calling", "Mode changes take effect immediately. Select Use model to apply an ID. " +
-      "Both affect this chat across tabs. Review and migration use the primary chat. Your config stays unchanged.", "");
+      "Both affect this chat across tabs." + workflows + " Your config stays unchanged.", "");
     $("#modelPicker").hidden = false;
     chooseRole("primary");
   };

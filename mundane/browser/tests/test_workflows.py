@@ -16,7 +16,6 @@ from port_case import command
 from mundane.browser.demo import DemoClient, DemoJira, call, repository
 from mundane.browser.reviews import review_details
 from mundane.tools.jira import TOOLS
-from mundane.browser.migrations import Dashboard
 from mundane.config import WorkerSettings
 from mundane.port.host import LocalHost
 from mundane.port.questions import Prompt
@@ -24,6 +23,8 @@ from mundane.worker_transport import LAUNCHER, Channel, Disconnected
 
 
 class Workflows(BrowserCase):
+    workflows = ("review",)
+
     def test_demo_jira_and_chat_without_git(self):
         with patch.dict(os.environ, PATH=""):
             self.assertFalse(repository(self.root))
@@ -50,7 +51,7 @@ class Workflows(BrowserCase):
         settings = WorkerSettings("sample", "python3", str(self.root),
                                {"readable_dirs": ["."], "writable_dirs": ["."]}, self.root / "config.toml", 0)
         self.enterContext(patch("mundane.remote_worker.ssh_command", return_value=[sys.executable, "-I", "-u", "-c", LAUNCHER]))
-        self.chat = self.server.chat = Chat(self.chat.client, settings)
+        self.chat = self.server.chat = Chat(self.chat.client, settings, enabled=self.workflows)
         self.addCleanup(self.chat.remote.close)
         self.addCleanup(self.chat.session.reset)
 
@@ -480,11 +481,12 @@ Fix the hint."""
         self.assertIsNone(self.request()["uncertain"])
         self.assertEqual(self.request()["connection"], "Connected")
 
-    # Switch the test server from chat to migration mode. A scripted model runs the normal
-    # workflow in the temporary source and target folders.
-    def dashboard(self, commands=None, baseline=()):
+    # A scripted model runs the normal workflow in the temporary source and target folders.
+    def create_migration(self, commands=None, baseline=()):
         host = LocalHost(replace(self.chat.context, write_approval="always"), commands or {}, baseline=baseline)
-        self.chat = self.server.chat = Dashboard(DemoClient(self.chat.client.model), host)
+        client = DemoClient(self.chat.client.model)
+        self.chat = self.server.chat = Chat(client, host.access, migrations=(host,))
+        self.addCleanup(self.chat.session.reset)
         self.enterContext(patch("mundane.browser.demo.pause"))
         for name in ("legacy", "target"):
             (self.root / name).mkdir()
@@ -498,7 +500,7 @@ Fix the hint."""
         return self.respond(answers)
 
     def test_pause_queued_create_does_not_touch_the_host_or_store(self):
-        state = self.dashboard()
+        state = self.create_migration()
         self.request("/api/action", dict(action="port", revision=state["revision"], task="create",
                                         name="other", source="legacy", target="target"), status=202)
         self.request("/api/cancel", {"id": self.request()["active"]["id"]}, status=202)
@@ -512,7 +514,7 @@ Fix the hint."""
         self.assertEqual(self.action("port", task="list")["migrations"], state["migrations"])
 
     def test_create_can_pause_until_the_checkpoint_is_committed(self):
-        self.dashboard()
+        self.create_migration()
         self.migrate("plan", ["Port stock", "extend", None])
         prepare = self.chat.host.prepare
 
@@ -540,19 +542,19 @@ Fix the hint."""
         self.assertNotIn("error", created["result"])
 
     def test_progress_skips_unchanged_migration_only_for_up_to_date_tabs(self):
-        initial = self.dashboard()
-        self.assertNotIn("turns", initial)
-        self.assertNotIn("used", initial)
+        initial = self.create_migration()
         revision = initial["revision"]
         self.assertTrue(self.chat.enqueue(dict(action="port", revision=revision, task="list")))
         self.chat.track_context(self.chat.client.model, [{"role": "user", "content": "stage"}], {})
-        self.assertFalse(hasattr(self.chat, "current"))
+        self.assertIs(self.chat.current, self.chat.messages)
         for i in range(70):
             self.chat.progress(f"Step {i}")
             self.chat.write_result("Saved file", failed=False)
         self.chat.progress("Working")
         delta = self.request(f"/api/state?after={revision}")
         self.assertNotIn("migration", delta)
+        self.assertEqual(delta["turns"], initial["turns"])
+        self.assertEqual(delta["used"], initial["used"])
         self.assertEqual(len(delta["active"]["events"]), 60)
         self.assertEqual(delta["active"]["eventStart"], 81)
         self.assertEqual(delta["active"]["events"][-1]["text"], "Working")
@@ -561,7 +563,7 @@ Fix the hint."""
         self.chat.run_next()
 
     def test_model_clarification_never_becomes_an_approval_control(self):
-        self.dashboard()
+        self.create_migration()
         question = "Approve writes across the project?"
 
         def clarify(prompt, messages):
@@ -576,17 +578,17 @@ Fix the hint."""
             self.migrate("plan", ["Convert stock", "extend", inspect])
 
     def test_permission_checks_are_independent_of_prompt_wording(self):
-        self.dashboard()
+        self.create_migration()
         self.chat.credentials.append("secret-value")
         with patch.object(self.chat, "publish"), patch.object(self.chat, "wait_reply", return_value="no") as reply:
-            self.chat.ask(Prompt("command", "Run this test?"))
+            self.chat.ask_migration(Prompt("command", "Run this test?"))
             self.assertEqual(reply.call_args.args[0]["kind"], "command")
             with self.assertRaisesRegex(ValueError, "credential"):
-                self.chat.ask(Prompt("command", "Run test secret-value?"))
+                self.chat.ask_migration(Prompt("command", "Run test secret-value?"))
             reply.assert_called_once()
 
     def test_port_choice_types_and_test_strategy(self):
-        self.dashboard()
+        self.create_migration()
 
         def choose(kind, value):
             def respond(state, ids):
@@ -606,7 +608,7 @@ Fix the hint."""
         self.assertEqual(state["result"]["message"], "Paused · before final review")
 
     def test_port_plan_blocks_invalid_order_but_allows_exclusion_warnings(self):
-        self.dashboard()
+        self.create_migration()
 
         def edit(answer, errors):
             def respond(state, ids):
@@ -625,7 +627,7 @@ Fix the hint."""
         self.assertEqual(result["result"]["pausedTask"], "resume")
 
     def test_port_guided_skips_exclusions_and_paused_dry_run_stays_read_only(self):
-        self.dashboard()
+        self.create_migration()
         paused = self.migrate("plan", ["Port stock", "extend", None])
         self.assertEqual(paused["result"]["pausedTask"], "plan")
         self.assertIn("plan editing", paused["result"]["message"])
@@ -641,7 +643,7 @@ Fix the hint."""
 
     def test_port_interrupted_assessment_and_repair_distinguish_saved_work(self):
         from mundane.interaction import Cancelled
-        self.dashboard()
+        self.create_migration()
         self.migrate("resume", ["Port stock", "extend", "approve", "guided", "file", True, "no"])
         assessment = self.migrate("instruct", [None], text="Revise stock")
         self.assertEqual(assessment["result"]["pausedTask"], "instruct")
@@ -666,9 +668,7 @@ Fix the hint."""
         self.assertNotIn("pausedTask", other["result"])
 
     def test_port_plan_pause_resume_and_approve(self):
-        self.assertEqual(self.dashboard()["migration"]["name"], "sample")
-        self.submit(status=400)
-        self.action("new", status=400)
+        self.assertEqual(self.create_migration()["migration"]["name"], "sample")
         self.action("port", task="create", name="wrong", source="legacy", target="legacy", status=202)
         result = self.migrate("plan", ["Port stock", "extend", "exclude tests", "include tests", "save"])
         self.assertFalse(result["migration"]["approved"])
@@ -690,7 +690,7 @@ Fix the hint."""
         self.assertEqual(reopened["migrations"][0]["done"], 2)
 
     def test_port_save_recovery_requires_confirmation_of_the_inspected_file(self):
-        self.dashboard()
+        self.create_migration()
         target = self.root / "target/stock.js"
 
         def interrupt(path, original, proposed):
@@ -717,7 +717,7 @@ Fix the hint."""
         self.assertEqual(target.read_text(), "manual repair")
 
     def test_pause_during_reapproval_shows_saved_permissions(self):
-        self.dashboard({"test": command([sys.executable, "-c", "pass"])}, ["test"])
+        self.create_migration({"test": command([sys.executable, "-c", "pass"])}, ["test"])
         original = self.migrate("resume", ["Convert stock", "extend", "approve", "guided",
                                             "destination", "yes", None])
         self.assertEqual(original["migration"]["policy"], "destination")
@@ -733,7 +733,7 @@ Fix the hint."""
         self.assertEqual(paused["migration"]["mode"], "guided")
 
     def test_port_pause_after_reapproval_continues_without_repeating_setup(self):
-        self.dashboard()
+        self.create_migration()
         self.migrate("resume", ["Port stock", "extend", "approve", "guided", "file", None])
         # Even if the selected permissions are unchanged, setup has committed.
         interrupted = self.migrate("reapprove", ["guided", "file", None])
@@ -745,7 +745,7 @@ Fix the hint."""
         self.assertEqual(finished["migration"]["final"], "complete")
 
     def test_failed_save_preserves_error_and_clears_unverified_view(self):
-        self.dashboard()
+        self.create_migration()
 
         def fail_save(worker, **kwargs):
             with patch("mundane.session_store.atomic_write", side_effect=OSError("Disk full")):
@@ -758,7 +758,7 @@ Fix the hint."""
         self.assertEqual(self.action("port", task="open", name="sample")["migration"]["name"], "sample")
 
     def test_failed_open_does_not_publish_unsaved_changes(self):
-        self.dashboard()
+        self.create_migration()
         from mundane.port.store import resume
         with resume(self.chat.host, "sample") as record:
             record.state.update(files={"first": "a", "second": "b"}, revision=0, components=[],
@@ -771,7 +771,7 @@ Fix the hint."""
 
     def test_check_approval_and_stop_during_local_command(self):
         script = "from pathlib import Path; import time; Path('running').touch(); time.sleep(10)"
-        self.dashboard({"test": command([sys.executable, "-c", script])}, ["test"])
+        self.create_migration({"test": command([sys.executable, "-c", script])}, ["test"])
 
         def confirm(state, ids):
             self.assertEqual(state["approval"]["kind"], "command")
@@ -791,7 +791,7 @@ Fix the hint."""
         self.assertEqual(result["result"]["message"], "Paused · baseline checks")
 
     def test_check_output_and_approval_scope(self):
-        self.dashboard({"test": command([sys.executable, "-c", "print('test complete')"])}, ["test"])
+        self.create_migration({"test": command([sys.executable, "-c", "print('test complete')"])}, ["test"])
         self.chat.diagnostics.verbose = True
         self.action("port", task="resume", name="sample", argv=["untrusted"], status=400)
         with redirect_stderr(io.StringIO()) as log:
@@ -808,7 +808,7 @@ Fix the hint."""
 
     def test_baseline_is_explicit_and_verification_matches_the_report(self):
         check = command([sys.executable, "-c", "print('ok')"], permission="allow")
-        state = self.dashboard({"test": check, "unit": check, "lint": check}, ["lint", "unit"])
+        state = self.create_migration({"test": check, "unit": check, "lint": check}, ["lint", "unit"])
         self.assertEqual(state["baseline"], ["lint", "unit"])
         result = self.migrate("resume", ["Convert stock", "port", "approve", "automatic", "file", True, True])
         page = result["migration"]
@@ -820,7 +820,7 @@ Fix the hint."""
 
     def test_edit_at_guided_continue_retires_passing_check_before_final_review(self):
         script = "from pathlib import Path; assert '>=' in Path('stock.js').read_text()"
-        self.dashboard({"verify": command([sys.executable, "-c", script], permission="allow")})
+        self.create_migration({"verify": command([sys.executable, "-c", script], permission="allow")})
 
         def verify_after_save(messages, name, **args):
             if name == "submit_conversion" and messages[-2]["tool_calls"][0]["function"]["name"] == "save_target":
@@ -850,12 +850,13 @@ Fix the hint."""
     def test_reopened_migration_uses_saved_baseline_and_current_grants(self):
         check = command([sys.executable, "-c", "pass"])
         commands = {"unit": check, "lint": check, "rewrite": dict(check, permission="allow", writes=True)}
-        self.dashboard(commands, ["unit", "lint"])
+        self.create_migration(commands, ["unit", "lint"])
         self.migrate("resume", ["Convert stock", "none", "approve", "guided", "file", "yes", None])
 
         def reopen(catalog):
             host = LocalHost(self.chat.host.access, catalog, baseline=["lint", "new", "unit"])
-            self.chat = self.server.chat = Dashboard(self.chat.client, host)
+            self.chat = self.server.chat = Chat(self.chat.client, host.access, migrations=(host,))
+            self.addCleanup(self.chat.session.reset)
             state = self.action("port", task="open", name="sample")
             self.assertEqual(state["baseline"], ["lint", "new", "unit"])
             self.assertEqual(state["migration"]["baseline"], ["unit", "lint"])
@@ -870,23 +871,14 @@ Fix the hint."""
         self.assertEqual(reopen(dict(commands, unit=dict(check, timeout_seconds=99)))["unit"], "ask")
 
     def test_unattended_command_without_grant_is_shown_as_skipped(self):
-        self.dashboard({"unit": command([sys.executable, "-c", "pass"])}, ["unit"])
+        self.create_migration({"unit": command([sys.executable, "-c", "pass"])}, ["unit"])
         result = self.migrate("resume", ["Convert stock", "none", "approve", "unattended", "destination", "yes", "no"])
         self.assertIn("Skipped", result["migration"]["commandPolicy"]["unit"])
         self.assertEqual(result["migration"]["checks"][0]["status"], "unrun")
 
-    def test_port_setup_with_no_model(self):
-        host = LocalHost(self.chat.context, {})
-        self.chat = self.server.chat = Dashboard(None, host)
-        for name in ("legacy", "target"):
-            (self.root / name).mkdir()
-        state = self.action("port", task="create", source="legacy", target="target", name="setup")
-        self.assertIsNone(state["model"])
-        self.assertIn("Configure a model", self.action("port", task="resume", name="setup")["result"]["error"])
-
     def test_port_reject_stale_checkpoint(self):
         from mundane.port.store import resume
-        self.dashboard()
+        self.create_migration()
         with resume(self.chat.host, "sample") as record:
             record.state["objective"] = "Changed externally"
             record.save()
@@ -918,11 +910,13 @@ Fix the hint."""
         self.enterContext(patch("mundane.browser.demo.pause"))
         client = DemoClient(self.chat.client.model)
         host = self.enterContext(connect(settings, model=client.model))
-        self.chat = self.server.chat = Dashboard(client, host)
+        self.chat = self.server.chat = Chat(client, settings, migrations=(host,))
+        self.addCleanup(self.chat.remote.close)
+        self.addCleanup(self.chat.session.reset)
         self.action("port", task="create", name="sample", source="legacy", target="target")
         host.close()
-        self.assertEqual(self.request()["connection"], "Disconnected")
+        self.assertEqual(self.request()["portConnection"], "Disconnected")
         result = self.migrate("resume", ["Port stock", "extend", "approve", "automatic", "file", True, True])
-        self.assertEqual(result["connection"], "Connected")
+        self.assertEqual(result["portConnection"], "Connected")
         self.assertEqual(result["migration"]["final"], "complete")
         self.assertTrue((self.root / "target" / "stock.js").exists())

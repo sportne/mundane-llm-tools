@@ -49,7 +49,8 @@ def parse_args(argv):
     discovery.add_argument("--probe-all", action="store_true",
                            help="Test native tool calling on every listed model (may incur charges)")
     discovery.add_argument("--all", action="store_true",
-                           help="Check the workspace (SSH if configured), services and model (may incur charges)")
+                           help="Check configured browser, agent and history settings, the workspace "
+                                "(SSH if configured), services and model (may incur charges)")
     add_worker_option(discovery, doctor=True)
     discovery.add_argument("--services", action="store_true", help="Check only the configured chat services")
     discovery.add_argument("--service", metavar="NAME", help="Check only this configured chat service")

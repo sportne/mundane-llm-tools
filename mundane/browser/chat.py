@@ -75,7 +75,7 @@ def valid_request(data, services, available):
 class Chat(MigrationActions, Operations):
 
     def __init__(self, client, access, services=None, *, extra_tools=(), migrations=None, secondary=False,
-                 service_registry=None):
+                 service_registry=None, enabled=()):
         super().__init__(client)
         for value in credential_values(access.credentials):
             self.diagnostics.add_secret(value)
@@ -86,6 +86,7 @@ class Chat(MigrationActions, Operations):
         self.settings = access
         self.inputs = ChatInputs(self)
         self.merge_files = None
+        with_merge = not secondary and "merge" in enabled
         self.service_settings = deepcopy(services)
         # register() binds a connection to the owning chat. Keep pristine demo tools.
         extra_tools = tuple(extra_tools)
@@ -96,16 +97,17 @@ class Chat(MigrationActions, Operations):
             if isinstance(access, Access):
                 access = replace(access, approve=self.approve)
                 workspace = prepare(access)
-                if not secondary:
+                if with_merge:
                     self.merge_files = Files(access)
             else:
                 from ..remote_worker import Worker
                 from ..merge.remote import RemoteFiles
-                commands = access.commands.get("merge", {}) if not secondary else None
+                # None omits Merge from the worker. An empty map enables Merge without checks.
+                commands = access.commands.get("merge", {}) if with_merge else None
                 self.remote = Worker(access, client.model, None, None, approve=self.approve, merge_commands=commands,
                                      chat=not secondary, approve_command=self.approve_command)
                 workspace = self.remote.start()
-                if not secondary:
+                if with_merge:
                     self.merge_files = RemoteFiles(self.remote, workspace)
                 access = workspace.access
             self._configure(workspace, access, services, extra_tools, secondary, service_registry)
@@ -113,8 +115,8 @@ class Chat(MigrationActions, Operations):
                 self.configure_migrations(*migrations)
             else:
                 self.info.update(self.workspace_labels(access))
-            if not secondary:
-                self.info["withMerge"] = True
+            self.info.update(withReview=not secondary and "review" in enabled, withMerge=with_merge)
+            if with_merge:
                 self.info["mergeCommands"] = {name: cmd["permission"] for name, cmd in self.merge_files.commands.items()}
                 try:
                     self.info["mergePlans"] = merges.saved(self)
@@ -188,7 +190,7 @@ class Chat(MigrationActions, Operations):
         self.items, rows = ({}, []) if secondary else catalog(self.session)
         # These values become named properties in the JSON state. For example, app.js reads
         # data.roots to populate the workspace panel.
-        self.info = dict(port=False, withPort=False, services=states,
+        self.info = dict(withPort=False, services=states,
                          **model_state(client), primaryRevision=0, window=client.model.context_window,
                          roots=access.relative_roots(access.readable), agents=agents.summary(self), agentReceipts=[],
                          configuredWritable=access.relative_roots(access.writable) if writers else [],

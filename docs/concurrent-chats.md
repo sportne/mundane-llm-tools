@@ -15,10 +15,10 @@ finishes successfully. Other chats already waiting keep their places.
 | `python -m mundane.browser --parallel-chats` | Up to two read-only chat turns at once | Only the primary chat can have write tools. A turn with any writer enabled runs alone. |
 | `python -m mundane.browser --worker` | One chat per launch | The existing remote write and recovery rules apply. |
 
-Add the usual `--config`, `--workspace` or `--with-port` options as
-needed. Try the local modes offline with `python -m mundane.browser.demo`.
-The standalone migration dashboard and worker mode do not accept
-`--parallel-chats`.
+Add `--config` or `--workspace` as needed. Choose
+[optional workflows](configuration.md#browser-workflows) in the active
+config. Try the local modes offline with `python -m mundane.browser.demo`.
+Worker mode does not accept `--parallel-chats`.
 
 ## A two-chat walkthrough
 

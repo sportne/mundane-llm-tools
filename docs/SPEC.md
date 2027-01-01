@@ -10,8 +10,15 @@ implementation. See the [quick start](../README.md#quick-start) for setup,
 
 ### Optional desktop browser interface
 
-Run `python -m mundane.browser` from source for chat, commit review and
-Merge. Enable Port with `--with-port`.
+Run `python -m mundane.browser` from source with a chat model. Start
+with Chat alone. Read the independent boolean settings `review`, `merge`
+and `port` under [`[browser]`](configuration.md#browser-workflows) at
+launch. Each defaults to false. Hide disabled workflows and reject
+their API requests. Skip Merge and Migration setup when disabled.
+Keep terminal workflows, chat tools, grants, command trust and approval
+policies independent of these settings. The disposable demo enables
+Chat, Merge and Migration, plus Commit review when Git setup succeeds.
+
 Load the same workspace grants and write policy as terminal chat.
 Show the effective mode, roots, workspace tools, configured service tools
 and history search when recording is enabled. Keep credentials and service
@@ -114,11 +121,10 @@ approvals and storage local. Report disconnections and uncertain saves.
 Require verification through the same worker configuration before further
 edits, including migrations that can edit files or run checks.
 
-Enable the Migration tab in the disposable demo. For real projects,
-require an explicit `--with-port` at startup to add the tab or `--port`
-to run only the migration dashboard. Apply both chat and migration
-configuration checks in combined mode. Require matching workspace grants
-and keep independent workers. Serialize migrations with other jobs and reject
+Offer Migration only alongside Chat. When enabled, apply both chat and
+migration configuration checks. Require matching workspace grants and
+start a separate migration worker with `--worker`.
+Serialize migrations with other jobs and reject
 stale or mismatched replies. Preserve the selected checkpoint, pause
 state and migration activity across chat and review jobs.
 
@@ -132,7 +138,7 @@ over HTTP. Explain blocking plan errors at the approval action. Name the
 next guided step and keep resume actions beside the paused state. Show
 configured check outcomes separately from integration review completion.
 Show components, dependencies, recovery state, approvals and reports.
-Permit standalone setup and inspection without a model.
+Keep setup and inspection without a model available in the Port CLI.
 
 ### Merge assistance and change transfer
 
@@ -276,8 +282,10 @@ Use `doctor --worker` to start the worker and inspect its workspace grants.
 `doctor --services` probes configured chat services with the same read-only
 requests as the browser's **Check** buttons. `doctor --service NAME`
 selects one service. These targeted checks work without a model.
-`doctor --all` validates history settings and checks the workspace,
-configured services and model workflow independently. Use the SSH
+`doctor --all` validates the effective browser switches, agent settings
+and history settings. Check the workspace, configured services and model
+workflow independently. Check `port.baseline` as part of the workspace
+check regardless of the browser's Migration setting. Use the SSH
 workspace when configured, otherwise the local workspace.
 Continue independent checks after a failure. Exit nonzero if any failed.
 

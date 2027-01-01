@@ -11,6 +11,7 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from itertools import product
 from pathlib import Path
 from unittest.mock import patch
 
@@ -33,6 +34,8 @@ from scratch import scratch_workspace
 # Exercise the server over real HTTP with a temporary workspace and a scripted model. These
 # tests take the place of a tab. frontend.js checks the actual page separately.
 class BrowserCase(unittest.TestCase):
+    workflows = ()
+
     def setUp(self):
         self.root = self.enterContext(scratch_workspace())
         self.file = self.root / "stock.py"
@@ -40,7 +43,7 @@ class BrowserCase(unittest.TestCase):
         self.provider = self.enterContext(running_provider([]))
         self.chat = Chat(Client(Model(self.provider.url, "test", retries=0)),
                          Access(self.root, (self.root,), (self.root,), self.root / "config.toml",
-                                write_approval="disabled"))
+                                write_approval="disabled"), enabled=self.workflows)
         self.addCleanup(self.chat.session.reset)
         self.server = self.enterContext(Server(self.chat))
         worker = threading.Thread(target=self.server.serve_forever, args=(0.01,))
@@ -143,6 +146,48 @@ class BrowserCase(unittest.TestCase):
 
 
 class BrowserTests(BrowserCase):
+    def test_disabled_workflows_reject_direct_requests_without_queueing(self):
+        revision = self.request()["revision"]
+        evidence = dict(comparison=1, kind="files", index=0)
+        self.action("compare", base="main", head="HEAD", status=400)
+        self.action("review", comparison=1, status=400)
+        self.action("evidence", **evidence, status=400)
+        self.request("/api/evidence", evidence, status=400)
+        self.action("merge", request={"action": "list"}, status=400)
+        self.action("port", task="list", status=400)
+        self.assertEqual(self.request()["revision"], revision)
+        self.assertFalse(self.provider.requests)
+        self.turn("Still working?", "Yes")
+
+    def test_workflows_are_independent_and_belong_to_primary_chat(self):
+        for review, merge, port in product((False, True), repeat=3):
+            flags = dict(withReview=review, withMerge=merge, withPort=port)
+            options = "".join(f"{name}=true\n" for name, on in
+                              (("review", review), ("merge", merge), ("port", port)) if on)
+            config = self.provider.write_config(self.root, access="[browser]\n" + options if options else "")
+            with (self.subTest(**flags), patch("mundane.browser.__main__.serve") as launch,
+                  patch("mundane.browser.merges.saved", return_value=[]) as saved):
+                self.assertEqual(main(["--config", str(config), "--workspace", str(self.root)]), 0)
+                self.chat = self.server.chat = launch.call_args.args[0]
+                self.assertEqual(saved.called, merge)
+                self.assertEqual(self.chat.merge_files is not None, merge)
+                self.assertEqual(self.chat.host is not None, port)
+                for state in (self.request(), self.request("/api/chats")):
+                    self.assertEqual({key: state[key] for key in flags}, flags)
+                other = self.request("/api/chats", {"action": "open"})["id"]
+                secondary = self.request(**{"X-Mundane-Chat": other})
+                self.assertFalse(any(secondary[key] for key in flags))
+
+    def test_worker_closed_on_startup_warning_failure(self):
+        worker = '[worker]\ntype="ssh"\nhost="fixture"\nworkspace="/project"\n'
+        config = self.provider.write_config(self.root, access=worker)
+        with (patch("mundane.browser.__main__.Chat") as chat, patch("sys.stderr", io.StringIO()),
+              patch("mundane.browser.__main__.warn_permissions", side_effect=OSError("warning failed")),
+              patch("mundane.browser.__main__.serve") as launch):
+            self.assertEqual(main(["--config", str(config), "--worker"]), 1)
+        chat.return_value.remote.close.assert_called_once_with()
+        launch.assert_not_called()
+
     def test_idle_shutdown_warns_once_per_dirty_job_without_saving(self):
         self.turn("Private question", "Private reply")
         terminal = io.StringIO()

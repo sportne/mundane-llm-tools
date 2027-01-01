@@ -34,6 +34,13 @@ readable_dirs = ["."]
 writable_dirs = []               # Read-only until you add directories.
 write_approval = "always"        # "never" skips approval. "disabled" blocks edits.
 
+## The browser always starts with Chat and requires a chat model.
+## Set individual workflows to true and restart. CLI commands are independent.
+[browser]
+review = false                   # Commit review
+merge = false                    # Merge and change transfer
+port = false                     # Migration
+
 ## Chat, review, Merge and Port require --worker to use this remote workspace.
 ## doctor --all checks a configured SSH worker automatically.
 ## For command workers, see examples/docker-worker/config.toml.

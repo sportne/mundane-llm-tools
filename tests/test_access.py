@@ -5,6 +5,7 @@ directory. Test missing grants, sibling paths and link escapes, then load
 the example with dummy credentials so configuration drift fails offline.
 """
 
+import json
 import os
 import tomllib
 import unittest
@@ -169,7 +170,8 @@ class LayeredConfigTests(unittest.TestCase):
             (self.project / name / "existing").write_text(name)
         write = self.project / "write"
         self.home.write_text(self.primary + '[access]\nreadable_dirs=["."]\n'
-                             f'writable_dirs=["{write.as_posix()}"]\nwrite_approval="never"')
+                             f'writable_dirs={json.dumps([str(write)], ensure_ascii=False)}\nwrite_approval="never"',
+                             encoding="utf-8")
         self.local.write_text('[access]\nreadable_dirs=["read"]')
         _, access, _ = load(parse_args(["chat"]))
         tools = chat_tools(access)

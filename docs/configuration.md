@@ -112,6 +112,36 @@ config that omits it. Chat and explicit service checks (`doctor --service NAME`,
 `--services` or `--all`) use the configured service credentials. Model discovery
 (`doctor --list` and `doctor --probe-all`) skips the translator.
 
+## Browser workflows
+
+`python -m mundane.browser` requires a chat model and opens **Chat** by
+default. To add workflows, update your active TOML file and restart the
+browser server. The following example enables all three optional tabs.
+Each setting is a boolean and defaults to `false`.
+
+```toml
+[browser]
+review = true  # Commit review
+merge = true   # Merge and change transfer
+port = true    # Migration
+```
+
+Use `false` to override an inherited `true`. Editing the existing file
+keeps sessions, Merge plans and migration records in the same location.
+Creating a new local override can change the storage directory.
+
+The **Browser** check in [`doctor --all`](troubleshooting.md#setup-checks)
+validates these three switches after applying project overrides. The
+workspace check validates `port.baseline` even when the Migration tab is
+off. Migration startup checks the reviewer model and `port.correction_retries`.
+
+Disabled workflows have no tab and the server rejects their API requests.
+It skips setup for disabled Merge and Migration workflows. Enabling a tab
+leaves chat tools, directory grants, [command trust](#project-commands)
+and approvals unchanged. Terminal commands work independently, including
+`python -m mundane port` for [setup without a model](PORT.md#local-setup).
+See the [browser walkthrough](../mundane/browser/README.md) for examples.
+
 ## Workspace and directory permissions
 
 For local work with either default file, `.` means the **launch directory**.
@@ -172,9 +202,11 @@ Use `--worker` with chat, review, Merge, Port or the browser. Start with
 without contacting the model. Without the flag, normal workspace commands
 continue to run locally. A failed worker launch stops the operation.
 
-Set `[worker]` to `type = "ssh"` or `type = "command"`. The local
-application handles models, service tools, history and approvals. It sends
-the worker code over stdin. Both types need Python 3.11+, temporary space
+Set `[worker]` to `type = "ssh"` or `type = "command"`. Both the CLI and
+browser stay local and handle models, service tools, history and approvals.
+The worker receives its code over stdin and runs workspace tools on the
+execution host. With `--worker` and Migration enabled, the browser starts a
+separate worker for Migration. Both worker types need Python 3.11+, temporary space
 outside the project and Git for Git operations. The worker resolves
 `[access]` relative to its workspace. Neither transport guarantees isolation.
 
@@ -312,8 +344,8 @@ and service probes always run locally.
 
 | Operation | Location |
 | --- | --- |
-| Load TOML, look up credentials and launch SSH | Local CLI |
-| Send requests to models and services such as Jira | Local CLI, using the configured endpoints |
+| Load TOML, look up credentials and launch SSH | Local Python process |
+| Send requests to models and services such as Jira | Local Python process, using the configured endpoints |
 | Store sessions and search chat history | Local disk beside the active config |
 | Store Merge plans, diffs and check history | Local disk beside the active config |
 | Read Merge inputs, inspect Git, simulate and save approved edits | Remote worker |
@@ -321,7 +353,7 @@ and service probes always run locally.
 | Execute authorized chat, Port and Merge commands | Remote worker in the selected project directory |
 | Resolve grants, read `AGENTS.md`, search files and run Git | Remote worker |
 | Prepare the proposed text, check permissions and apply the edit | Remote worker |
-| Generate and display the diff and ask for approval | Local CLI |
+| Generate and display the diff and ask for approval | Local CLI or browser |
 | Resolve review commits and read committed files | Remote worker |
 | Redirect the report to a file | Local shell |
 

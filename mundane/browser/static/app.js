@@ -259,6 +259,32 @@ function offerDraft(text, reminder, upload) {
 const pages = {chat: "#layout", review: "#review", merge: "#merge", port: "#port"};
 let followChat = true, background, previousChat;
 
+// A secondary chat has no workflow state. Its tabs still lead to the
+// workflows configured on the primary chat, including after a reload.
+function navigation({withReview, withMerge, withPort}) {
+  $("#reviewTab").hidden = !withReview;
+  $("#mergeTab").hidden = !withMerge;
+  $("#portTab").hidden = !withPort;
+  $("#switch").hidden = !withReview && !withMerge && !withPort;
+}
+
+function focusPage() {
+  const target = $("#layout").hidden ? $("#switch [aria-pressed=true]") : prompt;
+  target.focus({preventScroll: true});
+}
+
+function guardStop(button, id) {
+  guardAction(button, id, async job => {
+    await submit("cancel", {id: job});
+    // Focus can linger on a disappearing button until the next paint.
+    const focused = document.activeElement;
+    if (focused !== document.body && focused !== button) return;
+    if (state.active?.id === job && !button.disabled && !button.closest("[hidden]")) {
+      button.focus({preventScroll: true});
+    } else focusPage();
+  });
+}
+
 // Other screens can show existing data and accept local drafts. Keep the
 // current decision and cancellation within reach without starting a second job.
 function backgroundJob(data) {
@@ -299,18 +325,16 @@ function backgroundJob(data) {
   $("#dismissJob").onclick = () => {
     background = null;
     bar.hidden = true;
-    $("#switch [aria-pressed=true]").focus();
+    focusPage();
   };
   stop.textContent = active?.queued ? "Cancel queued job" : owner === "port" ? "Pause" : "Stop";
   stop.hidden = !active?.cancellable;
   stop.disabled = !active || !online || submitting || Boolean(active.stopping);
-  if (active) guardAction(stop, active.id, async id => {
-    await submit("cancel", {id});
-    if (document.activeElement === document.body) $("#switch [aria-pressed=true]").focus();
-  });
+  if (active) guardStop(stop, active.id);
 }
 
 function showPage(page, data) {
+  if (data.primaryChat === false || !Object.hasOwn(pages, page) || $("#" + page + "Tab").hidden) page = "chat";
   if (page === "chat") previousChat = null;
   const revealingChat = page === "chat" && $("#layout").hidden;
   if (page !== "chat" && !$("#layout").hidden) {
@@ -351,12 +375,8 @@ function configure(data) {
     $("#setupWarnings ul").replaceChildren(...data.setupWarnings.map(text => element("li", text)));
     $("#setupWarnings").hidden = false;
   }
-  if (data.port) return;
-  $("#reviewTab").hidden = data.demoGit === false;
-  $("#mergeTab").hidden = !data.withMerge;
-  $("#portTab").hidden = !data.withPort;
-  $("#switch").hidden = $("#reviewTab").hidden && $("#portTab").hidden && $("#mergeTab").hidden;
   for (const name of Object.keys(pages)) $("#" + name + "Tab").onclick = () => {
+    if ($("#" + name + "Tab").hidden) return;
     if (name !== "chat" && state.primaryChat === false) {
       previousChat = state.chatId;
       return changeChat(primaryChat(), name);
@@ -364,8 +384,7 @@ function configure(data) {
     if (name === "chat" && $("#layout").hidden && isOpen(previousChat)) return changeChat(previousChat);
     showPage(name, state);
   };
-  const page = data.active ? jobPage(data.active) : sessionStorage.getItem("page");
-  showPage(Object.hasOwn(pages, page) && !$("#" + page + "Tab").hidden ? page : "chat", data);
+  showPage(data.active ? jobPage(data.active) : sessionStorage.getItem("page"), data);
   setupSessions(data, action, changeChat);
   document.querySelectorAll(".suggestions button").forEach((button, i) => {
     button.onclick = () => offerDraft(suggestions[i]);
@@ -402,14 +421,13 @@ function controls() {
   approvalControls(online, submitting);
   const active = state?.active;
   const locked = !online || submitting;
-  if (state?.port) return portControls(state, locked);
   if (state) {
     for (const button of document.querySelectorAll("#switch button")) button.disabled = submitting;
     backgroundJob(state);
     const busy = locked || Boolean(state.pendingInput?.held);
     if (state.withPort) portControls(state, busy);
     if (state.withMerge) mergeControls(state, busy);
-    reviewControls(state, busy);
+    if (state.withReview) reviewControls(state, busy);
     updateTools(state, busy, action, submit);
     inputControls(state, locked, submit, notice);
     updateOutput(state, online);
@@ -422,7 +440,7 @@ function controls() {
   stop.disabled = locked || Boolean(active?.stopping);
   stop.title = active?.queued ? "Cancel queued job" : active?.action === "chat" ? "Stop response" : "Stop operation";
   stop.setAttribute("aria-label", stop.title);
-  if (active) guardAction(stop, active.id, id => submit("cancel", {id}));
+  if (active) guardStop(stop, active.id);
   composerControls();
 }
 
@@ -583,18 +601,13 @@ function update(data) {
   $("#stopEdit").textContent = migrating ? "Pause migration" : merging ? "Stop merge task" : "Stop turn";
   const closingPreview = $("#approval").open && !data.approval;
   const preview = data.approval?.path || data.approval?.command ? data.approval : null;
-  showProposal(preview && merging ? mergeApproval(data) : preview, submit, data.port || !$(pages[owner]).hidden);
+  showProposal(preview && merging ? mergeApproval(data) : preview, submit, !$(pages[owner]).hidden);
   $("#reviewEdit").hidden = migrating || merging || !preview;
   // Closing the preview can restore focus to a button that is about to disappear.
   if (closingPreview && [document.body, $("#reviewEdit"), $("#pendingPort")].includes(document.activeElement)) {
     if (!$("#merge").hidden) $("#mergeTitle").focus();
     else if (!$("#port").hidden) $("#portTitle").focus();
     else if (!$("#layout").hidden) prompt.focus();
-  }
-  if (data.port) {
-    portPage(data, action, submit);
-    state = data;
-    return;
   }
   // Retain at most one failed upload, only in the submitting tab and only
   // while that turn is the last one in this conversation with this model.
@@ -620,7 +633,7 @@ function update(data) {
     }
     if (!data.tools.length) $("#toolsList").textContent = "All chat tools are off.";
   }
-  if (data.primaryChat !== false) reviewPage(data, action, submit, request);
+  if (data.withReview) reviewPage(data, action, submit, request);
   if (data.withMerge) mergePage(data, submit);
   if (data.reset) {
     closeFloatingPanels();
@@ -741,10 +754,7 @@ async function changeChat(id, page = "chat", closing = false) {
   await poll();
   submitting = false;
   controls();
-  if (!document.querySelector("dialog[open]")) {
-    if (page === "chat") prompt.focus({preventScroll: true});
-    else $("#" + page + "Tab").focus();
-  }
+  if (!document.querySelector("dialog[open]")) focusPage();
 }
 
 async function directory() {
@@ -780,8 +790,9 @@ async function poll() {
     // it only if it advances our view of the server.
     const data = result.status !== 204 ? await result.json() : null;
     const owner = data || state;
-    const list = owner?.chatId && !owner.port ? await directory() : null;
+    const list = owner?.chatId ? await directory() : null;
     if (current !== generation) return;
+    navigation(list || owner);
     if (list) {
       openChats(list);
       if (!state) sessionStorage.setItem("chat", data.chatId);
@@ -793,9 +804,6 @@ async function poll() {
       update(data);
     }
     if (list) {
-      $("#portTab").hidden = !list.withPort;
-      $("#mergeTab").hidden = !list.withMerge;
-      $("#switch").hidden = $("#reviewTab").hidden && !list.withPort && !list.withMerge;
       for (const [key, saved] of parked) {
         if (list.chats.some(row => row.id === key)) continue;
         // A peer closed the owner. Require explicit recovery and reconfirm

@@ -2,6 +2,10 @@
 
 Plan, convert, review and repair a project one component at a time. Start
 with the [walkthrough](../examples/port/README.md) to try a saved dry run.
+The terminal command works independently of browser settings. For the
+[Migration tab](../mundane/browser/README.md#migration-dashboard), set
+`port = true` under [`[browser]`](configuration.md#browser-workflows) in
+your active config and launch the browser with a chat model.
 
 ## Local setup
 

@@ -1,6 +1,9 @@
 # Desktop chat, commit review, Merge and migrations
 
-From the checkout, run a desktop walkthrough without a model or credentials.
+For your own workspace, [chat with a model](#chat-with-a-model).
+The browser starts with **Chat** only. To try the other workflows
+offline, run the scripted demo from the checkout without a model or
+credentials.
 
 ```sh
 python -m mundane.browser.demo
@@ -19,8 +22,28 @@ Press Ctrl+C in the launching terminal to stop the demo. If warned about
 unsaved messages, export them or press Ctrl+C again to exit. Stopping
 removes the temporary project, including saved sessions. Try
 `python -m mundane.browser.demo --history` for automatic recording.
-Without Git on PATH the demo still supports chat and edits. The commit
-review tab requires Git and is hidden in that case.
+The demo enables **Merge** and **Migration** alongside **Chat**.
+It also enables **Commit review** if it can create the sample Git repository.
+
+## Choose workflows for your workspace
+
+Add or update `[browser]` in your active config. Set the workflows you
+want to `true`, then restart `python -m mundane.browser` with your usual
+launch options. Using the same config keeps saved chats, plans and
+migrations in their original location.
+
+```toml
+[browser]
+review = true  # Commit review
+merge = true   # Merge
+port = true    # Migration
+```
+
+Each setting defaults to `false`. The server hides disabled workflows,
+rejects their API requests and skips setup for disabled Merge and
+Migration workflows. The browser requires a chat model. The
+[browser settings](../../docs/configuration.md#browser-workflows) leave
+terminal commands, Chat tools and permissions unchanged.
 
 ## Review the chat features
 
@@ -257,12 +280,15 @@ python -m mundane.browser --worker --config your-config.toml
 Configure [SSH or a command worker](../../docs/configuration.md#workspace-workers)
 as for the CLI. Command launchers and project commands require a trusted
 `--config`. The header shows the destination and worker
-connection status. The server and the model client stay local. Workspace
-tools run remotely. The session store and approval decisions stay local.
+connection status. The interface, server, model client, session store and
+approvals stay local. With `--worker`, workspace tools run on the configured
+host or in the guest. With Migration enabled, the browser starts a
+separate migration worker on the same host.
+
 Merge shows the host and workspace in its sidebar. File paths, Git operations,
 simulations and approved checks all use that host. Plans stay beside the
 local configuration. Reopen a plan after an interrupted save to verify
-the destination. Use `--worker --with-port` for remote migrations.
+the destination.
 A remote review uses a separate worker pinned to the comparison's
 effective base and head commits.
 An idle worker may reconnect during the next tool request. If Chat loses
@@ -275,18 +301,9 @@ its shutdown before restarting and checking the file.
 
 ## Migration dashboard
 
-Choose **Migration** next to **Chat** and **Commit review** in the
-demo. For a real workspace, enable the tab at launch with `--with-port`.
-Use `--port` to open just the dashboard.
-
-```sh
-python -m mundane.browser --with-port --config your-config.toml
-python -m mundane.browser.demo --port
-python -m mundane.browser --port --config your-config.toml
-python -m mundane.browser --port --worker --config your-config.toml
-```
-
-The dashboard uses the [port workflow](../../docs/PORT.md).
+Choose **Migration** in the demo or [enable it](#choose-workflows-for-your-workspace)
+with `port = true` under `[browser]`. The dashboard uses the
+[port workflow](../../docs/PORT.md) and always runs alongside Chat.
 Switch screens during a job to read chat, inspect a comparison or
 prepare a draft. A banner shows progress and pending decisions.
 Choose **Return** or **Review request** to go back, or stop or pause
@@ -296,8 +313,8 @@ Migration uses the primary chat's selected model. If you configure
 Migration tools and approvals are independent of your chat tool selections. Pause a migration before
 starting another operation.
 
-Without either option the regular server rejects migration requests. Anyone
-with the dashboard link can interact with migrations, including approving
+When Migration is enabled, anyone with the private browser link on this
+machine can interact with migrations, including approving
 configured commands. **Commands run project code with the account's
 permissions and can access files outside the directory grants.** Use a
 trusted project and configuration. Check each command's permission and
@@ -351,8 +368,8 @@ previously approved command can run again without a prompt.
   to inspect the current report. Download a Markdown copy to keep it.
 - Expand **Start a migration** and provide a name and two existing, separate directories
   within the workspace. The dashboard shares records with terminal port.
-  Use `--port` without a configured model for setup and inspection only.
-  The combined `--with-port` launch requires a chat model.
+  For setup and inspection without a model, use
+  [`python -m mundane port` in the terminal](../../docs/PORT.md#local-setup).
   Keep migration storage private. It can contain source and diagnostic data.
 
 ## Try a file edit

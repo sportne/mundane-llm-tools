@@ -357,8 +357,8 @@ awaiting approval. Use the configured baseline in both the client and
 with the shared verification rows.
 
 **Merge.** Keep checks manual through the CLI and browser. Supply the
-filtered Merge catalog directly, independent of the browser's
-`--with-port` switch. In [Merge's check handler](../mundane/merge/changes.py),
+filtered Merge catalog directly, independent of whether the browser enables
+Migration. In [Merge's check handler](../mundane/merge/changes.py),
 require an approval callback only for `ask`. An allowed CLI check works
 without an interactive terminal. Include the resolved plan directory in
 the [browser's plan view](../mundane/merge/engine.py) before the first

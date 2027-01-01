@@ -1,4 +1,5 @@
-"""Launch workspace chat and commit review or the migration dashboard on loopback."""
+"""Launch local browser chat. Enable Commit review, Merge or Migration with
+review, merge or port in the [browser] table of your TOML configuration."""
 
 import argparse
 import sys
@@ -20,9 +21,6 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m mundane.browser", description=__doc__)
     add_worker_option(parser)
     add_agent_option(parser)
-    modes = parser.add_mutually_exclusive_group()
-    modes.add_argument("--port", action="store_true", help="Open only the migration dashboard")
-    modes.add_argument("--with-port", action="store_true", help="Enable the Migration tab")
     parser.add_argument("--workspace", help="Local project root or absolute remote root for SSH workers")
     parser.add_argument("--config", type=Path, help="Use only this TOML file")
     parser.add_argument("--model", dest="name", help="Override the configured model name")
@@ -30,10 +28,10 @@ def main(argv=None):
     parser.add_argument("--parallel-chats", action="store_true",
                         help="Allow two local read-only chats at once. Additional chats cannot edit files.")
     parser.add_argument("--verbose", action="store_true", help="Print queue, action, model and tool timings to stderr")
-    parser.set_defaults(setup=False, base_url=None)
+    parser.set_defaults(command="chat")
     args = parser.parse_args(argv)
-    if args.parallel_chats and (args.worker or args.port):
-        parser.error("--parallel-chats requires local chat without --worker or standalone --port")
+    if args.parallel_chats and args.worker:
+        parser.error("--parallel-chats requires a local workspace without --worker")
     warnings = []
 
     def warn(message):
@@ -43,32 +41,26 @@ def main(argv=None):
             warnings.append(message)
 
     try:
-        # Use the same settings as the terminal command. Here --port selects a code
-        # migration. The operating system chooses the network port separately in server.py.
-        args.command = "port" if args.port else "chat"
-        model, access, options, settings = load_browser(args, warn=warn)
+        model, access, options, settings, enabled = load_browser(args, warn=warn)
         # Validate configured endpoints and credentials before starting either worker.
-        client = Client(model) if model else None
-        services = service_tools(options, client.diagnostics) if not args.port and options else None
+        client = Client(model)
+        services = service_tools(options, client.diagnostics) if options else None
         with ExitStack() as stack:
             migrations = None
             if settings is not None:
                 from ..port.cli import settings_for_run
                 from ..port.host import connect
-                from .migrations import Dashboard
                 run_settings = settings_for_run(settings)
                 review, _ = run_settings
-                if review and client:
+                if review:
                     Client(review, client.diagnostics, "review")
                 port_access = replace(access, history_days=0, agents=AgentSettings())
                 host = stack.enter_context(connect(port_access, baseline=settings.get("baseline", ()), model=model))
                 migrations = host, run_settings
-            if args.port:
-                chat = Dashboard(client, *migrations)
-            else:
-                chat = Chat(client, access, options, migrations=migrations, service_registry=services)
-            if args.worker:
-                warn_permissions(host.access if args.port else chat.context, warn, access)
+            chat = Chat(client, access, options, enabled=enabled, migrations=migrations, service_registry=services)
+            if chat.remote:
+                stack.callback(chat.remote.close)
+                warn_permissions(chat.context, warn, access)
             if warnings:
                 chat.info["setupWarnings"] = redact(warnings, chat.credentials)
             chat.diagnostics.verbose = args.verbose

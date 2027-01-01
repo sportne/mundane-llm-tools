@@ -26,6 +26,8 @@ PATCH = """--- a/stock.py
 
 
 class BrowserMerge(BrowserCase):
+    workflows = ("merge",)
+
     def merge(self, task, **options):
         return self.action("merge", request=dict(action=task, **options))
 
@@ -64,7 +66,7 @@ class BrowserMerge(BrowserCase):
         self.assertEqual(updated["activity"], before["activity"])
         self.assertEqual(self.file.read_bytes(), original)
         self.assertNotIn("merge", self.request(f"/api/state?after={updated['mergeRevision']}"))
-        self.chat = self.server.chat = Chat(self.chat.client, self.chat.context)
+        self.chat = self.server.chat = Chat(self.chat.client, self.chat.context, enabled=self.workflows)
         self.addCleanup(self.chat.session.reset)
         self.assertEqual(self.request()["mergePlans"][0]["id"], record["id"])
         reopened = self.merge("open", id=record["id"])
@@ -141,7 +143,7 @@ class BrowserMerge(BrowserCase):
 
     def test_exact_draft_requires_one_time_preview_even_when_automatic(self):
         access = replace(self.chat.context, write_approval="never")
-        self.chat = self.server.chat = Chat(self.chat.client, access)
+        self.chat = self.server.chat = Chat(self.chat.client, access, enabled=self.workflows)
         self.addCleanup(self.chat.session.reset)
         original = self.file.read_bytes()
         plan = self.plan()
@@ -168,7 +170,7 @@ class BrowserMerge(BrowserCase):
                                   commands={"merge": {"test": command([sys.executable, "-I", "-c", "print('ok')"])}})
         launcher = [sys.executable, "-I", "-u", "-c", LAUNCHER]
         self.enterContext(patch("mundane.remote_worker.ssh_command", return_value=launcher))
-        self.chat = self.server.chat = Chat(self.chat.client, settings)
+        self.chat = self.server.chat = Chat(self.chat.client, settings, enabled=self.workflows)
         self.addCleanup(self.chat.remote.close)
         self.addCleanup(self.chat.session.reset)
         state = self.request()
@@ -233,7 +235,8 @@ class BrowserMerge(BrowserCase):
             "unit": command([sys.executable, "-I", "-c", "print('unit passed')"], permission="allow"),
             "format": command(["unused"], writes=True),
         }}
-        self.chat = self.server.chat = Chat(self.chat.client, replace(self.chat.context, commands=commands))
+        access = replace(self.chat.context, commands=commands)
+        self.chat = self.server.chat = Chat(self.chat.client, access, enabled=self.workflows)
         self.addCleanup(self.chat.session.reset)
         self.assertEqual(self.request()["mergeCommands"], {"test": "ask", "unit": "allow"})
         opened = self.merge("open", id=plan["id"])

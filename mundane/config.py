@@ -97,7 +97,8 @@ def read_settings(explicit, *, discover, command, service=None):
     local = launch / ".mundane" / "config.toml"
     defaults = (home, local)
     candidates = [explicit.expanduser()] if explicit else defaults
-    settings = {}
+    layers = []
+    use_port = command == "port"
     config = None
     for candidate in candidates:
         source = diagnostic_text(candidate)
@@ -126,22 +127,32 @@ def read_settings(explicit, *, discover, command, service=None):
             raise ValueError(f"Cannot read configuration {source}. Check file permissions.") from None
         except (OSError, RuntimeError, ValueError):
             raise ValueError(f"Cannot read TOML configuration {source}. Check --config.") from None
-        if command != "services" and not isinstance(data.get("access", {}), dict):
-            raise ValueError(f"Invalid [access] settings in {source}.")
-        if command in ("chat", "all", "services", "browser") and not isinstance(data.get("services", {}), dict):
-            raise ValueError(f"Invalid [services] settings in {source}.")
-        if command in ("port", "browser") and not isinstance(data.get("port", {}), dict):
-            raise ValueError(f"Invalid [port] settings in {source}.")
-        if config:
-            check_overrides(settings, data, discover=discover, command=command, service=service)
-            if command in ("port", "browser"):
-                check_endpoint(settings.get("port", {}).get("review_model"),
-                               data.get("port", {}).get("review_model"), "api_key_env")
-        merge(settings, data)
+        if command == "browser":
+            # Only a literal true needs reviewer checks. Validate the merged table in load_browser.
+            browser = data.get("browser", {})
+            use_port = isinstance(browser, dict) and browser.get("port", use_port) is True
+        layers.append((source, data))
         config = path
     if not config:
         locations = " or ".join(map(diagnostic_text, defaults))
         raise ValueError(f"No configuration found at {locations}. Check --config.")
+
+    # A project can enable or disable Migration. Check its reviewer only when
+    # enabled, before merging away the original endpoint and credential settings.
+    settings = {}
+    for source, data in layers:
+        if command != "services" and not isinstance(data.get("access", {}), dict):
+            raise ValueError(f"Invalid [access] settings in {source}.")
+        if command in ("chat", "all", "services", "browser") and not isinstance(data.get("services", {}), dict):
+            raise ValueError(f"Invalid [services] settings in {source}.")
+        if use_port and not isinstance(data.get("port", {}), dict):
+            raise ValueError(f"Invalid [port] settings in {source}.")
+        if settings:
+            check_overrides(settings, data, discover=discover, command=command, service=service)
+            if use_port:
+                check_endpoint(settings.get("port", {}).get("review_model"),
+                               data.get("port", {}).get("review_model"), "api_key_env")
+        merge(settings, data)
     worker = settings.get("worker")
     if isinstance(worker, dict) and "execution" in worker:
         raise ValueError("Replace [worker.execution] with named [commands.NAME] in a trusted --config.")
@@ -154,6 +165,15 @@ def read_settings(explicit, *, discover, command, service=None):
         base = config.parent
     # Resolve existing parent links even for a config that tools might create.
     return settings, config, base, tuple(p.resolve() for p in defaults)
+
+
+def browser_settings(settings):
+    if not isinstance(settings, dict) or settings.keys() - {"review", "merge", "port"}:
+        raise ValueError("Invalid [browser] settings. Use review, merge and port.")
+    for name, value in settings.items():
+        if type(value) is not bool:
+            raise ValueError(f"browser.{name} must be a boolean.")
+    return frozenset(name for name, value in settings.items() if value)
 
 
 def history_days(settings):
@@ -318,7 +338,8 @@ def suggestion(unknown, allowed, *, name_typo=False):
 
 
 def warn_sections(data, warn):
-    sections = {"model", "translator", "access", "history", "worker", "services", "port", "agents", "commands"}
+    sections = {"model", "translator", "access", "history", "worker", "services", "port", "agents",
+                "commands", "browser"}
     unknown = data.keys() - sections
     if "ssh" in unknown:
         warn('Replace [ssh] with [worker], set type = "ssh" and use --worker instead of --ssh.')
@@ -386,8 +407,11 @@ def workspace_settings(args, data, config, base, defaults, *, remote, workflows,
 
 def load(args, *, warn=warning):
     """Return the model, workspace settings and command-specific options."""
+    discover = args.command == "doctor" and (args.list_models or args.probe_all)
+    snapshot = read_settings(args.config, discover=discover, command=args.command)
     workflows = (args.command,) if args.command in ("chat", "port") or getattr(args, "check", None) else ()
-    model, access, data = _load(args, warn, workflows)
+    model, access = _load(args, warn, workflows, snapshot, discover=discover)
+    data = snapshot[0]
     if args.command == "chat":
         return model, access, data.get("services", {})
     if args.command == "port":
@@ -396,21 +420,18 @@ def load(args, *, warn=warning):
 
 
 def load_browser(args, *, warn=warning):
-    """Use one snapshot for chat, Merge and the optional migration dashboard."""
-    workflows = ("port",) if args.command == "port" else ("chat", "merge")
-    if args.with_port:
-        workflows += ("port",)
-    model, access, data = _load(args, warn, workflows)
-    services = data.get("services", {}) if "chat" in workflows else {}
-    port = data.get("port", {}) if "port" in workflows else None
-    return model, access, services, port
+    """Select tabs and project commands from the same configuration snapshot."""
+    snapshot = read_settings(args.config, discover=False, command="browser")
+    data = snapshot[0]
+    enabled = browser_settings(data.get("browser", {}))
+    workflows = ["chat"] + [name for name in ("merge", "port") if name in enabled]
+    model, access = _load(args, warn, workflows, snapshot)
+    port = data.get("port", {}) if "port" in enabled else None
+    return model, access, data.get("services", {}), port, enabled
 
 
-def _load(args, warn, workflows):
-    discover = args.command == "doctor" and (args.list_models or args.probe_all)
-    combined = "chat" in workflows and "port" in workflows
-    data, config, base, defaults = read_settings(args.config, discover=discover,
-                                                command="browser" if combined else args.command)
+def _load(args, warn, workflows, snapshot, *, discover=False):
+    data, config, base, defaults = snapshot
     warn_sections(data, warn)
     remote = args.worker
     if args.command != "doctor" and not remote and "worker" in data:
@@ -423,7 +444,7 @@ def _load(args, warn, workflows):
         model = configured_model(args, data, discover=discover)
     if args.command == "doctor":
         access_settings(data)
-        return model, None, data
+        return model, None
     if args.command not in ("chat", "review", "port", "merge"):
         raise ValueError(f"Unsupported command: {args.command}")
     permissions = workspace_settings(args, data, config, base, defaults, remote=remote, workflows=workflows, warn=warn)
@@ -432,7 +453,7 @@ def _load(args, warn, workflows):
         permissions = replace(permissions, agents=agents)
     if not remote:
         warn_permissions(permissions, warn, read_only=args.command == "review")
-    return model, permissions, data
+    return model, permissions
 
 
 def load_model(settings, section, args=None, *, discover=False):

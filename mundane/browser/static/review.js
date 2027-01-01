@@ -359,7 +359,6 @@ function newComparison(demo) {
 // app.js calls this for each new state. Register handlers once. The server shares
 // comparison results across tabs, while each tab tracks which file and view it has open.
 export function reviewPage(data, dispatch, submit, read) {
-  if (data.demoGit === false) return;
   action = dispatch;
   request = read;
   const running = jobPage(data.active) === "review";

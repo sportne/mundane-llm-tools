@@ -10,7 +10,7 @@ from ..port import checks, planning, report, store
 from ..port.changes import observe
 from ..port.cli import settings_for_run
 from ..port.workflow import ReviewPaused, Workflow
-from .operations import ERRORS, Operations
+from .operations import ERRORS
 
 
 PAUSE_STEPS = {
@@ -99,7 +99,7 @@ class MigrationActions:
 
     def configure_migrations(self, host, run_settings=None):
         access = host.access
-        if not self.port and replace(access, approve=None, history_days=0) != replace(
+        if replace(access, approve=None, history_days=0) != replace(
                 self.context, approve=None, history_days=0, agents=access.agents):
             raise ValueError("Migration workspace or permissions differ from chat. Restart with one configuration.")
         self.reviewer, self.retries = run_settings or settings_for_run({})
@@ -107,7 +107,7 @@ class MigrationActions:
         self.credentials[:] = sorted(set(self.credentials).union(credential_values(host.credentials)),
                                      key=len, reverse=True)
         self.info.update(self.workspace_labels(access))
-        self.info.update(withPort=not self.port, baseline=list(host.baseline),
+        self.info.update(withPort=True, baseline=list(host.baseline),
                          commands={name: dict(permission=cmd["permission"], writes=cmd["writes"])
                                    for name, cmd in host.commands.items()},
                          migrations=self.choices(), portResult=None, portConnection=self.port_connection())
@@ -199,8 +199,6 @@ class MigrationActions:
                 last = self.info.get("migration")
                 if not last or last["name"] != name or last["updated"] != record.updated:
                     raise ValueError("Reopen the migration to see its latest checkpoint.")
-                if not self.client:
-                    raise ValueError("Configure a model to run a migration.")
                 # Only replace the paused action once its checkpoint is ready.
                 # A failed retry must not turn reapproval into ordinary conversion.
                 self.paused_at = ""
@@ -250,7 +248,7 @@ class MigrationActions:
             # Only browsing and dry-run planning cannot change the project.
             if not browsing and task != "plan" and self.remote:
                 self.host.require_settled()
-                if not self.port and self.remote.uncertain:
+                if self.remote.uncertain:
                     raise ValueError("Verify the uncertain save in Chat with read_file on "
                                      f"{self.remote.uncertain!r} before continuing the migration.")
             interaction.check_cancelled()
@@ -291,23 +289,4 @@ class MigrationActions:
             result["eventStart"] = self.active.get("eventStart", 0)
             self.info["migrations"] = rows
             self.finish(result)
-            if not self.port:
-                self.info["portResult"] = self.result
-
-
-class Dashboard(MigrationActions, Operations):
-    """Standalone migration mode has no chat session, review tools or chat worker."""
-
-    port = True
-
-    def __init__(self, client, host, run_settings=None):
-        super().__init__(client)
-        access = host.access
-        if access.worker_identity:
-            self.remote = host
-        self.info = dict(port=True)
-        self.configure_migrations(host, run_settings)
-        self.info["model"] = redact(client.model.name, self.credentials) if client else None
-
-    ask = MigrationActions.ask_migration
-    execute = MigrationActions.execute_port
+            self.info["portResult"] = self.result

@@ -1,7 +1,9 @@
 # Merge assistance and change transfer
 
-Open **Merge** in the primary [browser](../mundane/browser/README.md) or
-run `python -m mundane merge --help`. Both interfaces use the same saved plans.
+Run `python -m mundane merge --help` in the terminal. To open **Merge** in
+the [browser](../mundane/browser/README.md), set `merge = true` under
+[`[browser]`](configuration.md#browser-workflows) in your active config
+and restart the server. Both interfaces use the same saved plans.
 Use your existing model and [directory permissions](configuration.md).
 Both local and SSH workspaces use the same controls. No extra packages are needed.
 
@@ -189,7 +191,7 @@ relying on an earlier result.
 
 Use `--open ID --check suite` to run a non-writing
 [project command](configuration.md#project-commands) named `suite`.
-The browser also offers checks without `--with-port`. An `allow` check
+Browser Merge checks work independently of Migration. An `allow` check
 starts immediately, even in a noninteractive CLI. An `ask` check requires
 approval each time. Opening or saving a plan never runs a check. Only run
 trusted project code. A command declared `writes = false` can still read

@@ -12,7 +12,7 @@ uses the [home and project settings](configuration.md#local-overrides).
 | `python -m mundane doctor --worker` | Starts the configured worker, reports Python, file grants and approval policies, and checks checkout access when Git status is enabled. |
 | `python -m mundane doctor --service jira` | Makes a read-only request to one configured service. Substitute `gitlab`, `bitbucket`, `confluence` or `sonarqube` as needed. |
 | `python -m mundane doctor --services` | Checks each configured service. The browser offers the same probes under **Tools** → **Check**. |
-| `python -m mundane doctor --all` | Checks history settings, the workspace, configured services and the model. Checks SSH automatically. Use `--worker` separately for a command launcher. |
+| `python -m mundane doctor --all` | Checks [browser switches](configuration.md#browser-workflows), agent and history settings, the workspace, configured services and the model. Checks SSH automatically. Use `--worker` separately for a command launcher. |
 
 Choose one check per command. You cannot combine `--all` and `--worker`.
 With a command launcher, `--all` reports a failed workspace check rather

@@ -5,7 +5,6 @@ import secrets
 import sys
 import threading
 import webbrowser
-from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs
@@ -129,7 +128,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/chats":
             return self.reply(200, self.server.registry.directory())
         path, _, query = self.path.partition("?")
-        if path == "/api/transcript" and not owner.port:
+        if path == "/api/transcript":
             try:
                 params = parse_qs(query, max_num_fields=3, strict_parsing=True)
                 if params.keys() - {"conversation", "count", "start"} or any(len(v) != 1 for v in params.values()):
@@ -156,7 +155,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return self.reply(400)
         state = owner.snapshot(after, seen)
-        if state and state.get("withMerge"):
+        if state and state["withMerge"]:
             state["maxActionBytes"] = MAX_BODY
         return self.reply(204) if state is None else self.reply(200, state)
 
@@ -171,7 +170,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(400)
         allowed = self.allowed()
         limit = MAX_BODY
-        if allowed and self.path == "/api/chat" and not self.server.chat.port:
+        if allowed and self.path == "/api/chat":
             limit += images.MAX_ENCODED
         payload = self.rfile.read(min(limit + 1, max(0, size)))
         if not allowed:
@@ -197,15 +196,15 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/chats":
                 return self.reply(*self.server.registry.change(owner, data))
             if self.path == "/api/agent-detail":
-                if owner.port or not self.headers.get("X-Mundane-Chat"):
+                if not self.headers.get("X-Mundane-Chat"):
                     raise ValueError
                 return self.reply(*agents.detail(owner, data))
             if self.path == "/api/input":
-                if owner.port or not self.headers.get("X-Mundane-Chat"):
+                if not self.headers.get("X-Mundane-Chat"):
                     raise ValueError
                 return self.reply(owner.inputs.request(data, MAX_BODY))
             if self.path == "/api/evidence":
-                if owner.port or owner is not self.server.chat:
+                if owner is not self.server.chat or not owner.info["withReview"]:
                     raise ValueError
                 return self.reply(*reviews.read_evidence(owner, data))
             # New work goes on the queue. Replies, approvals and stops must reach the
@@ -218,8 +217,6 @@ class Handler(BaseHTTPRequestHandler):
                 data["answer"].encode("utf-8")
                 accepted = owner.decide(data["turn"], data["id"], data["answer"])
             elif self.path == "/api/chat":
-                if owner.port:
-                    raise ValueError
                 question = data.get("question")
                 if (not isinstance(question, str) or not question.strip()
                         or type(data.get("revision")) is not int):
@@ -250,14 +247,12 @@ class Handler(BaseHTTPRequestHandler):
                 if action == "port":
                     valid = owner.host is not None and migrations.valid_request(data)
                 elif action == "merge":
-                    valid = (owner is self.server.chat and owner.info.get("withMerge")
-                             and merges.valid_request(data, owner.info.get("mergeCommands", [])))
-                elif owner.port:
-                    valid = False
+                    valid = (owner is self.server.chat and owner.info["withMerge"]
+                             and merges.valid_request(data, owner.info["mergeCommands"]))
                 elif action in ("agents", "agentClose"):
                     valid = self.headers.get("X-Mundane-Chat") and agents.valid_action(data)
                 elif action in reviews.REVIEW_ACTIONS:
-                    valid = owner is self.server.chat and reviews.valid_request(data)
+                    valid = owner is self.server.chat and owner.info["withReview"] and reviews.valid_request(data)
                 else:
                     valid = chat.valid_request(data, owner.services, owner.tools.available)
                 if not valid:
@@ -289,7 +284,7 @@ def run_jobs(chat):
             chat.run_next()
         except KeyboardInterrupt:
             terminal = next((s for s in (sys.stderr, sys.stdout) if s and s.isatty()), None)
-            if chat.port or not terminal or not sys.stdin or not sys.stdin.isatty():
+            if not terminal or not sys.stdin or not sys.stdin.isatty():
                 raise
             with chat.lock:
                 # A poll can change worker connection status between interrupts.
@@ -306,10 +301,8 @@ def run_jobs(chat):
 
 
 def access_summary(chat):
-    lines = []
-    if not chat.port:
-        lines.append({"disabled": "File tools are read-only.", "always": "Approval required for each file.",
-                      "never": "Warning! Files can be written without approval."}[chat.info["policy"]])
+    lines = [{"disabled": "File tools are read-only.", "always": "Approval required for each file.",
+              "never": "Warning! Files can be written without approval."}[chat.info["policy"]]]
     if chat.host:
         lines.append("Migration dashboard.")
     commands = [f"Chat · {name} · {cmd['permission']}" for name, cmd in chat.info.get("chatCommands", {}).items()
@@ -323,28 +316,21 @@ def access_summary(chat):
 
 
 def serve(chat, *, launch=True, parallel=False):
-    with ExitStack() as stack:
-        # The launcher owns the migration host. Release the chat worker even if loading
-        # the browser assets or binding the listener fails.
-        if chat.remote and not chat.port:
-            stack.callback(chat.remote.close)
-        if chat.session:
-            stack.callback(chat.session.reset)
-        server = stack.enter_context(Server(chat, parallel=parallel))
+    with Server(chat, parallel=parallel) as server:
         # The main thread dispatches jobs while HTTP handlers deliver decisions and stops.
         listener = threading.Thread(target=server.serve_forever, args=(0.1,), daemon=True)
         listener.start()
         try:
-            if chat.session and chat.session.history:
+            if chat.session.history:
                 print("History enabled. Saving plaintext chat and tool results on disk.")
             print(f"Open {server.url}\n{access_summary(chat)}")
             if parallel:
-                print("Additional chats are read-only. Writes, review and migration run exclusively.")
+                print("Additional chats are read-only. Only read-only chat turns can run together.")
                 if server.registry.parallel_limit == 1:
                     print("The shared token limit keeps all jobs in a single queue.")
             if chat.info.get("demo"):
                 print("The demo workspace and its saved data are deleted on exit.")
-            elif not chat.port:
+            else:
                 print("Use Save in the browser to keep your chat before stopping the server.")
             print("Press Ctrl+C to exit.", flush=True)
             if launch:

@@ -1,9 +1,11 @@
 """Exercise chat and migration through one server and one approval queue."""
 
 import io
+import json
 import os
 import sys
 import tomllib
+import zipfile
 from concurrent.futures import Future
 from contextlib import redirect_stderr
 from dataclasses import replace
@@ -13,7 +15,6 @@ from test_browser import BrowserCase, Chat, Client, READ
 from port_case import command
 from mundane.browser import demo
 from mundane.browser.__main__ import main
-from mundane.browser.migrations import Dashboard
 from mundane.browser.server import access_summary
 from mundane.config import WorkerSettings
 from mundane.merge.host import CheckNotStarted
@@ -27,16 +28,32 @@ class IntegratedMigrationTests(BrowserCase):
     def test_launch_summary_separates_read_only_file_tools_from_merge_and_port(self):
         check = command(["example"], permission="allow")
         access = replace(self.chat.context, commands={"merge": {"suite": check}})
-        chat = Chat(self.chat.client, access)
+        host = LocalHost(access, {"build": command(["build"])})
+        chat = Chat(self.chat.client, access, enabled={"merge"}, migrations=(host,))
         self.addCleanup(chat.session.reset)
         summary = access_summary(chat)
         self.assertIn("File tools are read-only", summary)
         self.assertIn("Merge · suite · allow", summary)
         self.assertIn("outside file grants", summary)
-        chat.configure_migrations(LocalHost(access, {"build": command(["build"])}))
-        self.assertIn("Port · build · ask", access_summary(chat))
+        self.assertIn("Port · build · ask", summary)
 
-    def test_launch_modes_and_workspace_grants(self):
+    def test_browser_rejects_removed_migration_flags(self):
+        for flag in ("--port", "--with-port"):
+            with self.subTest(flag=flag), redirect_stderr(io.StringIO()) as errors:
+                with patch("mundane.browser.__main__.serve"), self.assertRaises(SystemExit) as stopped:
+                    main([flag])
+                self.assertEqual(stopped.exception.code, 2)
+                self.assertIn(f"unrecognized arguments: {flag}", errors.getvalue())
+
+    def test_migration_enabled_browser_requires_chat_model(self):
+        config = self.root / "config.toml"
+        config.write_text("[browser]\nport=true\n", encoding="utf-8")
+        with patch("mundane.browser.__main__.serve") as serve, redirect_stderr(io.StringIO()) as errors:
+            self.assertEqual(main(["--config", str(config), "--workspace", str(self.root)]), 1)
+        serve.assert_not_called()
+        self.assertIn("model.base_url", errors.getvalue())
+
+    def test_workflow_settings_and_workspace_grants(self):
         for directory in ("legacy", "target", "private"):
             (self.root / directory).mkdir()
         config = self.root / "config.toml"
@@ -45,29 +62,29 @@ class IntegratedMigrationTests(BrowserCase):
                           '[port]\nbaseline=["unit"]\n[commands.unit]\nargv=["example"]\n'
                           'description="Check the build."\nport="ask"\nmerge="allow"\n', encoding="utf-8")
         args = ["--config", str(config), "--workspace", str(self.root), "--no-open"]
-        with (patch("mundane.browser.__main__.serve"), redirect_stderr(io.StringIO()),
-              self.assertRaises(SystemExit)):
-            main(args + ["--port", "--with-port"])
 
-        def launch(*flags):
+        def launch():
             with patch("mundane.browser.__main__.serve") as serve, patch("tomllib.load", wraps=tomllib.load) as read:
-                self.assertEqual(main(args + list(flags)), 0)
+                self.assertEqual(main(args), 0)
                 read.assert_called_once()
             self.chat = self.server.chat = serve.call_args.args[0]
-            if self.chat.session:
-                self.addCleanup(self.chat.session.reset)
+            self.addCleanup(self.chat.session.reset)
             return self.request()
 
         chat = launch()
-        self.assertFalse(chat.get("withPort"))
-        self.assertEqual(chat["mergeCommands"], {"unit": "allow"})
+        self.assertFalse(chat["withPort"])
+        self.assertFalse(chat["withMerge"])
+        self.assertNotIn("mergeCommands", chat)
+        self.assertNotIn("commands", chat)
         self.assertNotIn("unit", chat["availableTools"])
         self.action("port", task="list", status=400)
-        self.assertTrue(launch("--port")["port"])
-        self.submit(status=400)
-        state = launch("--with-port")
-        self.assertFalse(state["port"])
+        with config.open("a", encoding="utf-8") as stream:
+            stream.write("[browser]\nmerge=true\nport=true\n")
+        state = launch()
         self.assertTrue(state["withPort"])
+        self.assertTrue(state["withMerge"])
+        self.assertFalse(state["withReview"])
+        self.assertNotIn("unit", state["availableTools"])
         self.assertEqual(state["commands"], {"unit": {"permission": "ask", "writes": False}})
         self.assertEqual(state["baseline"], ["unit"])
         self.assertEqual(state["mergeCommands"], {"unit": "allow"})
@@ -84,7 +101,7 @@ class IntegratedMigrationTests(BrowserCase):
 
     def test_combined_launch_checks_credentials_and_endpoints_before_workers(self):
         config = self.root / "config.toml"
-        settings = ('[worker]\ntype="ssh"\nhost="example"\nworkspace="/project"\n'
+        settings = ('[browser]\nport=true\n[worker]\ntype="ssh"\nhost="example"\nworkspace="/project"\n'
                     '[model]\nname="test"\nbase_url="https://example.invalid"\n')
         for extra, message in [
             ('api_key_env="BROWSER_KEY"\n', "Missing reasoning model key"),
@@ -96,12 +113,31 @@ class IntegratedMigrationTests(BrowserCase):
                   patch("mundane.remote_worker.open_channel", side_effect=AssertionError("worker opened")),
                   redirect_stderr(io.StringIO()) as errors):
                 config.write_text(settings + extra, encoding="utf-8")
-                self.assertEqual(main(["--worker", "--config", str(config), "--with-port", "--no-open"]), 1)
+                self.assertEqual(main(["--worker", "--config", str(config), "--no-open"]), 1)
                 self.assertIn(message, errors.getvalue())
 
+    def test_worker_startup_only_includes_enabled_workflows(self):
+        worker = f'[worker]\ntype="ssh"\nhost="fixture"\nworkspace={json.dumps(str(self.root), ensure_ascii=False)}\n'
+        command = [sys.executable, "-I", "-u", "-c", LAUNCHER]
+        for merge, port in ((False, False), (True, False), (False, True), (True, True)):
+            switches = ("merge=true\n" if merge else "") + ("port=true\n" if port else "")
+            config = self.provider.write_config(self.root, access=worker + "[browser]\n" + switches)
+            with (self.subTest(merge=merge, port=port), redirect_stderr(io.StringIO()) as errors,
+                  patch("mundane.remote_worker.ssh_command", return_value=command) as start,
+                  patch("mundane.browser.__main__.serve") as serve):
+                self.assertEqual(main(["--config", str(config), "--worker"]), 0, errors.getvalue())
+                chat = serve.call_args.args[0]
+                self.assertEqual(start.call_count, 2 if port else 1)
+                self.assertEqual(chat.remote.request.get("merge_commands"), {} if merge else None)
+                with zipfile.ZipFile(io.BytesIO(chat.remote.payload)) as archive:
+                    self.assertEqual("mundane/merge/host.py" in archive.namelist(), merge)
+                self.assertIsNone(chat.remote.channel)
+                if port:
+                    self.assertIsNone(chat.host.channel)
+
     def test_integrated_migration_ignores_chat_agent_settings(self):
-        config = self.provider.write_config(self.root)
-        args = ["--config", str(config), "--workspace", str(self.root), "--with-port"]
+        config = self.provider.write_config(self.root, access="[browser]\nport=true\n")
+        args = ["--config", str(config), "--workspace", str(self.root)]
         with patch("mundane.browser.__main__.serve") as serve:
             self.assertEqual(main([*args, "--agents"]), 0)
             chat, = serve.call_args.args
@@ -153,12 +189,12 @@ class IntegratedMigrationTests(BrowserCase):
         settings = replace(self.command_worker(), credentials=("TEST_LABEL",))
         secret = self.root.name
         with patch.dict(os.environ, TEST_LABEL=secret):
-            host = self.enterContext(connect(settings))
-            chat = Chat(self.chat.client, settings)
-            self.addCleanup(chat.remote.close)
-            self.addCleanup(chat.session.reset)
-            for page in (Dashboard(None, host), chat):
-                state = page.snapshot()
+            host = self.enterContext(connect(settings, model=self.chat.client.model))
+            for migrations in (None, (host,)):
+                chat = Chat(self.chat.client, settings, migrations=migrations)
+                self.addCleanup(chat.remote.close)
+                self.addCleanup(chat.session.reset)
+                state = chat.snapshot()
                 for key in ("workerSource", "workspace", "name"):
                     self.assertNotIn(secret, state[key])
 
@@ -266,7 +302,7 @@ class IntegratedMigrationTests(BrowserCase):
         settings.access["write_approval"] = "never"
         client = self.chat.client
         host = self.enterContext(connect(settings, model=client.model))
-        self.chat = self.server.chat = Chat(client, settings, migrations=(host,))
+        self.chat = self.server.chat = Chat(client, settings, enabled={"merge"}, migrations=(host,))
         self.addCleanup(self.chat.remote.close)
         self.addCleanup(self.chat.session.reset)
         channel = host.channel
@@ -303,11 +339,10 @@ class IntegratedMigrationTests(BrowserCase):
                                self.root / "config.toml", 0)
         command = [sys.executable, "-I", "-u", "-c", LAUNCHER]
         self.enterContext(patch("mundane.remote_worker.ssh_command", return_value=command))
-        self.chat = self.server.chat = Chat(self.chat.client, settings)
+        host = self.enterContext(connect(settings, model=self.chat.client.model))
+        self.chat = self.server.chat = Chat(self.chat.client, settings, migrations=(host,))
         self.addCleanup(self.chat.remote.close)
         self.addCleanup(self.chat.session.reset)
-        host = self.enterContext(connect(settings, model=self.chat.client.model))
-        self.chat.configure_migrations(host)
         host.close()
         self.assertEqual(self.request()["portConnection"], "Disconnected")
         self.provider.steps.extend([READ, {"echo": True}])

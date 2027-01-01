@@ -16,6 +16,7 @@ from scratch import scratch_workspace
 
 MODEL = '[model]\nname="test"\nbase_url="http://localhost/v1"\n'
 COMMAND = '[commands.suite]\ndescription="Run tests"\nargv=["tester"]\npermission="allow"\n'
+BROWSER = '\n[browser]\nmerge=true\nport=true\n'
 
 
 class ProjectCommands(unittest.TestCase):
@@ -27,10 +28,9 @@ class ProjectCommands(unittest.TestCase):
         self.warnings = []
 
     def settings(self, text, *options, mode="browser"):
-        self.path.write_text(MODEL + text)
+        self.path.write_text(MODEL + text + (BROWSER if mode == "browser" else ""))
         if mode == "browser":
             args = parse_args(["chat", "--config", str(self.path), *options])
-            args.with_port = True
             return load_browser(args, warn=self.warnings.append)[1].commands
         args = parse_args([mode, "--config", str(self.path), *options])
         return load(args, warn=self.warnings.append)[1].commands
@@ -126,15 +126,64 @@ description="Never exposed"
                 self.settings(f"[port]\nbaseline={json.dumps(names)}\n" + COMMAND + extra, mode="port")
 
     def test_browser_uses_one_snapshot(self):
-        self.path.write_text(MODEL + COMMAND + 'chat="deny"\n[port]\nbaseline=["suite"]\n')
+        self.path.write_text(MODEL + COMMAND + 'chat="deny"\n[port]\nbaseline=["suite"]\n' + BROWSER)
         args = parse_args(["chat", "--config", str(self.path)])
-        args.with_port = True
         with patch("mundane.config.tomllib.load", wraps=tomllib.load) as read:
-            _, settings, _, port = load_browser(args)
+            _, settings, _, port, enabled = load_browser(args)
             read.assert_called_once()
+        self.assertEqual(enabled, {"merge", "port"})
         self.assertFalse(settings.commands["chat"])
         self.assertEqual(list(settings.commands["port"]), ["suite"])
         self.assertEqual(port, {"baseline": ["suite"]})
+
+    def test_browser_defaults_to_chat_even_with_other_workflows_configured(self):
+        self.path.write_text(MODEL + COMMAND + '[port]\nbaseline=["missing"]\n')
+        args = parse_args(["chat", "--config", str(self.path)])
+        _, settings, _, port, enabled = load_browser(args, warn=self.warnings.append)
+        self.assertFalse(enabled)
+        self.assertIsNone(port)
+        self.assertEqual(list(settings.commands), ["chat"])
+        self.assertIn("suite", settings.commands["chat"])
+        self.assertFalse(self.warnings)
+
+    def test_browser_switches_are_strict_and_do_not_affect_terminal_chat(self):
+        args = parse_args(["chat", "--config", str(self.path)])
+        for text in ("browser=true", "[browser]\nreviews=true", "[browser]\nmerge=1",
+                     "[browser]\nport=[]", '[browser]\nreview="false"'):
+            with self.subTest(text=text):
+                self.path.write_text(text + "\n" + MODEL)
+                with self.assertRaisesRegex(ValueError, "browser"):
+                    load_browser(args)
+                load(args, warn=self.warnings.append)
+        self.assertFalse(self.warnings)
+
+    def test_browser_project_overrides_apply_before_reviewer_validation(self):
+        home = Path.home() / ".mundane/config.toml"
+        project = self.root / ".mundane/config.toml"
+        home.parent.mkdir()
+        project.parent.mkdir()
+        reviewer = '[port.review_model]\nbase_url="https://old"\napi_key_env="KEY"\n'
+        home.write_text(MODEL + BROWSER + reviewer)
+        override = '[port.review_model]\nbase_url="https://new"\n[browser]\nmerge=false\nreview=true\n'
+        project.write_text(override + "port=false\n")
+        args = parse_args(["chat"])
+        with patch("mundane.config.tomllib.load", wraps=tomllib.load) as read:
+            _, settings, _, port, enabled = load_browser(args, warn=self.warnings.append)
+        self.assertEqual(read.call_count, 2)
+        self.assertEqual(enabled, {"review"})
+        self.assertIsNone(port)
+        self.assertIn("KEY", settings.credentials)
+        self.assertFalse(self.warnings)
+        project.write_text(override + 'port="false"\n')
+        with self.assertRaisesRegex(ValueError, r"browser\.port must be a boolean"):
+            load_browser(args)
+        project.write_text(override)
+        with self.assertRaisesRegex(ValueError, "api_key_env"):
+            load_browser(args)
+        home.write_text(MODEL + "[browser]\nport=false\n" + reviewer)
+        project.write_text(override + "port=true\n")
+        with self.assertRaisesRegex(ValueError, "api_key_env"):
+            load_browser(args)
 
     def test_legacy_settings_have_a_migration_hint(self):
         for table in ("[worker.execution]", "[port.commands]", '[port]\nexecution_approval="never"'):
@@ -144,10 +193,9 @@ description="Never exposed"
     def test_browser_without_port_explains_unavailable_merge_checks(self):
         child = self.root / "other"
         child.mkdir()
-        self.path.write_text(MODEL + COMMAND + 'chat="deny"\n')
+        self.path.write_text(MODEL + COMMAND + 'chat="deny"\n[browser]\nmerge=true\n')
         args = parse_args(["chat", "--config", str(self.path), "--workspace", str(child)])
-        args.with_port = False
-        _, settings, _, port = load_browser(args, warn=self.warnings.append)
+        _, settings, _, port, _ = load_browser(args, warn=self.warnings.append)
         self.assertIsNone(port)
         self.assertFalse(settings.commands["merge"])
         self.assertIn("merge command suite unavailable", str(self.warnings))
@@ -156,16 +204,15 @@ description="Never exposed"
     def test_discovery_without_a_baseline_does_not_block_port(self):
         path = self.root / ".mundane/config.toml"
         path.parent.mkdir()
-        path.write_text(MODEL + COMMAND.replace('permission="allow"', 'chat="ask"'))
+        path.write_text(MODEL + COMMAND.replace('permission="allow"', 'chat="ask"') + BROWSER)
         _, settings, _ = load(parse_args(["port"]), warn=self.warnings.append)
         self.assertFalse(settings.commands)
         args = parse_args(["chat"])
-        args.with_port = True
-        _, settings, _, port = load_browser(args, warn=self.warnings.append)
+        _, settings, _, port, _ = load_browser(args, warn=self.warnings.append)
         self.assertFalse(settings.commands)
         self.assertEqual(port, {})
         self.assertEqual(len(self.warnings), 2)
-        path.write_text(MODEL + '[port]\nbaseline=["suite"]\n' + COMMAND)
+        path.write_text(MODEL + '[port]\nbaseline=["suite"]\n' + COMMAND + BROWSER)
         with self.assertRaisesRegex(ValueError, "--config"):
             load_browser(args)
 

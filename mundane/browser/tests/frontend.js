@@ -143,6 +143,56 @@ async function commandApprovals() {
   showProposal(null);
 }
 
+// Start the real app in a fresh document for each configuration. The frames
+// share sessionStorage with this tab, just like reloading a saved page.
+async function navigation(state) {
+  const markup = document.documentElement.cloneNode(true);
+  markup.querySelector("script").remove();
+  const off = {withReview: false, withMerge: false, withPort: false};
+  for (const [page, flags, secondary] of [
+    ["chat", {}], ["review", {withReview: true}], ["merge", {withMerge: true}],
+    ["port", {withPort: true}], ["review", {withReview: true}, true]
+  ]) {
+    const frame = document.createElement("iframe");
+    frame.hidden = true;
+    frame.srcdoc = markup.outerHTML;
+    const loaded = new Promise(resolve => { frame.onload = resolve; });
+    document.body.append(frame);
+    await loaded;
+    const doc = frame.contentDocument;
+    const find = selector => doc.querySelector(selector);
+    const primary = {...state, ...off, ...flags, chatId: "first", primaryChat: true, count: 0, start: 0};
+    const other = {...primary, ...off, chatId: "second", primaryChat: false};
+    sessionStorage.setItem("chat", secondary ? "second" : "first");
+    sessionStorage.setItem("page", secondary || page === "chat" ? "review" : "chat");
+    frame.contentWindow.fetch = async (url, options) => Response.json(url === "/api/chats" ?
+      {...off, ...flags, primary: "first", chats: [{id: "first"}, {id: "second"}], limit: 2} :
+      options.headers["X-Mundane-Chat"] === "second" ? other : primary);
+    const script = doc.createElement("script");
+    script.type = "module";
+    script.src = "/app.js";
+    doc.head.append(script);
+    await until(() => !find("form textarea").disabled && find("#chatTab").getAttribute("aria-pressed") === "true");
+    const tabs = [...doc.querySelectorAll("#switch button:not([hidden])")].map(button => button.id);
+    check(find("#switch").hidden === (page === "chat") && !find("#layout").hidden &&
+      tabs.join() === (page === "chat" ? "chatTab" : "chatTab," + page + "Tab"),
+      (secondary ? "Reloaded secondary chat" : "Chat") + " shows only configured navigation for " + page);
+    if (page === "chat" || secondary) {
+      check(!find("#compare").onclick && !find("#compareHelp").textContent && !find("#reloadPorts").onclick &&
+        !find("#mergeScope").textContent && sessionStorage.getItem("page") === "chat",
+        "A stale page cannot initialize unavailable workflows");
+    }
+    if (page !== "chat") {
+      find("#" + page + "Tab").click();
+      await until(() => !find("#" + page).hidden && !find("#chatTab").disabled);
+      check(find("#layout").hidden && sessionStorage.getItem("chat") === "first", page + " opens on the primary chat");
+    }
+    frame.remove();
+  }
+  sessionStorage.removeItem("chat");
+  sessionStorage.removeItem("page");
+}
+
 async function sessions() {
   const state = {
     name: "Fixture", workspace: ".", roots: ["."], writable: [], policy: "disabled",
@@ -155,10 +205,11 @@ async function sessions() {
     unavailableCommands: {compile: "Select the trusted workspace."},
     services: {jira: {tools: [], status: "unchecked"}, gitlab: {tools: [], status: "missing"}},
     sessions: [], model: "Offline", defaultModel: "Offline", primaryRevision: 0,
-    withPort: true, withMerge: true, commands: {build: {permission: "ask"}}, baseline: ["build"], migrations: [],
+    withReview: true, withPort: true, withMerge: true, commands: {build: {permission: "ask"}}, baseline: ["build"], migrations: [],
     translator: "Helper", defaultTranslator: "Helper", delegated: true, canDelegate: true, window: 1000, used: 0,
     revision: 0, conversation: 0, turns: [], pageSize: 24, activity: null
   };
+  await navigation(state);
   function switchChat() {
     state.conversation = ++state.revision;
     state.turns = [];
@@ -837,7 +888,7 @@ async function liveChats(main, input, pasteImage) {
   const original = window.fetch;
   Object.assign(main, {chatId: "first", primaryChat: true, selected: null, result: null, revision: main.revision + 1,
     demo: true, tools: ["read_file", "edit_file", "write_file"]});
-  const other = {...main, chatId: "second", primaryChat: false, withPort: false, model: "Other model",
+  const other = {...main, chatId: "second", primaryChat: false, withReview: false, withMerge: false, withPort: false, model: "Other model",
     revision: 0, turns: [{question: "Other question", answer: "Another answer", writes: []}]};
   const chats = [main];
   let stopped, mode = "queue", parallelLimit = 1;
@@ -852,7 +903,7 @@ async function liveChats(main, input, pasteImage) {
         else if (action === "close" && id === other.chatId) chats.pop();
         return Response.json({id: other.chatId});
       }
-      return Response.json({primary: main.chatId, limit: 3, withPort: true, mode, parallelLimit,
+      return Response.json({primary: main.chatId, limit: 3, withReview: true, withMerge: true, withPort: true, mode, parallelLimit,
         chats: chats.map(item => ({id: item.chatId, name: item.chatId, selected: item.selected, count: item.turns.length,
           readonly: item === other, status: item.active?.queued ? "queued" : item.active ? "running" : "idle",
           position: item.active?.position, pendingInput: Boolean(item.pendingInput)}))});
@@ -891,17 +942,29 @@ async function liveChats(main, input, pasteImage) {
   main.selected = null;
   check(!input.value && !$("#pending") && $("#model").textContent.includes("Other model") &&
     $("#transcript").textContent.includes("Another answer"), "New chat opens independently while the first chat runs");
-  other.active = {...pending, id: 43, question: "Waiting my turn", queued: true, position: 1};
-  other.revision++;
-  await until(() => $("#pending") && !$("#backgroundJob").hidden);
-  check($("#pending").textContent.includes("Queued") && $("#jobStatus").textContent.includes("position 1") &&
-    $("#stopChat").title.includes("Cancel queued"), "A waiting chat shows its place and cancellation action");
-  $("#stopJob").click();
-  await until(() => stopped === "second" && !$("#pending") && !$("#newChat").disabled);
-  check(main.active === pending, "Cancelling the queue entry leaves the running chat alone");
-  stopped = null;
+  for (const [id, button] of [[43, $("#stopJob")], [44, $("#stopChat")]]) {
+    other.active = {...pending, id, question: "Waiting my turn", queued: true, position: 1};
+    other.revision++;
+    await until(() => $("#pending") && !$("#backgroundJob").hidden);
+    check($("#pending").textContent.includes("Queued") && $("#jobStatus").textContent.includes("position 1") &&
+      $("#stopChat").title.includes("Cancel queued"), "A waiting chat shows its place and cancellation action");
+    button.focus();
+    check(document.activeElement === button, button.id + " accepts keyboard focus");
+    button.click();
+    await until(() => stopped === "second" && !$("#pending") && !$("#newChat").disabled);
+    check(document.activeElement === input, button.id + " returns focus to the composer after queue cancellation");
+    check(main.active === pending, "Cancelling the queue entry leaves the running chat alone");
+    stopped = null;
+  }
   input.value = "Other draft";
   input.dispatchEvent(new Event("input"));
+  $("#reviewTab").click();
+  await until(() => !$("#review").hidden && !$("#chatTab").disabled);
+  check($("#scope").textContent.endsWith(" · " + main.model) && input.value === "Chat draft",
+    "Review uses the primary model and leaves the secondary draft in its chat");
+  $("#chatTab").click();
+  await until(() => !$("#layout").hidden && !$("#newChat").disabled);
+  check(input.value === "Other draft", "Returning from review restores the originating secondary chat and its draft");
   $("#liveList [data-chat=first]").click();
   await until(() => $("#pending") && !$("#send").disabled);
   check(input.value === "Chat draft" && !$("#transcript").textContent.includes("Another answer"),
@@ -2104,6 +2167,7 @@ function actionCoverage() {
 // Hold on to the original page elements. Checking isConnected tells us whether a refresh
 // kept the same expanded controls or replaced them with new ones.
 function migration() {
+  $("#portTab").click();
   const active = {id: 1, events: [{text: "Starting"}]};
   const data = {workspace: ".", commands: {unit: {permission: "ask"}, lint: {permission: "allow"}},
     baseline: ["lint", "unit"], migrations: [], active, model: "Fixture"};
@@ -2569,6 +2633,7 @@ function workflowCancellation() {
     ["port", "#pausePort", portPage, portControls]
   ];
   for (const [action, selector, page, controls] of screens) {
+    $("#" + action + "Tab").click();
     const button = $(selector);
     const sent = [];
     const submit = (path, body) => sent.push({path, id: body.id});

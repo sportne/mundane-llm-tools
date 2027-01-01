@@ -92,8 +92,15 @@ ignores edits you made in chat until you commit them.
 
 ## Analyze a merge or transfer changes
 
-Start with branches available in the remote repository. Open the plan in
-the browser using the same configuration.
+Start with branches available in the remote repository. To open the plan in
+the local browser, add this section to the same `../remote.toml` file.
+
+```toml
+[browser]
+merge = true
+```
+
+Run both commands locally. The worker runs Git on the remote host.
 
 ```sh
 python -m mundane merge --worker --config ../remote.toml --branches main HEAD

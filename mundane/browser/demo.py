@@ -342,12 +342,9 @@ def main():
     parser.add_argument("--no-open", action="store_true")
     parser.add_argument("--parallel-chats", action="store_true",
                         help="Allow two local read-only chats at once. Additional chats cannot edit files.")
-    parser.add_argument("--port", action="store_true", help="Open only the disposable migration dashboard")
     parser.add_argument("--history", action="store_true", help="Demonstrate automatic recording")
     parser.add_argument("--verbose", action="store_true", help="Print queue, action, model and tool timings to stderr")
     args = parser.parse_args()
-    if args.parallel_chats and args.port:
-        parser.error("--parallel-chats requires chat without standalone --port")
     # Only this walkthrough needs the checkout's disposable workspace helper.
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests"))
     from scratch import scratch_workspace
@@ -357,8 +354,8 @@ def main():
     with scratch_workspace() as root:
         from ..port.host import LocalHost
         from ..port import store
-        from .migrations import Dashboard, details
-        project = root if args.port else root / "inventory"
+        from .migrations import details
+        project = root / "inventory"
         source = project / "legacy"
         source.mkdir(parents=True)
         target = project / "target"
@@ -368,26 +365,22 @@ def main():
         (source / "test_stock.py").write_text(
             "from stock import can_fulfill\n\nassert can_fulfill(5, 5)\n", encoding="utf-8")
         client = DemoClient(Model("http://127.0.0.1", "Scripted demo"))
-        access = Access(project, (project,), (target if args.port else project,), root / "demo.toml",
-                        history_days=30 if args.history and not args.port else 0)
+        access = Access(project, (project,), (project,), root / "demo.toml", history_days=30 if args.history else 0)
         host = LocalHost(access, {})
         with store.create(host, "Inventory", "legacy", "target") as record:
             record.state["objective"] = "Port the inventory check from Python to JavaScript."
             record.save()
             sample = details(record)
-        if args.port:
-            chat = Dashboard(client, host)
-        else:
-            # Chat edits a separate copy so it cannot change the scripted migration's source.
-            for name in ("stock.py", "test_stock.py"):
-                (project / name).write_bytes((source / name).read_bytes())
-            has_git = repository(project)
-            seed(access)
-            from ..tools.jira import TOOLS
-            jira = DemoJira()
-            chat = Chat(client, access, extra_tools=[tool(jira) for tool in TOOLS], migrations=(host,))
-            chat.info.update(simulated=True, demoGit=has_git)
-        chat.info.update(demo=True, migration=sample)
+        # Chat edits a separate copy so it cannot change the scripted migration's source.
+        for name in ("stock.py", "test_stock.py"):
+            (project / name).write_bytes((source / name).read_bytes())
+        has_git = repository(project)
+        seed(access)
+        from ..tools.jira import TOOLS
+        jira = DemoJira()
+        enabled = {"merge", "review"} if has_git else {"merge"}
+        chat = Chat(client, access, extra_tools=[tool(jira) for tool in TOOLS], migrations=(host,), enabled=enabled)
+        chat.info.update(demo=True, migration=sample, simulated=True, demoGit=has_git)
         chat.diagnostics.verbose = args.verbose
         try:
             serve(chat, launch=not args.no_open, parallel=args.parallel_chats)

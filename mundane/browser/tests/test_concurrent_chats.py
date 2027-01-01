@@ -28,9 +28,11 @@ from mundane.tools.jira import TOOLS
 
 
 class ConcurrentChats(BrowserCase):
+    workflows = ("review",)
+
     def configure(self, *, migrations=None, **settings):
         access = replace(self.chat.context, **settings)
-        self.chat = self.server.chat = Chat(self.chat.client, access, migrations=migrations)
+        self.chat = self.server.chat = Chat(self.chat.client, access, migrations=migrations, enabled=self.workflows)
         self.addCleanup(self.chat.session.reset)
 
     def on(self, live, path="/api/state", body=None, *, status=200, **headers):
@@ -67,8 +69,9 @@ class ConcurrentChats(BrowserCase):
         self.assertEqual(len(log.getvalue().splitlines()), 1)
 
     def test_local_launch_explains_unused_ssh_across_chats_without_contacting_it(self):
-        config = self.provider.write_config(self.root, access='[worker]\ntype="ssh"\nhost="box"\nworkspace="/remote"')
-        args = ["--config", str(config), "--workspace", str(self.root), "--with-port", "--no-open"]
+        config = self.provider.write_config(self.root, access='[browser]\nport=true\n'
+                                            '[worker]\ntype="ssh"\nhost="box"\nworkspace="/remote"')
+        args = ["--config", str(config), "--workspace", str(self.root), "--no-open"]
         with (redirect_stderr(io.StringIO()) as log, patch("mundane.remote_worker.Worker") as worker,
               patch("mundane.browser.__main__.serve") as serve):
             self.assertEqual(main(args), 0)
@@ -142,6 +145,7 @@ class ConcurrentChats(BrowserCase):
         self.addCleanup(self.chat.remote.close)
         self.addCleanup(self.chat.session.reset)
         self.assertEqual(self.request("/api/chats")["limit"], 1)
+        self.assertNotIn("merge_commands", self.chat.remote.request)
         self.request("/api/chats", {"action": "open"}, status=409)
         self.assertEqual(self.request()["connection"], "Connected")
 
@@ -506,7 +510,7 @@ class ConcurrentChats(BrowserCase):
                          history_days=14 if history else 0)
         model = replace(self.chat.client.model, tokens_per_minute=limit)
         migrations = (LocalHost(access, {}),) if port else None
-        self.chat = Chat(Client(model), access, migrations=migrations)
+        self.chat = Chat(Client(model), access, migrations=migrations, enabled=self.workflows)
         self.server = self.enterContext(Server(self.chat, parallel=True))
         thread = threading.Thread(target=self.server.serve_forever, args=(0.01,))
         thread.start()
@@ -553,10 +557,9 @@ class ConcurrentChats(BrowserCase):
             self.assertFalse(serve.call_args.kwargs.get("parallel"))
             self.assertEqual(main(args + ["--parallel-chats"]), 0)
             self.assertTrue(serve.call_args.kwargs["parallel"])
-            for other in ("--worker", "--port"):
-                with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
-                    main(args + ["--parallel-chats", other])
-                self.assertEqual(error.exception.code, 2)
+            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                main(args + ["--parallel-chats", "--worker"])
+            self.assertEqual(error.exception.code, 2)
             self.assertEqual(serve.call_count, 2)
 
     def test_parallel_reads_overlap_and_cancellation_is_local(self):

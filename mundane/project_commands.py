@@ -73,7 +73,7 @@ def catalog(table, secrets):
 
 def configure(args, data, settings, workflows, secrets, warn):
     table = data.get("commands", {})
-    port = data.get("port", {})
+    port = data.get("port", {}) if "port" in workflows else {}
     baseline = port.get("baseline", []) if isinstance(port, dict) else []
     if not table and isinstance(table, dict) and baseline == []:
         return settings

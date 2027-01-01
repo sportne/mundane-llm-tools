@@ -109,6 +109,8 @@ def run(args):
             label = "SSH"
         check(f"{label} workspace", workspace_check, args, data, path, base, defaults)
     if args.all:
+        if "browser" in data:
+            check("Browser", settings_check, config.browser_settings, data["browser"])
         if "history" in data:
             check("History", settings_check, config.history_days, data["history"])
         if "agents" in data:

@@ -7,7 +7,7 @@ import time
 from contextlib import contextmanager
 
 from .. import interaction
-from ..diagnostics import Diagnostics, redact
+from ..diagnostics import redact
 from ..message_times import now_ms
 from ..tokens import estimate
 from ..workspace import WorkspaceError
@@ -26,11 +26,10 @@ class Operations:
     remote = None
     session = None
     registry = None
-    port = False
 
     def __init__(self, client):
         self.client = client
-        self.diagnostics = client.diagnostics if client else Diagnostics()
+        self.diagnostics = client.diagnostics
         self.diagnostics.role_labels = True
         self.credentials = self.diagnostics.secrets
         self.lock = threading.Condition()

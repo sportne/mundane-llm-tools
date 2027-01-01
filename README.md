@@ -8,15 +8,17 @@ commit review, Git on the workspace host must support [`--attr-source`](docs/too
 
 ## Quick start
 
-For [browser chat, edit approvals, commit review, Merge and migrations](mundane/browser/README.md),
-run `python -m mundane.browser.demo` for a scripted offline walkthrough
-or `python -m mundane.browser --config config.example.toml --model MODEL_ID`
-with a local model. The example config is read-only. The terminal commands
-work without `mundane/browser/`. Choose **Commit review** to compare
-two committed snapshots. Add `--worker` for a configured remote workspace.
-Try **Migration** in the demo. Add `--with-port` to the browser command
-for a trusted project or use `--port` for the standalone dashboard.
-Configured migration commands can run project code.
+Run `python -m mundane.browser.demo` for a scripted offline
+[browser walkthrough](mundane/browser/README.md). Try Chat, Merge and
+Migration, plus Commit review when the demo Git repository is available.
+
+With a local model, run
+`python -m mundane.browser --config config.example.toml --model MODEL_ID`.
+The example grants read-only access. **The browser starts with Chat only.**
+To add workflows, set `review = true`, `merge = true` or `port = true` under
+[`[browser]`](docs/configuration.md#browser-workflows) in your active config
+and restart. Configured checks can run project code. The terminal commands
+work independently of these settings and without `mundane/browser/`.
 
 In the local browser, **New chat** opens an independent conversation.
 Ask another question while a reply is pending. Jobs run in order by

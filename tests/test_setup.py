@@ -1,6 +1,7 @@
 """Offline setup diagnostics exercise only explicitly selected targets."""
 
 import io
+import json
 import os
 import subprocess
 import sys
@@ -10,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from mundane.__main__ import main, parse_args
-from mundane.config import load
+from mundane.config import load, load_browser
 from mundane.tools.git import git_environment
 from mundane.worker_transport import LAUNCHER
 from mundane.tools.remote import Service
@@ -155,6 +156,29 @@ class SetupTests(unittest.TestCase):
             self.assertIn("OK Model", result)
             self.assertNotIn("private-model", result)
 
+    def test_doctor_all_validates_browser_switches(self):
+        with patch("mundane.checks.doctor", return_value="Ready"):
+            config = MODEL + "[browser]\nreview=true\n"
+            self.assertIn("OK Browser", self.doctor(config, "--all"))
+            result = self.doctor(config + 'port="false"', "--all", expected=1)
+            self.assertIn("FAIL Browser", result)
+            self.assertIn("browser.port", result)
+            self.assertIn("OK Model", result)
+
+    def test_browser_and_doctor_validate_the_overridden_table(self):
+        home = self.root / "home"
+        (home / ".mundane").mkdir(parents=True)
+        (home / ".mundane/config.toml").write_text("browser=false\n" + MODEL)
+        (self.root / ".mundane").mkdir()
+        (self.root / ".mundane/config.toml").write_text("[browser]\nmerge=true\n")
+        with (chdir(self.root), patch.object(Path, "home", return_value=home),
+              patch("mundane.checks.doctor", return_value="Ready"), redirect_stdout(io.StringIO()) as out):
+            self.assertEqual(main(["doctor", "--all"]), 0)
+            self.assertIn("OK Browser", out.getvalue())
+            _, _, _, port, enabled = load_browser(parse_args(["chat"]))
+        self.assertEqual(enabled, {"merge"})
+        self.assertIsNone(port)
+
     def test_invalid_history_does_not_skip_workspace(self):
         result = self.doctor("[history]\nretention_days=0", "--all", "--workspace", str(self.root), expected=1)
         self.assertIn("OK Local workspace", result)
@@ -197,7 +221,7 @@ class SetupTests(unittest.TestCase):
 
     def test_command_policy_is_independent_of_file_grants(self):
         config = ('[access]\nwrite_approval="disabled"\n[worker]\ntype="ssh"\nhost="example"\n'
-                  f'workspace={self.root.as_posix()!r}\n'
+                  f'workspace={json.dumps(str(self.root), ensure_ascii=False)}\n'
                   '[commands.probe]\nargv=["unused"]\ndescription="Probe build"\n')
         command = [sys.executable, "-I", "-u", "-c", LAUNCHER]
         with (patch("mundane.remote_worker.ssh_command", return_value=command),
@@ -249,7 +273,8 @@ class SetupTests(unittest.TestCase):
         self.assertIn("OK jira", result)
 
     def test_all_selects_configured_ssh_and_continues_if_model_missing(self):
-        config = f'[worker]\ntype="ssh"\nhost="example"\nworkspace="{self.root.as_posix()}"\n' + JIRA
+        config = ('[worker]\ntype="ssh"\nhost="example"\n'
+                  f'workspace={json.dumps(str(self.root), ensure_ascii=False)}\n' + JIRA)
         command = [sys.executable, "-I", "-u", "-c", LAUNCHER]
         with (patch("mundane.remote_worker.ssh_command", return_value=command),
               patch.object(Service, "_request", return_value={"accountId": "7"})):

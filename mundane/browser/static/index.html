@@ -65,11 +65,11 @@
     <img src="/mark.svg" alt="" width="32"><strong>Mundane</strong>
     <span class="slash">/</span>
     <svg><use href="#folder"/></svg><span id="workspace">Workspace</span>
-    <div id="switch" hidden>
-      <button id="chatTab"><svg><use href="#chat"/></svg>Chat</button>
-      <button id="reviewTab"><svg><use href="#branch"/></svg>Commit review</button>
-      <button id="mergeTab" hidden><svg><use href="#join"/></svg>Merge</button>
-      <button id="portTab" hidden><svg><use href="#map"/></svg>Migration</button>
+    <div id="switch" role="group" aria-label="Workspace views" hidden>
+      <button id="chatTab" aria-controls="layout"><svg><use href="#chat"/></svg>Chat</button>
+      <button id="reviewTab" aria-controls="review" hidden><svg><use href="#branch"/></svg>Commit review</button>
+      <button id="mergeTab" aria-controls="merge" hidden><svg><use href="#join"/></svg>Merge</button>
+      <button id="portTab" aria-controls="port" hidden><svg><use href="#map"/></svg>Migration</button>
     </div>
     <span id="remote" hidden></span>
     <span class="badge"><svg><use href="#lock"/></svg><span id="policy">Connecting</span></span>
@@ -274,7 +274,6 @@
       </section>
     </div>
   </section>
-  <!-- The migration dashboard works on its own or alongside chat and review. -->
   <section class="work" id="port" aria-label="Migration dashboard" hidden>
     <div class="rail">
       <h2><svg><use href="#map"/></svg>Migrations<button id="reloadPorts" aria-label="Refresh migrations"><svg><use href="#refresh"/></svg></button></h2>

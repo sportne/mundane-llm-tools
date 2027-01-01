@@ -15,7 +15,7 @@ class Registry:
         self.root = root
         self.lock = root.lock
         self.chats = {}
-        self.limit = 1 if root.port or root.remote or root.info.get("host") else 8
+        self.limit = 1 if root.remote or root.info.get("host") else 8
         if parallel and self.limit == 1:
             raise ValueError("Parallel chats require a local chat workspace.")
         self.parallel = parallel
@@ -63,15 +63,15 @@ class Registry:
                     else:
                         status = "stopping" if owner.stop.is_set() else "waiting" if owner.pending else "running"
                 rows.append(dict(id=key, name=name, selected=selected, dirty=owner.info.get("dirty", False),
-                                 pendingInput=not owner.port and owner.inputs.pending is not None,
-                                 readonly=owner.port or not any(tool.writes for tool in owner.tools.values()),
+                                 pendingInput=owner.inputs.pending is not None,
+                                 readonly=not any(tool.writes for tool in owner.tools.values()),
                                  revision=owner.revision, status=status, action=owner.active and owner.active["action"],
                                  position=owner.active and owner.active["position"],
-                                 count=len(getattr(owner, "turns", ())), conversation=getattr(owner, "switched", 0)))
+                                 count=len(owner.turns), conversation=owner.switched))
             mode = "parallel" if self.parallel else "queue" if self.limit > 1 else "serial"
             return dict(primary=self.primary, chats=rows, limit=self.limit, mode=mode,
-                        parallelLimit=self.parallel_limit, withPort=self.root.info.get("withPort", False),
-                        withMerge=self.root.info.get("withMerge", False))
+                        parallelLimit=self.parallel_limit, withReview=self.root.info["withReview"],
+                        withMerge=self.root.info["withMerge"], withPort=self.root.info["withPort"])
 
     def change(self, owner, data):
         action = data.get("action")
@@ -259,6 +259,5 @@ class Registry:
         with self.lock:
             self.lock.wait_for(lambda: not self.running and not self.opening and not self.inspecting)
             for owner in self.chats.values():
-                if owner.session:
-                    owner.session.reset()
+                owner.session.reset()
                 owner.active = None

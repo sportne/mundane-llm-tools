@@ -1,8 +1,8 @@
 # Defect history
 
 [Open the register](defect-history.csv) to filter by system, cause, effect or commit.
-The CSV is the running record. It covers D001–D266. Earlier history was
-added last, so sort on `fixed_on` for dates and keep the IDs stable.
+The CSV is the running record. It covers D001–D268. Sort on `fixed_on` for
+dates and keep the IDs stable. The historical analysis below covers D001–D266.
 
 ## Repository lifetime • December 19, 2026 through January 1, 2027
 

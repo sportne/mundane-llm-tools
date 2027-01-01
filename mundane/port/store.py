@@ -23,7 +23,7 @@ def location(access, name):
     if not (isinstance(name, str) and 1 <= len(name) <= 64 and name.isprintable() and name == name.strip()):
         raise ValueError("Use a migration name of 1 to 64 printable characters without surrounding spaces.")
     # Never interpolate user-provided names into storage paths.
-    key = json.dumps([access.ssh_host, str(access.workspace), name]).encode()
+    key = json.dumps([access.worker_identity, str(access.workspace), name]).encode()
     return access.session_dir / "ports" / hashlib.sha256(key).hexdigest()
 
 
@@ -39,7 +39,7 @@ def lock(directory, *, create):
 
 
 def check_location(access, source, target):
-    if not access.ssh_host and (within(access.session_dir, source) or within(access.session_dir, target)):
+    if not access.worker_identity and (within(access.session_dir, source) or within(access.session_dir, target)):
         raise ValueError("Use a configuration file outside both projects for migration storage.")
 
 
@@ -105,7 +105,7 @@ class Migration:
         access = self.workspace.access
         record = {
             "version": 2, "name": self.name, "workspace": str(access.workspace),
-            "host": access.ssh_host, "source": str(self.source), "target": str(self.target),
+            "host": access.worker_identity, "source": str(self.source), "target": str(self.target),
             "readable": [str(root) for root in access.readable],
             "status": status, "operation": operation, "outcome": outcome,
             "state": self.state, "updated": time.time(),
@@ -191,7 +191,7 @@ def read_record(path, host, name, writer):
     session_store.check_file(path)
     data = json.loads(path.read_text(encoding="utf-8"))
     if (type(data["version"]) is not int or data["version"] not in (1, 2) or data["name"] != name
-            or data["workspace"] != str(access.workspace) or data["host"] != access.ssh_host):
+            or data["workspace"] != str(access.workspace) or data["host"] != access.worker_identity):
         raise ValueError("Incompatible migration.")
     source, target, workspace = host.prepare(data["source"], data["target"])
     if str(source) != data["source"] or str(target) != data["target"]:

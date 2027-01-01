@@ -1,3 +1,4 @@
+import { commandAccess } from "./approval.js";
 import { element } from "./format.js";
 import { guardAction, queueLabel } from "./live.js";
 
@@ -74,7 +75,9 @@ function draw() {
       const label = element("label");
       label.append(toggle, element("code", name));
       const description = element("span", state.descriptions[name]);
-      if (state.writeTools?.includes(name)) description.append(element("small", "Can write files"));
+      if (name === "run_command") description.append(element("small",
+        state.configuredCommandPolicy === "never" ? "Runs without approval" : "Asks before each command"));
+      else if (state.writeTools?.includes(name)) description.append(element("small", "Can write files"));
       row.append(label, description);
       section.append(row);
     }
@@ -84,7 +87,8 @@ function draw() {
     group(names[key] + (state.simulated ? " · simulated" : ""), service.tools, key, service);
   }
   const agents = available.filter(t => ["spawn_agent", "followup_agent", "list_agents", "close_agent"].includes(t));
-  group(state.host ? "SSH workspace" : "Workspace", available.filter(t => !remote.has(t) && !agents.includes(t) && t !== "search_history"));
+  group(state.workerSource ? "Worker workspace" : state.host ? "SSH workspace" : "Workspace",
+    available.filter(t => !remote.has(t) && !agents.includes(t) && t !== "search_history"));
   if (agents.length) group("Agents", agents);
   if (available.includes("search_history")) group("Session history", ["search_history"]);
   if (!groups.childElementCount) groups.append(element("p", "No tools match your filter."));
@@ -101,16 +105,22 @@ function visibleTools() {
 
 function change(targets, enabled, control) {
   const writers = targets.filter(name => state.writeTools?.includes(name) && !state.tools.includes(name));
+  const command = targets.includes("run_command") && !state.tools.includes("run_command") &&
+    state.configuredCommandPolicy === "never";
   const {chatId, revision} = state;
   const apply = () => {
     if (chatId !== state.chatId || revision !== state.revision || locked || state.active) return;
     restoreFocus = control;
     action("tool", {names: targets, enabled});
   };
-  if (!enabled || state.configuredPolicy !== "never" || !writers.length) return apply();
+  if (!enabled || (!command && (state.configuredPolicy !== "never" || !writers.length))) return apply();
   lockButtons();
-  $("#writerInfo").textContent = writers.join(", ") +
-    " can change files in permitted directories without asking. This applies to this chat across tabs.";
+  $("#writerTitle").textContent = command ? "Enable automatic commands?" : "Enable automatic writes?";
+  $("#allowWriters").textContent = command ? "Enable selected tools" : "Enable automatic writes";
+  $("#writerInfo").textContent = (command ?
+    "run_command can run arbitrary commands without asking. " + commandAccess + " " : "") +
+    (state.configuredPolicy === "never" && writers.length ? writers.join(", ") +
+      " can change files in permitted directories without asking. " : "") + "This applies to this chat across tabs.";
   $("#cancelWriters").onclick = () => writerDialog.close();
   $("#allowWriters").onclick = () => {
     writerDialog.close();

@@ -88,7 +88,7 @@ class Info:
     count: int = 0
     version: int = 1
     legacy: str = ""
-    ssh_host: str = ""
+    ssh_host: str = ""  # Persist the worker identity under the original session key.
     pending: str = ""
     pending_at: int | None = None
     pending_images: int = 0
@@ -101,7 +101,7 @@ class Info:
         return PurePosixPath(name) if self.workspace.startswith("/") else PureWindowsPath(name)
 
     def compatible(self, access):
-        if self.ssh_host != access.ssh_host or self.workspace != str(access.workspace):
+        if self.ssh_host != access.worker_identity or self.workspace != str(access.workspace):
             return False
         return all(any(within(self.path(path), root) for root in access.readable)
                    for path in self.readable)

@@ -260,10 +260,14 @@ def leave_choice(command, dirty, images, recipients):
 def read_approval(name):
     sys.stderr.flush()
     banner()
-    progress("Type yes to apply, Enter to decline")
-    prompt = f"Apply {name!r}? "
-    if len(prompt) + 4 >= terminal_size().columns:
-        prompt = "Apply this change? "
+    if name is None:
+        progress("Type yes to run, Enter to decline")
+        prompt = "Run this command? "
+    else:
+        progress("Type yes to apply, Enter to decline")
+        prompt = f"Apply {name!r}? "
+        if len(prompt) + 4 >= terminal_size().columns:
+            prompt = "Apply this change? "
     discard_pending_input()
     print(prompt, end="", file=sys.stderr, flush=True)
     return input()

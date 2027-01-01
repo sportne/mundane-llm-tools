@@ -57,8 +57,8 @@ needs no model. It reports the worker version, root counts, write policy
 and availability of Git tools.
 
 ```sh
-python -m mundane doctor --ssh --config ../remote.toml
-python -m mundane chat --ssh --config ../remote.toml
+python -m mundane doctor --worker --config ../remote.toml
+python -m mundane chat --worker --config ../remote.toml
 ```
 
 Check the host and path in the startup message. Try this request.
@@ -68,8 +68,8 @@ Check the host and path in the startup message. Try this request.
 Type `/exit` to finish. At the unsaved chat prompt, type `save` to keep
 the conversation locally or `discard` to leave without saving.
 
-Both commands load only the selected local TOML file. With `--ssh`,
-`"."` grants reads under the remote workspace. Omitting `--ssh` from chat
+Both commands load only the selected local TOML file. With `--worker`,
+`"."` grants reads under the remote workspace. Omitting `--worker` from chat
 would run locally and interpret the sample's `"."` beside the TOML.
 
 To try an edit, set `writable_dirs = ["src"]` if the project has a `src`
@@ -84,7 +84,7 @@ commit IDs from the remote repository. Choose a fresh report filename
 because your local shell creates or replaces the file.
 
 ```sh
-python -m mundane review main HEAD --ssh --config ../remote.toml > ../remote-review.md
+python -m mundane review main HEAD --worker --config ../remote.toml > ../remote-review.md
 ```
 
 Progress stays in the terminal. Review uses committed changes and
@@ -96,8 +96,8 @@ Start with branches available in the remote repository. Open the plan in
 the browser using the same configuration.
 
 ```sh
-python -m mundane merge --ssh --config ../remote.toml --branches main HEAD
-python -m mundane.browser --ssh --config ../remote.toml
+python -m mundane merge --worker --config ../remote.toml --branches main HEAD
+python -m mundane.browser --worker --config ../remote.toml
 ```
 
 Choose **Merge** and open the plan under **Saved plans**. For a merge

@@ -8,14 +8,15 @@ import zipfile
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from fake_provider import running_provider
+from mundane import interaction, terminal
 from mundane.__main__ import main
 from mundane.access import Access
 from mundane.port import changes, checks, store
 from mundane.port.host import connect
-from mundane.ssh_transport import Disconnected, archive
+from mundane.worker_transport import Disconnected, archive
 from mundane.tools import tool_schemas
 from mundane.workspace import WorkspaceError
 from port_case import done, passed
@@ -27,7 +28,7 @@ from test_ssh import LOCAL, execute, settings
 class PortHostTests(unittest.TestCase):
     def setUp(self):
         self.root = self.enterContext(scratch_workspace())
-        self.enterContext(patch("mundane.ssh.ssh_command", return_value=LOCAL))
+        self.enterContext(patch("mundane.remote_worker.ssh_command", return_value=LOCAL))
         self.source = self.root / "source"
         self.target = self.root / "target"
         self.source.mkdir()
@@ -60,9 +61,9 @@ class PortHostTests(unittest.TestCase):
         probe = [sys.executable, "-c", "from pathlib import Path; assert not Path('view').exists(); "
                  "Path('baseline').touch()"]
         config = provider.write_config(self.root.parent, access=(
-            f'writable_dirs=["target"]\n[ssh]\nhost="box"\nworkspace={json.dumps(str(self.root))}\n'
+            f'writable_dirs=["target"]\n[worker]\ntype="ssh"\nhost="box"\nworkspace={json.dumps(str(self.root))}\n'
             f'[port.commands]\nbuild={json.dumps(probe)}\n'))
-        prefix = ["port", "--ssh", "--config", str(config)]
+        prefix = ["port", "--worker", "--config", str(config)]
         with (redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()),
               patch("sys.stdin", io.StringIO("Port view\nextend\nsave\n"))):
             self.assertEqual(main([*prefix, "--source", "source", "--target", "target", "--dry-run"]), 0)
@@ -261,3 +262,129 @@ class PortHostTests(unittest.TestCase):
                 host.command("build")
         self.assertEqual((self.target / "out").read_text(), "approved")
         self.assertEqual((self.target / "runs").read_text(), "x")
+
+    def test_recovery_waits_for_worker_before_stale_check(self):
+        self.interrupt_apply("rb")
+
+    def test_recovery_waits_for_worker_after_stale_check(self):
+        self.interrupt_apply("w")
+
+    def test_direct_worker_finishes_during_stop(self):
+        self.interrupt_apply("w", direct=True)
+
+    def interrupt_apply(self, mode, *, direct=False):
+        # Arm only after the controller's preview. Pause the actual packaged
+        # worker on its first comparison or immediately before truncation.
+        child = """
+import sys, time
+from pathlib import Path
+original = Path.open
+def pause(path, mode="r", *args, **kwargs):
+    if path.name == "file" and mode == sys.argv[1] and Path("armed").exists():
+        Path("armed").rename("started")
+        deadline = time.monotonic() + 15
+        while not Path("release").exists():
+            if time.monotonic() > deadline:
+                sys.exit(1)
+            time.sleep(0.01)
+    return original(path, mode, *args, **kwargs)
+Path.open = pause
+exec(sys.argv[-1])
+"""
+        wrapper = ("import subprocess, sys; subprocess.run([sys.executable, '-I', '-u', '-c', "
+                   f"{child!r}, sys.argv[1], sys.argv[-1]])")
+        command = (sys.executable, "-I", "-u", "-c", child if direct else wrapper, mode)
+        self.remote = replace(self.remote, command=command, host_workspace=self.root)
+        host = self.open()
+        channel = host.channel
+        path = "target/file"
+        file = self.root / path
+        file.write_text("old")
+        release = self.root.parent / "release"
+
+        def approve(*args):
+            (self.root.parent / "armed").touch()
+            return True
+
+        def stopping():
+            if not (self.root.parent / "started").exists():
+                return False
+            if direct:
+                release.touch()
+            return True
+
+        stop = Mock()
+        stop.is_set.side_effect = stopping
+        try:
+            with store.create(host, "app", "source", "target") as record:
+                record.state.update(mode="guided", write_policy="file", components=[], current="app", revision=0)
+                host.stage("conversion")
+                changes.observe(record, host, [path])
+                save = changes.SaveTarget(record, host, self.fail, [path], approve=approve)
+                with (redirect_stderr(io.StringIO()) as err, interaction.using(terminal, stop),
+                      self.assertRaises(interaction.Cancelled)):
+                    save.execute(None, changes.Change(path, "late", "old"))
+                self.assertEqual(record.status, "unknown")
+            host.reconnect()
+            if not direct:
+                self.assertIn(channel.run_id, err.getvalue())
+                with store.resume(host, "app") as record:
+                    self.assertEqual(host.read("source/code"), "source")
+                    host.stage("conversion")
+                    with patch.object(host.channel, "exchange", side_effect=AssertionError):
+                        with self.assertRaisesRegex(WorkspaceError, "still be writing"):
+                            changes.recover(record, host)
+                        with self.assertRaisesRegex(WorkspaceError, "still be writing"):
+                            host.apply("target/other", None, "unsafe")
+                        with self.assertRaisesRegex(WorkspaceError, "still be writing"):
+                            host.command("build")
+                    self.assertEqual(record.status, "unknown")
+                    self.assertIn("pending_edit", record.state)
+                    self.assertEqual(file.read_text(), "old")
+                if mode == "rb":
+                    file.write_text("external")
+        finally:
+            release.touch()
+            channel.errors.join(timeout=4)
+        reply = channel.interrupted.result(timeout=1)
+        with store.resume(host, "app") as record:
+            changes.recover(record, host)
+            self.assertEqual(record.status, "confirmed")
+            if mode == "rb":
+                self.assertIn("Stale", reply["error"])
+                self.assertIn("Preserve", record.outcome)
+            else:
+                self.assertEqual(reply, {"result": None})
+                self.assertEqual(record.state["files"][path], "late")
+            host.stage("conversion")
+            host.apply(path, file.read_text(), "new")
+            self.assertEqual(file.read_text(), "new")
+
+    def test_pre_dispatch_stop_does_not_block_future_saves(self):
+        host = self.open()
+        host.stage("conversion")
+        stop = Mock()
+        stop.is_set.return_value = True
+        with interaction.using(terminal, stop), self.assertRaises(interaction.NotDispatched):
+            host.apply("target/file", None, "unsent")
+        host.reconnect()
+        host.prepare("source", "target")
+        host.stage("conversion")
+        host.apply("target/file", None, "new")
+        self.assertEqual(host.read("target/file"), "new")
+
+    def test_eof_or_invalid_apply_reply_requires_manual_recovery(self):
+        for reply in (b"", b'{"result":"saved"}\n', b'{"other":null}\n'):
+            with self.subTest(reply=reply):
+                host = self.open()
+                host.stage("conversion")
+                with (patch.object(host.channel.process.stdout, "readline", return_value=reply),
+                      redirect_stderr(io.StringIO()) as err, self.assertRaises(WorkspaceError)):
+                    host.apply("target/file", None, "uncertain")
+                self.assertIn("restart Mundane", err.getvalue())
+                host.reconnect()
+                host.prepare("source", "target")
+                with self.assertRaisesRegex(WorkspaceError, "restart Mundane"):
+                    host.require_settled()
+                with self.assertRaisesRegex(WorkspaceError, "restart Mundane"):
+                    host.read("target/file")

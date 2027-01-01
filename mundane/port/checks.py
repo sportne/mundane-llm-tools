@@ -17,7 +17,7 @@ from . import store
 
 def signature(record, name, command):
     """Bind permission to this host, directory, operation and complete definition."""
-    identity = [record.workspace.access.ssh_host, str(record.target), name, command]
+    identity = [record.workspace.access.worker_identity, str(record.target), name, command]
     return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
 
 
@@ -30,7 +30,7 @@ def current(record, result):
             and result.get("definition") == signature(record, name, record.commands[name]))
 
 
-def denial(record, name, command, ask):
+def denial(record, host, name, command, ask):
     """Return a reason when the operation cannot run, or empty text for approval."""
     access = record.workspace.access
     state = record.state
@@ -49,10 +49,13 @@ def denial(record, name, command, ask):
     if not ask:
         return "Execution approval required."
     period = "for this migration" if policy == "migration" else "once"
-    prompt = (f"Command {name} on {access.ssh_host or 'local'} in {str(record.target)!r}: "
+    location = host.settings.display_host if access.worker_identity else "local"
+    prompt = (f"Command {name} on {location} in {str(record.target)!r}: "
               f"{command['argv']!r} (timeout {command['timeout_seconds']}s, writes={command['writes']}).\n"
               "Project code can access files outside the destination and directory grants. "
               f"Approve {period}?")
+    if redact(prompt, credential_values(host.credentials)) != prompt:
+        return "Cannot safely preview a command containing credentials."
     if ask(Prompt("command", prompt)).strip().lower() != "yes":
         return "Developer declined execution."
     if policy == "migration":
@@ -65,7 +68,7 @@ def approve(record, host, ask):
     """An unattended migration can collect one-time approvals during setup."""
     if record.state.get("execution_approval", "migration") == "migration":
         for name, command in host.commands.items():
-            reason = denial(record, name, command, ask)
+            reason = denial(record, host, name, command, ask)
             if reason:
                 progress(f"{name}: {reason}")
 
@@ -142,7 +145,7 @@ def perform(record, host, name, ask, *, before, secrets=()):
     elif not command:
         result["reason"] = "No configured command."
     else:
-        result["reason"] = denial(record, name, command, ask)
+        result["reason"] = denial(record, host, name, command, ask)
     if not result["reason"]:
         progress(f"Running {name}...")
         with store.dispatch(record, f"Run {name}", "command_pending", result):
@@ -150,7 +153,7 @@ def perform(record, host, name, ask, *, before, secrets=()):
                 with timed("command", name):
                     response = host.command(name)
             except KeyboardInterrupt as error:
-                if not record.workspace.access.ssh_host and not isinstance(error, NotDispatched):
+                if not record.workspace.access.worker_identity and not isinstance(error, NotDispatched):
                     result.update(status="cancelled", reason="Interrupted locally.")
                     finish(record, result)
                 raise

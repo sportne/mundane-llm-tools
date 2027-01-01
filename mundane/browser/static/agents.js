@@ -99,7 +99,7 @@ function shared(target) {
 }
 
 function explorerIssue() {
-  if (state.uncertain) return "Verify the uncertain SSH write first.";
+  if (state.uncertain) return "Verify the uncertain worker write first.";
   if (!state.agents.readers.length) return "Enable a workspace reader in Tools.";
   return "";
 }

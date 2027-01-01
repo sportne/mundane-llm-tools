@@ -12,7 +12,7 @@ from mundane.access import Access
 from mundane.config import load
 from mundane.port import changes, store
 from mundane.port.host import LocalHost
-from mundane.ssh_transport import Channel, Disconnected
+from mundane.worker_transport import Channel, Disconnected
 from port_case import (AUTOMATIC, NEW, RESUME, PortCase, blocked, component, done,
                        passed, plan, python, save)
 from test_ssh import LOCAL
@@ -29,14 +29,14 @@ def worker_cli():
             raise Disconnected("Dropped completed worker reply.")
         return result
 
-    with patch("mundane.ssh.ssh_command", return_value=LOCAL), patch.object(Channel, "exchange", transfer):
+    with patch("mundane.remote_worker.ssh_command", return_value=LOCAL), patch.object(Channel, "exchange", transfer):
         sys.exit(main())
 
 
 class PortAccessEvaluation(PortCase):
     def port(self, flags, answers, steps, *, drop=None, code=0):
         entry = ("-m", "mundane")
-        if "--ssh" in flags:
+        if "--worker" in flags:
             entry = ("-c", "import sys; sys.path.insert(0, 'tests'); "
                      "from test_port_access_eval import worker_cli; worker_cli()", drop or "none")
         requests = self.invoke(flags, answers, steps, entry=entry, code=code)
@@ -46,9 +46,9 @@ class PortAccessEvaluation(PortCase):
     def test_ssh_excludes_port_reviewer_credential_in_all_modes(self):
         with self.config.open("a", encoding="utf-8") as config:
             config.write('[port.review_model]\nname="critic"\nbase_url="https://example.invalid"\n'
-                         'api_key_env="TEST_CRITIC"\n[ssh]\nhost="example-host"\nworkspace="/project"\n')
+                         'api_key_env="TEST_CRITIC"\n[worker]\ntype="ssh"\nhost="example-host"\nworkspace="/project"\n')
         for command in (["chat"], ["review", "base", "head"], ["port"]):
-            settings = load(parse_args([*command, "--ssh", "--config", str(self.config)]))[1]
+            settings = load(parse_args([*command, "--worker", "--config", str(self.config)]))[1]
             with self.subTest(command=command), patch.dict(os.environ, TEST_CRITIC="synthetic"), \
                     patch("subprocess.Popen") as start:
                 start.return_value.stderr = io.BytesIO()
@@ -188,11 +188,11 @@ class PortAccessEvaluation(PortCase):
     def test_lost_command_and_write_replies_across_controller_restarts(self):
         probe = python("with open('runs', 'a') as f: f.write('x')")
         with self.config.open("a", encoding="utf-8") as config:
-            config.write('[ssh]\nhost="local-worker"\n[port.commands]\nbuild=' + json.dumps(probe))
-        self.port([*NEW, "--ssh"], AUTOMATIC + "yes\n", [plan(component("a"))], drop="command", code=1)
+            config.write('[worker]\ntype="ssh"\nhost="local-worker"\n[port.commands]\nbuild=' + json.dumps(probe))
+        self.port([*NEW, "--worker"], AUTOMATIC + "yes\n", [plan(component("a"))], drop="command", code=1)
         self.assertEqual(json.loads(self.record())["status"], "unknown")
         self.assertEqual((self.destination / "runs").read_text(), "x")
-        resume = [*RESUME, "--ssh"]
+        resume = [*RESUME, "--worker"]
         self.port(resume, "no\n", [])
         self.assertFalse((self.destination / "a").exists())
         self.port(resume, "yes\nyes\n", [save("dst/a", "converted")], drop="apply", code=1)

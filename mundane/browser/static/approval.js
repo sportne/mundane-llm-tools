@@ -1,5 +1,6 @@
 import { renderPatch } from "./diff.js";
 import { element } from "./format.js";
+import { guardAction } from "./live.js";
 
 const $ = selector => document.querySelector(selector);
 const modal = $("#approval");
@@ -7,22 +8,33 @@ const review = $("#reviewEdit");
 const buttons = [$("#approveEdit"), $("#rejectEdit"), $("#stopEdit")];
 let pending, available = false, sending = false;
 
+export const commandAccess = "Shell commands can read and change files with the worker's permissions, " +
+  "even outside file grants. Output goes to the model.";
+
 // The policy names describe when Python asks for approval. For example, "never" means that
 // a permitted write can proceed automatically.
 export function permissions(data) {
-  const automatic = data.policy === "never";
+  const commands = data.commandPolicy === "always" || data.commandPolicy === "never";
+  const automatic = data.policy === "never" || data.commandPolicy === "never";
   const mode = { always: "Ask before writing", never: "Automatic writes", disabled: "Read only" };
-  $("#policy").textContent = mode[data.policy];
+  $("#policy").textContent = commands ?
+    (data.commandPolicy === "never" ? "Automatic commands" : "Ask before running") : mode[data.policy];
   $(".badge").classList.toggle("automatic", automatic);
-  $(".badge use").setAttribute("href", data.writable.length ? "#pencil" : "#lock");
+  $(".badge use").setAttribute("href", data.writable.length || commands ? "#pencil" : "#lock");
+  $("#commandAccess").hidden = !commands;
+  $("#commandAccess").textContent = commands ? commandAccess : "";
+  $("#rootCount").textContent = data.roots.length;
+  $("#roots").textContent = data.roots.join("\n") || "No readable roots granted";
   $("#writeCount").textContent = data.writable.length;
-  $("#writable").textContent = data.writable.join("\n") || "No write access";
-  $(".badge").title = automatic ? "The configured model can write in permitted directories without asking." : "";
+  $("#writable").textContent = (commands ? mode[data.policy] + "\n" : "") +
+    (data.writable.join("\n") || "No writable roots granted");
+  $(".badge").title = commands ? commandAccess + " File tools · " + mode[data.policy] :
+    automatic ? "The configured model can write in permitted directories without asking." : "";
   composerHint(data);
   $(".hint").classList.toggle("automatic", automatic);
 }
 
-export function composerHint({active, pendingInput, policy}, attachments, agentHint) {
+export function composerHint({active, pendingInput, policy, commandPolicy}, attachments, agentHint) {
   const running = active?.action === "chat";
   const hint = pendingInput ? "Resolve the pending message before sending another." :
     agentHint ? agentHint :
@@ -30,7 +42,9 @@ export function composerHint({active, pendingInput, policy}, attachments, agentH
     running && active.direct ? "Enter to queue a question for the lead · Stop to change the brief" :
     running && active.cancellable && !active.stopping ? "Enter to choose Queue next or Steer · Shift + Enter for a new line" :
     active ? "Draft only while work is in progress" : "Enter to send · Shift + Enter for a new line";
-  const warning = policy === "never" ? "Automatic writes enabled. Files can change without a preview. " : "";
+  const warning = commandPolicy === "never" ?
+    "Without asking, commands can read and change files outside file grants and send output to the model. " :
+    policy === "never" ? "Automatic writes enabled. Files can change without a preview. " : "";
   $("#composerHint").textContent = warning + hint;
 }
 
@@ -49,7 +63,12 @@ export function approvalControls(online, busy) {
   available = online && !busy;
   for (const button of buttons) button.disabled = !pending || !available || sending;
   $("#approvalInfo").textContent = !online ? "Connection lost. Waiting for the current proposal…" :
-    sending ? "Waiting for confirmation…" : pending?.dependency ? "Dependency request · " + pending.dependency :
+    sending ? "Waiting for confirmation…" : approvalDescription();
+}
+
+function approvalDescription() {
+  return pending?.dependency ? "Dependency request · " + pending.dependency :
+      pending?.command ? commandAccess + " Approval applies once." :
       pending?.affectsSeries ? "Rejecting discards other unsaved drafts in this series and requires fresh analysis. Stop to keep the drafts." :
       pending?.mergeWorkspace ? "Approval saves only this file. Stop to keep the draft for later." :
       "Approval applies only to this change. Reject skips it and lets work continue.";
@@ -69,35 +88,50 @@ export function showProposal(change, submit, visible = true) {
     modal.querySelector(".diffModes").replaceChildren();
     return;
   }
-  $("#approveEdit").lastChild.textContent = change.dependency ? "Approve dependency" : "Approve and save";
-  $("#approvalTitle").textContent = change.dependency ? "Review dependency change" : change.create ? "Review new file" : "Review file change";
-  $("#editPath").textContent = change.path;
-  $("#editType").textContent = (change.create ? "New file" : "Modified") + (change.crlf ? " · CRLF" : "");
-  $("#added").textContent = "+" + change.added;
-  $("#removed").textContent = "−" + change.removed;
-  renderPatch($("#diff"), change.diff, ["Original", "Proposed"]);
+  review.lastChild.textContent = change.command ? "Review pending command" : "Review pending change";
+  $("#diff").setAttribute("aria-label", change.command ? "Command to run" : "Proposed file changes");
+  if (change.command) {
+    $("#approveEdit").lastChild.textContent = "Run command";
+    $("#approvalTitle").textContent = "Review worker command";
+    $("#editPath").textContent = change.destination;
+    $("#editType").textContent = "Directory · " + change.directory;
+    $("#added").textContent = $("#removed").textContent = "";
+    modal.querySelector(".diffModes").replaceChildren();
+    modal.classList.remove("split");
+    $("#diff").replaceChildren(element("pre", change.command));
+  } else {
+    $("#approveEdit").lastChild.textContent = change.dependency ? "Approve dependency" : "Approve and save";
+    $("#approvalTitle").textContent = change.dependency ? "Review dependency change" : change.create ? "Review new file" : "Review file change";
+    $("#editPath").textContent = change.path;
+    $("#editType").textContent = (change.create ? "New file" : "Modified") + (change.crlf ? " · CRLF" : "");
+    $("#added").textContent = "+" + change.added;
+    $("#removed").textContent = "−" + change.removed;
+    renderPatch($("#diff"), change.diff, ["Original", "Proposed"]);
+  }
   for (const button of buttons) {
-    // The handler remembers the proposal that created it. Guard against a second click or a
-    // replaced proposal. Only the IDs and the decision go back to Python.
-    button.onclick = async event => {
-      if (!available || sending || change.id !== pending?.id || event.detail > 1) return;
+    // Another tab can resolve this proposal between pressing and releasing the button.
+    guardAction(button, change.id, async id => {
+      if (!available || sending || id !== pending?.id) return;
       sending = true;
       try {
         if (button.id === "stopEdit") await submit("cancel", {id: change.turn});
-        else await submit("approval", {turn: change.turn, id: change.id, approved: button.id === "approveEdit"});
+        else await submit("approval", {turn: change.turn, id, approved: button.id === "approveEdit"});
       } finally {
         sending = false;
         approvalControls(available, false);
       }
-    };
+    });
   }
+  $("#approvalInfo").textContent = approvalDescription();
   if (visible) show();
   $("#diff").scrollTop = 0;
   $("#diff").scrollLeft = 0;
 }
 
 export function writeLabel(status) {
+  // A stopped command can have an unknown outcome even if it already changed files.
   return { saved: "Saved", rejected: "Rejected", failed: "Write failed",
+    command: "Command", commandFailed: "Command warning", cleanup: "Cleanup warning",
     expired: "Expired", unchanged: "Unchanged" }[status] || status;
 }
 
@@ -106,7 +140,7 @@ export function writeLabel(status) {
 export function writeReceipts(answer, writes, collapse = false) {
   if (collapse && writes.length && writes.every(item => ["saved", "unchanged", "rejected"].includes(item.write))) {
     const details = element("details", undefined, "writeDetails");
-    details.append(element("summary", writes.length === 1 ? "1 file operation" : writes.length + " file operations"));
+    details.append(element("summary", writes.length === 1 ? "1 operation" : writes.length + " operations"));
     answer.append(details);
     answer = details;
   }

@@ -9,14 +9,16 @@ uses the [home and project settings](configuration.md#local-overrides).
 | Command | What it checks |
 | --- | --- |
 | `python -m mundane doctor` | Requests a diagnostic tool call from the configured model, including its translator if enabled. |
-| `python -m mundane doctor --ssh` | Starts the SSH worker, reports its Python version, counts of readable and writable roots and Git tool availability. |
+| `python -m mundane doctor --worker` | Starts the configured worker, reports Python, file grants and approval policies, and checks checkout access when Git status is enabled. |
 | `python -m mundane doctor --service jira` | Makes a read-only request to one configured service. Substitute `gitlab`, `bitbucket`, `confluence` or `sonarqube` as needed. |
 | `python -m mundane doctor --services` | Checks each configured service. The browser offers the same probes under **Tools** → **Check**. |
-| `python -m mundane doctor --all` | Checks history settings, the workspace, configured services and the model. Uses SSH when `[ssh]` is present, otherwise the local workspace. |
+| `python -m mundane doctor --all` | Checks history settings, the workspace, configured services and the model. Checks SSH automatically. Use `--worker` separately for a command launcher. |
 
-Choose one check per command. You cannot combine `--all` and `--ssh`.
+Choose one check per command. You cannot combine `--all` and `--worker`.
+With a command launcher, `--all` reports a failed workspace check rather
+than starting the process implicitly. Other configured checks still run.
 The model probe may incur charges. Separate
-SSH and service checks need no model. Workspace checks accept
+worker and service checks need no model. Workspace checks accept
 `--workspace PATH`, read the configured grants and inspect available
 tools without trying an edit. A write grant alone cannot guarantee that
 the operating system will allow a particular change. A reachable service
@@ -42,15 +44,18 @@ host, workspace or configuration paths.
 | `No module named mundane` | Run from the checkout or [set PYTHONPATH](../examples/README.md#run-from-another-directory) to the directory containing `mundane/`. |
 | No config found | Check the home and launch directories or pass `--config FILE`. Changing `--workspace` does not change discovery. |
 | Invalid TOML | Inspect the indicated file, line and preceding lines for missing quotes, duplicate keys and misplaced table headers. Save as UTF-8. |
-| Local workspace warning | Add `--ssh` to your usual command to use the remote workspace. If you meant to work locally, verify the local grants before editing. |
+| Local workspace warning | Add `--worker` to your usual command to use the remote workspace. If you meant to work locally, verify the local grants before editing. |
+| Cannot start command worker | Run `doctor --worker --config FILE` with the same workspace. Check the launcher exit code, executable, guest Python and temporary storage. For the [Docker example](../examples/docker-worker/README.md#build-an-image), run the image check first, then verify the mount path and permissions. |
 | Directory access denied | Check that the path is inside both the workspace and a [grant](configuration.md#workspace-and-directory-permissions). A custom config can change where relative grants start. |
+| Git rejects checkout ownership | Match the worker’s user ID to the owner of the mounted project. See the [Docker example](../examples/docker-worker/README.md). |
+| Previous worker may still be writing | Wait for the save to finish before asking Chat to read the file again. If the reply was lost and cleanup is unconfirmed, check that the old worker has stopped, restart Mundane and inspect the file before editing. |
 | No edit tools | Check `/tools` or the browser’s **Tools** panel, writable roots and approval. In CLI chat with `always`, stdin and stderr must be terminals. Additional browser chats under `--parallel-chats` are read-only. |
 | Git reports an unknown `--attr-source` option | Upgrade Git on the workspace host for commit review. The SSH setup check reports Git tool availability without testing this option. See the [remote version check](../examples/ssh-workspace/README.md#check-ssh-access). |
 | No changes in the permitted scope | Check both revisions and readable roots. Review ignores uncommitted changes. |
 | SSH connection timed out | Check that the host is reachable with your OpenSSH settings. For slow connections check `model.connect_timeout_seconds`. |
 | SSH host key verification failed | Confirm the server fingerprint with its administrator before trusting the host. Investigate unexpected key changes. |
 | SSH authentication denied | Use the same SSH alias and account as Mundane. Check the selected key, agent and any required SSH certificate. [Test noninteractive access](../examples/ssh-workspace/README.md#check-ssh-access). |
-| SSH worker cannot find Python or requires a newer version | Set `ssh.python` to `python3`, `python` or `py -3`. Verify that command runs Python 3.11 or newer on the remote host. |
+| SSH worker cannot find Python or requires a newer version | Set `worker.python` to `python3`, `python` or `py -3`. Verify that command runs Python 3.11 or newer on the remote host. |
 | Invalid SSH worker reply at startup | Check whether a remote shell startup script prints a greeting. Keep standard output clear for noninteractive SSH commands. |
 | Missing model key | Check that `api_key_env` names a populated environment variable in the process launching Mundane. Keep the key itself out of TOML. |
 | Service disabled | Set `token_env` to the environment variable name. Check that it is populated in the process launching Mundane, then restart. |

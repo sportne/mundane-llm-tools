@@ -53,7 +53,7 @@ class LiveInput:
         if self.pending[0] == "steer":
             return "Use /unqueue then retry the direction manually."
         if worker and worker.uncertain:
-            return "Use /unqueue then verify the SSH write with read_file."
+            return "Use /unqueue then verify the worker write with read_file."
         if must_save:
             return "Use /save before sending or /unqueue to discard."
 
@@ -262,7 +262,7 @@ class LiveInput:
                         progress("")
             # A read can fail while the owner is joining the spinner. Use the
             # normal interruption path even if no signal was delivered so an
-            # in-flight SSH write is treated as uncertain.
+            # in-flight worker write is treated as uncertain.
             if interrupted:
                 raise KeyboardInterrupt
             try:

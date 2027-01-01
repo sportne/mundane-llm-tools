@@ -1,18 +1,20 @@
 """Load home settings, launch-directory overrides and command-line options.
 
 For local work, both default files resolve relative grants from the launch
-directory. SSH sends grants to the worker for resolution. An explicit file
+directory. Workers resolve grants on the execution host. An explicit file
 bypasses discovery. HTTP clients look up credentials after merging settings.
 """
 
 import argparse
+import hashlib
+import json
 import os
 import re
 import sys
 import tomllib
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from difflib import get_close_matches
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from .access import Access, AgentSettings, directory, grant_names, roots
 
@@ -71,7 +73,7 @@ def check_endpoint(previous, override, key):
 
 def check_overrides(settings, data, *, discover, command, service):
     """Check the endpoints this command uses before merging away their origins."""
-    if command not in ("ssh", "services"):
+    if command not in ("worker", "services"):
         check_endpoint(settings.get("model"), data.get("model"), "api_key_env")
         if not discover:
             check_endpoint(settings.get("translator"), data.get("translator"), "api_key_env")
@@ -165,6 +167,19 @@ def add_agent_option(parser):
                         help="Override agents.enabled for chat (extra model requests when enabled)")
 
 
+def add_worker_option(parser, *, doctor=False):
+    parser.add_argument("--worker", action="store_true",
+                        help="Check only the configured [worker] workspace" if doctor else
+                             "Use [worker] from local config (command workers require --config)")
+
+
+def resume_hint(args, name):
+    prefix = "--worker " if args.worker else ""
+    options = [f"--{key}" for key in ("config", "workspace") if getattr(args, key)]
+    suffix = f" Reuse the same {' and '.join(options)}." if options else ""
+    return f"{prefix}--resume {name}.{suffix}"
+
+
 def agent_settings(settings, override=None):
     if not isinstance(settings, dict) or settings.keys() - {"enabled", "max_agents", "allowed_models"}:
         raise ValueError("Invalid [agents] settings. Use enabled, max_agents and allowed_models.")
@@ -183,7 +198,7 @@ def agent_settings(settings, override=None):
 
 
 @dataclass(frozen=True)
-class SSHSettings:
+class WorkerSettings:
     host: str
     python: str
     workspace: str
@@ -192,6 +207,15 @@ class SSHSettings:
     history_days: int
     credentials: tuple[str, ...] = ()
     agents: AgentSettings = AgentSettings()
+    command: tuple[str, ...] = ()
+    cleanup: tuple[str, ...] = ()
+    host_workspace: Path | None = None
+    execution: dict = field(default_factory=dict)
+
+    @property
+    def display_host(self):
+        """Use the source project in approval prompts, keeping the identity for storage."""
+        return f"command worker from {str(self.host_workspace)!r}" if self.command else self.host
 
 
 def credential_names(data):
@@ -210,24 +234,77 @@ def credential_values(names):
     return sorted({value for key in names if (value := os.getenv(key))}, key=len, reverse=True)
 
 
-def ssh_settings(args, data, access, config, days):
-    settings = data.get("ssh", {})
-    if not isinstance(settings, dict) or settings.keys() - {"host", "workspace", "python"}:
-        raise ValueError("Use host, workspace and optional python in [ssh].")
-    host = settings.get("host")
-    if not isinstance(host, str) or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", host):
-        raise ValueError("Set ssh.host to a host name or SSH config alias.")
-    python = settings.get("python", "python3")
-    if python not in ("python3", "python", "py -3"):
-        raise ValueError("Use python3, python or py -3 for ssh.python.")
-    path = args.workspace if args.workspace is not None else settings.get("workspace")
-    if not isinstance(path, str) or not path or not path.isprintable():
-        raise ValueError("Set ssh.workspace or pass --workspace with an absolute remote path.")
+def execution_settings(table):
+    if not isinstance(table, dict) or table.keys() - {"approval", "timeout_seconds", "output_limit"}:
+        raise ValueError("Use approval, timeout_seconds and output_limit in [worker.execution].")
+    approval = table.get("approval", "disabled")
+    timeout = table.get("timeout_seconds", 120)
+    limit = table.get("output_limit", 16000)
+    if approval not in ("disabled", "always", "never"):
+        raise ValueError("worker.execution.approval must be disabled, always or never.")
+    if type(timeout) is not int or not 1 <= timeout <= 86400:
+        raise ValueError("worker.execution.timeout_seconds must be an integer from 1 to 86400.")
+    if type(limit) is not int or not 1 <= limit <= 1_000_000:
+        raise ValueError("worker.execution.output_limit must be an integer from 1 to 1000000.")
+    return {} if approval == "disabled" else dict(approval=approval, timeout_seconds=timeout, output_limit=limit)
+
+
+def worker_argv(table, key):
+    values = table.get(key)
+    if not isinstance(values, list) or not values or any(
+            not isinstance(v, str) or "\0" in v for v in values) or not values[0].strip():
+        raise ValueError(f"Set worker.{key} to a nonempty array of arguments.")
+    if "{workspace}" in values[0] or "{id}" in values[0]:
+        raise ValueError(f"Use a fixed executable for worker.{key}.")
+    return tuple(values)
+
+
+def worker_settings(args, data, access, config, days):
+    table = data.get("worker")
+    if not isinstance(table, dict):
+        raise ValueError("Configure [worker] to use --worker.")
+    kind = table.get("type")
+    if kind not in ("ssh", "command"):
+        raise ValueError("Set worker.type to ssh or command.")
+    allowed = {"type", "python", "workspace", "execution"}
+    allowed.update({"host"} if kind == "ssh" else {"command", "cleanup"})
+    if table.keys() - allowed:
+        raise ValueError(f"Invalid [worker] settings for {kind}." + suggestion(table.keys() - allowed, allowed))
     if getattr(args, "trace", None):
         raise ValueError("Remote grants cannot authorize a local --trace file.")
     for key in ("readable_dirs", "writable_dirs"):
         grant_names(access, key)
-    return SSHSettings(host, python, path, access, config, days, credential_names(data))
+    python = table.get("python", "python3")
+    if python not in ("python3", "python", "py -3"):
+        raise ValueError("Use python3, python or py -3 for worker.python.")
+    path = args.workspace if kind == "ssh" and args.workspace is not None else table.get("workspace")
+    if not isinstance(path, str) or not path.isprintable() or not (
+            PurePosixPath(path).is_absolute() or PureWindowsPath(path).is_absolute()):
+        raise ValueError("Set worker.workspace to an absolute worker path.")
+    execution = execution_settings(table.get("execution", {}))
+    if (execution or kind == "command") and not args.config:
+        raise ValueError("Use an explicit trusted --config for command workers or command execution.")
+    if kind == "ssh":
+        host = table.get("host")
+        if not isinstance(host, str) or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", host):
+            raise ValueError("Set worker.host to a host name or SSH config alias.")
+        return WorkerSettings(host, python, path, access, config, days, credential_names(data), execution=execution)
+
+    if not args.worker:
+        raise ValueError("Run doctor --worker explicitly to launch a command worker.")
+    local = directory(Path(args.workspace) if args.workspace is not None else Path.cwd(), "--workspace")
+    explicit = Path(os.path.abspath(args.config.expanduser()))
+    if config.is_relative_to(local) or explicit.is_relative_to(local):
+        raise ValueError("Keep the trusted --config file outside the host workspace.")
+    command = worker_argv(table, "command")
+    cleanup = worker_argv(table, "cleanup") if "cleanup" in table else ()
+    if cleanup and not all(any("{id}" in arg for arg in argv) for argv in (command, cleanup)):
+        raise ValueError("Use {id} in both worker.command and worker.cleanup to target the same launch.")
+    # The same /workspace inside two workers can refer to different host projects.
+    identity = json.dumps([str(local), str(config.parent), command, python])
+    host = "command:" + hashlib.sha256(identity.encode()).hexdigest()[:20]
+    return WorkerSettings(host, python, path, access, config, days, credential_names(data),
+                          command=command, cleanup=cleanup, host_workspace=local, execution=execution)
 
 
 def warning(message):
@@ -246,8 +323,11 @@ def suggestion(unknown, allowed, *, name_typo=False):
 
 
 def warn_sections(data, warn):
-    sections = {"model", "translator", "access", "history", "ssh", "services", "port", "agents"}
+    sections = {"model", "translator", "access", "history", "worker", "services", "port", "agents"}
     unknown = data.keys() - sections
+    if "ssh" in unknown:
+        warn('Replace [ssh] with [worker], set type = "ssh" and use --worker instead of --ssh.')
+        unknown.remove("ssh")
     if unknown:
         warn("Unrecognized top-level configuration. Check the table names." + suggestion(unknown, sections))
 
@@ -268,9 +348,9 @@ def warn_permissions(access, warn=warning, remote=None, *, read_only=False):
             continue
         requested = remote.access.get(key) if remote else paths
         if requested and not access.relative_roots(paths):
-            warn(f"No access.{key} grants apply here. Check --workspace and the configured directories.")
+            warn(f"No access.{key} grants apply to file tools here. Check --workspace and the configured directories.")
     if not read_only and access.writable and access.write_approval == "disabled":
-        warn("Writable directories are configured but access.write_approval disables edits.")
+        warn("Writable directories are configured but access.write_approval disables file editing tools.")
 
 
 def configured_model(args, data, *, discover=False):
@@ -297,7 +377,7 @@ def workspace_settings(args, data, config, base, defaults, *, remote):
     days = history_days(data.get("history", {})) if args.command == "chat" else 0
     if remote:
         # Remote paths must reach the worker unchanged, even across OSes.
-        return ssh_settings(args, data, access, config, days)
+        return worker_settings(args, data, access, config, days)
     root = Path(args.workspace) if args.workspace is not None else Path.cwd()
     return Access(directory(root, "--workspace"), roots(access, "readable_dirs", base),
                   roots(access, "writable_dirs", base), config, default_configs=defaults,
@@ -310,9 +390,9 @@ def load(args, *, warn=warning):
     discover = args.command == "doctor" and (args.list_models or args.probe_all)
     data, config, base, defaults = read_settings(args.config, discover=discover, command=args.command)
     warn_sections(data, warn)
-    remote = getattr(args, "ssh", False)
-    if args.command != "doctor" and "ssh" in data and not remote:
-        warn("Using a local workspace. Add --ssh to use the configured [ssh] workspace.")
+    remote = args.worker
+    if args.command != "doctor" and not remote and "worker" in data:
+        warn("Using a local workspace. Add --worker to use the configured [worker] workspace.")
     if args.command == "chat":
         for name, settings in data.get("services", {}).items():
             warn_service_url(name, settings, warn)

@@ -5,6 +5,7 @@ import json
 import subprocess
 import sys
 import unittest
+from concurrent.futures import Future
 from contextlib import closing, redirect_stderr
 from unittest.mock import Mock, patch
 
@@ -13,8 +14,8 @@ from mundane.client import Client
 from mundane.merge import changes
 from mundane.merge.host import CheckNotStarted, Files, checks, fingerprint
 from mundane.merge.remote import RemoteFiles
-from mundane.ssh import Worker
-from mundane.ssh_transport import Disconnected, encode
+from mundane.remote_worker import Worker
+from mundane.worker_transport import Disconnected, encode
 from mundane.workspace import WorkspaceError
 from scratch import scratch_workspace
 from test_ssh import LOCAL, MODEL, settings
@@ -24,7 +25,7 @@ class MergeTransport(unittest.TestCase):
     def setUp(self):
         self.root = self.enterContext(scratch_workspace())
         self.enterContext(redirect_stderr(io.StringIO()))
-        self.enterContext(patch("mundane.ssh.ssh_command", return_value=LOCAL))
+        self.enterContext(patch("mundane.remote_worker.ssh_command", return_value=LOCAL))
         commands = checks({"verify": [sys.executable, "-I", "-c", "print('ok')"]})
         self.worker = self.enterContext(closing(Worker(settings(self.root), MODEL, None, None,
                                                         approve=self.fail, merge_commands=commands)))
@@ -94,6 +95,29 @@ class MergeTransport(unittest.TestCase):
             changes.check(dict(directory="."), dict(name="verify"), Client(MODEL), files, ask, save)
         ask.assert_not_called()
         save.assert_not_called()
+
+    def test_recovery_read_must_start_after_approval_settles(self):
+        files = self.start()
+        channel = self.worker.channel
+        exchange = channel.exchange
+        pending = Future()
+
+        def interrupt(message):
+            if message == {"approved": True}:
+                channel.interrupted = pending
+                channel.close_input()
+                raise Disconnected("Lost approval.")
+            return exchange(message)
+
+        with patch.object(channel, "exchange", interrupt), self.assertRaisesRegex(WorkspaceError, "unknown"):
+            files.apply(**self.edit)
+        with patch.object(files, "_read") as read, self.assertRaisesRegex(WorkspaceError, "still be writing"):
+            files.read("target", recovering=True)
+        read.assert_not_called()
+        self.assertEqual(self.worker.uncertain, "target")
+        pending.set_result({"error": "Unconfirmed"})
+        self.assertEqual(files.read("target", recovering=True), "old\n")
+        self.assertIsNone(self.worker.uncertain)
 
     def test_prelaunch_failures_are_distinct_from_lost_results(self):
         files = self.start()

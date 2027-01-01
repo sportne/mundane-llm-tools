@@ -19,10 +19,10 @@ from mundane.browser import chat
 from mundane.browser.__main__ import main
 from mundane.browser.demo import DemoClient, DemoJira
 from mundane.browser.server import Server, run_jobs
-from mundane.config import SSHSettings
+from mundane.config import WorkerSettings
 from mundane.port.host import LocalHost
 from mundane.session_store import metadata, open_session, publish
-from mundane.ssh_transport import LAUNCHER
+from mundane.worker_transport import LAUNCHER
 from mundane.tools.git import WorkingTree
 from mundane.tools.jira import TOOLS
 
@@ -67,20 +67,20 @@ class ConcurrentChats(BrowserCase):
         self.assertEqual(len(log.getvalue().splitlines()), 1)
 
     def test_local_launch_explains_unused_ssh_across_chats_without_contacting_it(self):
-        config = self.provider.write_config(self.root, access='[ssh]\nhost="box"\nworkspace="/remote"')
+        config = self.provider.write_config(self.root, access='[worker]\ntype="ssh"\nhost="box"\nworkspace="/remote"')
         args = ["--config", str(config), "--workspace", str(self.root), "--with-port", "--no-open"]
-        with (redirect_stderr(io.StringIO()) as log, patch("mundane.ssh.Worker") as worker,
+        with (redirect_stderr(io.StringIO()) as log, patch("mundane.remote_worker.Worker") as worker,
               patch("mundane.browser.__main__.serve") as serve):
             self.assertEqual(main(args), 0)
         worker.assert_not_called()
-        self.assertEqual(log.getvalue().count("--ssh"), 1)
+        self.assertEqual(log.getvalue().count("--worker"), 1)
         self.chat = self.server.chat = serve.call_args.args[0]
         warnings = self.request()["setupWarnings"]
-        self.assertIn("--ssh", " ".join(warnings))
+        self.assertIn("--worker", " ".join(warnings))
         self.assertEqual(self.on(self.open_chat())["setupWarnings"], warnings)
         self.assertFalse(self.provider.requests)
         self.turn("Hello", "Hi")
-        self.assertNotIn("--ssh", str(self.provider.requests))
+        self.assertNotIn("--worker", str(self.provider.requests))
 
     def test_registry_authentication_header_validation_and_capacity(self):
         self.request("/api/chats", Authorization="", status=403)
@@ -134,10 +134,10 @@ class ConcurrentChats(BrowserCase):
         self.assertNotIn("Private", str(self.request("/api/chats")))
 
     def test_ssh_launch_cannot_open_a_second_controller(self):
-        settings = SSHSettings("sample", "python3", str(self.root), {"readable_dirs": ["."]},
+        settings = WorkerSettings("sample", "python3", str(self.root), {"readable_dirs": ["."]},
                                self.root / "config.toml", 0)
         command = [sys.executable, "-I", "-u", "-c", LAUNCHER]
-        self.enterContext(patch("mundane.ssh.ssh_command", return_value=command))
+        self.enterContext(patch("mundane.remote_worker.ssh_command", return_value=command))
         self.chat = self.server.chat = Chat(self.chat.client, settings)
         self.addCleanup(self.chat.remote.close)
         self.addCleanup(self.chat.session.reset)
@@ -553,7 +553,7 @@ class ConcurrentChats(BrowserCase):
             self.assertFalse(serve.call_args.kwargs.get("parallel"))
             self.assertEqual(main(args + ["--parallel-chats"]), 0)
             self.assertTrue(serve.call_args.kwargs["parallel"])
-            for other in ("--ssh", "--port"):
+            for other in ("--worker", "--port"):
                 with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
                     main(args + ["--parallel-chats", other])
                 self.assertEqual(error.exception.code, 2)

@@ -98,6 +98,19 @@ class GitFixture(unittest.TestCase):
 
 
 class GitTests(GitFixture):
+    def test_ownership_hint_keeps_diagnostics_private_and_direct_reads_available(self):
+        tools = chat_tools(self.access)
+        failure = subprocess.CompletedProcess([], 128, stderr=b"fatal: detected dubious ownership in repository "
+                                                             b"at 'private-path'\nsecret diagnostic")
+        with patch("subprocess.run", return_value=failure):
+            status = tools["git_status"]
+            with self.assertRaisesRegex(ValueError, "ownership") as raised:
+                status.execute(self.access, status.validate({}))
+            self.assertNotIn("private-path", str(raised.exception))
+            self.assertNotIn("secret diagnostic", str(raised.exception))
+            read = tools["read_file"]
+            self.assertIn("uncommitted", read.execute(self.access, read.validate({"path": "src/file.txt"})))
+
     def live_output(self, tree, operation):
         if operation == "files":
             return "\n".join(tree.working_files(tree.roots))

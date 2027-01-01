@@ -83,6 +83,10 @@ class WorkingTree:
             raise PermissionError("No readable directories in workspace.")
         self.git = find_git(access.writable + access.git_exclusions)
 
+    def check_checkout(self):
+        if self._invoke(["rev-parse", "--is-inside-work-tree"]).strip() != b"true":
+            raise ValueError("Use a Git working tree as the workspace.")
+
     def paths(self, path):
         if not path or path == ".":
             return self.roots
@@ -263,6 +267,9 @@ class WorkingTree:
             raise ValueError("No common ancestor found in the available history. "
                              "Choose Branch tips to compare the commits directly.")
         if result.returncode and not (args[0] in ("check-ignore", "grep") and result.returncode == 1):
+            if b"detected dubious ownership" in result.stderr:
+                raise ValueError("Git rejected the repository ownership. Run Git as the project owner "
+                                 "or match the worker account to the owner of the mounted checkout.")
             if attributes and b"--attr-source" in result.stderr:
                 raise ValueError("Review requires Git with --attr-source support. Upgrade Git on the workspace host.")
             raise ValueError(f"Git {args[0]} failed. Check repository and inputs.")

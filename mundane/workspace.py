@@ -1,7 +1,7 @@
 """Prepare the workspace on the machine that holds the files.
 
 The CLI and temporary worker use the same registrations, repository
-instructions and pinned revisions. Only plain setup data crosses SSH.
+instructions and pinned revisions. Only plain setup data crosses the pipes.
 The repository and filesystem handles stay on the execution host.
 """
 
@@ -23,7 +23,7 @@ class Workspace:
     """Pair the tools offered to the model with the context they execute against.
 
     Local chat passes Access to its tools. Commit review passes a Repository
-    pinned to the requested revisions. SSH keeps those objects on the worker.
+    pinned to the requested revisions. Remote workspaces keep both on the worker.
     """
 
     access: Access

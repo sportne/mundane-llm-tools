@@ -51,7 +51,7 @@ def prepare(access, source, target, *, stage):
 
 
 def read_tools(stage):
-    """Both sides of an SSH connection use this same read-only registry.
+    """Both sides of the connection use this same read-only registry.
 
     Only the trusted migration controller requests approved writes and
     commands. Neither operation is exposed as an ordinary workspace read.

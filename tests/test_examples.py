@@ -154,11 +154,11 @@ class ReviewExample(GitFixture):
         steps = [{"call": "git_status"}, {"text": "Checked"},
                  {"call": "git_diff", "args": {"path": "src/file.txt"}}, {"echo": True}]
         with (running_provider(steps) as provider, redirect_stdout(io.StringIO()) as output,
-              redirect_stderr(io.StringIO()), patch("mundane.ssh.ssh_command", return_value=LOCAL)):
+              redirect_stderr(io.StringIO()), patch("mundane.remote_worker.ssh_command", return_value=LOCAL)):
             config = self.root / "remote.toml"
             settings = sample("ssh-workspace", config, provider)
             self.assertEqual(settings["access"]["writable_dirs"], [])
-            flags = ["--ssh", "--config", str(config), "--workspace", str(self.root)]
+            flags = ["--worker", "--config", str(config), "--workspace", str(self.root)]
             with patch("sys.stdin", io.StringIO("What changed?\n/exit\n")):
                 self.assertEqual(main(["chat", *flags]), 0)
             self.assertIn("src/file.txt", provider.requests[1]["messages"][-1]["content"])

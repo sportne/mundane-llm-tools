@@ -46,8 +46,8 @@ def validate(images):
 
 
 def attach(access, name, pending):
-    if access.ssh_host:
-        raise ValueError("File attachments are unavailable in SSH chat.")
+    if access.worker_identity:
+        raise ValueError("File attachments are unavailable in worker chat.")
     try:
         path = access.check_read(name)
         if not path.is_file():

@@ -20,7 +20,7 @@ from mundane.browser.server import ASSETS, MAX_BODY, Server, run_jobs, serve
 from mundane.client import Client
 from mundane.config import Model
 from mundane.access import Access
-from mundane.ssh_transport import MODULES
+from mundane.worker_transport import MODULES
 from mundane.sessions import Session
 
 ROOT = Path(__file__).resolve().parents[3]

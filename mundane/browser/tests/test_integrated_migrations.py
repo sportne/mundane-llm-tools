@@ -3,6 +3,7 @@
 import io
 import os
 import sys
+from concurrent.futures import Future
 from contextlib import redirect_stderr
 from dataclasses import replace
 from unittest.mock import patch
@@ -10,9 +11,13 @@ from unittest.mock import patch
 from test_browser import BrowserCase, Chat, Client, READ
 from mundane.browser import demo
 from mundane.browser.__main__ import main
-from mundane.config import SSHSettings
+from mundane.browser.migrations import Dashboard
+from mundane.config import WorkerSettings
+from mundane.merge.host import CheckNotStarted
+from mundane.port import store
 from mundane.port.host import LocalHost, connect
-from mundane.ssh_transport import LAUNCHER
+from mundane.worker_transport import Disconnected, LAUNCHER
+from mundane.workspace import WorkspaceError
 
 
 class IntegratedMigrationTests(BrowserCase):
@@ -76,7 +81,7 @@ class IntegratedMigrationTests(BrowserCase):
     def test_migration_host_must_match_chat_access(self):
         access = self.chat.context
         for mismatch in (dict(workspace=self.root.parent), dict(readable=()), dict(writable=()),
-                         dict(write_approval="never"), dict(ssh_host="other")):
+                         dict(write_approval="never"), dict(worker_identity="other")):
             with self.subTest(mismatch=mismatch), self.assertRaises(ValueError):
                 self.chat.configure_migrations(LocalHost(replace(access, **mismatch), {}), {})
         self.action("port", task="list", status=400)
@@ -99,11 +104,145 @@ class IntegratedMigrationTests(BrowserCase):
             self.assertEqual(state["agents"]["models"], ["other"])
             self.assertNotIn(secret, str(state))
 
+    def command_worker(self):
+        return WorkerSettings("command:test", "python", str(self.root),
+                              dict(readable_dirs=["."], writable_dirs=["."]),
+                              self.root.parent / "config.toml", 0, host_workspace=self.root,
+                              command=(sys.executable, "-I", "-u", "-c", "import sys; exec(sys.argv[-1])"))
+
+    def test_worker_labels_use_configured_credentials(self):
+        settings = replace(self.command_worker(), credentials=("TEST_LABEL",))
+        secret = self.root.name
+        with patch.dict(os.environ, TEST_LABEL=secret):
+            host = self.enterContext(connect(settings, {}, model=None))
+            chat = Chat(self.chat.client, settings)
+            self.addCleanup(chat.remote.close)
+            self.addCleanup(chat.session.reset)
+            for page in (Dashboard(None, host, {}), chat):
+                state = page.snapshot()
+                for key in ("workerSource", "workspace", "name"):
+                    self.assertNotIn(secret, state[key])
+
+    def migrate(self, task, answers):
+        data = dict(action="port", task=task, name="Inventory", revision=self.request()["revision"])
+        self.request("/api/action", data, status=202)
+        return self.respond(answers)
+
+    def pause_reapproval(self):
+        for folder in ("legacy", "target"):
+            (self.root / folder).mkdir()
+        settings = self.command_worker()
+        client = demo.DemoClient(self.chat.client.model)
+        self.enterContext(patch.object(demo, "pause"))
+        commands = {"test": [sys.executable, "-c", "pass"]}
+        host = self.enterContext(connect(settings, commands, model=client.model))
+        self.chat = self.server.chat = Chat(client, settings, migrations=(host, {}))
+        self.addCleanup(self.chat.remote.close)
+        self.addCleanup(self.chat.session.reset)
+        self.action("port", task="create", name="Inventory", source="legacy", target="target")
+
+        # Pause at command approval before the new per-file policy is committed.
+        self.migrate("resume", ["Port stock", "none", "approve", "guided", "destination", "yes", None])
+        paused = self.migrate("reapprove", ["unattended", "file", None])
+        self.assertEqual(paused["migration"]["policy"], "destination")
+        self.assertEqual(paused["portResult"]["pausedTask"], "reapprove")
+        return host, paused["portResult"]["pausedTask"]
+
+    def finish_reapproval(self, result):
+        target = self.root / "target/stock.js"
+        self.assertEqual(result["pausedTask"], "reapprove")
+        preview = self.migrate(result["pausedTask"], ["automatic", "file", "no", None])
+        self.assertEqual(preview["migration"]["policy"], "file")
+        self.assertIn("file approval for target/stock.js", preview["portResult"]["message"])
+        self.assertFalse(target.exists())
+        finished = self.migrate("resume", [True])
+        self.assertEqual(finished["migration"]["final"], "complete")
+        self.assertTrue(target.exists())
+
+    def test_paused_reapproval_survives_failed_worker_reconnect(self):
+        host, task = self.pause_reapproval()
+        host.close()
+        with patch.object(host, "reconnect", side_effect=Disconnected("Reconnect failed.")):
+            result = self.action("port", task=task, name="Inventory")["portResult"]
+        self.assertIn("Reconnect failed.", result["error"])
+        self.finish_reapproval(result)
+
+    def test_paused_reapproval_survives_busy_checkpoint(self):
+        host, task = self.pause_reapproval()
+        with store.resume(host, "Inventory", refresh=False):
+            result = self.action("port", task=task, name="Inventory")["portResult"]
+        self.assertIn("Migration is busy", result["error"])
+        self.finish_reapproval(result)
+
+    def test_paused_reapproval_survives_uncertain_chat_save(self):
+        self.pause_reapproval()
+        channel = self.chat.remote.channel
+        exchange = channel.exchange
+
+        def lose_reply(request):
+            result = exchange(request)
+            if request.get("approved"):
+                raise Disconnected("Lost save reply.")
+            return result
+
+        with patch.object(channel, "exchange", side_effect=lose_reply):
+            self.submit("Fix stock")
+            state = self.respond([True])
+        self.assertEqual(state["uncertain"], "stock.py")
+        self.assertNotIn("error", self.action("port", task="list")["portResult"])
+        for task in (state["portResult"]["pausedTask"], "resume"):
+            result = self.action("port", task=task, name="Inventory")["portResult"]
+            self.assertIn("read_file", result["error"])
+            self.assertIn("stock.py", result["error"])
+            self.assertEqual(result["pausedTask"], "reapprove")
+        self.submit("Show stock.py")
+        self.chat.run_next()
+        self.assertIsNone(self.request()["uncertain"])
+        refreshed = self.action("port", task="list")["portResult"]
+        self.finish_reapproval(refreshed)
+
+    def test_interrupted_migration_blocks_competing_chat_and_merge_writes(self):
+        settings = self.command_worker()
+        settings.access["write_approval"] = "never"
+        client = self.chat.client
+        host = self.enterContext(connect(settings, {}, model=client.model))
+        self.chat = self.server.chat = Chat(client, settings, migrations=(host, {}))
+        self.addCleanup(self.chat.remote.close)
+        self.addCleanup(self.chat.session.reset)
+        channel = host.channel
+        pending = Future()
+
+        def interrupt(request):
+            channel.interrupted = pending
+            channel.close_input()
+            raise Disconnected("Interrupted during save.")
+
+        original = self.file.read_bytes()
+        with patch.object(channel, "exchange", interrupt), self.assertRaises(Disconnected):
+            host.apply("stock.py", "old", "late")
+        try:
+            self.assertNotIn("error", self.action("port", task="list")["portResult"])
+            self.assertIn("still be writing", self.action("port", task="resume", name="Inventory")["portResult"]["error"])
+            self.provider.steps.append(dict(call="write_file", args=dict(path="stock.py", content="new", overwrite=True)))
+            self.submit()
+            self.chat.run_next()
+            self.assertIn("still be writing", self.request()["turns"][-1]["error"])
+            self.assertEqual(self.file.read_bytes(), original)
+            files = self.chat.merge_files
+            self.assertIn("available", files.read("stock.py"))
+            with self.assertRaisesRegex(WorkspaceError, "still be writing"):
+                files.read("stock.py", writing=True)
+            with self.assertRaisesRegex(CheckNotStarted, "still be writing"):
+                files.directory(".")
+        finally:
+            pending.set_result({"result": None})
+        self.assertIn("available", files.read("stock.py", writing=True))
+
     def test_reconnecting_migration_worker_does_not_interrupt_remote_chat(self):
-        settings = SSHSettings("sample", "python3", str(self.root), {"readable_dirs": ["."]},
+        settings = WorkerSettings("sample", "python3", str(self.root), {"readable_dirs": ["."]},
                                self.root / "config.toml", 0)
         command = [sys.executable, "-I", "-u", "-c", LAUNCHER]
-        self.enterContext(patch("mundane.ssh.ssh_command", return_value=command))
+        self.enterContext(patch("mundane.remote_worker.ssh_command", return_value=command))
         self.chat = self.server.chat = Chat(self.chat.client, settings)
         self.addCleanup(self.chat.remote.close)
         self.addCleanup(self.chat.session.reset)
@@ -147,11 +286,6 @@ class IntegratedMigrationTests(BrowserCase):
         self.assertTrue(self.action("delegation", enabled=True)["delegated"])
         old_approval = {}
 
-        def resume(answers):
-            data = dict(action="port", task="resume", name="Inventory", revision=self.request()["revision"])
-            self.request("/api/action", data, status=202)
-            return self.respond(answers)
-
         def pause(state, ids):
             self.assertIn("target/stock.js", state["approval"]["path"])
             old_approval.update(ids)
@@ -159,7 +293,7 @@ class IntegratedMigrationTests(BrowserCase):
             self.request("/api/reply", dict(ids, answer="yes"), status=409)
             self.request("/api/cancel", {"id": ids["turn"]}, status=202)
 
-        paused = resume(["extend", "approve", "automatic", "file", pause])
+        paused = self.migrate("resume", ["extend", "approve", "automatic", "file", pause])
         self.assertEqual(paused["portResult"]["pausedTask"], "resume")
         self.assertEqual(paused["turns"], saved["turns"])
         self.assertEqual(paused["selected"], saved["selected"])
@@ -179,7 +313,7 @@ class IntegratedMigrationTests(BrowserCase):
         self.assertEqual(chatted["migration"], paused["migration"])
         self.assertEqual(chatted["migrationRevision"], paused["migrationRevision"])
         self.assertEqual(chatted["completed"], 2)
-        finished = resume([True, True])
+        finished = self.migrate("resume", [True, True])
         self.assertEqual(finished["migration"]["final"], "complete")
         self.assertTrue((project / "target/stock.js").exists())
         self.assertEqual(finished["turns"], chatted["turns"])

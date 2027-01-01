@@ -4,7 +4,7 @@ import { portControls, portPage } from "/port.js";
 import { mergeApproval, mergeControls, mergePage } from "/merge.js";
 import { format } from "/format.js";
 import { clearReviewRequest, reviewPage, reviewControls, reviewText } from "/review.js";
-import { approvalControls, permissions, showProposal } from "/approval.js";
+import { approvalControls, permissions, showProposal, writeReceipts } from "/approval.js";
 
 const $ = selector => document.querySelector(selector);
 const results = [];
@@ -86,13 +86,53 @@ async function copyFolder(expected, denied = false) {
   }
 }
 
+async function commandApprovals() {
+  const sent = [];
+  function render(id) {
+    showProposal({id, turn: 1, command: "echo " + id, destination: "Worker /workspace", directory: "src"},
+      (path, body) => sent.push({path, ...body}));
+    approvalControls(true, false);
+  }
+  const approve = $("#approveEdit");
+  const keyAllowed = (type, key, repeat = false) =>
+    approve.dispatchEvent(new KeyboardEvent(type, {key, repeat, cancelable: true}));
+  render("first");
+  keyAllowed("keydown", " ");
+  render("replacement");
+  check(!keyAllowed("keyup", " "), "Releasing Space cannot approve a replacement command");
+  check(keyAllowed("keydown", "Enter") && !keyAllowed("keydown", "Enter", true),
+    "Enter activates a command decision only once per press");
+  keyAllowed("keydown", " ");
+  render("replacement");
+  check(keyAllowed("keyup", " "), "Polling preserves Space on the same command");
+
+  for (const button of [approve, $("#rejectEdit"), $("#stopEdit")]) {
+    const id = button.id;
+    render("previous-" + id);
+    button.dispatchEvent(new PointerEvent("pointerdown"));
+    render(id);
+    button.dispatchEvent(new MouseEvent("click", {detail: 1}));
+    check(!sent.length, "A stale click cannot act on a replacement command via " + id);
+    button.dispatchEvent(new PointerEvent("pointerdown"));
+    render(id);
+    button.dispatchEvent(new MouseEvent("click", {detail: 1}));
+    await until(() => sent.length);
+    const reply = sent.shift();
+    check(id === "stopEdit" ? reply.path === "cancel" && reply.id === 1 :
+      reply.path === "approval" && reply.id === id && reply.turn === 1 && reply.approved === (button === approve),
+      "Polling preserves a click on the same command via " + id);
+  }
+  showProposal(null);
+}
+
 async function sessions() {
   const state = {
     name: "Fixture", workspace: ".", roots: ["."], writable: [], policy: "disabled",
-    setupWarnings: ["Using the local workspace. Pass --ssh for the remote workspace.", "Check <test>."],
+    setupWarnings: ["Using the local workspace. Pass --worker for the remote workspace.", "Check <test>."],
     sessionRoot: "C:\\Chat data\\sessions\\",
-    tools: ["read_file", "edit_file"], availableTools: ["read_file", "edit_file"], writeTools: ["edit_file"],
-    descriptions: {read_file: "Read a file", edit_file: "Edit a file"}, configuredPolicy: "never",
+    tools: ["read_file", "edit_file"], availableTools: ["read_file", "edit_file", "run_command"], writeTools: ["edit_file"],
+    descriptions: {read_file: "Read a file", edit_file: "Edit a file", run_command: "Run a command"},
+    configuredPolicy: "never", configuredCommandPolicy: "never", commandPolicy: "disabled",
     services: {jira: {tools: [], status: "unchecked"}, gitlab: {tools: [], status: "missing"}},
     sessions: [], model: "Offline", defaultModel: "Offline", primaryRevision: 0,
     withPort: true, withMerge: true, commands: ["build"], migrations: [], execution: "always",
@@ -142,6 +182,7 @@ async function sessions() {
       } else if (action === "tool") {
         state.tools = state.availableTools.filter(id => (names || [name]).includes(id) ? enabled : state.tools.includes(id));
         state.policy = state.tools.includes("edit_file") ? "never" : "disabled";
+        state.commandPolicy = state.tools.includes("run_command") ? state.configuredCommandPolicy : "disabled";
         state.writable = state.policy === "never" ? ["."] : [];
         state.result = {id: ++state.revision, action};
       } else if (action === "delegation") {
@@ -208,7 +249,7 @@ async function sessions() {
   const input = $("form textarea");
   await until(() => !input.disabled);
   const warnings = $("#setupWarnings");
-  check(warnings.open && !warnings.hidden && warnings.textContent.includes("--ssh") &&
+  check(warnings.open && !warnings.hidden && warnings.textContent.includes("--worker") &&
     warnings.textContent.includes("<test>") && !warnings.querySelector("test"),
     "Startup warnings are visible as plain text without blocking chat");
   warnings.querySelector("summary").click();
@@ -218,6 +259,33 @@ async function sessions() {
   permissions({...state, writable: ["."], policy: "never"});
   check($("#draftScope") && $("#composerHint").textContent.includes("Automatic writes"),
     "Automatic write warnings preserve the unsent draft indicator");
+  const explainsCommands = text => text.includes("read and change files") && text.includes("outside file grants") &&
+    text.includes("to the model");
+  permissions({...state, roots: [], commandPolicy: "always"});
+  check($("#policy").textContent === "Ask before running" && $("#roots").textContent.includes("No readable roots") &&
+    $("#rootCount").textContent === "0" && !$("#commandAccess").hidden && explainsCommands($("#commandAccess").textContent),
+    "A worker without file grants still discloses shell access");
+  const command = "echo '<tag>'\necho second";
+  const preview = {id: "cmd", turn: 1, command, destination: "Worker /workspace", directory: "src"};
+  let reply, guidance;
+  $("#diff").addEventListener("focus", () => { guidance = $("#approvalInfo").textContent; }, {once: true});
+  showProposal(preview, (path, body) => { reply = body; });
+  check(guidance?.includes("Approval applies once") && explainsCommands(guidance),
+    "Command access and output guidance are available at initial focus");
+  approvalControls(true, false);
+  check($("#approval").open && $("#editPath").textContent.includes("/workspace") &&
+    $("#approval").getAttribute("aria-describedby").split(" ").includes("editType") &&
+    $("#editType").textContent.includes("src") && $("#diff pre").textContent === command &&
+    !$("#diff tag") && !$("#approval .diffModes button") && $("#approveEdit").textContent.includes("Run command"),
+    "Preview exact worker command as plain text, with target and directory");
+  $("#hideEdit").click();
+  $("#reviewEdit").click();
+  $("#approveEdit").click();
+  await until(() => reply);
+  check(reply.id === "cmd" && reply.turn === 1 && reply.approved && !reply.command,
+    "A reopened command approval sends just the decision and proposal identity");
+  showProposal(null);
+  permissions(state);
   const scene = () => $("#welcome img").src;
   const scenes = new Set([scene()]);
   input.value = "private draft";
@@ -563,6 +631,18 @@ async function sessions() {
   check(document.activeElement === writer, "Keyboard focus returns to the updated tool");
   check($("#policy").textContent === "Read only" && !$(".hint").classList.contains("automatic"),
     "Disabling the last write tool restores read-only indicators");
+  const shell = $("#toolGroups [data-tool=run_command]");
+  shell.click();
+  check($("#writerDialog").open && explainsCommands($("#writerInfo").textContent),
+    "Enabling automatic commands explains worker access and output sharing");
+  $("#allowWriters").click();
+  await until(() => $("#policy").textContent === "Automatic commands" && !shell.disabled);
+  check(!$("#commandAccess").hidden && explainsCommands($("#commandAccess").textContent) &&
+    explainsCommands($("#composerHint").textContent), "Command access is visible with read-only file tools");
+  shell.click();
+  await until(() => $("#policy").textContent === "Read only");
+  check($("#commandAccess").hidden && !$("#composerHint").textContent.includes("outside file grants") &&
+    $("#roots").textContent === ".", "Disabling commands clears shell guidance and retains file roots");
   $("#closeTools").click();
   const canvas = document.createElement("canvas");
   const png = await new Promise(resolve => canvas.toBlob(resolve));
@@ -1864,8 +1944,20 @@ async function reviews() {
 }
 
 function exportsAndFormatting() {
+  const declined = {write: "rejected", change: null, text: "User declined command."};
+  const receipts = document.createElement("div");
+  writeReceipts(receipts, [declined], true);
+  check(receipts.querySelector("summary").textContent === "1 operation" && receipts.textContent.includes(declined.text),
+    "A declined command is listed without suggesting a file operation");
+  const warning = {write: "commandFailed", change: null, text: "Command outcome uncertain. Inspect the workspace before retrying."};
+  writeReceipts(receipts, [warning], true);
+  writeReceipts(receipts, [{write: "cleanup", text: "Worker abc cleanup failed."}], true);
+  check(receipts.querySelector(":scope > .cleanup").textContent.includes("Worker abc"), "Cleanup warning stays visible");
+  check(receipts.querySelector(":scope > .commandFailed").textContent.includes(warning.text) &&
+    !receipts.textContent.includes("Command failed"), "An uncertain result stays visible without claiming the command failed");
   const turns = [
     {question: null, retained: ["First", "Second"], answer: "Recap", writes: []},
+    {question: "Run", answer: "Skipped", writes: [declined]},
     {question: "Edit", answer: "Done", writes: [
       {write: "rejected", change: {path: "one.py"}, text: "User declined."},
       {write: "saved", change: {path: "two.py", added: 3, removed: 2}, text: "Saved two.py."},
@@ -1877,6 +1969,7 @@ function exportsAndFormatting() {
     const text = serialize(turns, type);
     check(["First", "Second", "Saved summary", "Rejected one.py", "Saved two.py (+3 / -2)",
       "Permission denied."].every(s => text.includes(s)), "Retained requests and file outcomes in " + type);
+    check(text.includes("Tool activity\n\nRejected\n" + declined.text), "Command decision in " + type);
     check(text.includes("Agent reports\n\nIndependent findings") && text.includes("Mundane\n\nDone"),
       "Live direct reports and lead answers have distinct headings in " + type);
   }
@@ -2272,6 +2365,7 @@ function workflowCancellation() {
 }
 
 try {
+  await commandApprovals();
   await sessions();
   await reviews();
   exportsAndFormatting();

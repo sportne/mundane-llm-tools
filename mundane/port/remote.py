@@ -1,10 +1,13 @@
-"""Client side of one port workspace over Mundane's SSH channel."""
+"""Client side of one port workspace over a worker channel."""
 
 from dataclasses import replace
 from pathlib import PurePosixPath, PureWindowsPath
 
-from .. import ssh
+from .. import remote_worker
 from ..access import Access
+from ..config import credential_values
+from ..diagnostics import redact
+from ..interaction import NotDispatched, notice
 from ..tools import tool_map
 from ..workspace import Workspace, WorkspaceError
 from . import runner, tools
@@ -15,9 +18,10 @@ class RemoteHost:
         self.settings = settings
         self.commands = runner.commands(commands)
         self.credentials = (*settings.credentials, *credentials)
-        self.command_line = ssh.ssh_command(settings, getattr(model, "connect_timeout_seconds", 10))
+        self.model = model
         self.timeout = getattr(model, "timeout_seconds", 180)
         self.channel = self.identity = self.scope = None
+        self._writer = None
         self.current = "planning"
 
     def __enter__(self):
@@ -25,7 +29,7 @@ class RemoteHost:
             self._start()
             return self
         except BaseException:
-            self.close()
+            self.close(failed=True)
             raise
 
     def __exit__(self, *exc):
@@ -37,18 +41,34 @@ class RemoteHost:
         self.scope = None
         self.__enter__()
 
-    def close(self):
+    def close(self, *, failed=False):
         if self.channel is not None:
             channel, self.channel = self.channel, None
-            channel.close()
+            try:
+                channel.close(failed=failed)
+            finally:
+                # The CLI can exit here, losing the live channel on the next resume.
+                if self._writer and self._writer[0] is channel:
+                    try:
+                        self.require_settled()
+                    except WorkspaceError as error:
+                        notice(str(error))
+
+    def require_settled(self):
+        """A replacement worker shares the files but cannot stop an older save."""
+        if self._writer:
+            channel, path = self._writer
+            channel.require_settled(path, port=True)
+            self._writer = None
 
     def _start(self):
-        self.channel = ssh.Channel(self.command_line, self.timeout, self.credentials)
+        self.channel = remote_worker.open_channel(self.settings, self.model, self.credentials)
         header = {"mode": "port", "workspace": self.settings.workspace,
                   "access": self.settings.access, "interactive": False, "commands": self.commands}
-        reply = self.channel.exchange(header, ssh.archive(port=True))
+        reply = self.channel.exchange(header, remote_worker.archive(port=True))
         if "error" in reply:
-            raise WorkspaceError(f"Remote port setup failed: {reply['error']!r}")
+            reason = redact(str(reply["error"]), credential_values(self.credentials))
+            raise WorkspaceError(f"Remote port setup failed: {reason!r}")
         ready = reply.get("ready")
         if not isinstance(ready, dict) or ready.get("commands") != self.commands:
             raise WorkspaceError("Invalid remote command definitions.")
@@ -60,7 +80,7 @@ class RemoteHost:
         self.access = Access(root, tuple(root / p for p in ready["readable"]),
                              tuple(root / p for p in ready["writable"]), self.settings.config,
                              write_approval=ready["write_approval"],
-                             ssh_host=self.settings.host)
+                             worker_identity=self.settings.host)
         if self.scope is not None:
             result = self._send("prepare", source=self.scope["source"], target=self.scope["target"])
             if result != self.scope or self._send("stage", name=self.current) != self.scope["tools"]:
@@ -70,7 +90,7 @@ class RemoteHost:
         # An idle disconnect is safe to recover before sending an operation.
         # Once submitted, leave reconciliation to the durable migration record.
         if self.channel is None:
-            raise WorkspaceError("SSH connection lost. Resume the migration.")
+            raise WorkspaceError("Worker connection lost. Resume the migration.")
         try:
             if self.channel.process.poll() is not None:
                 self.close()
@@ -80,18 +100,25 @@ class RemoteHost:
                     raise WorkspaceError("Could not restore remote project scope.") from error
             return self._send(op, **arguments)
         except (WorkspaceError, KeyboardInterrupt):
-            self.close()
+            self.close(failed=True)
             raise
         except OSError as error:
-            self.close()
-            raise WorkspaceError("SSH connection failed. Verify the operation before resuming.") from error
+            self.close(failed=True)
+            raise WorkspaceError("Worker connection failed. Verify the operation before resuming.") from error
 
     def _send(self, op, **arguments):
         timeout = self.timeout
         if op == "command" and arguments["name"] in self.commands:
             timeout = max(timeout, self.commands[arguments["name"]]["timeout_seconds"] + 10)
         self.channel.timeout = timeout
-        reply = self.channel.exchange({"op": op, **arguments})
+        try:
+            reply = self.channel.exchange({"op": op, **arguments})
+        except NotDispatched:
+            raise
+        except (WorkspaceError, OSError, KeyboardInterrupt):
+            if op == "apply" and self.channel.interrupted:
+                self._writer = self.channel, arguments["path"]
+            raise
         if "error" in reply:
             raise ValueError(reply["error"])
         if "result" not in reply:
@@ -109,7 +136,7 @@ class RemoteHost:
         definitions = tools.read_tools(self.current)
         if scope["tools"] != list(definitions):
             raise WorkspaceError("Inconsistent remote tool list.")
-        proxies = tool_map(ssh.WorkspaceTool(t, self) for t in definitions.values())
+        proxies = tool_map(remote_worker.WorkspaceTool(t, self) for t in definitions.values())
         self.workspace = Workspace(access, proxies, access)
         return self.source, self.target, self.workspace
 
@@ -123,13 +150,18 @@ class RemoteHost:
         return self._exchange("tool", name=tool.name, arguments=arguments)
 
     def read(self, path):
+        # Recovery must start its comparison after the previous write finishes.
+        if self._writer and self.path(path) == self.path(self._writer[1]):
+            self.require_settled()
         return self._exchange("read", path=path)
 
     def log(self, path):
         return self._exchange("log", path=path)
 
     def apply(self, path, original, proposed):
+        self.require_settled()
         return self._exchange("apply", path=path, original=original, proposed=proposed)
 
     def command(self, name):
+        self.require_settled()
         return self._exchange("command", name=name)

@@ -1,4 +1,4 @@
-"""Run one workspace over the SSH process's standard input and output.
+"""Run one workspace over the launcher's standard input and output.
 
 Receive a fixed mode and grants from the local CLI at startup. Only the
 resulting command's tools can be called. The worker never loads TOML or
@@ -39,7 +39,7 @@ def workspace_access(request):
     root = Path(request["workspace"])
     if not root.is_absolute():
         raise ValueError("Use an absolute remote workspace path.")
-    root = directory(root, "ssh.workspace")
+    root = directory(root, "worker.workspace")
     grants = request["access"]
     policy = grants.get("write_approval", "always")
     if policy not in ("always", "never", "disabled"):
@@ -52,6 +52,12 @@ def workspace_access(request):
 
 def setup(request, access):
     workspace = prepare(access, request["base"], request["head"], merge_base=request.get("merge_base", False))
+    execution = request.get("execution")
+    if execution and request["base"] is None:
+        from .tools.execution import RunCommand
+        policy = execution["approval"]
+        if policy in ("never", "always"):
+            workspace.tools["run_command"] = RunCommand(execution)
     send(ready={"workspace": str(access.workspace), "windows": os.name == "nt",
                 "python": sys.version_info[:3],
                 "readable": access.relative_roots(access.readable),
@@ -90,6 +96,10 @@ def serve(request):
     while True:
         request = receive()
         try:
+            if request == {"check_git": True}:
+                workspace.tools["git_status"].git.check_checkout()
+                send(result=True)
+                continue
             if "merge" in request:
                 if merger is None or request.keys() != {"merge", "arguments"}:
                     raise ValueError("Merge unavailable for this command.")
@@ -107,6 +117,9 @@ def serve(request):
                 raise ValueError("Tool unavailable for this command.")
             args = tool.validate(request["arguments"])
             result = tool.execute(workspace.context, args)
+        except WorkspaceError as error:
+            send(timeout=str(error))
+            return
         except (OSError, ValueError, RuntimeError, TypeError, KeyError) as error:
             send(error=tool_error(error))
         else:

@@ -18,7 +18,8 @@ export function hasMergeDraft() {
 
 let record, index = 0, busy, dispatch, catalog, readOnly, completion, lastResult;
 const shortTitle = title => title.replace(/\b(?:[0-9a-f]{40}|[0-9a-f]{64})\b/g, id => id.slice(0, 10));
-const workspace = data => (data.host ? "SSH · " + data.host : "Local") + " · " + data.workspace;
+const workspace = data => (data.workerSource ? "Worker · " + data.workerSource :
+  data.host ? "SSH · " + data.host : "Local") + " · " + data.workspace;
 
 function affectsSeries(plan) {
   return plan?.mode === "series" &&

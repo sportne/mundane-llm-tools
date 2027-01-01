@@ -10,7 +10,7 @@ settings. Clear the filter to change the entire list.
 Tool choices stay with the open chat, even when you load another conversation.
 In a local browser workspace, **New chat** starts from the launch settings,
 so check **Tools** again if you disabled a tool. Additional chats in
-[parallel mode](concurrent-chats.md) are read-only. Over SSH, **New chat**
+[parallel mode](concurrent-chats.md) are read-only. With a worker, **New chat**
 clears the conversation and keeps your individual tool choices.
 
 [Subagent availability](configuration.md#saving-subagents) is a separate
@@ -33,8 +33,18 @@ and Port have separate tool lists.
 | Inspect Git | `git_status`, `git_diff` for working-tree and staged changes | `git_changed_files`, `git_diff`, `git_history` between pinned commits |
 | Delegate read-only work | `spawn_agent`, `followup_agent`, `list_agents`, `close_agent` when agents are enabled | Unavailable |
 | Change files | `edit_file` and `write_file` if permitted | Unavailable |
+| Run a shell command | `run_command` in explicitly enabled worker chat | Unavailable |
 | Look up earlier chat evidence | `search_history` when [interactive history](configuration.md#interactive-history) is enabled | Unavailable |
 | Query remote services | Configured services with tokens | Unavailable |
+
+[`run_command`](configuration.md#chat-commands) takes a command string
+and optional workspace-relative `directory` (default `.`). Each call starts
+a fresh, noninteractive shell with no input. Windows workers use `cmd.exe`
+and require one line. Use `&&` to run the next command on success.
+POSIX workers use `/bin/sh` and accept multiple lines. The tool returns status, exit code,
+elapsed seconds and combined stdout and stderr. Long results retain the
+beginning and end. The directory selects where the command starts and
+does not confine it. Subagents cannot call this tool.
 
 [Port](../examples/port/README.md) uses the five filesystem readers across
 the source and destination, including Git-ignored files within the grants.

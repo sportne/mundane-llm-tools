@@ -109,7 +109,7 @@ class FixedChatTests(unittest.TestCase):
             requests = self.chat([{"text": "Answer"}], ["Later\r"],
                                  idle=("\x03", "/send", "/unqueue", "/exit"))
         self.assertEqual(len(requests), 1)
-        self.assertIn("/unqueue then verify the SSH write with read_file", self.err.getvalue())
+        self.assertIn("/unqueue then verify the worker write with read_file", self.err.getvalue())
         self.assertIn("Removed.", self.err.getvalue())
 
     def test_failed_direction_recovery(self):

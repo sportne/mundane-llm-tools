@@ -90,7 +90,7 @@ class Chat(MigrationActions, Operations):
         extra_tools = tuple(extra_tools)
         self.extra_tools = tuple(copy(tool) for tool in extra_tools)
         try:
-            # File operations run in Python, locally or in the SSH worker. In both cases the
+            # File operations run in Python, locally or in the worker. In both cases the
             # approval callback lets the page show a proposal and send back a decision.
             if isinstance(access, Access):
                 access = replace(access, approve=self.approve)
@@ -98,10 +98,11 @@ class Chat(MigrationActions, Operations):
                 if not secondary:
                     self.merge_files = Files(access)
             else:
-                from ..ssh import Worker
+                from ..remote_worker import Worker
                 from ..merge.remote import RemoteFiles
                 commands = checks(migrations[0].commands if migrations else {}) if not secondary else None
-                self.remote = Worker(access, client.model, None, None, approve=self.approve, merge_commands=commands)
+                self.remote = Worker(access, client.model, None, None, approve=self.approve, merge_commands=commands,
+                                     chat=True, approve_command=self.approve_command)
                 workspace = self.remote.start()
                 if not secondary:
                     self.merge_files = RemoteFiles(self.remote, workspace)
@@ -109,6 +110,8 @@ class Chat(MigrationActions, Operations):
             self._configure(workspace, access, services, extra_tools, secondary)
             if migrations is not None:
                 self.configure_migrations(*migrations)
+            else:
+                self.info.update(self.workspace_labels(access))
             if not secondary:
                 self.info["withMerge"] = True
                 try:
@@ -122,7 +125,10 @@ class Chat(MigrationActions, Operations):
 
     def configure_migrations(self, host, options):
         super().configure_migrations(host, options)
-        if not self.remote:
+        if self.remote:
+            # Chat and Merge share a worker. Migration has another writer on the same files.
+            self.remote.before_write = host.require_settled
+        else:
             self.merge_files = Files(self.context, host.commands, host.credentials)
         self.info["mergeCommands"] = list(self.merge_files.commands)
         # Account for any additional reviewer credentials when displaying startup labels.
@@ -164,7 +170,7 @@ class Chat(MigrationActions, Operations):
         self.session.roster = self.tools.agents
         self.tools.agents.session = self.session
         self.services, states = register(self, services)
-        writers = [name for name, tool in self.tools.items() if tool.writes]
+        writers = [name for name, tool in self.tools.items() if tool.writes and name != "run_command"]
         self.messages = [system_message(client.model, self.tools.instructions, self.tools)]
         self.schemas = primary_schemas(client.model, self.tools)
         self.used = estimate(self.messages, self.schemas)
@@ -180,12 +186,12 @@ class Chat(MigrationActions, Operations):
         self.items, rows = ({}, []) if secondary else catalog(self.session)
         # These values become named properties in the JSON state. For example, app.js reads
         # data.roots to populate the workspace panel.
-        self.info = dict(port=False, withPort=False, services=states, host=access.ssh_host,
+        self.info = dict(port=False, withPort=False, services=states,
                          **model_state(client), primaryRevision=0, window=client.model.context_window,
-                         workspace=str(access.workspace), name=access.workspace.name or str(access.workspace),
                          roots=access.relative_roots(access.readable), agents=agents.summary(self), agentReceipts=[],
                          configuredWritable=access.relative_roots(access.writable) if writers else [],
                          configuredPolicy=access.write_approval if writers else "disabled", writeTools=writers,
+                         configuredCommandPolicy=self.tools.command_policy,
                          days=access.history_days, sessions=rows, selected=None, dirty=False, completed=0,
                          activity=None, reviewActivity=None, previousReport=None)
         self.update_tools()
@@ -193,6 +199,7 @@ class Chat(MigrationActions, Operations):
     def update_tools(self):
         enabled = any(name in self.tools for name in self.info["writeTools"])
         self.info.update(tools=list(self.tools), availableTools=list(self.tools.available),
+                         commandPolicy=self.tools.command_policy if "run_command" in self.tools else "disabled",
                          descriptions={name: tool.description for name, tool in self.tools.available.items()},
                          writable=self.info["configuredWritable"] if enabled else [],
                          policy=self.info["configuredPolicy"] if enabled else "disabled")

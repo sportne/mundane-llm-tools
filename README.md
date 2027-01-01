@@ -13,7 +13,7 @@ run `python -m mundane.browser.demo` for a scripted offline walkthrough
 or `python -m mundane.browser --config config.example.toml --model MODEL_ID`
 with a local model. The example config is read-only. The terminal commands
 work without `mundane/browser/`. Choose **Commit review** to compare
-two committed snapshots. Add `--ssh` for a configured remote workspace.
+two committed snapshots. Add `--worker` for a configured remote workspace.
 Try **Migration** in the demo. Add `--with-port` to the browser command
 for a trusted project or use `--port` for the standalone dashboard.
 Configured migration commands can run project code.
@@ -59,16 +59,17 @@ your prompts and tool results.
 ## Check your setup
 
 If you used `--config FILE` for chat, pass it to these commands too.
-Check just the remote workspace with `python -m mundane doctor --ssh`.
+Check just the remote workspace with `python -m mundane doctor --worker`.
 To test a single service, try
 `python -m mundane doctor --service gitlab` or **Tools** → **Check** in
 the browser. See [setup checks](docs/troubleshooting.md#setup-checks)
 for the full list of checks and troubleshooting advice.
 
-`python -m mundane doctor --all` **uses SSH automatically** when the
-configuration contains `[ssh]`. It also contacts configured services and
-sends a model probe that can incur charges. Ordinary workspace commands,
-including `python -m mundane.browser`, require `--ssh` for remote work.
+`python -m mundane doctor --all` checks a configured SSH destination,
+contacts configured services and sends a model probe that can incur
+charges. Check a command launcher separately with `doctor --worker`.
+Ordinary workspace commands, including `python -m mundane.browser`,
+require `--worker` to use either [worker type](docs/configuration.md#workspace-workers).
 
 ## Use your own project
 
@@ -83,6 +84,7 @@ Start with [running from a checkout](examples/README.md), then choose a task.
 | Plan a port, convert components and repair failures | [Port walkthrough](examples/port/README.md) · [Migration reference](docs/PORT.md) |
 | Use a reasoning model with a separate tool caller | [Delegated chat](examples/delegated-chat/README.md) |
 | Limit tools to part of another project | [Project overrides](examples/project-overrides/README.md) |
+| Run a disposable offline worker with optional shell commands | [Docker walkthrough](examples/docker-worker/README.md) |
 | Use Chat, Review, Merge or Port on a Linux or Windows host | [SSH walkthrough](examples/ssh-workspace/README.md) · [Remote Port](examples/port/README.md#ssh-workspaces) · [Execution and recovery](docs/configuration.md#ssh-workspaces) |
 
 By default Mundane reads `~/.mundane/config.toml` and then the launch

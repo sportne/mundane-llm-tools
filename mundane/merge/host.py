@@ -1,4 +1,4 @@
-"""Workspace operations shared by local Merge and the packaged SSH worker.
+"""Workspace operations shared by local Merge and the packaged worker.
 
 Only the controller has model access, saved plans and approval UI. Keep all
 filesystem, path interpretation, Git and command execution on the file host.
@@ -108,7 +108,7 @@ def collect(access, options):
 
 class Files:
     def __init__(self, access, commands=None, credentials=(), *, remote=False):
-        if access.ssh_host:
+        if access.worker_identity:
             raise ValueError("Remote Merge requires a connected workspace.")
         self.access = access
         self.commands = checks(commands) if commands is not None else {}

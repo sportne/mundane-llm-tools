@@ -66,7 +66,7 @@ class ChatInputs:
 
     def blocked(self):
         if self.chat.info.get("uncertain"):
-            return "Remove this input and verify the uncertain SSH write before continuing."
+            return "Remove this input and verify the uncertain worker write before continuing."
         if self.chat.session.save_policy(self.chat.dirty, self.chat.tools.agents_enabled).required:
             return "Save the previous answer before sending this question."
         return ""

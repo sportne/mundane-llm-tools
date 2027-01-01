@@ -99,11 +99,12 @@ class MigrationActions:
         self.host = host
         self.credentials[:] = sorted(set(self.credentials).union(credential_values(host.credentials)),
                                      key=len, reverse=True)
+        self.info.update(self.workspace_labels(access))
         self.info.update(withPort=not self.port, execution=self.policy, commands=list(host.commands),
                          migrations=self.choices(), portResult=None, portConnection=self.port_connection())
 
     def port_connection(self):
-        if self.host and self.host.access.ssh_host:
+        if self.host and self.host.access.worker_identity:
             return self.connection_status(self.host)
 
     def choices(self):
@@ -191,6 +192,10 @@ class MigrationActions:
                     raise ValueError("Reopen the migration to see its latest checkpoint.")
                 if not self.client:
                     raise ValueError("Configure a model to run a migration.")
+                # Only replace the paused action once its checkpoint is ready.
+                # A failed retry must not turn reapproval into ordinary conversion.
+                self.paused_at = ""
+                self.resume_task = task
             self.record = record
             worker = None
             try:
@@ -226,14 +231,18 @@ class MigrationActions:
         result = dict(action="port", id=self.sequence)
         rows = self.info["migrations"]
         task = data["task"]
-        # Browsing must leave Resume tied to the interrupted task until a
-        # different migration loads. A plain resume may start conversion.
         browsing = task in ("create", "open", "list")
         previous = (self.info.get("migration") or {}).get("name")
-        if not browsing:
-            self.paused_at = ""
-            self.resume_task = task
+        if not browsing and not self.paused_at:
+            self.resume_task = task  # Cancellation before opening the checkpoint.
         try:
+            # The migration worker has a separate connection to the same files.
+            # Only browsing and dry-run planning cannot change the project.
+            if not browsing and task != "plan" and self.remote:
+                self.host.require_settled()
+                if not self.port and self.remote.uncertain:
+                    raise ValueError("Verify the uncertain save in Chat with read_file on "
+                                     f"{self.remote.uncertain!r} before continuing the migration.")
             interaction.check_cancelled()
             if self.port_connection() == "Disconnected":
                 self.host.reconnect()
@@ -247,14 +256,14 @@ class MigrationActions:
         except interaction.Cancelled:
             if browsing:
                 result["message"] = "Paused before creating the migration." if task == "create" else "Paused."
-            else:
-                self.paused_at = self.paused_at or "saved checkpoint"
+            elif not self.paused_at:
+                self.paused_at = "saved checkpoint"
         except ERRORS as exc:
             result["error"] = str(exc)
         except (KeyError, TypeError, IndexError, OverflowError):
             result["error"] = "Invalid migration checkpoint. Check saved data before reopening."
         selected = (self.info.get("migration") or {}).get("name")
-        if selected != previous or (not browsing and "error" in result):
+        if selected != previous:
             self.paused_at = ""
         if self.paused_at:
             if not browsing and "error" not in result:
@@ -277,17 +286,16 @@ class MigrationActions:
 
 
 class Dashboard(MigrationActions, Operations):
-    """Standalone migration mode has no chat session, review tools or chat SSH worker."""
+    """Standalone migration mode has no chat session, review tools or chat worker."""
 
     port = True
 
     def __init__(self, client, host, options):
         super().__init__(client)
         access = host.access
-        if access.ssh_host:
+        if access.worker_identity:
             self.remote = host
-        self.info = dict(port=True, host=access.ssh_host, name=access.workspace.name,
-                         workspace=str(access.workspace))
+        self.info = dict(port=True)
         self.configure_migrations(host, options)
         self.info["model"] = redact(client.model.name, self.credentials) if client else None
 

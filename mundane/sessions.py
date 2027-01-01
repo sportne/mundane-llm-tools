@@ -139,7 +139,7 @@ class Session:
     def choices(self):
         items = sorted(store.stored(self.root), key=lambda i: i.updated, reverse=True)
         choices = [(i.name, i.label()) for i in items if i.compatible(self.access)]
-        if self.access.ssh_host:
+        if self.access.worker_identity:
             return choices
         imported = {i.legacy for i in items}
         for name in sorted(store.legacy_names(self.base), reverse=True):
@@ -425,7 +425,7 @@ class Session:
         info = self.info or store.Info(
             id=secrets.token_hex(16), name=self.legacy, legacy=self.legacy, kept=bool(self.legacy),
             created=now, updated=now, turns=self.turns, workspace=str(self.access.workspace),
-            ssh_host=self.access.ssh_host, readable=[])
+            ssh_host=self.access.worker_identity, readable=[])
         prefix = ""
         if client and not info.kept:
             progress("Saving plaintext history including tool results. Asking for a name...")

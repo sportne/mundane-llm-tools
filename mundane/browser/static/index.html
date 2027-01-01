@@ -194,8 +194,9 @@
       <section>
         <h2><svg><use href="#folder"/></svg>Workspace</h2>
         <div id="path"></div>
-        <details><summary>Readable roots <span id="rootCount"></span></summary><div id="roots"></div></details>
-        <details><summary>Writable roots <span id="writeCount"></span></summary><div id="writable"></div></details>
+        <p id="commandAccess" hidden></p>
+        <details><summary>File tools · Readable roots <span id="rootCount"></span></summary><div id="roots"></div></details>
+        <details><summary>File tools · Writable roots <span id="writeCount"></span></summary><div id="writable"></div></details>
         <details><summary>Available tools <span id="toolCount"></span></summary><div id="toolsList"></div></details>
       </section>
       <section>
@@ -519,9 +520,9 @@
       <button id="confirm">Save</button>
     </div>
   </dialog>
-  <!-- Chat, Merge and migration share this file preview. Minimizing it leaves the decision
+  <!-- Chat, Merge and migration share this preview. Minimizing it leaves the decision
        pending. approval.js connects the buttons to the specific proposal from Python. -->
-  <dialog id="approval" aria-labelledby="approvalTitle" aria-describedby="editWorkspace editPath approvalInfo">
+  <dialog id="approval" aria-labelledby="approvalTitle" aria-describedby="editWorkspace editPath editType approvalInfo">
     <div class="reviewHeading">
       <h2 id="approvalTitle">Review file change</h2>
       <div class="diffModes" role="group" aria-label="Diff view"></div>

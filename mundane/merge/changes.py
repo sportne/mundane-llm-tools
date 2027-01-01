@@ -358,8 +358,7 @@ def check(record, request, client, files, ask, save):
     command = files.commands[name]
     directory = record["directory"]
     target = files.directory(directory)
-    host = files.access.ssh_host
-    location = f" on {host}" if host else ""
+    location = f" on {files.worker.settings.display_host}" if files.access.worker_identity else ""
     prompt = (f"Run {name}{location} in {target!r} once? {command['argv']!r} "
               f"(timeout {command['timeout_seconds']}s). This runs trusted project code "
               "outside the file permission sandbox. It can change files.")

@@ -100,6 +100,11 @@ def progress(text):
     _output.get().progress(text)
 
 
+def notice(text):
+    """Report cleanup problems even after Stop or outside an interactive job."""
+    getattr(_output.get(), "notice", terminal.progress)(text)
+
+
 def write_result(text, *, failed=False):
     """Report completed writes even when a stop arrived during file I/O."""
     output = _output.get()

@@ -11,7 +11,7 @@ from ..access import SESSION_DIR
 
 
 def folder(access):
-    if access.ssh_host and not access.config:
+    if access.worker_identity and not access.config:
         raise ValueError("Remote Merge requires a local configuration.")
     parent = access.session_dir if access.config else access.workspace / SESSION_DIR
     return parent / "merges"
@@ -19,8 +19,8 @@ def folder(access):
 
 def scope(access):
     identity = [str(access.workspace), sorted(str(p) for p in access.readable)]
-    if access.ssh_host:
-        identity.extend([access.ssh_host, type(access.workspace).__name__])
+    if access.worker_identity:
+        identity.extend([access.worker_identity, type(access.workspace).__name__])
     return identity
 
 

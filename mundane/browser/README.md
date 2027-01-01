@@ -232,26 +232,32 @@ the primary chat's model and workspace permissions, outside chat history.
   directory before approval. The history shows files saved at check time.
   Run a fresh check after editing.
 
-## SSH workspaces
+## Workspace workers
 
 ```sh
-python -m mundane.browser --ssh --config your-config.toml
+python -m mundane.browser --worker --config your-config.toml
 ```
 
-Configure [SSH](../../docs/configuration.md) as for the CLI. The SSH host
-comes from the trusted configuration. The header shows the host and worker
+Configure [SSH or a command worker](../../docs/configuration.md#workspace-workers)
+as for the CLI. Command launchers and shell access require a trusted
+`--config`. When chat commands are enabled, review the command and starting
+directory. Commands can change files outside the edit grants. Use **Tools**
+to disable `run_command`. The header shows the destination and worker
 connection status. The server and the model client stay local. Workspace
 tools run remotely. The session store and approval decisions stay local.
 Merge shows the host and workspace in its sidebar. File paths, Git operations,
 simulations and approved checks all use that host. Plans stay beside the
 local configuration. Reopen a plan after an interrupted save to verify
-the destination. Use `--ssh --with-port` to enable configured checks.
+the destination. Use `--worker --with-port` to enable configured checks.
 A remote review uses a separate worker pinned to the comparison's
 effective base and head commits.
-An idle worker may reconnect during the next tool request. After losing
-a write reply Mundane reports the affected path and blocks writes until
-a successful `read_file` on that path. Check the resulting contents.
-Never assume a disconnected write failed.
+An idle worker may reconnect during the next tool request. If Chat loses
+a save reply, wait for the save to finish and ask Chat to use `read_file`
+on the reported path. Until then, edits and migration checks are blocked.
+An interrupted Migration save also blocks competing writes and checks in
+Chat and Merge while the worker may still be writing. Resume Migration to
+verify the result. If Mundane cannot confirm the old worker stopped, verify
+its shutdown before restarting and checking the file.
 
 ## Migration dashboard
 
@@ -263,7 +269,7 @@ Use `--port` to open just the dashboard.
 python -m mundane.browser --with-port --config your-config.toml
 python -m mundane.browser.demo --port
 python -m mundane.browser --port --config your-config.toml
-python -m mundane.browser --port --ssh --config your-config.toml
+python -m mundane.browser --port --worker --config your-config.toml
 ```
 
 The dashboard uses the [port workflow](../../docs/PORT.md).
@@ -449,7 +455,7 @@ timing, approvals and recovery after a failed save or uncertain SSH write.
 ## Checking setup and service connections
 
 Review **Setup warnings** below the header before starting work. For
-example, if you configured SSH and launched without `--ssh`, Mundane
+example, if you configured SSH and launched without `--worker`, Mundane
 uses a local workspace. Collapse the warnings to keep them within reach
 as you work. Restart with the corrected settings to apply them.
 

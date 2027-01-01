@@ -2,6 +2,7 @@
 
 import sys
 
+from ..config import add_worker_option, resume_hint
 from ..diagnostics import redact
 from ..terminal import discard_pending_input, progress, show_answer
 from . import engine
@@ -9,8 +10,8 @@ from . import engine
 
 def register(commands):
     parser = commands.add_parser("merge", help="Review a Git merge or transfer changes between baselines")
-    parser.add_argument("--ssh", action="store_true", help="Use the [ssh] workspace from local config")
-    parser.add_argument("--workspace", help="Root for source and destination (absolute remote path with --ssh)")
+    add_worker_option(parser)
+    parser.add_argument("--workspace", help="Root for source and destination (absolute remote path for SSH workers)")
     parser.add_argument("--trace", metavar="PATH",
                         help="Write a new JSONL trace including model requests and tool results (local only)")
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -145,8 +146,7 @@ def run(args, client, files, request):
     if args.open and result["instructions"]:
         show_answer(f"Plan instructions\n{result['instructions']}")
     if any(item["status"] == "pending" for item in result["items"]):
-        remote = "--ssh " if files.access.ssh_host else ""
-        progress(f"Analysis pending. Continue with {remote}--resume {result['id']}.")
+        progress(f"Analysis pending. Continue with {resume_hint(args, result['id'])}")
     for result_check in result["checks"]:
         suffix = " (older version)" if result_check.get("stale") else ""
         show_answer(f"Check history  {result_check.get('started', '')}  {result_check['name']}  "

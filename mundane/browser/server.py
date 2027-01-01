@@ -11,6 +11,7 @@ from pathlib import Path
 from urllib.parse import parse_qs
 
 from .. import images
+from ..tools.execution import COMMAND_ACCESS
 from . import agents, chat, merges, migrations, reviews
 from .registry import Registry
 
@@ -289,7 +290,7 @@ def run_jobs(chat):
             if chat.port or not terminal or not sys.stdin or not sys.stdin.isatty():
                 raise
             with chat.lock:
-                # A poll can change SSH connection status between interrupts.
+                # A poll can change worker connection status between interrupts.
                 # Only a new job should reset the warning.
                 chats = chat.registry.chats.values() if chat.registry else [chat]
                 sequence = chat.registry.sequence if chat.registry else chat.sequence
@@ -321,10 +322,15 @@ def serve(chat, *, launch=True, parallel=False):
             if not chat.port:
                 mode = {"disabled": "Read-only workspace", "always": "Approval required for each file",
                         "never": "Warning! Files can be written without approval"}[chat.info["policy"]]
+                if chat.info.get("commandPolicy", "disabled") != "disabled":
+                    if chat.info["policy"] == "disabled":
+                        mode = "File tools are read-only"
+                    approval = "without approval" if chat.info["commandPolicy"] == "never" else "with approval"
+                    mode += f". Arbitrary commands run {approval}. {COMMAND_ACCESS}"
             if chat.host:
                 mode = (mode + "\nMigration dashboard. Command approval policy: " + chat.policy
                         + ". Commands can access files outside workspace grants.").strip()
-            print(f"Open {server.url}\n{mode}.")
+            print(f"Open {server.url}\n{mode.rstrip('.')}.")
             if parallel:
                 print("Additional chats are read-only. Writes, review and migration run exclusively.")
                 if server.registry.parallel_limit == 1:

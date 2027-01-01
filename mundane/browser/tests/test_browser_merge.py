@@ -10,9 +10,9 @@ from test_browser import BrowserCase, Chat
 from mundane import interaction
 from mundane.browser.demo import repository
 from mundane.browser.server import MAX_BODY
-from mundane.config import SSHSettings
+from mundane.config import WorkerSettings
 from mundane.merge import engine
-from mundane.ssh_transport import LAUNCHER
+from mundane.worker_transport import LAUNCHER
 from mundane.port.host import LocalHost
 
 
@@ -163,10 +163,10 @@ class BrowserMerge(BrowserCase):
     def test_ssh_merge_reconnect_approval_and_configured_check(self):
         from mundane.port.host import connect
 
-        settings = SSHSettings("sample", "python3", str(self.root),
+        settings = WorkerSettings("sample", "python3", str(self.root),
                                {"readable_dirs": ["."], "writable_dirs": ["."]}, self.root / "config.toml", 0)
         command = [sys.executable, "-I", "-u", "-c", LAUNCHER]
-        self.enterContext(patch("mundane.ssh.ssh_command", return_value=command))
+        self.enterContext(patch("mundane.remote_worker.ssh_command", return_value=command))
         host = self.enterContext(connect(settings, {"test": [sys.executable, "-I", "-c", "print('ok')"]},
                                          model=self.chat.client.model))
         self.chat = self.server.chat = Chat(self.chat.client, settings, migrations=(host, {}))

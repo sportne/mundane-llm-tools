@@ -14,7 +14,7 @@ from mundane.agent_runner import Job, environment, make_route, readers, run_one
 from mundane.client import Client
 from mundane.config import Model
 from mundane.diagnostics import Diagnostics
-from mundane.ssh import WorkspaceTool
+from mundane.remote_worker import WorkspaceTool
 from mundane.tools.filesystem import ReadFile
 from mundane.workspace import WorkspaceError, prepare
 from scratch import scratch_workspace

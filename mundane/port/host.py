@@ -1,4 +1,4 @@
-"""Run the same scoped file and command operations locally and in an SSH worker.
+"""Run the same scoped file and command operations locally and in a packaged worker.
 
 The controller owns prompts, approvals and checkpoints. The host receives
 only a reviewed edit with its original contents or a configured operation

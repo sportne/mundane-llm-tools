@@ -5,7 +5,7 @@ The commands below assume a [configuration](configuration.md) with
 grants covering the selected project. Replace the paths and commit IDs.
 Home settings and launch-directory overrides still apply when you pass
 `--workspace`. For complete setups, see [chat](../examples/interactive-chat/README.md)
-and [review](../examples/code-review/README.md). Add `--ssh` to either
+and [review](../examples/code-review/README.md). Add `--worker` to either
 command for a [remote workspace](configuration.md#ssh-workspaces).
 
 ```sh
@@ -107,7 +107,7 @@ for how these choices affect tool access and history.
 ### Ask subagents
 
 Use `/agents on` between turns or start `python -m mundane chat --agents`.
-Add `--ssh` for the configured remote workspace. Assignments run one at a
+Add `--worker` for the configured remote workspace. Assignments run one at a
 time and use extra model requests. You can also [set the startup default](configuration.md#saving-subagents).
 
 **Saving the chat also saves its agents.** Private conversations can

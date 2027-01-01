@@ -16,7 +16,7 @@ from .agent import system_message
 from .agent_ui import agent_notice, recipient_hint, reconcile_recipients
 from .agents import failed_positions
 from .client import Client, doctor
-from .config import add_agent_option, credential_values, diagnostic_text, load, warn_permissions
+from .config import add_agent_option, add_worker_option, credential_values, diagnostic_text, load, warn_permissions
 from .context import history_budget
 from .workspace import WorkspaceError, prepare
 from .diagnostics import Diagnostics, open_trace
@@ -40,7 +40,7 @@ def parse_args(argv):
     review.add_argument("head")
     doctor = commands.add_parser("doctor", help="Check the model, workspace or chat services",
                                  description="By default, check model connectivity and tool calling.",
-                                 epilog="Timeout options apply to model and SSH checks. --retries applies only "
+                                 epilog="Timeout options apply to model and worker checks. --retries applies only "
                                         "to model checks. Service checks always use a 10-second connection "
                                         "timeout, a 30-second response timeout and up to 2 retries.")
     discovery = doctor.add_mutually_exclusive_group()
@@ -50,20 +50,20 @@ def parse_args(argv):
                            help="Test native tool calling on every listed model (may incur charges)")
     discovery.add_argument("--all", action="store_true",
                            help="Check the workspace (SSH if configured), services and model (may incur charges)")
-    discovery.add_argument("--ssh", action="store_true", help="Check only the configured SSH workspace")
+    add_worker_option(discovery, doctor=True)
     discovery.add_argument("--services", action="store_true", help="Check only the configured chat services")
     discovery.add_argument("--service", metavar="NAME", help="Check only this configured chat service")
-    doctor.add_argument("--workspace", help="Override the workspace for --ssh or --all")
+    doctor.add_argument("--workspace", help="Override the workspace for --worker or --all")
     chat = commands.add_parser("chat", help="Chat about the working tree")
     chat.add_argument("--resume", action="store_true", help="Continue the most recent compatible chat")
     add_agent_option(chat)
     migration = port.register(commands)
     merging = merge.register(commands)
     for command in (review, chat):
-        command.add_argument("--ssh", action="store_true", help="Use the [ssh] workspace from local config")
+        add_worker_option(command)
         command.add_argument("--workspace",
-                             help="Project root for tool paths and Git (default: launch directory or ssh.workspace). "
-                                  "Relative SSH grants follow the remote root.")
+                             help="Local project root (default: launch directory). For SSH workers, "
+                                  "override worker.workspace with an absolute remote path.")
         command.add_argument("--fixed", action=argparse.BooleanOptionalAction, default=True,
                              help="Use the fixed layout on supported terminals (default). "
                                   "Use --no-fixed for line-by-line output.")
@@ -88,8 +88,8 @@ def parse_args(argv):
         command.add_argument("--timeout-seconds", type=int, help="Response inactivity timeout (default: 180)")
         command.add_argument("--retries", type=int, help="Transient retries, 0-5 (default: 2)")
     args = parser.parse_args(argv)
-    if args.command == "doctor" and args.workspace is not None and not (args.ssh or args.all):
-        doctor.error("--workspace requires --ssh or --all")
+    if args.command == "doctor" and args.workspace is not None and not (args.worker or args.all):
+        doctor.error("--workspace requires --worker or --all")
     return args
 
 
@@ -294,7 +294,7 @@ def chat(model, workspace, diagnostics, services, session, resume, *, agents):
 def main(argv=None):
     args = parse_args(argv)
     try:
-        if args.command == "doctor" and (args.all or args.ssh or args.services or args.service is not None):
+        if args.command == "doctor" and (args.all or args.worker or args.services or args.service is not None):
             from .checks import run
             return run(args)
         if args.command == "merge":
@@ -311,7 +311,7 @@ def main(argv=None):
             stack.enter_context(fixed_layout(args.command if getattr(args, "fixed", False) else None))
             diagnostics = Diagnostics(args.verbose, trace)
             if args.command == "merge":
-                if args.ssh:
+                if args.worker:
                     from .merge.remote import connect as connect_merge
                     files = stack.enter_context(connect_merge(access, model, options.get("commands", {})))
                     warn_permissions(files.access, remote=access)
@@ -330,13 +330,13 @@ def main(argv=None):
                 stack.enter_context(diagnostics.timed("action", "review"))
                 progress("Checking committed changes...")
             base, head = getattr(args, "base", None), getattr(args, "head", None)
-            # The local configuration also controls agents for an SSH workspace.
+            # The local configuration also controls agents for worker workspaces.
             agents = access.agents
             if args.command == "chat":
                 diagnostics.secrets.extend(credential_values(access.credentials))
-            if args.ssh:
-                from .ssh import connect
-                workspace = stack.enter_context(connect(access, model, base, head))
+            if args.worker:
+                from .remote_worker import connect
+                workspace = stack.enter_context(connect(access, model, base, head, chat=args.command == "chat"))
                 warn_permissions(workspace.access, remote=access, read_only=args.command == "review")
                 access = workspace.access
             else:

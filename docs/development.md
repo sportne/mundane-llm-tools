@@ -107,11 +107,19 @@ through [Assignments.dispatch](../mundane/agents.py), which validates the
 whole group before the [scheduler](../mundane/agent_scheduler.py) starts work.
 
 [Workspace setup](../mundane/workspace.py) runs locally or in a temporary
-[worker](../mundane/worker.py). [SSH registration](../mundane/ssh.py) binds
+[worker](../mundane/worker.py). [Remote registration](../mundane/remote_worker.py) binds
 the same definitions to the worker's available tools. Include any new
-workspace modules in [the archive](../mundane/ssh_transport.py). Test the
+workspace modules in [the archive](../mundane/worker_transport.py). Test the
 packaged code without an SSH server with
 `python -B -m unittest discover -s tests -p test_ssh.py -v`.
+
+The command transport tests run the packaged worker in a disposable
+Python process. For the optional Docker test, build the local
+[`mundane-minimal` image](../examples/docker-worker/README.md), set
+`MUNDANE_TEST_DOCKER=1` in the test environment and run
+`python -B -S -m unittest discover -s tests -p test_docker_worker.py -v`.
+It checks the offline network, Git access to a scratch project with a comma in its path,
+and disposal on timeout and cancellation while another worker stays usable.
 
 ## Adding a tool
 

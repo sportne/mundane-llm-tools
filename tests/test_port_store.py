@@ -160,7 +160,7 @@ class PortStoreTests(unittest.TestCase):
     def test_identity_bound_to_workspace_host_and_canonical_trees(self):
         with self.create():
             pass
-        for other in (replace(self.access, workspace=self.root.parent), replace(self.access, ssh_host="other")):
+        for other in (replace(self.access, workspace=self.root.parent), replace(self.access, worker_identity="other")):
             with self.assertRaisesRegex(ValueError, "No migration"), store.resume(LocalHost(other, {}), "java"):
                 self.fail()
         moved = self.root / "moved"

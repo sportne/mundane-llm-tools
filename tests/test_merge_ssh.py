@@ -16,8 +16,8 @@ from mundane.client import Client
 from mundane.merge import engine, store
 from mundane.merge.host import Files, checks
 from mundane.merge.remote import RemoteFiles
-from mundane.ssh import Worker
-from mundane.ssh_transport import Disconnected
+from mundane.remote_worker import Worker
+from mundane.worker_transport import Disconnected
 from mundane.workspace import WorkspaceError
 from scratch import scratch_workspace
 from test_client import call
@@ -29,7 +29,7 @@ class RemoteMerge(unittest.TestCase):
         self.root = self.enterContext(scratch_workspace())
         self.enterContext(redirect_stderr(io.StringIO()))
         self.out = self.enterContext(redirect_stdout(io.StringIO()))
-        self.enterContext(patch("mundane.ssh.ssh_command", return_value=LOCAL))
+        self.enterContext(patch("mundane.remote_worker.ssh_command", return_value=LOCAL))
         self.project = self.root / "remote"
         self.project.mkdir()
         self.target = self.project / "file"
@@ -69,7 +69,7 @@ class RemoteMerge(unittest.TestCase):
         self.assertNotIn("write_file", self.files.tools())
         self.assertTrue((store.folder(self.access) / key / "plan.json").is_file())
         self.assertFalse((self.project / ".mundane-llm-tools").exists())
-        for access in (replace(self.access, ssh_host="other"), replace(self.access, ssh_host=None),
+        for access in (replace(self.access, worker_identity="other"), replace(self.access, worker_identity=None),
                        replace(self.access, readable=())):
             self.assertEqual(engine.saved(access), [])
             with self.assertRaises(ValueError):
@@ -269,8 +269,8 @@ class RemoteMerge(unittest.TestCase):
     def test_cli_remote_patch_separate_invocations(self):
         (self.project / "patch").write_bytes(self.options["text"].encode())
         with running_provider([{"text": "Check file"}]) as provider:
-            config = provider.write_config(self.root, access='[ssh]\nhost="example-host"\n')
-            args = ["merge", "--ssh", "--config", str(config), "--workspace", str(self.project)]
+            config = provider.write_config(self.root, access='[worker]\ntype="ssh"\nhost="example-host"\n')
+            args = ["merge", "--worker", "--config", str(config), "--workspace", str(self.project)]
             self.assertEqual(main([*args, "--patch", "patch", "--target", "file"]), 0)
             self.assertEqual(main([*args, "--list"]), 0)
             self.assertIn("Check file", self.out.getvalue())

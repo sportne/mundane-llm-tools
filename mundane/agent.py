@@ -45,6 +45,8 @@ def tool_path(args, secrets):
 
 
 def tool_activity(name, args, secrets):
+    if name == "run_command":
+        return f"Requested run_command in {redact(args.directory, secrets)!r}"
     return f"Running {name}" + (tool_path(args, secrets) or "...")
 
 
@@ -89,6 +91,8 @@ def execute_tool(tool, context, raw, call_id, diagnostics, *, rejection=None, li
     """
     started = time.monotonic()
     key = raw
+    command = tool is not None and tool.name == "run_command"
+    outcome = None
     values = None
     try:
         if tool is None:
@@ -99,15 +103,21 @@ def execute_tool(tool, context, raw, call_id, diagnostics, *, rejection=None, li
             # Keep rejected saves on the same failed-edit path as invalid arguments.
             raise ValueError(rejection)
         args = tool.validate(values)
+        if command and redact(values, diagnostics.secrets, session=True) != values:
+            raise ValueError("Cannot send a configured credential to the worker.")
         label = tool_activity(tool.name, args, diagnostics.secrets)
         with tool_started(tool.name, label, writes=tool.writes):
             result = tool.execute(context, args) or "(no results)"
     except (OSError, ValueError, RuntimeError) as error:
         reason = tool_error(error)
+        if command:
+            reason = redact(reason, diagnostics.secrets)
         if handler := getattr(tool, "on_error", None):
             handler(values, reason)
         result = f"Tool error: {reason}"
-        if tool is not None and tool.writes:
+        if command:
+            write_result("Command failed. " + reason)
+        elif tool is not None and tool.writes:
             write_result(redact(result, diagnostics.secrets), failed=True)
         elif isinstance(error, EndpointError):
             # Print setup advice after the live footer clears, outside model feedback.
@@ -118,15 +128,25 @@ def execute_tool(tool, context, raw, call_id, diagnostics, *, rejection=None, li
         else:
             progress("Tool request failed.")
     else:
-        if tool.writes:
-            # Local and SSH writes return a short status. A later request can fail.
+        if command and not result.startswith("User declined"):
+            # Output stays in the tool reply, out of the terminal and browser receipts.
+            outcome = json.loads(result)
+            outcome["output"] = redact(outcome["output"], diagnostics.secrets)
+            result = json.dumps(outcome)
+            # Show timing to the model without counting a different duration as progress.
+            outcome.pop("seconds", None)
+            code = outcome["returncode"]
+            summary = f"Command exited with code {code}." if type(code) is int else "Command failed to start."
+            write_result(summary + (" Output truncated." if outcome["truncated"] else ""))
+        elif tool.writes:
+            # Local and worker writes return a short status. A later request can fail.
             write_result(redact(result, diagnostics.secrets))
         elif live:
             interaction.activity(tool_summary(tool.name, args, result, diagnostics.secrets), tool.name)
     diagnostics.record("tool", tool.name if tool is not None else "unavailable",
                        seconds=time.monotonic() - started, call_id=call_id,
                        arguments=raw, result=result)
-    return key, result
+    return (key, outcome or result), result
 
 
 def finish_turn(client, messages, schemas, base_prompt, review):
@@ -261,16 +281,16 @@ def run_turn(client, messages, tools, context, *, base_prompt, review=False, his
         for index, (call_id, name, raw) in enumerate(batch):
             check_cancelled()
             if reports is not None:
-                key = argument_key(raw)
                 result = reports[index]
+                key = (argument_key(raw), result)
                 client.diagnostics.record("tool", name if name in tools else "unavailable",
                                           call_id=call_id, arguments=raw, result=result)
             else:
                 key, result = execute_tool(tools.get(name), context, raw, call_id, client.diagnostics,
                                            rejection=rejection, live=steering is not None)
                 if grouped and name not in tools:
-                    key = argument_key(raw)
-            current = (name, key, result)
+                    key = (argument_key(raw), result)
+            current = (name, key)
             if grouped:
                 group.append(current)
                 current = group

@@ -7,7 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from ..client import Client
-from ..config import add_agent_option, diagnostic_text, load, warn_permissions
+from ..config import add_agent_option, add_worker_option, diagnostic_text, load, warn_permissions
 from ..diagnostics import redact
 from ..workspace import WorkspaceError
 from .chat import Chat
@@ -16,12 +16,12 @@ from .server import serve
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m mundane.browser", description=__doc__)
-    parser.add_argument("--ssh", action="store_true", help="Use the configured SSH workspace")
+    add_worker_option(parser)
     add_agent_option(parser)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--port", action="store_true", help="Open only the migration dashboard")
     modes.add_argument("--with-port", action="store_true", help="Enable the Migration tab and configured commands")
-    parser.add_argument("--workspace", help="Local or remote workspace root")
+    parser.add_argument("--workspace", help="Local project root or absolute remote root for SSH workers")
     parser.add_argument("--config", type=Path, help="Use only this TOML file")
     parser.add_argument("--model", dest="name", help="Override the configured model name")
     parser.add_argument("--no-open", action="store_true", help="Print the URL without opening a tab")
@@ -30,8 +30,8 @@ def main(argv=None):
     parser.add_argument("--verbose", action="store_true", help="Print queue, action, model and tool timings to stderr")
     parser.set_defaults(setup=False, base_url=None)
     args = parser.parse_args(argv)
-    if args.parallel_chats and (args.ssh or args.port):
-        parser.error("--parallel-chats requires local chat without --ssh or standalone --port")
+    if args.parallel_chats and (args.worker or args.port):
+        parser.error("--parallel-chats requires local chat without --worker or standalone --port")
     warnings = []
 
     def warn(message):
@@ -65,7 +65,7 @@ def main(argv=None):
                 chat = Dashboard(Client(model) if model else None, *migrations)
             else:
                 chat = Chat(Client(model), access, options, migrations=migrations)
-            if args.ssh:
+            if args.worker:
                 warn_permissions(host.access if args.port else chat.context, warn, access)
             if warnings:
                 chat.info["setupWarnings"] = redact(warnings, chat.credentials)

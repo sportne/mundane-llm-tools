@@ -17,7 +17,7 @@ from test_ssh import LOCAL
 class MergeCliTests(unittest.TestCase):
     def test_blank_target_rejected_before_setup(self):
         for args in (["--text", "Update units", "--target", ""],
-                     ["--ssh", "--open", "a" * 32, "--item", "1", "--draft", "--target", "   "]):
+                     ["--worker", "--open", "a" * 32, "--item", "1", "--draft", "--target", "   "]):
             with self.subTest(args=args), redirect_stderr(io.StringIO()) as err, patch("mundane.__main__.load") as load:
                 self.assertEqual(main(["merge", *args]), 1)
                 self.assertIn("--target cannot be blank", err.getvalue())
@@ -25,7 +25,7 @@ class MergeCliTests(unittest.TestCase):
 
     def test_incompatible_fields_are_named_before_connecting(self):
         for mode, field in (("--active", "--destination"), ("--active", "--target"), ("--text", "--source")):
-            args = ["merge", "--ssh", mode, *(["change"] if mode == "--text" else []), field, "work"]
+            args = ["merge", "--worker", mode, *(["change"] if mode == "--text" else []), field, "work"]
             with self.subTest(args=args), redirect_stderr(io.StringIO()) as err, patch("mundane.__main__.load") as load:
                 self.assertEqual(main(args), 1)
                 self.assertIn(f"{field} cannot be used with {mode}", err.getvalue())
@@ -40,12 +40,12 @@ class MergeCliTests(unittest.TestCase):
         self.assertIn("No patch received on stdin", err.getvalue())
 
     def test_check_reports_only_requested_result_and_exit_status(self):
-        self.enterContext(patch("mundane.ssh.ssh_command", return_value=LOCAL))
+        self.enterContext(patch("mundane.remote_worker.ssh_command", return_value=LOCAL))
         self.enterContext(patch("mundane.merge.cli.approve_check", return_value=True))
         root = self.enterContext(scratch_workspace())
         provider = self.enterContext(running_provider([{"text": "Plan details"}] * 2))
         commands = {"verify": "print('verified')", "fail": "print('failure'); raise SystemExit(2)"}
-        config = provider.write_config(root, access='[ssh]\nhost="fixture"\n[port.commands]\n' + "".join(
+        config = provider.write_config(root, access='[worker]\ntype="ssh"\nhost="fixture"\n[port.commands]\n' + "".join(
             f"{name}={json.dumps([sys.executable, '-I', '-c', script])}\n" for name, script in commands.items()))
 
         def run(*args, expected=0):
@@ -58,7 +58,7 @@ class MergeCliTests(unittest.TestCase):
             with self.subTest(ssh=remote):
                 base = ["merge", "--config", str(config), "--workspace", str(root)]
                 if remote:
-                    base.append("--ssh")
+                    base.append("--worker")
                 plan = run("--text", "Review this behavior.", "--instructions", "Preserve local units.")
                 key = re.search(r"\[([a-f0-9]{32})\]", plan)[1]
                 self.assertIn("verified", run("--open", key, "--check", "verify"))

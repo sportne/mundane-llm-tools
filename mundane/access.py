@@ -9,7 +9,7 @@ because they may contain material from other requests.
 import stat
 from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePath
 
 
 SESSION_DIR = ".mundane-llm-tools"
@@ -55,15 +55,15 @@ def within(path, root):
     return path.parts[:len(root.parts)] == root.parts
 
 
-def relative_path(name: str) -> Path:
+def relative_path(name: str, *, path_type=Path) -> PurePath:
     # Tool paths use forward slashes, including on Windows.
     parts = name.split("/")
     if (not name or "\\" in name or ":" in name or not name.isprintable()
             or any(p in ("", "..") for p in parts)
             or any(p != "." and p.endswith((" ", ".")) for p in parts)):
         raise PermissionError("Invalid workspace path.")
-    path = Path(name)
-    if protected(path) or path.anchor or any(Path(p).is_reserved() for p in parts):
+    path = path_type(name)
+    if protected(path) or path.anchor or any(path_type(p).is_reserved() for p in parts):
         raise PermissionError("Invalid workspace path.")
     return path
 
@@ -93,7 +93,7 @@ class Access:
     default_configs: tuple[Path, ...] = ()
     history_days: int = 0  # Zero means no automatic chat history.
 
-    ssh_host: str = ""
+    worker_identity: str = ""
     approve: Callable[[str, str | None, str], bool] | None = None  # Worker relays a proposal to the CLI.
     # A read-only chat must still distrust Git executables writable by its siblings.
     git_exclusions: tuple[Path, ...] = ()

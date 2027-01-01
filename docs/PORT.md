@@ -53,7 +53,7 @@ configuration and workspace. Repeat `--config` and `--workspace` if needed.
 python -m mundane port --source legacy --target replacement
 python -m mundane port --source legacy --target replacement --dry-run --name pilot
 python -m mundane port --resume pilot
-python -m mundane port --ssh
+python -m mundane port --worker
 ```
 
 Supply absolute paths or paths relative to the workspace. Mundane prompts
@@ -64,7 +64,7 @@ and accept 1–64 printable characters without leading or trailing whitespace.
 Use `--resume NAME` with the same workspace and configuration location.
 Omit both paths. Keep read grants for the saved scope, including paths
 used for earlier file-based repair logs.
-For [SSH workspaces](configuration.md#ssh-workspaces), add `--ssh` each time.
+For [SSH workspaces](configuration.md#ssh-workspaces), add `--worker` each time.
 Both trees and approved commands use the same remote host. Configuration
 and migration records stay on the client.
 
@@ -215,8 +215,10 @@ Press Ctrl+C to interrupt work. Port's decision prompts also accept
 use Ctrl+C.** Typing `/pause` there declines the edit and work can continue.
 At a directory prompt it is a path, and during log entry it becomes data.
 
-Use one of the following options with `--resume NAME`. Inspect the record
-with `--setup` if you are unsure where the migration stopped.
+Use `--resume NAME` with the same `--worker`, `--config` and `--workspace`
+options you used originally. If a save was interrupted and Mundane could
+not confirm the worker stopped, verify its shutdown before restarting.
+Use `--setup` to inspect the checkpoint.
 
 | Situation | How to continue |
 | --- | --- |

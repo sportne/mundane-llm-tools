@@ -1,6 +1,7 @@
 """Reserve one job per chat and bind each reply to its pending prompt."""
 
 import queue
+import secrets
 import threading
 import time
 from contextlib import contextmanager
@@ -46,6 +47,13 @@ class Operations:
         if remote:
             channel = remote.channel
             return "Connected" if channel and channel.process.poll() is None else "Disconnected"
+
+    def workspace_labels(self, access):
+        """Build display fields only after all configured credentials are known."""
+        path = getattr(getattr(self.remote, "settings", None), "host_workspace", None)
+        return redact(dict(host=access.worker_identity, workerSource=str(path) if path else None,
+                           workspace=str(access.workspace), name=access.workspace.name or str(access.workspace)),
+                      self.credentials, session=True)
 
     def snapshot(self, after=-1, seen=0):
         with self.lock:
@@ -126,6 +134,13 @@ class Operations:
             preview["dependency"] = redact(dependency, self.credentials)
         return self.wait_reply(preview) is True
 
+    def approve_command(self, destination, directory, command):
+        if any(redact(value, self.credentials, session=True) != value for value in (destination, directory, command)):
+            raise ValueError("Cannot preview this command without exposing a configured credential.")
+        preview = dict(turn=self.sequence, id=secrets.token_urlsafe(24), destination=destination,
+                       directory=directory, command=command)
+        return self.wait_reply(preview) is True
+
     def wait_reply(self, preview):
         with self.lock:
             interaction.check_cancelled()
@@ -181,6 +196,8 @@ class Operations:
             status = "saved"
         elif text.startswith("User declined"):
             status = "rejected"
+        elif text.startswith("Command "):
+            status = "command" if text.startswith("Command exited with code 0.") else "commandFailed"
         else:
             status = "unchanged"
         with self.lock:
@@ -199,6 +216,10 @@ class Operations:
             if used is not None:
                 self.used = used
             self.add_event(text, tool)
+
+    def notice(self, text):
+        with self.lock:
+            self.add_event(redact(text, self.credentials), write="cleanup")
 
     def show_answer(self, text):
         self.progress(text)

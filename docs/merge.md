@@ -27,13 +27,13 @@ resume. No project files change during analysis or drafting.
 
 ## Use an SSH workspace
 
-With [SSH configured](configuration.md#ssh-workspaces), add `--ssh` to
+With [SSH configured](configuration.md#ssh-workspaces), add `--worker` to
 each CLI invocation or launch the browser with it. For example, inspect an
 in-progress merge and then open the plan in the browser.
 
 ```sh
-python -m mundane merge --ssh --active
-python -m mundane.browser --ssh
+python -m mundane merge --worker --active
+python -m mundane.browser --worker
 ```
 
 Choose **Merge** and select the plan under **Saved plans**. Use the same
@@ -43,10 +43,10 @@ interfaces. Check the host and path before approving a save.
 Git, temporary simulations, patch files, before/after files, destinations
 and approved checks all use the remote host. The source and destination
 must be under the same workspace. To transfer a diff from your computer,
-paste it in the browser or pipe it to `python -m mundane merge --ssh --patch -`.
+paste it in the browser or pipe it to `python -m mundane merge --worker --patch -`.
 The model client, approvals and saved plans stay on your computer.
 
-After a disconnect, reopen the plan with `--ssh --open ID` or **Saved plans**.
+After a disconnect, reopen the plan with `--worker --open ID` or **Saved plans**.
 Mundane compares an interrupted save with the remote file. If the
 contents differ, the change stays blocked. A remote write may finish
 late, so inspect the file and reopen the plan again before redrafting.

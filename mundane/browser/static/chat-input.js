@@ -58,7 +58,7 @@ function configureChoice({active, approval}, locked) {
   $("#steerInput strong").textContent = active.steerAfterTools ? "Steer after tools" : "Steer";
   $("#steerHint").textContent = changed ? "Work has moved on. Reopen this dialog to steer the next request." :
     active.queued ? "Available once the model starts working." :
-    approval ? "Approve or reject the pending edit first." :
+    approval ? "Approve or reject the pending request first." :
     !active.steerRound ? "Unavailable now. The final answer-only request cannot be steered." :
     active.steerAgents ? "Interrupt the active agent, skip waiting assignments and redirect the lead. " +
       (active.lastToolRound ? "Only the final answer can change." : "Completed work remains available to the lead.") :

@@ -14,7 +14,7 @@ from .context import history_budget
 from .delegated import has_tool_request
 from .diagnostics import Diagnostics, redact
 from .snapshots import message_content, reader_arguments
-from .ssh import WorkspaceTool
+from .remote_worker import WorkspaceTool
 from .tokens import estimate
 from .tools import primary_schemas, tool_error, unpack_call
 from .tools.filesystem import READERS, READER_FIELDS, chat_tools
@@ -75,7 +75,7 @@ def endpoint_id(model):
 
 def scope(workspace):
     access = workspace.access
-    return dict(workspace=str(access.workspace), ssh=access.ssh_host,
+    return dict(workspace=str(access.workspace), ssh=access.worker_identity,
                 readable=sorted(set(access.relative_roots(access.readable))))
 
 
@@ -120,7 +120,7 @@ def validate_scope(route, workspace):
             or (route["mode"] == "text") != (route["profile"] == "opinion")):
         raise ValueError("Invalid saved agent settings.")
     if any(route[k] != value for k, value in expected.items()):
-        raise ValueError("Agent paused. Restore its original workspace, SSH target and readable directories.")
+        raise ValueError("Agent paused. Restore its original workspace, worker destination and readable directories.")
 
 
 def validate_route(route, client, workspace, profile, allowed_models=(), *, restored=False):
@@ -179,7 +179,7 @@ def environment(job):
         # Git readers capture their access at registration time.
         tools = {k: v for k, v in chat_tools(context).items() if k in tools}
     elif workspace.remote.uncertain is not None:
-        raise ValueError("Verify the uncertain SSH write before assigning workspace work.")
+        raise ValueError("Verify the uncertain worker write before assigning workspace work.")
     if not tools:
         raise ValueError("No workspace readers are available for this assignment.")
     prompt += (f"\nUse at most {READ_LIMIT} read-only tool calls for this assignment. "

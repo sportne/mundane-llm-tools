@@ -268,7 +268,8 @@ function backgroundJob(data) {
   const {owner} = background;
   const name = $("#" + owner + "Tab").textContent.trim();
   const detail = held ? "Resolve the pending message before starting new work." :
-    failure ? failure : active.queued ? queueLabel(active) : active.stopping ? "Stopping…" : approval?.path ? "Waiting for approval" :
+    failure ? failure : active.queued ? queueLabel(active) : active.stopping ? "Stopping…" :
+    approval?.path || approval?.command ? "Waiting for approval" :
     approval ? "Waiting for your answer" : active.events.at(-1)?.text || "Working…";
   const status = $("#jobStatus");
   const text = name + " · " + detail;
@@ -278,7 +279,7 @@ function backgroundJob(data) {
   $("#returnJob").onclick = () => {
     showPage(owner, data);
     $("#" + owner + "Tab").focus();
-    if (approval?.path) $("#reviewEdit").click();
+    if (approval?.path || approval?.command) $("#reviewEdit").click();
     else if (approval?.prompt) $(owner === "merge" ? "#mergeConfirm" : "#portQuestion").focus();
   };
   const stop = $("#stopJob");
@@ -319,10 +320,13 @@ function showPage(page, data) {
 
 function connection(data) {
   if (!data.host) return;
-  const status = data.withPort && !$("#port").hidden ? data.portConnection : data.connection;
+  const reviewing = !$("#review").hidden;
+  const status = reviewing ? "Review connects on demand" :
+    data.withPort && !$("#port").hidden ? data.portConnection : data.connection;
   $("#remote").hidden = false;
-  $("#remote").textContent = "SSH · " + data.host + " · " + status;
-  $("#remote").classList.toggle("error", status !== "Connected");
+  const destination = data.workerSource ? "Worker · " + data.workerSource : "SSH · " + data.host;
+  $("#remote").textContent = destination + " · " + status;
+  $("#remote").classList.toggle("error", !reviewing && status !== "Connected");
 }
 
 // The first server reply describes this workspace. Fill in the stable parts of the page
@@ -351,8 +355,6 @@ function configure(data) {
   const page = data.active ? jobPage(data.active) : sessionStorage.getItem("page");
   showPage(Object.hasOwn(pages, page) && !$("#" + page + "Tab").hidden ? page : "chat", data);
   setupSessions(data, action, changeChat);
-  $("#rootCount").textContent = data.roots.length;
-  $("#roots").textContent = data.roots.join("\n") || "No file access";
   document.querySelectorAll(".suggestions button").forEach((button, i) => {
     button.onclick = () => offerDraft(suggestions[i]);
   });
@@ -580,9 +582,9 @@ function update(data) {
     "Remote write outcome unknown. Ask to read " + data.uncertain + " before editing again.";
   $("#stopEdit").textContent = migrating ? "Pause migration" : merging ? "Stop merge task" : "Stop turn";
   const closingPreview = $("#approval").open && !data.approval;
-  const preview = data.approval?.path ? data.approval : null;
+  const preview = data.approval?.path || data.approval?.command ? data.approval : null;
   showProposal(preview && merging ? mergeApproval(data) : preview, submit, data.port || !$(pages[owner]).hidden);
-  $("#reviewEdit").hidden = migrating || merging || !data.approval?.path;
+  $("#reviewEdit").hidden = migrating || merging || !preview;
   // Closing the preview can restore focus to a button that is about to disappear.
   if (closingPreview && [document.body, $("#reviewEdit"), $("#pendingPort")].includes(document.activeElement)) {
     if (!$("#merge").hidden) $("#mergeTitle").focus();
@@ -606,7 +608,8 @@ function update(data) {
     portPage({...data, active: migrating ? data.active : null, approval: migrating ? data.approval : null,
       result: data.portResult}, action, submit);
   }
-  if (!state || state.chatId !== data.chatId || state.policy !== data.policy || state.active?.action !== data.active?.action) permissions(data);
+  if (!state || state.chatId !== data.chatId || state.policy !== data.policy ||
+      state.commandPolicy !== data.commandPolicy || state.active?.action !== data.active?.action) permissions(data);
   if (!state || JSON.stringify(state.tools) !== JSON.stringify(data.tools)) {
     if (data.demo) demoSuggestions(data);
     $("#toolCount").textContent = data.tools.length;

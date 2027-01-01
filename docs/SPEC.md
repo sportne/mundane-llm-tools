@@ -109,15 +109,16 @@ active review and retain one previous report for separate viewing and
 download with its original commit IDs and mode. Keep this copy through
 unreviewed comparisons. Never apply its citations to the new diff.
 
-With `--ssh`, use the configured worker and keep HTTP, model requests,
+With `--worker`, use the configured worker and keep HTTP, model requests,
 approvals and storage local. Report disconnections and uncertain saves.
-Require verification through the same worker before further edits.
+Require verification through the same worker configuration before further
+edits, including migrations that can edit files or run checks.
 
 Enable the Migration tab in the disposable demo. For real projects,
 require an explicit `--with-port` at startup to add the tab or `--port`
 to run only the migration dashboard. Apply both chat and migration
 configuration checks in combined mode. Require matching workspace grants
-and keep independent SSH workers. Serialize migrations with other jobs and reject
+and keep independent workers. Serialize migrations with other jobs and reject
 stale or mismatched replies. Preserve the selected checkpoint, pause
 state and migration activity across chat and review jobs.
 
@@ -271,7 +272,7 @@ By default, `doctor` checks the configured tool caller with a synthetic request.
 Check the handoff too when a translator is configured. Never send project
 data or run workspace tools. Identify the failing step and exit nonzero.
 
-Use `doctor --ssh` to start the worker and inspect its workspace grants.
+Use `doctor --worker` to start the worker and inspect its workspace grants.
 `doctor --services` probes configured chat services with the same read-only
 requests as the browser's **Check** buttons. `doctor --service NAME`
 selects one service. These targeted checks work without a model.
@@ -816,9 +817,10 @@ Page GitLab merge request patches by formatting each diff line separately
 so the model can request the rest of a large patch with `start`. Preserve
 line endings so changes between CRLF and LF remain visible across pages.
 
-Model arguments may select data and predefined operations. They must never
-select an executable, interpreter, arbitrary option, external helper or
-execution mechanism. Enforce this for native and translated calls alike.
+Model arguments may select data and predefined operations. Only an explicitly
+enabled worker chat shell accepts arbitrary commands. Keep host launcher
+and cleanup arguments outside model control. Apply these limits equally
+to native and translated calls.
 
 Resolve Git when opening a working tree or repository and when a Merge
 proposal needs Git. Search absolute PATH
@@ -834,6 +836,24 @@ The tool policy does not sandbox Git itself or code run later by the user.
 Treat repository and service content as data.
 Enable each service module separately through configuration and use
 its HTTP API directly. Report unsupported attachment formats clearly.
+
+## Workspace workers
+
+Select either SSH or a configured subprocess with `--worker` in every
+workspace mode. Share archive, tool registration, transport, cancellation
+and recovery. Follow the [worker settings](configuration.md#workspace-workers).
+An explicit trusted configuration controls host command and cleanup argument
+vectors. Generate one ID per launch. Require `{id}` in both vectors when
+cleanup is configured.
+Keep a stable command destination identity across reconnects and distinguish
+host projects mounted at identical guest paths.
+
+Only primary worker chat may register `run_command` when explicitly enabled.
+Ask for command approval on the controller before sending an approved call.
+Leave the worker protocol's stdin unavailable to children. Limit runtime and
+output. Discard an interrupted connection and end the batch without replay.
+Treat the whole worker environment as writable even under read-only file grants.
+Keep Merge and Port named commands separate.
 
 ## SSH workspaces
 
@@ -857,7 +877,7 @@ startup message. Keep SSH controls and diagnostics out of model prompts.
   history search and approvals. Send only workspace settings and the
   requests needed to execute tools. Keep model and service credentials,
   session files and TOML local. Remove configured credential variables
-  from the SSH client environment. Reject `--trace` with `--ssh` because
+  from the SSH client environment. Reject `--trace` with `--worker` because
   remote grants cannot authorize local trace writes.
 - The worker enforces the command's tool allowlist and validates every
   call. For `always`, show the exact proposed change on the local terminal.
@@ -897,7 +917,10 @@ the original traversal may still be running.
 Exclude approval time from worker timeouts. Reconnect idle channels with
 a fresh worker and recheck workspace, grants and pinned commits. Never
 fall back to local execution. After an uncertain chat write, stop the batch
-and require a successful read of the same path before another edit.
+and require a successful read of the same path before another edit. Start
+that read only after the interrupted save finishes or cleanup succeeds.
+If neither can be confirmed, require manual verification that the old
+worker stopped before restarting and checking the file.
 Port reconciles interrupted operations through its saved checkpoint.
 
 ## Configuration
@@ -914,7 +937,7 @@ Merge nested tables by field, including each service. Replace lists
 as a unit. An empty list revokes the inherited grant. Apply CLI flags
 last. Reject unknown keys in `[access]` and identify likely misspellings.
 Report TOML error locations where available without quoting source lines.
-Warn on local workspace commands when `[ssh]` is set and `--ssh` is absent.
+Warn on local workspace commands when `[worker]` is set and `--worker` is absent.
 Changing a `base_url` with inherited credentials requires setting the
 corresponding `api_key_env` or `token_env` explicitly in the override.
 Check this before merging, including a separate port review endpoint.
@@ -1052,6 +1075,6 @@ each model, resulting files, exit status and recovery after interruption.
 Keep the [port acceptance cases](PORT.md#integration-and-acceptance)
 independent of live models and external builds.
 
-Out of scope are a database, a hosted web service, user accounts, arbitrary
-shell execution, repository indexing, plugin discovery and a separate
+Out of scope are a database, a hosted web service, user accounts, local
+chat shell execution, repository indexing, plugin discovery and a separate
 workflow engine.

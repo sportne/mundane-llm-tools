@@ -16,10 +16,10 @@ from mundane.browser.demo import DemoClient, DemoJira, call, repository
 from mundane.browser.reviews import review_details
 from mundane.tools.jira import TOOLS
 from mundane.browser.migrations import Dashboard
-from mundane.config import SSHSettings
+from mundane.config import WorkerSettings
 from mundane.port.host import LocalHost
 from mundane.port.questions import Prompt
-from mundane.ssh_transport import LAUNCHER, Channel, Disconnected
+from mundane.worker_transport import LAUNCHER, Channel, Disconnected
 
 
 class Workflows(BrowserCase):
@@ -46,9 +46,9 @@ class Workflows(BrowserCase):
     # Launch the SSH worker locally so requests cross the real process boundary without
     # needing an SSH host.
     def remote(self):
-        settings = SSHSettings("sample", "python3", str(self.root),
+        settings = WorkerSettings("sample", "python3", str(self.root),
                                {"readable_dirs": ["."], "writable_dirs": ["."]}, self.root / "config.toml", 0)
-        self.enterContext(patch("mundane.ssh.ssh_command", return_value=[sys.executable, "-I", "-u", "-c", LAUNCHER]))
+        self.enterContext(patch("mundane.remote_worker.ssh_command", return_value=[sys.executable, "-I", "-u", "-c", LAUNCHER]))
         self.chat = self.server.chat = Chat(self.chat.client, settings)
         self.addCleanup(self.chat.remote.close)
         self.addCleanup(self.chat.session.reset)
@@ -796,9 +796,9 @@ Fix the hint."""
         from mundane.port.host import connect
         for name in ("legacy", "target"):
             (self.root / name).mkdir()
-        settings = SSHSettings("sample", "python3", str(self.root),
+        settings = WorkerSettings("sample", "python3", str(self.root),
                                {"readable_dirs": ["."], "writable_dirs": ["target"]}, self.root / "config.toml", 0)
-        self.enterContext(patch("mundane.ssh.ssh_command", return_value=[sys.executable, "-I", "-u", "-c", LAUNCHER]))
+        self.enterContext(patch("mundane.remote_worker.ssh_command", return_value=[sys.executable, "-I", "-u", "-c", LAUNCHER]))
         self.enterContext(patch("mundane.browser.demo.pause"))
         client = DemoClient(self.chat.client.model)
         host = self.enterContext(connect(settings, {}, model=client.model))

@@ -3,12 +3,13 @@
 base_url = "http://127.0.0.1:11434/v1"
 name = "gemma4:26b"  # Replace with a tool-capable model ID.
 
-[ssh]
+[worker]
+type = "ssh"
 host = "dev-server"  # A host name or alias known to your SSH client.
 workspace = "/home/alex/my-app"  # Absolute path to the remote Git root.
 python = "python3"
 
 [access]
-readable_dirs = ["."]  # The remote workspace when using --ssh.
+readable_dirs = ["."]  # The remote workspace when using --worker.
 writable_dirs = []     # For approved edits, try ["src"] if that directory exists.
 write_approval = "always"

@@ -355,7 +355,7 @@ class Roster:
                                  f"Enable an original reader ({original}) or start a new agent.")
             raise ValueError("No workspace readers enabled. Enable a reader or use opinion.")
         if self.workspace.remote and self.workspace.remote.uncertain is not None:
-            raise ValueError("Verify the uncertain SSH write before delegating workspace work.")
+            raise ValueError("Verify the uncertain worker write before delegating workspace work.")
         return allowed
 
     def validate(self, targets, tools, client):

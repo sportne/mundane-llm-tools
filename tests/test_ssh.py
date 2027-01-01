@@ -19,11 +19,11 @@ from unittest.mock import patch
 
 from fake_provider import EDIT, READ, STOCK, running_provider
 from mundane.__main__ import main, parse_args
-from mundane.config import Model, SSHSettings, load
+from mundane.config import Model, WorkerSettings, load
 from mundane.session_store import metadata
 from mundane.sessions import Session
-from mundane.ssh import Worker, approve_proposal, connect
-from mundane.ssh_transport import Channel, Disconnected, LAUNCHER, archive, encode, ssh_command
+from mundane.remote_worker import Worker, approve_proposal, connect
+from mundane.worker_transport import Channel, Disconnected, LAUNCHER, archive, encode, ssh_command
 from mundane.workspace import WorkspaceError
 from scratch import scratch_workspace
 from test_client import call
@@ -36,7 +36,7 @@ MODEL = Model("http://localhost", "fake", retries=1, timeout_seconds=10)
 
 def settings(root):
     access = {"readable_dirs": ["."], "writable_dirs": ["."]}
-    return SSHSettings("example-host", "python3", str(root), access, root / "config.toml", 30)
+    return WorkerSettings("example-host", "python3", str(root), access, root / "config.toml", 30)
 
 
 def execute(workspace, name, **values):
@@ -78,11 +78,11 @@ class TransportTests(unittest.TestCase):
     def test_windows_launcher_is_a_fixed_choice(self):
         path = self.root / "test.toml"
         prefix = ('[model]\nbase_url="http://localhost"\nname="test"\n'
-                  '[ssh]\nhost="box"\nworkspace="C:/project"\npython=')
-        args = parse_args(["chat", "--ssh", "--config", str(path)])
+                  '[worker]\ntype="ssh"\nhost="box"\nworkspace="C:/project"\npython=')
+        args = parse_args(["chat", "--worker", "--config", str(path)])
         for invalid in ("py", "py -3 ", "py -3.11", "py -3 -V", "py -3 & echo"):
             path.write_text(prefix + json.dumps(invalid))
-            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "ssh.python"):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "worker.python"):
                 load(args)
         path.write_text(prefix + '"py -3"')
         config = load(args)[1]
@@ -114,8 +114,8 @@ class TransportTests(unittest.TestCase):
                         'api_key_env="TEST_PRIMARY"\n[translator]\nname="translator"\n'
                         'base_url="https://example.invalid"\napi_key_env="TEST_TRANSLATOR"\n'
                         '[services.jira]\ntoken_env="TEST_JIRA"\n'
-                        '[ssh]\nhost="example-host"\nworkspace="/project"\n')
-        config = load(parse_args(["chat", "--ssh", "--config", str(path)]))[1]
+                        '[worker]\ntype="ssh"\nhost="example-host"\nworkspace="/project"\n')
+        config = load(parse_args(["chat", "--worker", "--config", str(path)]))[1]
         keys = {"TEST_PRIMARY": "first", "TEST_TRANSLATOR": "second", "TEST_JIRA": "third"}
         with patch.dict(os.environ, keys), patch("subprocess.Popen") as start:
             start.return_value.stderr = io.BytesIO()
@@ -199,7 +199,7 @@ class TransportTests(unittest.TestCase):
     def test_remote_startup_errors_after_successful_ssh_login(self):
         for detail, expected in [
                 ("PermissionError: Permission denied: worker.pyz", "temporary directory"),
-                ("OSError: [Errno 110] Connection timed out", "ssh.python"),
+                ("OSError: [Errno 110] Connection timed out", "worker.python"),
                 ("Load key: invalid format\nsh: python3: command not found", "Remote Python unavailable")]:
             script = f"import sys; print({detail!r}, file=sys.stderr); sys.exit(1)"
             channel = Channel([sys.executable, "-c", script], 10)
@@ -232,18 +232,18 @@ class TransportTests(unittest.TestCase):
         cli = ["chat", "--config", str(path)]
         for invalid in ('host="-bad"', 'host="a b"', 'host="test"\npython="sh"',
                         'host="test"\noptions=["-v"]'):
-            path.write_text(prefix + '[ssh]\nworkspace="/project"\n' + invalid)
-            self.assertFalse(load(parse_args(cli))[1].ssh_host)
+            path.write_text(prefix + '[worker]\ntype="ssh"\nworkspace="/project"\n' + invalid)
+            self.assertFalse(load(parse_args(cli))[1].worker_identity)
             with self.assertRaises(ValueError):
-                load(parse_args(cli + ["--ssh"]))
+                load(parse_args(cli + ["--worker"]))
         path.write_text(prefix + '[access]\nreadable_dirs=["/only/on/server"]\n'
-                        '[ssh]\nhost="box"\nworkspace="/project"\npython="python"')
-        config = load(parse_args(cli + ["--ssh", "--workspace", "C:/Program Files/project"]))[1]
+                        '[worker]\ntype="ssh"\nhost="box"\nworkspace="/project"\npython="python"')
+        config = load(parse_args(cli + ["--worker", "--workspace", "C:/Program Files/project"]))[1]
         self.assertEqual(config.workspace, "C:/Program Files/project")
         self.assertEqual(config.python, "python")
         self.assertEqual(config.access, {"readable_dirs": ["/only/on/server"]})
         with self.assertRaisesRegex(ValueError, "trace"):
-            load(parse_args(cli + ["--ssh", "--trace", "log"]))
+            load(parse_args(cli + ["--worker", "--trace", "log"]))
 
 
 class WorkerTests(unittest.TestCase):
@@ -255,7 +255,7 @@ class WorkerTests(unittest.TestCase):
         self.stock.write_text(STOCK)
         (self.remote / "AGENTS.md").write_text("Remote guidance")
         (self.root / "stock.py").write_text("LOCAL")
-        self.enterContext(patch("mundane.ssh.ssh_command", return_value=LOCAL))
+        self.enterContext(patch("mundane.remote_worker.ssh_command", return_value=LOCAL))
         self.err = self.enterContext(redirect_stderr(io.StringIO()))
         self.out = self.enterContext(redirect_stdout(io.StringIO()))
 
@@ -263,13 +263,13 @@ class WorkerTests(unittest.TestCase):
              extra="", resume=False, ssh=True, expected=0):
         with running_provider(steps) as provider:
             config = provider.write_config(self.root, delegated=delegated, access=(
-                'writable_dirs=["."]\n[history]\nenabled=true\n[ssh]\n'
+                'writable_dirs=["."]\n[history]\nenabled=true\n[worker]\ntype="ssh"\n'
                 f'host="{host}"\nworkspace={json.dumps(str(self.remote))}\n' + extra))
             stream = io.StringIO(questions + "/exit\n")
             stream.isatty = lambda: interactive
             self.err.isatty = lambda: interactive
             args = ["chat", "--no-fixed", "--config", str(config)]
-            args += ["--ssh"] if ssh else ["--workspace", str(self.remote)]
+            args += ["--worker"] if ssh else ["--workspace", str(self.remote)]
             with patch("sys.stdin", stream):
                 code = main(args + (["--resume"] if resume else []))
             self.assertEqual(code, expected, self.err.getvalue())
@@ -278,16 +278,16 @@ class WorkerTests(unittest.TestCase):
 
     def test_attach_is_local_only(self):
         self.assertEqual(self.chat([], "/attach photo.png\n", interactive=False, expected=1), [])
-        self.assertIn("unavailable in SSH", self.err.getvalue())
+        self.assertIn("File attachments are unavailable in worker chat.", self.err.getvalue())
 
     def test_chat_warns_when_remote_grant_is_outside_workspace(self):
         (self.root / "other").mkdir()
         config = self.root / "config.toml"
         config.write_text('[model]\nbase_url="http://localhost"\nname="test"\n'
                           '[access]\nreadable_dirs=["../other"]\nwritable_dirs=["."]\n'
-                          '[ssh]\nhost="example-host"\nworkspace=' + json.dumps(str(self.remote)))
+                          '[worker]\ntype="ssh"\nhost="example-host"\nworkspace=' + json.dumps(str(self.remote)))
         with patch("sys.stdin", io.StringIO("/exit\n")):
-            self.assertEqual(main(["chat", "--no-fixed", "--ssh", "--config", str(config)]), 0)
+            self.assertEqual(main(["chat", "--no-fixed", "--worker", "--config", str(config)]), 0)
         self.assertIn("No access.readable_dirs grants apply", self.err.getvalue())
         self.assertNotIn("No access.writable_dirs grants apply", self.err.getvalue())
 
@@ -392,7 +392,7 @@ class WorkerTests(unittest.TestCase):
         invalid["function"]["arguments"] = (
             '{"path":"stock.py","edits":[{"old_text":"can_fulfill","new_text":"x","new_text":"y"}]}')
         batch = {"role": "assistant", "content": None, "tool_calls": [invalid]}
-        with patch("mundane.ssh.confirm", side_effect=AssertionError):
+        with patch("mundane.remote_worker.confirm", side_effect=AssertionError):
             turns = self.chat([{"message": batch}, {"text": "OK"}], "Edit\n")
         self.assertIn("Duplicate tool argument", turns[1]["messages"][-1]["content"])
         self.assertEqual(self.stock.read_text(), STOCK)
@@ -412,7 +412,7 @@ class WorkerTests(unittest.TestCase):
             events.append("prompt")
             return True
 
-        with patch("mundane.ssh.waiting", wait), patch("mundane.ssh.confirm", approve):
+        with patch("mundane.remote_worker.waiting", wait), patch("mundane.remote_worker.confirm", approve):
             self.chat([READ, EDIT, {"text": "Done"}], "Fix\n")
         self.assertEqual(events, [
             "Connecting to example-host", "cleared", "Waiting for remote read_file", "cleared",
@@ -455,13 +455,13 @@ class WorkerTests(unittest.TestCase):
             self.stock.write_text("concurrent edit")
             return True
 
-        with patch("mundane.ssh.confirm", stale):
+        with patch("mundane.remote_worker.confirm", stale):
             self.chat([EDIT, {"echo": True}], "Change\n")
         self.assertIn("Stale proposal", self.out.getvalue())
         self.assertEqual(self.stock.read_text(), "concurrent edit")
 
     def test_failed_approval_stops_turn_without_desynchronizing_next_read(self):
-        with patch("mundane.ssh.confirm", side_effect=ValueError("terminal failure")):
+        with patch("mundane.remote_worker.confirm", side_effect=ValueError("terminal failure")):
             requests = self.chat([EDIT, READ, {"text": "Done"}], "Change\nRead\n")
         self.assertIn("Could not confirm", self.err.getvalue())
         self.assertIn("available > requested", requests[-1]["messages"][-1]["content"])
@@ -470,7 +470,7 @@ class WorkerTests(unittest.TestCase):
             approve_proposal("stock.py", {"name": "stock.py", "proposed": "new"})
 
     def test_cancelled_approval_discards_proposal_and_reconnects(self):
-        with patch("mundane.ssh.confirm", side_effect=KeyboardInterrupt):
+        with patch("mundane.remote_worker.confirm", side_effect=KeyboardInterrupt):
             requests = self.chat([EDIT, READ, {"text": "Done"}], "Change\nRead\n")
         self.assertEqual(self.stock.read_text(), STOCK)
         self.assertNotIn("Change", [m["content"] for m in requests[1]["messages"]])
@@ -491,7 +491,7 @@ class WorkerTests(unittest.TestCase):
                 raise Disconnected("SSH connection lost.")
             return result
 
-        with patch("mundane.ssh.confirm", return_value=True), patch.object(Channel, "exchange", lose_response):
+        with patch("mundane.remote_worker.confirm", return_value=True), patch.object(Channel, "exchange", lose_response):
             self.chat([{"message": batch}, EDIT, READ, {"text": "Verified"}], "Edit\nTry again\nCheck\n")
         self.assertIn(">=", self.stock.read_text())
         self.assertEqual(len(writes), 1)
@@ -547,7 +547,7 @@ class WorkerTests(unittest.TestCase):
             info = metadata(session.history.path.parent)
             self.assertTrue(info.compatible(access))
             self.assertFalse(info.compatible(replace(access, readable=(access.workspace / "src" / "part",))))
-            self.assertFalse(info.compatible(replace(access, ssh_host="different")))
+            self.assertFalse(info.compatible(replace(access, worker_identity="different")))
             session.reset()
 
     def test_worker_keeps_session_hard_links_out_of_chat(self):
@@ -600,7 +600,7 @@ class WorkerTests(unittest.TestCase):
     def test_invalid_workspace_reports_path_before_startup(self):
         for name in ("relative", str(self.root / "missing")):
             config = replace(settings(self.remote), workspace=name)
-            with self.assertRaisesRegex(WorkspaceError, "ssh.workspace.*(relative|missing)"):
+            with self.assertRaisesRegex(WorkspaceError, "worker.workspace.*(relative|missing)"):
                 with connect(config, MODEL):
                     self.fail("Invalid workspace accepted")
 
@@ -662,12 +662,12 @@ class GitWorkspaceTests(GitFixture):
             {"call": "search_text", "args": {"query": "marker", "path": "src/work", "view": "files"}},
             {"call": "read_file", "args": {"path": "src/work/hidden"}},
         ]
-        for flags in ([], ["--ssh"]):
+        for flags in ([], ["--worker"]):
             with (self.subTest(flags=flags), running_provider(steps + [{"text": "OK"}]) as provider,
                   redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()),
                   patch("sys.stdin", io.StringIO("Inspect changes\n")),
-                  patch("mundane.ssh.ssh_command", return_value=LOCAL)):
-                config = provider.write_config(self.root, access='[ssh]\nhost="example-host"\n')
+                  patch("mundane.remote_worker.ssh_command", return_value=LOCAL)):
+                config = provider.write_config(self.root, access='[worker]\ntype="ssh"\nhost="example-host"\n')
                 args = ["chat", "--config", str(config), "--workspace", str(self.root), *flags]
                 self.assertEqual(main(args), 0)
                 replies = [m["content"] for m in provider.requests[-1]["messages"] if m["role"] == "tool"]
@@ -689,12 +689,12 @@ class GitWorkspaceTests(GitFixture):
         steps = [{"call": "git_diff", "args": {"path": "src/file.txt"}}, {"text": "Reviewed"}]
         runs = []
         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
-            for flags in ([], ["--ssh"]):
+            for flags in ([], ["--worker"]):
                 with running_provider(steps) as provider:
-                    path = provider.write_config(self.root, access='[ssh]\nhost="example-host"\n')
+                    path = provider.write_config(self.root, access='[worker]\ntype="ssh"\nhost="example-host"\n')
                     args = ["review", base, self.head, "--config", str(path),
                             "--workspace", str(self.root), *flags]
-                    with patch("mundane.ssh.ssh_command", return_value=LOCAL):
+                    with patch("mundane.remote_worker.ssh_command", return_value=LOCAL):
                         self.assertEqual(main(args), 0)
                     self.assertFalse(provider.steps)
                     runs.append(provider.requests)
@@ -706,7 +706,7 @@ class GitWorkspaceTests(GitFixture):
 
     def test_pinned_review_and_reconnect(self):
         sibling = self.git("commit-tree", "HEAD^{tree}", "-p", self.base, "-m", "sibling")
-        with (patch("mundane.ssh.ssh_command", return_value=LOCAL), redirect_stderr(io.StringIO()),
+        with (patch("mundane.remote_worker.ssh_command", return_value=LOCAL), redirect_stderr(io.StringIO()),
               connect(settings(self.root), MODEL, sibling, "HEAD", merge_base=True) as ws):
             self.assertEqual(ws.base, self.base)
             self.assertEqual(ws.head, self.head)

@@ -101,8 +101,8 @@ A plain resume skips it.
 ## SSH workspaces
 
 For SSH, use a [trusted host](../../docs/configuration.md#ssh-workspaces)
-and add `--ssh` to each invocation. Omit the local `--workspace` argument
-to use `ssh.workspace`. Keep the configuration on the client. Read the
+and add `--worker` to each invocation. Omit the local `--workspace` argument
+to use `worker.workspace`. Keep the configuration on the client. Read the
 [port reference](../../docs/PORT.md) for the full command policy and
 interruption behavior.
 

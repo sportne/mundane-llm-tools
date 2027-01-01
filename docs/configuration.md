@@ -164,24 +164,90 @@ a reviewer, correction limit or named commands, see the
 [port reference](PORT.md#optional-commands-and-baseline) and
 [sample TOML](../config.example.toml). Commands are disabled by default.
 
+## Workspace workers
+
+Use `--worker` with chat, review, Merge, Port or the browser. Start with
+`python -m mundane doctor --worker --config FILE` to inspect the worker
+without contacting the model. Without the flag, normal workspace commands
+continue to run locally. A failed worker launch stops the operation.
+
+Set `[worker]` to `type = "ssh"` or `type = "command"`. The local
+application handles models, service tools, history and approvals. It sends
+the worker code over stdin. Both types need Python 3.11+, temporary space
+outside the project and Git for Git operations. The worker resolves
+`[access]` relative to its workspace. Neither transport guarantees isolation.
+
+### Command workers
+
+Use an explicit, trusted `--config FILE` outside the directory you share.
+See the [complete Docker example](../examples/docker-worker/config.toml).
+
+- `command` is an array of host arguments. Mundane appends the selected
+  Python command and its isolated bootstrap. Keep stdin and stdout attached
+  without a TTY. Reserve stdout for the protocol. No host shell interprets
+  the arguments.
+- `workspace` is the absolute **guest** path. The **host** directory is
+  `--workspace PATH`, defaulting to the launch directory. Within arguments,
+  `{workspace}` expands to that absolute host path and `{id}` to a random
+  identifier unique to this launch. Each expanded argument stays one argument.
+- `cleanup` optionally supplies a second host argument array for forced
+  cleanup. When configured, both arrays must include `{id}`. Use it to
+  target this worker alone. Report success only when the worker and its
+  children have stopped or are already gone. Both commands
+  run from the configuration directory. Keep their executables and scripts
+  outside the project. Cleanup should tolerate an already removed resource.
+- On normal close Mundane closes stdin. If the worker fails, times out or
+  needs forced termination, cleanup has up to ten seconds. An application
+  crash can leave a worker running. Check the destination after interruptions.
+- Use the same host project, config directory, launcher, interpreter and
+  guest path when resuming. A fresh launch ID does not change session identity.
+
+### Chat commands
+
+For either type, an explicit trusted config can opt primary chat into a shell.
+
+```toml
+[worker.execution]
+approval = "always"
+timeout_seconds = 120
+output_limit = 16000
+```
+
+Omitting this section or choosing `"disabled"` removes `run_command`.
+`"always"` asks locally before each dispatch and requires an interactive
+terminal or the browser. `"never"` permits unattended commands. File approval
+settings do not control shell access. **A shell can read or change anything
+the worker account can access**, even outside file grants. On SSH this may
+include the user's home directory. Keep trusted config, scripts, secrets
+and session data out of reach. Tool results go to the configured model.
+Disabling commands later does not remove earlier results from saved chats.
+
+The timeout covers the foreground command for 1 to 86400 seconds and excludes
+approval time. Background processes may outlive the shell. Use an environment
+that tears down the whole process tree if this matters to your project.
+Combined output is limited to 1–1000000 bytes. Both defaults appear above.
+After a timeout or lost reply, inspect the workspace before retrying.
+Mundane ends the interrupted batch and never automatically replays the command.
+Stopping a command does not undo earlier writes. A replacement worker
+can lose files outside persistent storage.
+
 ## SSH workspaces
 
-Adding `[ssh]` alone leaves chat, review, Merge and Port on your local
-machine. Mundane warns at startup when you omit `--ssh`. Relative local
-grants still apply, including write access. Run `python -m mundane doctor --ssh`
-to check the remote workspace first. The combined `doctor --all` check
-also contacts the remote host whenever `[ssh]` is present.
+To migrate an existing configuration, rename `[ssh]` to `[worker]`,
+add `type = "ssh"` and replace `--ssh` with `--worker`. Keep the same host
+alias to preserve session compatibility. The combined `doctor --all`
+check contacts a configured SSH host automatically.
 
 Start with the [SSH walkthrough](../examples/ssh-workspace/README.md)
 and [read-only TOML](../examples/ssh-workspace/config.toml). Configure
-`ssh.host` as a trusted host name or OpenSSH alias. Keep the user, port
-and keys in OpenSSH. Set `ssh.workspace` to an absolute remote path or
-pass `--workspace` on the command line. The remote `ssh.python` command
+`worker.host` as a trusted host name or OpenSSH alias. Keep the user, port
+and keys in OpenSSH. Set `worker.workspace` to an absolute remote path or
+pass `--workspace` on the command line. The remote `worker.python` command
 can be `python3` (default), `python` or `py -3`. On Windows, use `py -3`
 if the Python launcher selects Python 3.11 or later. These are the only
 accepted commands.
 
-With `--ssh`, the worker resolves **all** grants on the host. Relative
+With `--worker`, the worker resolves **all** grants on the host. Relative
 grants start at the remote workspace, even with `--config`. Overriding
 `--workspace` moves relative grants with it. Absolute grants stay fixed.
 Review inherited grants and approvals before switching hosts. Model
@@ -216,11 +282,11 @@ worker must report the same workspace, grants, tools and pinned review
 commits. Mundane never switches to local execution.
 
 - **Interrupted Merge operation.** Reopen the [plan](merge.md#use-an-ssh-workspace)
-  with `merge --ssh --open ID` or in the browser. Mundane checks interrupted
+  with `merge --worker --open ID` or in the browser. Mundane checks interrupted
   saves against the destination before continuing. Check the project yourself
   before rerunning an interrupted command.
 - **Interrupted port operation.** Check the destination and any running
-  commands before using `port --ssh --resume NAME` with the same settings.
+  commands before using `port --worker --resume NAME` with the same settings.
   The migration uses its saved checkpoint to reconcile uncertain operations.
 - **Interrupted chat, review or Merge read.** The CLI shows the reason and retry count. It uses
   the primary model's `retries` setting (default 2). If retries run out,

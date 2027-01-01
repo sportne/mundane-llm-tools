@@ -1,6 +1,6 @@
-"""Run fixed commands from trusted configuration on the destination host.
+"""Run fixed Port and Merge commands, or an explicitly authorized chat command.
 
-This module also ships in the SSH worker. Keep configuration loading and
+This module also ships in the packaged worker. Keep configuration loading and
 interactive decisions on the client. The working directory is not a sandbox.
 """
 
@@ -91,7 +91,7 @@ def stop(process):
     process.wait()
 
 
-def execute(command, target, *, monitor_stdin=False, credentials=()):
+def execute(command, target, *, monitor_stdin=False, credentials=(), shell_command=None):
     """Capture bounded head and tail evidence while draining both output streams."""
     started = time.monotonic()
     deadline = started + command["timeout_seconds"]
@@ -100,12 +100,19 @@ def execute(command, target, *, monitor_stdin=False, credentials=()):
     truncated = False
     code = None
     check_cancelled(NotDispatched)
-    argv = command["argv"].copy()
     env = os.environ.copy()
     for key in credentials:
         env.pop(key.upper() if os.name == "nt" else key, None)
     try:
-        argv[0] = executable(argv[0], target)
+        if shell_command is None:
+            argv = command["argv"].copy()
+            argv[0] = executable(argv[0], target)
+        elif os.name == "nt":
+            # cmd parses a command string, not the C runtime's quoted argv.
+            shell = Path(os.environ["SystemRoot"]) / "System32" / "cmd.exe"
+            argv = f'"{shell}" /d /s /c "{shell_command}"'
+        else:
+            argv = ["/bin/sh", "-c", shell_command]
         check_cancelled(NotDispatched)
         if monitor_stdin and readable(sys.stdin.buffer):
             return dict(status="cancelled", returncode=None, truncated=False, output="",

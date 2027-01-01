@@ -4,7 +4,7 @@ import sys
 from datetime import datetime
 
 from ..client import Client
-from ..config import credential_values, load_model, warn_permissions
+from ..config import add_worker_option, credential_values, load_model, resume_hint, warn_permissions
 from ..diagnostics import Diagnostics, redact
 from ..terminal import show_answer
 from .questions import Prompt
@@ -13,14 +13,14 @@ from .questions import Prompt
 def register(commands):
     parser = commands.add_parser("port", help="Plan or resume a software migration",
                                  description=__doc__)
-    parser.add_argument("--ssh", action="store_true", help="Use the configured remote workspace")
+    add_worker_option(parser)
     task = parser.add_mutually_exclusive_group()
     task.add_argument("--setup", action="store_true", help="Only create or inspect the migration record")
     task.add_argument("--dry-run", action="store_true", help="Save a plan without edits or execution")
     task.add_argument("--repair", metavar="LOG", help="Repair from a workspace log path or - for pasted text")
     task.add_argument("--instruct", metavar="TEXT", help="Assess revised instructions for a saved plan")
     task.add_argument("--reapprove", action="store_true", help="Change approvals and retry deferred components")
-    parser.add_argument("--workspace", help="Root containing both projects (default: launch directory or ssh.workspace)")
+    parser.add_argument("--workspace", help="Root containing both projects (absolute remote path for SSH workers)")
     parser.add_argument("--source", help="Existing source directory, relative to the workspace or absolute")
     parser.add_argument("--target", help="Existing destination directory, relative to the workspace or absolute")
     action = parser.add_mutually_exclusive_group()
@@ -111,11 +111,13 @@ def run(args, settings, model, options):
     credentials = options["credentials"]
     try:
         with connect(settings, options.get("commands", {}), model=model, credentials=credentials) as host:
-            if args.ssh:
+            if args.worker:
+                from ..remote_worker import destination
+                print(destination(settings, host.access.workspace, credential_values(host.credentials)), file=sys.stderr)
                 warn_permissions(host.access, remote=settings)
             migrate(args, host, model, review, policy, retries)
     except EOFError:
-        print("Paused. Reopen the saved migration with --resume NAME.", file=sys.stderr)
+        print(f"Paused. Reopen the saved migration with {resume_hint(args, 'NAME')}", file=sys.stderr)
 
 
 def migrate(args, host, model, review, policy, retries):

@@ -148,7 +148,7 @@ export function serialize(turns, format) {
         if (write === "saved") detail += " (+" + change.added + " / -" + change.removed + ")";
       }
       if (!change || write === "failed") detail += "\n" + text;
-      section("File activity", detail);
+      section("Tool activity", detail);
     }
     if (turn.error) section("Turn ended", turn.error);
     else section(turn.question === null ? "Saved summary" : turn.direct ? "Agent reports" : "Mundane", turn.answer);

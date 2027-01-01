@@ -2,6 +2,7 @@
 
 import io
 import os
+import subprocess
 import sys
 import unittest
 from contextlib import chdir, redirect_stderr, redirect_stdout
@@ -10,7 +11,8 @@ from unittest.mock import patch
 
 from mundane.__main__ import main, parse_args
 from mundane.config import load
-from mundane.ssh_transport import LAUNCHER
+from mundane.tools.git import git_environment
+from mundane.worker_transport import LAUNCHER
 from mundane.tools.remote import Service
 from fake_provider import running_provider
 from scratch import scratch_workspace
@@ -62,7 +64,7 @@ class SetupTests(unittest.TestCase):
         with redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as raised:
             parse_args(["doctor", "--services", "--workspace", str(self.root)])
         self.assertEqual(raised.exception.code, 2)
-        self.assertIn("--workspace requires --ssh or --all", err.getvalue())
+        self.assertIn("--workspace requires --worker or --all", err.getvalue())
 
     def test_doctor_help_explains_fixed_service_limits(self):
         with redirect_stdout(io.StringIO()) as out, self.assertRaises(SystemExit) as raised:
@@ -77,23 +79,23 @@ class SetupTests(unittest.TestCase):
         workspace.mkdir()
         (self.root / "other").mkdir()
         self.config.write_text(MODEL + '[access]\nreadable_dirs=["other"]\nwritable_dirs=["project"]\n'
-                               'write_approval="disabled"\n[ssh]\nhost="private"\nworkspace="/private"\n'
+                               'write_approval="disabled"\n[worker]\ntype="ssh"\nhost="private"\nworkspace="/private"\n'
                                + JIRA.replace("jira.invalid", "jira.invalid/rest/api/2/"))
         warnings = []
         args = parse_args(["chat", "--config", str(self.config), "--workspace", str(workspace)])
-        with patch("mundane.ssh.connect") as connect, patch.object(Service, "_request") as fetch:
+        with patch("mundane.remote_worker.connect") as connect, patch.object(Service, "_request") as fetch:
             _, access, _ = load(args, warn=warnings.append)
             connect.assert_not_called()
             fetch.assert_not_called()
-        self.assertFalse(access.ssh_host)
-        for detail in ("--ssh", "readable_dirs", "write_approval", "services.jira.base_url"):
+        self.assertFalse(access.worker_identity)
+        for detail in ("--worker", "readable_dirs", "write_approval", "services.jira.base_url"):
             self.assertIn(detail, str(warnings))
         for private in ("private", "jira.invalid", "fixture-secret"):
             self.assertNotIn(private, str(warnings))
         warnings.clear()
         args = parse_args(["review", "a", "b", "--config", str(self.config), "--workspace", str(workspace)])
         load(args, warn=warnings.append)
-        self.assertIn("--ssh", str(warnings))
+        self.assertIn("--worker", str(warnings))
         self.assertIn("readable_dirs", str(warnings))
         self.assertNotIn("write_approval", str(warnings))
 
@@ -163,12 +165,12 @@ class SetupTests(unittest.TestCase):
     def test_ssh_masks_host_and_workspace_on_success_and_failure(self):
         remote = self.root / "fixture-secret"
         remote.mkdir()
-        config = '[ssh]\nhost="fixture-secret"\n' + JIRA
+        config = '[worker]\ntype="ssh"\nhost="fixture-secret"\n' + JIRA
         command = [sys.executable, "-I", "-u", "-c", LAUNCHER]
-        with (patch("mundane.ssh.ssh_command", return_value=command),
+        with (patch("mundane.remote_worker.ssh_command", return_value=command),
               patch.object(Service, "_request", return_value={"accountId": "ok"}),
-              patch("mundane.ssh.waiting") as waiting):
-            for flag in ("--ssh", "--all"):
+              patch("mundane.remote_worker.waiting") as waiting):
+            for flag in ("--worker", "--all"):
                 with self.subTest(flag=flag):
                     result = self.doctor(config, flag, "--workspace", str(remote), expected=int(flag == "--all"))
                     self.assertIn("SSH workspace on [redacted]", result)
@@ -180,16 +182,52 @@ class SetupTests(unittest.TestCase):
             self.assertNotIn("fixture-secret", str(waiting.call_args_list))
 
     def test_ssh_only_starts_worker_without_a_model_or_services(self):
-        config = ('model=false\nservices=false\n[ssh]\nhost="example"\n'
+        config = ('model=false\nservices=false\n[worker]\ntype="ssh"\nhost="example"\n'
                   '[access]\nreadable_dirs=["."]\nwritable_dirs=["."]\nwrite_approval="disabled"')
         command = [sys.executable, "-I", "-u", "-c", LAUNCHER]
-        with patch("mundane.ssh.ssh_command", return_value=command), patch("mundane.checks.Client") as client:
-            result = self.doctor(config, "--ssh", "--workspace", str(self.root))
+        with patch("mundane.remote_worker.ssh_command", return_value=command), patch("mundane.checks.Client") as client:
+            result = self.doctor(config, "--worker", "--workspace", str(self.root))
             self.assertIn("OK SSH workspace", result)
             self.assertIn("Python 3.", result)
             self.assertIn("write_approval", result)
-            self.assertNotIn("Add --ssh", result)
+            self.assertIn("disables file editing tools", result)
+            self.assertIn("Chat commands are disabled.", result)
+            self.assertNotIn("Add --worker", result)
             client.assert_not_called()
+
+    def test_command_policy_is_independent_of_file_grants(self):
+        config = ('[access]\nwrite_approval="disabled"\n[worker]\ntype="ssh"\nhost="example"\n'
+                  '[worker.execution]\n')
+        command = [sys.executable, "-I", "-u", "-c", LAUNCHER]
+        with (patch("mundane.remote_worker.ssh_command", return_value=command),
+              patch("mundane.remote_worker.Worker.run_command") as run):
+            for policy, mode in (("never", "without approval"), ("always", "after approval")):
+                result = self.doctor(config + f'approval="{policy}"', "--worker", "--workspace", str(self.root))
+                self.assertIn("File tools - Read roots: 0. Write roots: 0. Write approval: disabled", result)
+                self.assertIn(f"Configured chat command approval: {policy}", result)
+                self.assertIn(f"{mode} with worker account permissions", result)
+            run.assert_not_called()
+
+    def test_git_check_runs_on_the_workspace_host(self):
+        access = '[access]\nreadable_dirs=["."]\n'
+        ssh = '[worker]\ntype="ssh"\nhost="example"\n'
+        command = [sys.executable, "-I", "-u", "-c", LAUNCHER]
+        subprocess.run(["git", "init", "-q"], cwd=self.root, env=git_environment(), check=True)
+        args = ["--workspace", str(self.root)]
+        with patch("mundane.checks.doctor", return_value="Ready"):
+            self.assertIn("Git checkout accessible", self.doctor(MODEL + access, "--all", *args))
+            env = dict(git_environment(), GIT_TEST_ASSUME_DIFFERENT_OWNER="1")
+            with patch("mundane.tools.git.git_environment", return_value=env):
+                result = self.doctor(MODEL + access, "--all", *args, expected=1)
+                self.assertIn("FAIL Local workspace", result)
+                self.assertIn("project owner", result)
+                self.assertNotIn("safe.directory", result)
+        with patch("mundane.remote_worker.ssh_command", return_value=command):
+            self.assertIn("Git checkout accessible", self.doctor(access + ssh, "--worker", *args))
+            (self.root / ".git/config").write_text("[invalid")
+            result = self.doctor(access + ssh, "--worker", *args, expected=1)
+            self.assertIn("FAIL SSH workspace", result)
+            self.assertIn("Git rev-parse failed", result)
 
     def test_all_reports_independent_failures_and_still_probes_model(self):
         steps = [{"call": "probe", "args": {"number": 42}}]
@@ -210,9 +248,9 @@ class SetupTests(unittest.TestCase):
         self.assertIn("OK jira", result)
 
     def test_all_selects_configured_ssh_and_continues_if_model_missing(self):
-        config = f'[ssh]\nhost="example"\nworkspace="{self.root.as_posix()}"\n' + JIRA
+        config = f'[worker]\ntype="ssh"\nhost="example"\nworkspace="{self.root.as_posix()}"\n' + JIRA
         command = [sys.executable, "-I", "-u", "-c", LAUNCHER]
-        with (patch("mundane.ssh.ssh_command", return_value=command),
+        with (patch("mundane.remote_worker.ssh_command", return_value=command),
               patch.object(Service, "_request", return_value={"accountId": "7"})):
             result = self.doctor(config, "--all", expected=1)
         self.assertIn("OK SSH workspace", result)

@@ -4,7 +4,7 @@ import re
 from contextlib import contextmanager, nullcontext, suppress
 from itertools import pairwise
 
-from .. import interaction, ssh
+from .. import interaction, remote_worker
 from ..diagnostics import redact
 from ..review import review
 from ..tools.git import revision_error
@@ -129,7 +129,7 @@ def evidence(workspace, current, data):
 def review_workspace(chat, base, head, *, merge_base=False, pinned=False):
     """Open a separate read-only workspace for each comparison, review or evidence read."""
     if chat.remote:
-        workspace = ssh.connect(chat.settings, chat.client.model, base, head, merge_base=merge_base)
+        workspace = remote_worker.connect(chat.settings, chat.client.model, base, head, merge_base=merge_base)
     else:
         workspace = nullcontext(prepare(chat.settings, base, head, merge_base=merge_base))
     with workspace as opened:
@@ -142,7 +142,7 @@ def review_workspace(chat, base, head, *, merge_base=False, pinned=False):
 
 
 class EvidenceReader:
-    """Keep SSH feedback and cancellation independent of the active job."""
+    """Keep worker feedback and cancellation independent of the active job."""
 
     def waiting(self, label, *, keep=False):
         return nullcontext()
@@ -219,7 +219,7 @@ def run_review(chat, data):
     except ERRORS as exc:
         result["error"] = str(exc)
         if action == "compare":
-            # The SSH worker sends startup errors as text.
+            # The worker sends startup errors as text.
             for label in ("Base", "Head"):
                 if revision_error(label) in str(exc):
                     result["field"] = label.lower()

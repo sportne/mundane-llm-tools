@@ -3,21 +3,23 @@
 import io
 import threading
 import unittest
+from itertools import product
 from unittest.mock import Mock, patch
 
 from mundane import interaction
 from mundane.network import Transfer
-from mundane.ssh import Worker
+from mundane.remote_worker import Worker
 from mundane.tools.git import WorkingTree
-from mundane.ssh_transport import Channel
+from mundane.worker_transport import Channel
 
 
 class InteractionTests(unittest.TestCase):
     def test_stopped_exchange_sends_nothing(self):
         original_start = threading.Thread.start
-        for during_start in (False, True):
+        for run_id, during_start in product(("", "command-launch"), (False, True)):
             stop = threading.Event()
             channel = Channel.__new__(Channel)
+            channel.run_id = run_id
             channel.timeout = 1
             channel.process = Mock(stdin=io.BytesIO(), stdout=io.BytesIO(b'{"result":"ok"}\n'))
 
@@ -27,12 +29,10 @@ class InteractionTests(unittest.TestCase):
 
             if not during_start:
                 stop.set()
-            with (self.subTest(during_start=during_start), interaction.using(Mock(), stop),
+            with (self.subTest(run_id=run_id, during_start=during_start), interaction.using(Mock(), stop),
                   patch.object(threading.Thread, "start", start), self.assertRaises(interaction.Cancelled)):
-                worker = Worker.__new__(Worker)
-                worker.model = Mock(retries=0)
-                worker.settings = Mock(access={"write_approval": "never"})
-                worker.approve = worker.uncertain = None
+                settings = Mock(access={"write_approval": "never"}, credentials=())
+                worker = Worker(settings, Mock(retries=0), None, None)
                 worker.channel = channel
                 worker.close = Mock()
                 channel.process.poll.return_value = None

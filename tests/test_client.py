@@ -10,6 +10,7 @@ import json
 import os
 import socket
 import ssl
+import tomllib
 import unittest
 from contextlib import nullcontext, redirect_stderr
 from dataclasses import replace
@@ -25,7 +26,7 @@ from mundane.config import Model, load, load_model
 from mundane.context import history_budget, next_message
 from mundane.diagnostics import Diagnostics
 from mundane.message_times import TimedMessage
-from mundane.models import show_models
+from mundane.models import select_model, show_models
 from mundane.network import HTTPSConnection
 from mundane.prompts import CHAT, FINAL_ANSWER
 from mundane.snapshots import encode_snapshot
@@ -487,6 +488,89 @@ class ClientTests(unittest.TestCase):
         body = json.loads(send.call_args.args[0].data)
         self.assertEqual(body["max_tokens"], 128)
         self.assertEqual(body["stop"], ["END_REQUEST"])
+
+    def test_local_stops_only_affect_configured_models_and_complete_replies(self):
+        client = Client(Model("http://localhost/v1", "new", local_stop_models=("new",)))
+        with patch.object(client.opener, "open", side_effect=[
+                response("partial END_REQUEST", finish="length"), response("ok"), response(None),
+                response("REQUEST: read_file {}\nEND_REQUEST\nignored")]) as opened:
+            with self.assertRaisesRegex(RuntimeError, "before completing"):
+                client.complete([], [], stop=["END_REQUEST"])
+            select_model(client, "primary", "newer", [])
+            client.complete([], [], stop=["END_REQUEST"])
+            self.assertEqual(json.loads(opened.call_args.args[0].data)["stop"], ["END_REQUEST"])
+            select_model(client, "primary", None, [])
+            self.assertIsNone(client.complete([], [], stop=["END_REQUEST"])["content"])
+            result = client.complete([], [], stop="END_REQUEST")
+            self.assertEqual(result["content"], "REQUEST: read_file {}\n")
+            self.assertNotIn("stop", json.loads(opened.call_args.args[0].data))
+        with self.assertRaisesRegex(ValueError, "local_stop_models"):
+            load_model(dict(base_url="http://localhost", name="new", local_stop_models="new"), "model")
+
+    def test_chat_limit_uses_actual_model_and_exact_overrides(self):
+        settings = dict(base_url="https://api.openai.com/v1", name="gpt-6-luna",
+                        chat_token_parameters={"gpt-5.1": "max_tokens", "proxy.v2": "max_completion_tokens"})
+        client = Client(load_model(settings, "model"))
+        for name, key in [(None, "max_completion_tokens"), ("gpt-5.1", "max_tokens"),
+                          ("gpt-5.1-mini", "max_completion_tokens"), ("o3-mini", "max_completion_tokens"),
+                          ("gpt-4o", "max_tokens"), ("proxy.v2", "max_completion_tokens"),
+                          ("proxy.v20", "max_tokens"), ("o10", "max_tokens")]:
+            with self.subTest(name=name), patch.object(client.opener, "open", return_value=response("ok")) as send:
+                client.complete([], [], model_name=name, max_tokens=128)
+                sent = json.loads(send.call_args.args[0].data)
+                self.assertEqual({k: v for k, v in sent.items() if k.startswith("max_")}, {key: 128})
+                send.assert_called_once()
+        with patch.object(client.opener, "open", return_value=response("ok")) as send:
+            client.complete([], [])
+            self.assertFalse(any(k.startswith("max_") for k in json.loads(send.call_args.args[0].data)))
+
+    def test_chat_limit_independent_for_compatible_server_and_translator(self):
+        endpoint = "https://api.openai.com.example.org/v1"
+        translator = load_model(dict(base_url=endpoint, name="gpt-6-luna",
+                                     chat_token_parameter="max_completion_tokens"), "translator")
+        client = Client(Model(endpoint, "gpt-6-luna", translator=translator, max_output_tokens=100))
+        for target, key in [(client, "max_tokens"), (client.translator, "max_completion_tokens")]:
+            with patch.object(target.opener, "open", return_value=response("ok")) as send:
+                target.complete([], [], max_tokens=48)
+                body = json.loads(send.call_args.args[0].data)
+                self.assertEqual({k: v for k, v in body.items() if k.startswith("max_")}, {key: 48})
+        for settings in [dict(chat_token_parameter="other"), dict(chat_token_parameters=["abc"]),
+                         dict(chat_token_parameters={"": "auto"}), dict(chat_token_parameters={"x": "other"})]:
+            with self.assertRaisesRegex(ValueError, "chat_token_parameter"):
+                load_model(dict(base_url=endpoint, name="test", **settings), "model")
+
+    def test_chat_rate_cap_trace_and_recovery_use_same_field(self):
+        trace = io.StringIO()
+        client = Client(Model("https://api.openai.com/v1", "gpt-6.2-sol", tokens_per_minute=1000),
+                        Diagnostics(trace=trace))
+        with patch.object(client.opener, "open", side_effect=failure(413)) as send:
+            with self.assertRaises(ContextTooLarge) as caught:
+                client.complete([], [])
+            send.assert_called_once()
+        body = json.loads(send.call_args.args[0].data)
+        self.assertNotIn("max_tokens", body)
+        self.assertEqual(body["max_completion_tokens"], 1000 - estimate([], []))
+        self.assertEqual(caught.exception.max_tokens, body["max_completion_tokens"])
+        request = next(e for e in map(json.loads, trace.getvalue().splitlines()) if e["event"] == "request")
+        self.assertEqual(request["body"], body)
+
+    def test_switch_chat_models_never_probes_other_spelling_on_400(self):
+        settings = tomllib.loads("""
+            [model]
+            base_url = "http://localhost/v1"
+            name = "legacy"
+            max_output_tokens = 128
+            chat_token_parameters = { "new.v2" = "max_completion_tokens" }
+        """)
+        client = Client(load_model(settings["model"], "model"))
+        for name, key in [("new.v2", "max_completion_tokens"), (None, "max_tokens")]:
+            select_model(client, "primary", name, [])
+            with patch.object(client.opener, "open", side_effect=failure(400)) as send:
+                with self.assertRaises(RuntimeError):
+                    client.complete([], [])
+                send.assert_called_once()
+                sent = json.loads(send.call_args.args[0].data)
+                self.assertEqual({k: v for k, v in sent.items() if k.startswith("max_")}, {key: 128})
 
     def test_task_limit_fits_window_even_without_a_model_cap(self):
         client = Client(Model("http://localhost", "small", context_window=128))

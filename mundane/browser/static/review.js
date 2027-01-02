@@ -6,7 +6,8 @@ import { guardAction, guardActions, jobPage } from "./live.js";
 const $ = selector => document.querySelector(selector);
 // Compare pins evidence, Review requests model feedback, and Evidence loads a patch
 // or cited source. All three actions share a comparison ID.
-const mode = $("#compareMode");
+const choices = $("#compareMode");
+const selectedMode = () => choices.querySelector("input:checked").value;
 const local = value => value === "staged" || value === "uncommitted";
 const targetName = value => value === "staged" ? "Index" : "Working tree";
 const comparisonName = value => ({"merge-base": "Common ancestor", direct: "Branch tips",
@@ -14,7 +15,7 @@ const comparisonName = value => ({"merge-base": "Common ancestor", direct: "Bran
 let current, action, request, rendered, lastResult;
 const refs = () => [$("#base").value.trim(), $("#head").value.trim()];
 guardActions($(".reviewBar"), () => [current?.id]);
-guardActions($("#compare"), () => [mode.value, ...(local(mode.value) ? [] : refs())]);
+guardActions($("#compare"), () => [selectedMode(), ...(local(selectedMode()) ? [] : refs())]);
 
 const patch = $("#changes .patch");
 const report = $("#report");
@@ -360,12 +361,13 @@ function comparisonError(error = "", field) {
 // review.
 function matchPair() {
   const pair = refs();
-  const stale = current && (current.mode !== mode.value || current.refs.some((v, i) => v !== pair[i]) ||
+  const mode = selectedMode();
+  const stale = current && (current.mode !== mode || current.refs.some((v, i) => v !== pair[i]) ||
     !$("#compareError").hidden);
-  const isLocal = local(mode.value);
+  const isLocal = local(mode);
   $("#base").parentElement.hidden = $("#head").parentElement.hidden = isLocal;
-  $("#compareHelp").textContent = isLocal ? comparisonName(mode.value) + ". Untracked files are excluded." :
-    mode.value === "merge-base" ? "Show changes on Head since it diverged from Base." :
+  $("#compareHelp").textContent = isLocal ? comparisonName(mode) + ". Untracked files are excluded." :
+    mode === "merge-base" ? "Show changes on Head since it diverged from Base." :
       "Compare both commits directly, including changes unique to Base.";
   $("#previousReview").hidden = !stale;
   $("#compare").textContent = isLocal ? "Compare changes" : "Compare commits";
@@ -381,7 +383,8 @@ function newComparison(demo) {
     $("#base").value = current?.refs[0] || (demo ? "release" : "");
     $("#head").value = current?.refs[1] || "HEAD";
   }
-  mode.value = current?.mode || "merge-base";
+  const mode = current?.mode || "merge-base";
+  for (const input of choices.elements) input.checked = input.value === mode;
   $("#overviewTab").hidden = $("#changesTab").hidden = !current?.files.length;
   if (!current) return;
   const pair = $("#review .pair");
@@ -436,10 +439,11 @@ export function reviewPage(data, dispatch, submit, read) {
     $("#compare").onclick = () => {
       comparing = true;
       const [base, head] = refs();
-      action("compare", local(mode.value) ? {mode: mode.value} : {base, head, mode: mode.value});
+      const mode = selectedMode();
+      action("compare", local(mode) ? {mode} : {base, head, mode});
     };
     $("#runReview").onclick = () => action("review", {comparison: current.id});
-    $("#base").oninput = $("#head").oninput = mode.onchange = () => { comparisonError(); matchPair(); };
+    $("#base").oninput = $("#head").oninput = choices.onchange = () => { comparisonError(); matchPair(); };
   }
   if (data.roots) {
     const scope = data.roots.includes(".") ? "repository" : data.roots.join(", ") || "no readable roots";

@@ -273,10 +273,13 @@ versions or after stopping the server.
 
 ## Review local changes
 
-In **Review**, select **Staged changes** to compare HEAD with the
-index, or **Working-tree changes** to compare HEAD with the net changes
-in tracked working files. Select **Compare changes**; no Base or Head ref
-is needed. Untracked files are excluded, and the report, patch and cited
+In **Review**, all four choices appear under **Compare revisions**.
+Click a label or use Tab to reach the selected option and the arrow keys
+to change it. Choose **Staged changes** to compare HEAD with the index,
+or **Working-tree changes** to compare HEAD with the net changes in tracked
+working files. The Base and Head fields disappear for either local choice.
+Select **Compare changes** to capture the files, then **Run review** to
+request feedback. Untracked files are excluded, and the report, patch and cited
 source identify the selected comparison. Neither mode edits working files
 or the index. Local reviews use project guidance from HEAD.
 

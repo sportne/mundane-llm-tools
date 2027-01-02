@@ -328,8 +328,12 @@ class AccessTests(unittest.TestCase):
         data = tomllib.loads(full)
         primary = {field.name for field in fields(Model)} - {"translator"}
         self.assertEqual(data["model"].keys(), primary)
-        primary_only = {"max_rounds", "tokens_per_minute", "compaction_buffer_percent", "stream", "display"}
+        primary_only = {"max_rounds", "tokens_per_minute", "compaction_buffer_percent", "stream", "display",
+                        "local_stop_models"}
         self.assertEqual(data["translator"].keys(), primary - primary_only)
+        self.assertEqual(model.chat_token_parameters["legacy"], "max_tokens")
+        self.assertEqual(model.translator.chat_token_parameters["translator.v2"], "max_completion_tokens")
+        self.assertEqual(model.local_stop_models, ("gpt-6-luna",))
         self.assertEqual(data["access"].keys(), {"readable_dirs", "writable_dirs", "write_approval"})
         self.assertEqual(data["worker"].keys(), {"type", "host", "workspace", "python"})
         self.assertEqual(data["worker"]["type"], "ssh")

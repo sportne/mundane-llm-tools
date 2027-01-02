@@ -110,7 +110,9 @@ def context_parts(messages, tools):
 
 
 def limit_key(body):
-    return "max_output_tokens" if "input" in body else "max_tokens"
+    if "input" in body:
+        return "max_output_tokens"
+    return "max_completion_tokens" if "max_completion_tokens" in body else "max_tokens"
 
 
 def cache_stats(usages):

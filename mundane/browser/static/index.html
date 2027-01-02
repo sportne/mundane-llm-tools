@@ -232,17 +232,15 @@
        between a report, a patch and supporting source code. -->
   <section class="work" id="review" aria-label="Review" hidden>
     <div class="rail">
-      <h2><svg><use href="#branch"/></svg>Compare revisions</h2>
+      <h2 id="compareTitle"><svg><use href="#branch"/></svg>Compare revisions</h2>
+      <fieldset id="compareMode" aria-labelledby="compareTitle" aria-describedby="compareHelp">
+        <label><input type="radio" id="compareAncestor" name="comparison" value="merge-base" checked>Common ancestor (PR style)</label>
+        <label><input type="radio" id="compareTips" name="comparison" value="direct">Branch tips</label>
+        <label><input type="radio" id="compareStaged" name="comparison" value="staged">Staged changes</label>
+        <label><input type="radio" id="compareWorking" name="comparison" value="uncommitted">Working-tree changes</label>
+      </fieldset>
       <label>Base<input id="base" placeholder="Branch, tag or SHA" spellcheck="false" maxlength="512"></label>
       <label>Head<input id="head" value="HEAD" spellcheck="false" maxlength="512"></label>
-      <label>Comparison
-        <select id="compareMode" aria-describedby="compareHelp">
-          <option value="merge-base">Common ancestor (PR style)</option>
-          <option value="direct">Branch tips</option>
-          <option value="staged">Staged changes</option>
-          <option value="uncommitted">Working-tree changes</option>
-        </select>
-      </label>
       <p id="compareHelp"></p>
       <p id="compareError" role="alert" hidden></p>
       <button id="compare">Compare commits</button>

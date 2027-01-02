@@ -434,6 +434,13 @@ identify the primary model's final answer, or ask for clarification.
 Mundane runs calls in order and sends the results and errors back together.
 For example, reading five files in one batch takes one round.
 
+If a delegated primary rejects the Chat Completions `stop` field, add
+`local_stop_models = ["gpt-6-luna"]` under `[model]`, using your exact
+model ID. For those names only, Mundane omits `stop` and cuts the completed
+reply at the first protocol stop string before translation. The provider
+can generate and bill tokens after that marker. An incomplete reply is
+still rejected. Other models continue to receive both stop strings.
+
 Both modes enforce the same tool schemas, file permissions and per-write
 approvals. Mundane trusts the translator to interpret the primary model's
 words, including ordinary prose. With `write_approval = "never"`, a
@@ -605,6 +612,28 @@ Use `--max-output-tokens 8192` to override the primary setting. Zero
 including summary batches and tool calls. Available space, rate limits
 and smaller task limits such as the 512-token session name still apply.
 Allow room for reasoning if your provider counts it toward output.
+
+For Chat Completions, choose the field name independently in `[model]` and
+`[translator]`. For example, a server with older and newer models can use
+
+```toml
+[model]
+base_url = "http://localhost:8000/v1"
+name = "new.v2"
+max_output_tokens = 4096
+chat_token_parameter = "max_tokens"
+chat_token_parameters = { "new.v2" = "max_completion_tokens" }
+```
+
+An exact, case-sensitive model name in `chat_token_parameters` wins over
+`chat_token_parameter`, including when you switch models. Quote names with
+dots. Both settings accept `max_tokens`, `max_completion_tokens` and `auto`.
+The default `auto` uses `max_completion_tokens` for GPT-5, GPT-6, o1, o3
+and o4 families on OpenAI's public HTTPS endpoint. Other models and
+compatible servers keep `max_tokens`. For aliases and proxies, select the
+field your server accepts. Mundane sends only the selected field when a
+limit applies, including limits imposed by the task or rate budget. It
+never retries with another spelling. Responses uses `max_output_tokens`.
 
 If your endpoint supports `reasoning_effort`, set it in the relevant model
 table to control the requested reasoning level. For example, try

@@ -2092,12 +2092,16 @@ async function reviews() {
     check(area.tabIndex === 0 && document.activeElement === area && area.clientHeight > 48,
       label + " stays keyboard accessible with room to read after review");
   }
-  const mode = $("#compareMode");
+  const options = [...document.querySelectorAll("#compareMode input[type=radio]")];
+  const selected = () => $("#compareMode input:checked").value;
   check($("#reviewTab").textContent.trim() === "Review" && $("#review h1").textContent === "Review" &&
-    mode.value === "merge-base", "Review defaults to the common ancestor");
+    selected() === "merge-base", "Review defaults to the common ancestor");
+  check(options.length === 4 && options.every(input => input.name === "comparison" &&
+    input.labels[0].offsetHeight >= 24 && input.labels[0].clientWidth <= $("#compareMode").clientWidth),
+    "All four modes have visible, directly selectable labels in one keyboard group");
   function choose(value) {
-    mode.value = value;
-    mode.dispatchEvent(new Event("change"));
+    options.find(input => input.value === value).labels[0].click();
+    check(selected() === value, "Choose " + value + " directly from its label");
   }
   const file = {path: "one.py", status: "M"};
   const evidence = {...file, text: "diff --git a/one.py b/one.py\n@@ -1 +1 @@\n-before\n+after"};
@@ -2150,13 +2154,18 @@ async function reviews() {
   checkNotice("#review", "Review");
   check(!$("#changes").hidden && $("#changes .plus") && $("#files").children.length === 3,
     "Comparison opens the first patch in place");
-  check(mode.value === "direct" && $("#review .pair").textContent.includes("release · a"),
+  check(selected() === "direct" && $("#review .pair").textContent.includes("release · a"),
     "A shared branch tips comparison restores the mode and base ref");
   for (const value of ["staged", "uncommitted"]) {
     choose(value);
-    check($("#base").parentElement.hidden && $("#head").parentElement.hidden &&
-      $("#compareHelp").textContent.includes("Untracked files are excluded") && $("#runReview").disabled,
-      value + " hides commit inputs and disables review of a previous comparison");
+    update();
+    check(selected() === value, value + " survives a poll");
+    check($("#base").parentElement.hidden && $("#head").parentElement.hidden,
+      value + " hides commit inputs");
+    check($("#compareHelp").textContent.includes("Untracked files are excluded"), value + " explains scope");
+    check(!$("#previousReview").hidden && $("#runReview").disabled,
+      value + " disables review of a previous comparison");
+    check(!$("#compare").disabled, value + " allows a new comparison");
     $("#compare").click();
     check(requested.mode === value && !("base" in requested) && !("head" in requested),
       value + " sends only the local comparison choice");
@@ -2197,10 +2206,12 @@ async function reviews() {
   update(null, running);
   respond({...comparison.files[1], text: "deleted"});
   await until(() => $("#patchName").textContent === "two.py");
-  check(!$("#stopReview").disabled && mode.disabled, "Inspecting another patch leaves the review running");
+  check(!$("#stopReview").disabled && options.every(input => input.disabled),
+    "Inspecting another patch leaves the review running");
   update();
   reviewControls({comparison}, true);
-  check(mode.disabled, "Busy reviews lock the comparison mode");
+  $("#compareStaged").labels[0].click();
+  check(options.every(input => input.disabled) && selected() === "direct", "Busy reviews lock every comparison mode");
   reviewControls({comparison}, false);
   choose("merge-base");
   check(!$("#previousReview").hidden && $("#runReview").disabled, "A mode change marks the old comparison stale");

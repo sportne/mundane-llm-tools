@@ -684,6 +684,9 @@ translated calls that conflict with an explicit leading `ANSWER:` label.
 Send the `END_REQUEST` and simulated tool-result stop strings only to
 the delegated primary during investigation and the delegated doctor
 probe. An output token cap does not determine whether to use them.
+For exact names in `model.local_stop_models`, omit the unsupported field
+and apply the same earliest stop locally to the validated, complete text
+before translation, logging and history. Account for full provider usage.
 
 Only the application executes tools. It enforces the same validation and
 permissions in both modes. If a translated batch includes a project
@@ -730,6 +733,13 @@ Both `[model]` and `[translator]` accept `max_output_tokens`. Zero or
 omission leaves the provider's default in effect for ordinary replies.
 A positive integer caps every generation on that endpoint, including
 summaries, probes and session names. Smaller task and window limits win.
+
+For Chat Completions, resolve the output field per request using the exact
+model ID in `chat_token_parameters`, then the endpoint's `chat_token_parameter`
+setting (default `auto`). See [configuration](configuration.md) for the
+automatic mapping. Send only one cap after rate limiting, preserve it on
+context recovery and never retry to negotiate a field name. Responses
+always uses `max_output_tokens`.
 
 When space runs low, ask the primary model to update working notes for
 the current task. Supply that task as context for each batch. Merge prior

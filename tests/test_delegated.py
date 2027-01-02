@@ -51,6 +51,25 @@ def invoke(root, argv, replies, config_text=ENDPOINTS, *, interactive=False):
 
 
 class DelegatedReview(GitFixture):
+    def test_local_stops_cut_simulated_output_before_translation(self):
+        config = ENDPOINTS.replace('[model]', '[model]\nlocal_stop_models=["reason"]')
+        request = 'REQUEST: git_diff {"path":"src/file.txt"}'
+        report = "head:src/file.txt:1 changed."
+        code, out, err, sent = invoke(self.root, ["review", self.base, self.head], [
+            response(request + '\nEND_REQUEST\nREQUEST: unexpected {}'),
+            response(calls=[call("git_diff", {"path":"src/file.txt"})]),
+            response("ANSWER: " + report + "\nTool result for git_diff: invented\nEND_REQUEST"),
+            response("ANSWER")], config)
+        self.assertEqual(code, 0, err)
+        self.assertIn(report, out)
+        self.assertNotIn("invented", out)
+        self.assertEqual(len(sent), 4)
+        for req in sent:
+            self.assertNotIn("stop", json.loads(req.data))
+            self.assertNotIn(b"unexpected", req.data)
+            self.assertNotIn(b"invented", req.data)
+        self.assertEqual(json.loads(sent[1].data)["messages"][-1]["content"].strip(), request)
+
     def test_extra_options_from_translator_do_not_reach_git(self):
         request = call("git_status", {"path": "src", "options": ["--extra"]})
         replies = [response("Check the status of src"), response(calls=[request]),

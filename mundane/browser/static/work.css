@@ -53,6 +53,12 @@
 .pair { color: var(--muted); min-width: 0; font-size: 13px }
 .pair code { padding: 4px 9px; border-radius: 6px; background: var(--soft); color: var(--text); max-width: 17vw; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
 #compareError, .work input[aria-invalid=true] { color: var(--ink); border-color: var(--accent) }
+#compareMode { margin: 0 0 12px; padding: 0; border: 0; min-width: 0 }
+#compareMode label { display: flex; align-items: center; gap: 8px; margin: 0; padding: 5px 7px; border-radius: 7px; font-weight: 500; cursor: pointer }
+#compareMode input { width: auto; margin: 0; padding: 0; flex: none; accent-color: var(--accent); cursor: inherit }
+#compareMode label:hover { background: var(--soft) }
+#compareMode label:has(:checked) { background: var(--tint); color: var(--ink); font-weight: 600 }
+#compareMode label:has(:disabled) { cursor: default; opacity: .65 }
 #compareHelp { margin: -6px 0 0 }
 #previousReview { background: var(--tint); color: var(--ink); border-radius: 8px; padding: 8px 12px; font-size: 14px }
 #previousReport { width: min(850px, 94vw) }
@@ -159,8 +165,9 @@
 @media (max-height: 720px) {
   #review .rail { padding-block: 14px }
   #review .rail > h2 { margin-bottom: 8px }
-  #review label, #scope { margin-block: 8px }
-  #review input, #review select { margin-top: 3px; padding-block: 6px }
+  #review .rail > label, #scope { margin-block: 8px }
+  #review .rail > label input { margin-top: 3px; padding-block: 6px }
+  #compareMode label { padding-block: 3px }
   #compare { margin-top: 10px }
   #files h2 { margin: 10px 0 6px; padding-top: 10px }
   #files button { padding-block: 6px }

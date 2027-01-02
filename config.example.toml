@@ -15,6 +15,9 @@ name = "gemma4:26b"              # Use doctor --list to see model IDs.
 context_window = 32768
 compaction_buffer_percent = 15   # Reserve this share of the effective window (1-99).
 max_output_tokens = 0            # Per reply, including summaries. Zero leaves the cap unset.
+# chat_token_parameter = "auto"  # Chat Completions only. Exact model names take priority below.
+# chat_token_parameters = { "legacy" = "max_tokens", "new.v2" = "max_completion_tokens" }
+# local_stop_models = ["gpt-6-luna"]  # For delegated primaries that reject the stop field.
 # reasoning_effort = "low"       # Only for models that support it.
 max_rounds = 20                  # Includes the final answer or port submission.
 tokens_per_minute = 0            # Shared across models. Zero disables the limit.
@@ -104,6 +107,8 @@ retention_days = 30              # Expire inactive sessions unless kept with /sa
 # api = "chat"                  # Both models must use "chat" in two-model mode.
 # context_window = 32768
 # max_output_tokens = 0
+# chat_token_parameter = "auto"  # Independent of [model]. Accepts the same per-name overrides.
+# chat_token_parameters = { "translator.v2" = "max_completion_tokens" }
 # reasoning_effort = "low"
 # connect_timeout_seconds = 10
 # timeout_seconds = 180

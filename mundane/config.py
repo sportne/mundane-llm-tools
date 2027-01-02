@@ -41,8 +41,22 @@ class Model:
     api: str = "chat"
     stream: bool = False
     display: str = "live"
+    chat_token_parameter: str = "auto"
+    chat_token_parameters: dict[str, str] = field(default_factory=dict, hash=False)
+    local_stop_models: tuple[str, ...] = ()
 
     def __post_init__(self):
+        parameters = ("auto", "max_tokens", "max_completion_tokens")
+        if self.chat_token_parameter not in parameters:
+            raise ValueError('Set chat_token_parameter to "auto", "max_tokens" or "max_completion_tokens".')
+        if not isinstance(self.chat_token_parameters, dict) or any(
+                not isinstance(name, str) or not name.strip() or not name.isprintable() or value not in parameters
+                for name, value in self.chat_token_parameters.items()):
+            raise ValueError("Set chat_token_parameters to a table of quoted model names and valid token parameters.")
+        if not isinstance(self.local_stop_models, tuple) or any(
+                not isinstance(name, str) or not name.strip() or not name.isprintable()
+                for name in self.local_stop_models):
+            raise ValueError("Set local_stop_models to a list of model names.")
         if self.api not in ("chat", "responses"):
             raise ValueError('Set model.api to "chat" or "responses".')
         if type(self.stream) is not bool:
@@ -504,14 +518,17 @@ def _load(args, warn, workflows, snapshot, *, discover=False):
 
 def load_model(settings, section, args=None, *, discover=False):
     allowed = {"base_url", "name", "api", "api_key_env", "connect_timeout_seconds", "timeout_seconds",
-               "retries", "context_window", "max_output_tokens", "reasoning_effort"}
+               "retries", "context_window", "max_output_tokens", "reasoning_effort",
+               "chat_token_parameter", "chat_token_parameters"}
     if section == "model":
-        allowed.update(("stream", "display"))
+        allowed.update(("stream", "display", "local_stop_models"))
     if args:
         allowed.update(("max_rounds", "tokens_per_minute", "compaction_buffer_percent"))
     if not isinstance(settings, dict):
         raise ValueError(f"Invalid [{section}] settings. Use a TOML table.")
     settings = settings.copy()
+    if isinstance(settings.get("local_stop_models"), list):
+        settings["local_stop_models"] = tuple(settings["local_stop_models"])
     unknown = settings.keys() - allowed
     if unknown:
         raise ValueError(f"Invalid [{section}] settings. Use api_key_env for credentials."

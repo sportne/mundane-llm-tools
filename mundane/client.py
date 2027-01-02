@@ -11,6 +11,7 @@ import ipaddress
 import json
 import os
 import random
+import re
 import socket
 import ssl
 import sys
@@ -199,8 +200,8 @@ class Client:
         self.diagnostics = diagnostics or Diagnostics()
         url = model.base_url
         parts = validate_base_url(url)
-        self.public_summaries = (parts.scheme == "https" and parts.hostname == "api.openai.com"
-                                 and parts.port in (None, 443))
+        self.openai_endpoint = (parts.scheme == "https" and parts.hostname == "api.openai.com"
+                                and parts.port in (None, 443))
         local = local_host(parts.hostname)
         if parts.scheme != "https" and not (parts.scheme == "http" and local and not model.api_key_env):
             raise ValueError("Use HTTPS or an unkeyed local HTTP endpoint without credentials.")
@@ -259,7 +260,7 @@ class Client:
                 body["reasoning_effort"] = self.model.reasoning_effort
             if tools:
                 body["tools"] = tools
-            if stop:
+            if stop and body["model"] not in self.model.local_stop_models:
                 body["stop"] = stop
         # Only tool-enabled native Responses rounds establish a measurement.
         measure = (chat and "input" in body and bool(tools) and self.budget is None
@@ -285,6 +286,11 @@ class Client:
         started = time.monotonic()
         try:
             message, usage = self._send(body, chat=chat)
+            if stop and "stop" not in body and message.get("content"):
+                # Some delegated primaries reject provider-side stop sequences.
+                # Keep the full usage but never pass simulated results to translation.
+                for marker in ([stop] if isinstance(stop, str) else stop):
+                    message["content"] = message["content"].partition(marker)[0]
         except (RuntimeError, OSError, ValueError) as error:
             self.diagnostics.record("request_failed", body["model"],
                                     seconds=time.monotonic() - started, role=self.role, error=str(error), **details)
@@ -321,7 +327,7 @@ class Client:
         outgoing = body
         if (interactive and chat and self.model.stream and self.role != "translator" and not self.translator
                 and not any(getattr(m, "images", ()) for m in body.get("input", body.get("messages")))):
-            summaries = responses and self.model.display == "detailed" and self.public_summaries
+            summaries = responses and self.model.display == "detailed" and self.openai_endpoint
             stream = Stream(responses, self.model.display, summaries, self.diagnostics.secrets)
             outgoing = dict(body, stream=True)
             if summaries:
@@ -329,11 +335,18 @@ class Client:
             if not responses:
                 outgoing["stream_options"] = {"include_usage": True}
 
+        # Use the selected model, including catalog probes and session switches.
+        parameter = self.model.chat_token_parameters.get(body["model"], self.model.chat_token_parameter)
+        if parameter == "auto":
+            modern = self.openai_endpoint and re.match(r"(?:gpt-[56]|o[134])(?:[.-]|$)", body["model"])
+            parameter = "max_completion_tokens" if modern else "max_tokens"
+
         def submit(data, retries, decoder):
             return send(self.opener, request, self.model.connect_timeout_seconds, retries,
                         self.diagnostics, body["model"], self.role, model_body=data,
                         budget=self.budget, context_window=self.model.context_window,
-                        activity=activity, steer=steer, stream=decoder, cooldowns=self.cooldowns)
+                        activity=activity, steer=steer, stream=decoder, cooldowns=self.cooldowns,
+                        chat_token_parameter=parameter)
 
         try:
             payload = submit(outgoing, self.model.retries, stream)
@@ -509,7 +522,7 @@ def wait_for_cooldown(deadlines, url, model, waited_until):
 
 def send(opener, template, connect_timeout, retries, diagnostics, label, role, *,
          raw=False, model_body=None, budget=None, context_window=None, activity=None,
-         steer=False, stream=None, cooldowns=None):
+         steer=False, stream=None, cooldowns=None, chat_token_parameter="max_tokens"):
     """Bound retries to the failed HTTP request. Never expose response error bodies."""
     # Only completion requests need per-attempt token budgeting.
     is_completion = model_body is not None
@@ -549,6 +562,11 @@ def send(opener, template, connect_timeout, retries, diagnostics, label, role, *
         outgoing = model_body
         if is_completion and budget:
             outgoing = budget.prepare(model_body, diagnostics, role, context_window)
+        # The shared rate limiter can introduce a cap even on an uncapped request.
+        # Translate only the final per-attempt copy, leaving the retry template intact.
+        if is_completion and chat_token_parameter == "max_completion_tokens" and "max_tokens" in outgoing:
+            outgoing = outgoing.copy()
+            outgoing["max_completion_tokens"] = outgoing.pop("max_tokens")
         try:
             if is_completion:
                 logged = outgoing

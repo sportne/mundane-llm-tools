@@ -33,7 +33,7 @@ def system_message(model, text, tools):
         if any(t.project_command for t in tools.values()):
             text += ("\nFor project commands use only REQUEST lines, one per action, with no commentary. "
                      "Use {} for each command. When discussing a command without running it, use ANSWER:.")
-        text += "\n\n" + instructions(tool_schemas(tools))
+        text = instructions(tool_schemas(tools)) + "\n\n" + text
     return {"role": "system", "content": text}
 
 

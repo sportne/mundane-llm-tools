@@ -390,6 +390,19 @@ class Workflows(BrowserCase):
                 self.assertIn("## Coverage", report)
                 self.assertNotIn("Tool error", report)
 
+    def test_delegated_demo_review_uses_review_tools_with_either_stop_policy(self):
+        self.repo()
+        model = self.chat.client.model
+        for local in (False, True):
+            with self.subTest(local=local), patch("mundane.browser.demo.pause"):
+                self.chat.client = DemoClient(replace(model, local_stop_models=(model.name,) if local else ()))
+                self.assertTrue(self.action("delegation", enabled=True)["delegated"])
+                pair = self.action("compare", base="baseline", head="HEAD")["comparison"]
+                review = self.action("review", comparison=pair["id"])["comparison"]
+                self.assertIn("Exact-stock orders are rejected", review["report"])
+                self.assertIn("## Coverage", review["report"])
+                self.assertFalse(self.provider.requests)
+
     def test_demo_review_distinguishes_primary_line_and_supporting_test(self):
         self.repo()
         self.chat.client = DemoClient(self.chat.client.model)

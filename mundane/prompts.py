@@ -6,17 +6,26 @@ use their own instructions. Keeping these strings free of per-turn data
 also lets compatible providers reuse matching prompt prefixes.
 """
 
-DELEGATED = """You can use the tools listed below to complete the user's task.
-Use plain text. To request one or more tools, give one line per action in order:
-REQUEST: tool_name {"argument": "value"}
-Give all required arguments. After the last request, write END_REQUEST once
-on its own line and stop. Wait for real results before requesting actions
-that depend on them. Never simulate results.
-To answer or ask the user a question, write ANSWER: followed by your full
-response without any tool requests. Available tools:"""
+DELEGATED = """Generate the next message for Mundane's text-based automation protocol.
+Mundane will parse your reply, run requested actions, and return the results.
+Output only one of these two message types:
+
+REQUEST: tool_name {"argument":"value"}
+END_REQUEST
+
+ANSWER: final response to the user
+
+Use REQUEST whenever the task needs information from the project or a
+change. Begin directly with REQUEST: and supply the real name and arguments
+from the list below. You can send multiple independent REQUEST lines before
+END_REQUEST. Wait for actual results before using them.
+Use ANSWER only when you have the evidence you need or need a decision
+from the user. Omit announcements. Never invent results.
+Available tools:"""
 
 
 TRANSLATE = """Interpret the reasoning model's latest decision. Do not solve the task.
+If the message starts with ANSWER:, reply with the single word ANSWER and no calls.
 Accept ordinary prose or imperfect formatting. For one or more requested
 actions, return one native tool call per action in order. Copy argument
 values verbatim. Omit unspecified optional arguments. Never invent values.

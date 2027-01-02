@@ -11,7 +11,7 @@ from ..access import Access
 from ..client import Client
 from ..config import Model
 from ..interaction import pause, waiting
-from ..prompts import CHAT, LOCAL_REVIEW, REVIEW, SUMMARY, PORT_PLAN, PORT_REVIEW, PORT_CHANGE
+from ..prompts import CHAT, DELEGATED, LOCAL_REVIEW, REVIEW, SUMMARY, PORT_PLAN, PORT_REVIEW, PORT_CHANGE
 from ..sessions import Session
 from .chat import Chat
 from .server import serve
@@ -63,7 +63,7 @@ class DemoClient(Client):
 
         # Let the same script exercise the real delegated chat loop. The
         # primary describes its request in text and receives named results.
-        if self.translator and "stop" in body:
+        if self.translator and messages[0]["content"].startswith(DELEGATED):
             messages = [dict(role="tool", content=m["content"].partition("\n")[2])
                         if m.get("name") == "tool_result" else m for m in messages]
             reply, usage = self.scripted(messages)
@@ -77,6 +77,9 @@ class DemoClient(Client):
 
     def scripted(self, messages):
         prompt = messages[0]["content"]
+        if prompt.startswith(DELEGATED):
+            # Skip the protocol and one JSON schema per line before routing the workflow.
+            prompt = prompt.removeprefix(DELEGATED).partition("\n\n")[2]
         if prompt.startswith("Mundane Merge proposal."):
             request = json.loads(messages[-1]["content"])
             item = request["change"]

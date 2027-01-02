@@ -674,7 +674,9 @@ only through configuration. Set request timeouts and report endpoint errors clea
 
 Native models receive the available schemas directly. In
 [delegated mode](configuration.md#optional-two-model-mode) the primary
-receives tool descriptions in its instructions and results as text. Give
+receives the text protocol and available tool descriptions before the
+workflow instructions, then receives results as text. Each reply can
+request a batch of actions or answer the user. Give
 the translator just its instructions, schemas and the latest primary
 reply. It can translate prose or explicit requests into ordered calls,
 accept the primary answer or ask for clarification. If any action is

@@ -4,7 +4,7 @@ import json
 import sys
 
 from mundane.context import split_history
-from mundane.prompts import PORT_PLAN, PORT_REVIEW
+from mundane.prompts import DELEGATED, PORT_PLAN, PORT_REVIEW
 from port_case import (baseline_config, NEW, RESUME, PortCase, blocked, component, done,
                        fix, passed, plan, python, read, save, say, tools)
 
@@ -205,10 +205,12 @@ class PortModelEvaluation(PortCase):
             self.assertNotIn("tools", primary)
             self.assertEqual(translator["model"], "translator")
             system = primary["messages"][0]["content"]
-            if not system.startswith((PORT_PLAN, PORT_REVIEW)):
+            self.assertTrue(system.startswith(DELEGATED))
+            workflow = system.removeprefix(DELEGATED).partition("\n\n")[2]
+            if not workflow.startswith((PORT_PLAN, PORT_REVIEW)):
                 continue
             if len(primary["messages"]) == 2:
-                fresh.append(system.startswith(PORT_REVIEW))
+                fresh.append(workflow.startswith(PORT_REVIEW))
             self.assertNotIn("save_target", system)
             self.assertNotIn("Lint.", system)
             self.assertTrue({"save_target", "lint"}.isdisjoint(tools(translator)))

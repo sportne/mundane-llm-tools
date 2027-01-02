@@ -17,6 +17,7 @@ from mundane.client import Client, doctor
 from mundane.config import Model
 from mundane.context import compact
 from mundane.delegated import translate
+from mundane.prompts import CHAT, DELEGATED, REVIEW, TRANSLATE
 from mundane.tools.edits import EditFile
 from scratch import scratch_workspace
 from test_client import call, response
@@ -117,6 +118,9 @@ class DelegatedReview(GitFixture):
             self.assertNotIn(b"private-two", req.data)
             if i % 2 == 0:
                 self.assertEqual(req.host, "reason.invalid")
+                system = body["messages"][0]["content"]
+                self.assertTrue(system.startswith(DELEGATED))
+                self.assertTrue(system.endswith(REVIEW))
                 self.assertEqual(req.get_header("Authorization"), "Bearer private-one")
                 self.assertNotIn("tools", body)
                 self.assertNotIn("translat", str(body["messages"]).lower())
@@ -169,6 +173,10 @@ class DelegationTests(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(out, "First reply.\nHere is the original answer.\nThird reply.\n")
         messages = [json.loads(req.data)["messages"] for req in sent]
+        self.assertTrue(messages[0][0]["content"].startswith(DELEGATED))
+        self.assertIn(CHAT, messages[0][0]["content"])
+        self.assertEqual(messages[1][0]["content"], TRANSLATE)
+        self.assertNotIn(DELEGATED, messages[4][0]["content"])
         self.assertEqual([msg["content"] for msg in messages[4][1:5]],
                          ["First question", "First reply.", "Second question", "Please read a.txt."])
         self.assertIn("1: before", messages[4][-2]["content"])

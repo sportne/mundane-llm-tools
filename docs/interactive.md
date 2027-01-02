@@ -472,10 +472,10 @@ Chat notes cover goals, decisions, progress and remaining work. Review
 notes distinguish verified findings from open questions and preserve
 the evidence for each comparison. Large histories use several requests
 that update one set of notes. Repeated tool output can refer back to
-its first occurrence in the same request. In chat, the summary may see
-just the first and last 3,000 characters of an older result. The assistant
-can use the omission markers to identify what to recheck. Reviews keep
-unique results intact for summarization.
+its first occurrence in the same request. Chat and review send the full
+text of each distinct result to the summarizer, splitting large results
+across requests when needed. The notes can still omit details. Recheck
+the source before relying on exact wording or a value that may have changed.
 
 `/compact` runs between turns and can replace the entire conversation
 after the system prompt with notes. If you need the exact wording later,

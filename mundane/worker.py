@@ -121,6 +121,9 @@ def serve_workspace(request, stack):
     while True:
         request = receive()
         try:
+            if request.keys() == {"preview", "start"} and workspace.base:
+                send(result=workspace.context.preview(request["preview"], request["start"]))
+                continue
             if request == {"check_git": True}:
                 workspace.tools["git_status"].git.check_checkout()
                 send(result=True)

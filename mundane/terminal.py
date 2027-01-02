@@ -117,7 +117,7 @@ def activity(message):
         progress(message)
 
 
-def track_context(model, messages, tools):
+def track_context(model, messages, tools, measure=None):
     """Track ordinary primary history by reference, including in-place compaction.
 
     Bind each new turn copy and rebind the committed history at the chat prompt.
@@ -126,7 +126,7 @@ def track_context(model, messages, tools):
     global _context
     if _fixed:
         schemas = primary_schemas(model, tools)
-        _context = messages, schemas, model.context_window
+        _context = messages, schemas, model.context_window, measure
 
 
 def context_percent():
@@ -135,8 +135,8 @@ def context_percent():
 
     if _context is None:
         return 0
-    messages, schemas, window = _context
-    return min(100, 100 * estimate(messages, schemas) // window)
+    messages, schemas, window, measure = _context
+    return min(100, 100 * (measure or estimate)(messages, schemas) // window)
 
 
 def banner(rows=2, size=None, status=""):

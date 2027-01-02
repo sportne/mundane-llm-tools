@@ -165,8 +165,8 @@ def finish_turn(client, messages, schemas, base_prompt, review):
     Copy back any compaction and the answer after validation succeeds.
     """
     interaction.activity("Final round. Answering from available evidence.")
-    history = [{"role": "system", "content": base_prompt}, *messages[1:]]
-    message = next_message(client, history, schemas, review=review, final=True)
+    history = messages.copy()
+    message = next_message(client, history, schemas, review=review, final=True, base_prompt=base_prompt)
 
     content = message.get("content")
     if isinstance(content, str) and client.translator:
@@ -222,7 +222,7 @@ def run_turn(client, messages, tools, context, *, base_prompt, review=False, his
     Chat can discard this history on cancellation. Completed writes persist.
     """
     client.diagnostics.turn += 1
-    track_context(client.model, messages, tools)
+    track_context(client, messages, tools)
     schemas = tool_schemas(tools)
     previous = None
     declined = set()

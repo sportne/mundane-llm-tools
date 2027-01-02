@@ -39,7 +39,9 @@ export function updateOutput({active, approval, pendingInput}, online) {
     waiting ? "Waiting to apply your direction…" : null;
   const show = !phase && active.cancellable && !active.steerAfterTools && !active.steerAgents && !active.direct;
   const {kind, text} = (show && active.preview) || {};
-  const label = phase || (Object.hasOwn(labels, kind) && labels[kind]) || active.events.at(-1)?.text || "Starting…";
+  const current = (Object.hasOwn(labels, kind) && labels[kind]) || active.events.at(-1)?.text || "Starting…";
+  const saves = active.writes?.filter(item => item.write === "saved").length || 0;
+  const label = phase || (saves ? saves + (saves === 1 ? " edit saved · " : " edits saved · ") + current : current);
   if (status.textContent !== label) status.textContent = label;
   const elapsed = $("#pending .status time");
   const time = duration(active.startedAt, Date.now());

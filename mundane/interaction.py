@@ -23,6 +23,16 @@ class Superseded(Exception):
 _output = ContextVar("output", default=terminal)
 _stop = ContextVar("stop", default=None)
 _chat = ContextVar("chat", default=None)
+request_context = ContextVar("request_context", default=None)
+
+
+@contextmanager
+def request_phase(phase, **sizes):
+    token = request_context.set(dict(phase=phase, **sizes))
+    try:
+        yield
+    finally:
+        request_context.reset(token)
 
 
 class ChildStop(Event):
@@ -144,8 +154,12 @@ def activity(message, tool=None):
         output.progress(message)
 
 
-def track_context(model, messages, tools):
-    _output.get().track_context(model, messages, tools)
+def track_context(client, messages, tools):
+    output = _output.get()
+    if output is terminal:
+        terminal.track_context(client.model, messages, tools, client.history_tokens)
+    else:
+        output.track_context(client.model, messages, tools)
 
 
 def waiting(label, *, keep=False):

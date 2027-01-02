@@ -16,6 +16,7 @@ from mundane.client import Client, ContextTooLarge
 from mundane.config import Model
 from mundane.context import compact, history_budget, next_message, take_batch
 from mundane.delegated import STOP
+from mundane.diagnostics import Diagnostics
 from mundane.snapshots import text_history
 from mundane.tokens import estimate
 from fake_provider import running_provider
@@ -35,6 +36,45 @@ def rejection():
 
 
 class ContextTests(unittest.TestCase):
+    def test_failed_compaction_reports_trigger_without_mutating_history(self):
+        trace = io.StringIO()
+        client = Client(Model("http://localhost", "model", context_window=1200), Diagnostics(trace=trace))
+        messages = [dict(role="system", content="Rules"), dict(role="user", content="private " * 500)]
+        original = messages.copy()
+        with self.assertRaises(ContextTooLarge):
+            next_message(client, messages, [])
+        self.assertEqual(messages, original)
+        entry = json.loads(trace.getvalue())
+        self.assertEqual((entry["name"], entry["status"]), ("budget", "failed"))
+        self.assertIsNone(entry["after"])
+        self.assertGreater(entry["parts"]["user"], entry["budget"])
+        self.assertNotIn("private", trace.getvalue())
+
+    def test_narrow_read_fixture_retains_changed_evidence(self):
+        from context_replay import workload
+        broad, focused = workload(75), workload(5)
+        self.assertGreater(broad["summaries"], focused["summaries"])
+        self.assertGreater(broad["repeated_after_removal"], 0)
+        self.assertTrue(focused["edited_value_verified"])
+
+    def test_trace_distinguishes_provider_rejection_summary_and_retry(self):
+        trace = io.StringIO()
+        client = Client(Model("http://localhost", "model"), Diagnostics(trace=trace))
+        messages = history()
+        with (patch.object(client.opener, "open", side_effect=[rejection(), response("notes"), response("done")]),
+              patch("mundane.client.waiting") as wait):
+            next_message(client, messages, [])
+        self.assertEqual([call.args[0] for call in wait.call_args_list],
+                         ["Waiting for model", "Summarizing earlier exchanges", "Waiting for model"])
+        rows = list(map(json.loads, trace.getvalue().splitlines()))
+        self.assertEqual([r["phase"] for r in rows if r["event"] == "response"], ["summary", "chat"])
+        event, = [r for r in rows if r["event"] == "compaction"]
+        self.assertEqual((event["name"], event["status"]), ("rejection", "applied"))
+        self.assertEqual(event["budget"], history_budget(client.model))
+        self.assertEqual(event["after"], estimate(messages, []))
+        self.assertGreater(event["before"], event["after"])
+        self.assertIn("seconds", event)
+
     def test_buffer_triggers_early_and_keeps_previous_user_instructions(self):
         messages = history()
         messages[1:3] = [
@@ -57,7 +97,7 @@ class ContextTests(unittest.TestCase):
             self.assertIn("## Goal and constraints", summary["messages"][0]["content"])
             self.assertEqual([m["content"] for m in reply["messages"] if m["role"] == "user"],
                              ["Inspect only stock.py", "No changes", "Current question"])
-            self.assertIn("omitted during compaction", summary["messages"][-1]["content"])
+            self.assertIn("x" * 9000, summary["messages"][-1]["content"])
 
     def test_buffer_and_output_limit_are_independent(self):
         with running_provider([{"text": "Answer"}, {"text": "Decision"}, {"text": "Short"}]) as server:
@@ -112,29 +152,30 @@ class ContextTests(unittest.TestCase):
             self.assertIn("A" * 1900, last)
             self.assertNotIn("Same output as", last)
 
-    def test_summary_shortens_only_older_tool_results_and_keeps_review_evidence(self):
+    def test_summary_keeps_complete_distinct_results_in_chat_and_review(self):
         for review in (False, True):
             with self.subTest(review=review), running_provider([{"text": "Notes"}]) as server:
                 client = Client(Model(server.url, "m"))
                 output = "head:a.py\n" + "a" * 4000 + "important line" + "b" * 4000 + "\nend"
                 messages = history()[:2]
-                for name in ("first", "repeat", "latest"):
+                changed = output.replace("important line", "revised finding")
+                for name in ("first", "repeat", "changed", "latest"):
                     request = call("read_file", {"path": "a.py"}, name)
                     messages.extend([{"role": "assistant", "tool_calls": [request]},
-                                     {"role": "tool", "tool_call_id": name, "content": output}])
+                                     {"role": "tool", "tool_call_id": name,
+                                      "content": changed if name == "changed" else output}])
                 original = messages.copy()
                 compact(client, messages, [], 8000, review=review)
                 prompt = server.requests[0]["messages"][-1]["content"]
                 transcript = json.loads(prompt.partition("Transcript:\n")[2])
                 first, repeat = transcript[1], transcript[3]
-                self.assertTrue(first["content"].startswith("head:a.py"))
-                self.assertTrue(first["content"].endswith("end"))
-                self.assertEqual("important line" in first["content"], review)
+                self.assertEqual(first["content"], output)
+                self.assertEqual(transcript[5]["content"], changed)
                 self.assertIn(f"Same output as result {first['result_id']}", repeat["content"])
                 self.assertEqual(repeat["tool_call_id"], "repeat")
                 self.assertEqual(messages[-1]["content"], output)
                 for result in original[3::2]:
-                    self.assertEqual(result["content"], output)
+                    self.assertEqual(result["content"], changed if result["tool_call_id"] == "changed" else output)
                     self.assertNotIn("result_id", result)
 
     def test_review_notes_carry_findings_and_open_questions_across_batches(self):

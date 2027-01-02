@@ -2,9 +2,10 @@ import { element } from "./format.js";
 
 // The only input is the server's unified patch. Keep the original hunk order,
 // including no-newline markers and lines whose content looks like a header.
-export function parsePatch(text) {
+export function parsePatch(text, continuation) {
   const rows = [];
-  let old, next, previous;
+  // A Review page can start inside a hunk. Resume both counters until the next @@.
+  let old = continuation?.base, next = continuation?.head, previous;
   for (const line of text.split("\n")) {
     // A line beginning with @@ starts a block of changes. Read its old and new starting
     // line numbers. Deletions advance only the old number, additions only the new one and
@@ -49,7 +50,7 @@ function pair(left, right) {
   return node;
 }
 
-export function renderPatch(view, text, labels, afterDraw) {
+export function renderPatch(view, text, labels, afterDraw, continuation) {
   const panel = view.parentElement;
   const controls = panel.querySelector(".diffModes");
   // For very large patches, let the browser display one block of plain text to avoid
@@ -64,7 +65,7 @@ export function renderPatch(view, text, labels, afterDraw) {
     else view.append(element("p", panel.id === "approval" ? "Create an empty file." : "No patch available."));
     return;
   }
-  const rows = parsePatch(text);
+  const rows = parsePatch(text, continuation);
   function draw(split) {
     panel.classList.toggle("split", split);
     for (const button of controls.children) {

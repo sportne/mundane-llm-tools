@@ -10,7 +10,7 @@ commit review, Git on the workspace host must support [`--attr-source`](docs/too
 
 Run `python -m mundane.browser.demo` for a scripted offline
 [browser walkthrough](mundane/browser/README.md). Try Chat, Merge and
-Migration, plus Commit review when the demo Git repository is available.
+Migration, plus Review when the demo Git repository is available.
 
 With a local model, run
 `python -m mundane.browser --config config.example.toml --model MODEL_ID`.

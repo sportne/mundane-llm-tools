@@ -17,7 +17,6 @@ from .diagnostics import redact
 from .models import endpoint, model_state, select_model, show_models
 from .sessions import title_text
 from .terminal import confirm_delete, leave_choice, progress, reset_tool
-from .tokens import estimate
 from .tools import primary_schemas
 
 
@@ -400,7 +399,7 @@ def run(question, client, messages, tools, session, *, draft=None):
     elif command in ("/context", "/compact"):
         model = client.model
         schemas = primary_schemas(model, tools)
-        used = estimate(messages, schemas)
+        used = client.history_tokens(messages, schemas)
         if command == "/context":
             window = model.context_window
             progress(f"Estimated context {used:,} / {window:,} tokens ({100 * used // window}%).")
@@ -413,7 +412,7 @@ def run(question, client, messages, tools, session, *, draft=None):
             session.readable_scope()
             compacted = messages.copy()
             if compact(client, compacted, schemas, history_budget(model), manual=True):
-                progress(f"Compacted from ~{used:,} to ~{estimate(compacted, schemas):,} tokens.")
+                progress(f"Compacted from ~{used:,} to ~{client.history_tokens(compacted, schemas):,} tokens.")
                 session.commit_compaction(messages, compacted)
                 draft.dirty = not session.autosave
             else:

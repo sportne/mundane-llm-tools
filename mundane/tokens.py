@@ -6,9 +6,11 @@ Charge each HTTP attempt separately because a provider may have processed
 a request even if the connection dropped before the reply arrived.
 """
 
+import hashlib
 import json
 import time
 from collections import deque
+from dataclasses import dataclass
 
 from .interaction import pause, waiting
 
@@ -45,6 +47,66 @@ def request_tokens(body):
             items = [{"role": "system", "content": body["instructions"]}, *items]
         return estimate(items, body.get("tools", []))
     return estimate(body["messages"], body.get("tools", []), stop=body.get("stop"))
+
+
+def input_count(usage):
+    if isinstance(usage, dict):
+        count = usage.get("prompt_tokens", usage.get("input_tokens"))
+        if type(count) is int and count > 0:
+            return count
+
+
+def prefix_id(messages, tools):
+    # Bind the estimate to the exact history, including opaque Responses items
+    # that aren't part of JSON history. Never retain another copy of the prompt.
+    replay = [(getattr(calls, "replay", None), getattr(calls, "reasoning_tokens", 0))
+              for m in messages if (calls := m.get("tool_calls"))]
+    return hashlib.sha256(encoded([messages, tools, replay]).encode()).digest()
+
+
+def calibrated_tokens(raw, previous, reported):
+    """Replace only the measured prefix. Charge the full local cost of any growth."""
+    return raw - previous + reported
+
+
+@dataclass(frozen=True)
+class MeasuredPrefix:
+    """Charge new material at the full local estimate, even after a large cache hit."""
+    model: object
+    length: int
+    fingerprint: bytes
+    history: int
+    request: int
+    reported: int
+
+    def matches(self, model, messages, tools):
+        return (model == self.model and len(messages) >= self.length
+                and not any(m["role"] == "system" for m in messages[self.length:])
+                and not any(getattr(m, "images", ()) for m in messages)
+                and self.fingerprint == prefix_id(messages[:self.length], tools))
+
+    def adjusted(self, raw, *, wire=False):
+        previous = self.request if wire else self.history
+        return calibrated_tokens(raw, previous, self.reported)
+
+    def final_additions(self, messages):
+        # Retain the entire prior charge, including tools and the old system
+        # prompt. Budget the replacement instructions and all new evidence.
+        return [messages[0], *messages[self.length:]]
+
+
+def context_parts(messages, tools):
+    """Approximate contributions before calibration. Exclude content and identifiers."""
+    parts = dict(system=0, user=0, assistant=0, results=0, replay=0, images=0,
+                 schemas=len(encoded(tools).encode()) // BYTES_PER_TOKEN)
+    for message in messages:
+        role = message["role"]
+        if role == "tool" or message.get("name") == "tool_result":
+            role = "results"
+        parts[role] = parts.get(role, 0) + len(encoded(message).encode()) // BYTES_PER_TOKEN + 6
+        parts["replay"] += getattr(message.get("tool_calls"), "reasoning_tokens", 0)
+        parts["images"] += TOKENS_PER_IMAGE * len(getattr(message, "images", ()))
+    return parts
 
 
 def limit_key(body):

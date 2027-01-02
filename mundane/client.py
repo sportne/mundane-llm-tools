@@ -30,7 +30,8 @@ from .interaction import pause, waiting
 from .images import reject_echo, wire_body
 from .message_times import TimedMessage
 from .streaming import Stream, UnsupportedStream, read_buffered, unsupported
-from .tokens import TokenBudget, cache_stats, estimate, limit_key, request_tokens
+from .tokens import (MeasuredPrefix, TokenBudget, cache_stats, context_parts, estimate,
+                     input_count, limit_key, prefix_id, request_tokens)
 from .tools import ARGUMENTS, Tool, message_text, unpack_call
 
 
@@ -188,6 +189,7 @@ class Client:
         self.role = role
         self.vision_by_model = {}
         self.context_by_model = {}
+        self.measured_prefix = None
         self.budget = budget
         # Shared with this chat's children. Steering can retire the worker
         # waiting for a provider's retry deadline before that deadline passes.
@@ -234,7 +236,18 @@ class Client:
             models.setdefault(name, entry)
         return list(models.values())
 
-    def complete(self, messages, tools, *, stop=None, max_tokens=None, model_name=None, chat=False):
+    def matching_prefix(self, messages, tools):
+        prefix = self.measured_prefix
+        if prefix and self.budget is None and prefix.matches(self.model, messages, tools):
+            return prefix
+
+    def history_tokens(self, messages, tools):
+        raw = estimate(messages, tools)
+        prefix = self.matching_prefix(messages, tools)
+        return prefix.adjusted(raw) if prefix else raw
+
+    def complete(self, messages, tools, *, stop=None, max_tokens=None, model_name=None, chat=False,
+                 final_prefix=None):
         # Only doctor --probe-all overrides the name. Always probe via Chat Completions.
         if self.model.api == "responses" and model_name is None:
             if stop:
@@ -248,33 +261,57 @@ class Client:
                 body["tools"] = tools
             if stop:
                 body["stop"] = stop
+        # Only tool-enabled native Responses rounds establish a measurement.
+        measure = (chat and "input" in body and bool(tools) and self.budget is None
+                   and not any(getattr(m, "images", ()) for m in messages))
+        prefix = self.matching_prefix(messages, tools) if measure else None
         cap = self.model.max_output_tokens
         if cap:
             max_tokens = cap if max_tokens is None else min(cap, max_tokens)
+        raw = request_tokens(body) if measure or max_tokens is not None or self.diagnostics.trace else None
+        prompt = prefix.adjusted(raw, wire=True) if prefix else raw
+        if final_prefix is not None and raw is not None:
+            additions = responses_body(self.model.name, final_prefix.final_additions(messages), [],
+                                       self.model.reasoning_effort)
+            prompt = min(raw, final_prefix.reported + request_tokens(additions))
         if max_tokens is not None:
-            remaining = self.model.context_window - request_tokens(body)
+            remaining = self.model.context_window - prompt
             if remaining < 1:
                 raise ContextTooLarge("No space for a response in the configured context window.")
             body[limit_key(body)] = min(remaining, max_tokens)
+        details = dict(interaction.request_context.get() or {})
+        if self.diagnostics.trace:
+            details.update(local_input=raw, estimated_input=prompt, parts=context_parts(messages, tools))
         started = time.monotonic()
         try:
             message, usage = self._send(body, chat=chat)
         except (RuntimeError, OSError, ValueError) as error:
             self.diagnostics.record("request_failed", body["model"],
-                                    seconds=time.monotonic() - started, role=self.role, error=str(error))
+                                    seconds=time.monotonic() - started, role=self.role, error=str(error), **details)
             raise
+        reported = input_count(usage)
+        if chat:
+            self.measured_prefix = None
+            if measure and reported and reported <= self.model.context_window:
+                self.measured_prefix = MeasuredPrefix(self.model, len(messages), prefix_id(messages, tools),
+                                                      estimate(messages, tools), raw, reported)
         total = usage.get("total_tokens") if isinstance(usage, dict) else None
         self.diagnostics.record("response", body["model"],
-                                seconds=time.monotonic() - started, role=self.role,
+                                seconds=time.monotonic() - started, role=self.role, reported_input=reported,
                                 message=trace_message(message) if self.diagnostics.trace else message,
-                                cache=cache_stats([usage]), **({"tokens": total} if type(total) is int else {}))
+                                cache=cache_stats([usage]), **details, **({"tokens": total} if type(total) is int else {}))
         return message
 
     def _send(self, body, *, chat=False):
         responses = "input" in body
         request = Request(self.url if responses else self.chat_url, headers=self.headers)
         activity = "Waiting for model"
-        if self.role == "translator":
+        phase = (interaction.request_context.get() or {}).get("phase")
+        if phase == "summary":
+            activity = "Summarizing earlier exchanges"
+        elif phase == "final":
+            activity = "Preparing the final answer"
+        elif self.role == "translator":
             activity = "Translating decision"
         elif self.diagnostics.round:
             activity += f" (round {self.diagnostics.round}/{self.model.max_rounds})"

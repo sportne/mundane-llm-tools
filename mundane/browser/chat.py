@@ -17,7 +17,6 @@ from ..merge.host import Files
 from ..message_times import reply_model, timestamp
 from ..models import advertised, endpoint, model_state, remember_catalog, select_model, valid_name
 from ..sessions import Session, title_text
-from ..tokens import estimate
 from ..tools import primary_schemas
 from ..access import Access
 from ..workspace import prepare
@@ -177,7 +176,7 @@ class Chat(MigrationActions, Operations):
         writers = [name for name, tool in self.tools.items() if tool.writes and name not in commands]
         self.messages = [system_message(client.model, self.tools.instructions, self.tools)]
         self.schemas = primary_schemas(client.model, self.tools)
-        self.used = estimate(self.messages, self.schemas)
+        self.used = client.history_tokens(self.messages, self.schemas)
         self.current = self.messages
         # messages holds model context, including internal instructions. turns holds the
         # smaller, displayable conversation used by conversation.js.
@@ -364,7 +363,7 @@ class Chat(MigrationActions, Operations):
                 self.commit()
                 session.commit_compaction(self.messages, compacted)
                 self.dirty = not session.autosave
-                used = estimate(self.messages, self.schemas)
+                used = self.client.history_tokens(self.messages, self.schemas)
                 result["message"] = f"Context reduced from {self.used:,} to {used:,} tokens."
             else:
                 result["message"] = "The summary was longer. Context unchanged."
@@ -514,7 +513,7 @@ class Chat(MigrationActions, Operations):
             except ERRORS as exc:
                 result.setdefault("error", f"Unable to refresh sessions. {exc}")
         context_actions = ("chat", "compact", "new", "load", "model", "delegation", "tool", "agents")
-        used = estimate(self.messages, self.schemas) if action in context_actions else self.used
+        used = self.client.history_tokens(self.messages, self.schemas) if action in context_actions else self.used
         generation = self.info["agents"]["generation"]
         if not error and action in ("model", "tool", "delegation", "agents", "agentClose", "compact"):
             generation += 1

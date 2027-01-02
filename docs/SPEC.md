@@ -17,7 +17,7 @@ launch. Each defaults to false. Hide disabled workflows and reject
 their API requests. Skip Merge and Migration setup when disabled.
 Keep terminal workflows, chat tools, grants, command trust and approval
 policies independent of these settings. The disposable demo enables
-Chat, Merge and Migration, plus Commit review when Git setup succeeds.
+Chat, Merge and Migration, plus Review when Git setup succeeds.
 
 Load the same workspace grants and write policy as terminal chat.
 Show the effective mode, roots, workspace tools, configured service tools
@@ -102,6 +102,12 @@ supporting evidence to pinned code. Distinguish the previous result from
 edited inputs or a failed comparison, even when opening a citation.
 Copy and download the report locally. Keep the latest comparison in
 server memory across page reloads.
+
+Stream one file's patch preview at a time, up to 500,000 UTF-8 bytes
+or 5,000 lines per page. Mark partial pages and omitted oversized lines.
+Support forward and backward paging with accurate line numbers on both
+sides. Apply these bounds only to the browser display. Review tools must
+retain access to the full pinned comparison regardless of navigation.
 
 Let the browser read committed evidence during a review without modifying
 its job, progress, result or cancellation state. Use an authenticated
@@ -702,6 +708,24 @@ the reply and estimation error (integer 1–99, default 15). Start automatic
 compaction when the next input exceeds the remaining budget. Bound tool
 output, mark truncation, and tell the model how to request the next portion.
 
+For tool-enabled Responses requests, use the previous provider input count
+for an unchanged prefix, including cached tokens. Estimate newly appended
+material locally. Check the model, system instructions, tool schemas,
+messages and reasoning replay before applying a measurement. Keep only
+the last measurement and a fingerprint in memory. Use local estimates for
+images, shared rate limits, summaries, changed prefixes and missing or
+invalid usage. Keep the history and outgoing request estimates separate.
+Use the same history estimate for the meter and the compaction decision,
+allowing for temporary final instructions.
+
+Before switching to an answer-only round, verify the ordinary prefix with
+its original tools and instructions. If it matches, retain the full
+provider count and add the replacement instructions and all appended
+evidence. Reserve the final reminder once. Use this estimate only if it
+reduces the local estimate for the actual final history. Never increase
+the outgoing estimate by counting removed tools or both prompts. Discard
+this adjustment after compaction and retain the one-retry rejection limit.
+
 Both `[model]` and `[translator]` accept `max_output_tokens`. Zero or
 omission leaves the provider's default in effect for ordinary replies.
 A positive integer caps every generation on that endpoint, including
@@ -728,10 +752,10 @@ On a provider rejection keep only the mandatory portion verbatim. Manual
 Reduce tool results only in the older transcript sent for summarization.
 Reference identical long outputs only within the same summary request.
 Pack the original exchanges first so a smaller retry still has its own
-evidence. In chat, keep the first and last 3,000 characters of large
-complete results when an omission marker saves space. Leave fragments intact.
-Flag missing portions as unverified. In review, keep unique evidence in
-full. Preserve requests, result headers and tool IDs.
+evidence. In both chat and review, send each distinct result in full
+to the summarizer. Leave fragments intact and flag missing portions of
+the original tool output as unverified. Preserve requests, result headers
+and tool IDs.
 
 Keep calls with their results when batching the transcript. If one exchange
 alone is too large, label each result with its position in the batch.

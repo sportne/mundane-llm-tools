@@ -12,22 +12,25 @@ import socket
 import ssl
 import unittest
 from contextlib import nullcontext, redirect_stderr
+from dataclasses import replace
 from http.client import IncompleteRead
 from unittest.mock import patch
 from urllib.error import URLError
 from urllib.error import HTTPError
 
 from mundane.__main__ import parse_args
-from mundane.agent import run_turn
-from mundane.client import Client, ContextTooLarge, Probe, doctor, responses_message, retry_delay
+from mundane.agent import finish_turn, run_turn
+from mundane.client import Client, ContextTooLarge, Probe, doctor, responses_body, responses_message, retry_delay
 from mundane.config import Model, load, load_model
 from mundane.context import history_budget, next_message
 from mundane.diagnostics import Diagnostics
+from mundane.message_times import TimedMessage
 from mundane.models import show_models
 from mundane.network import HTTPSConnection
+from mundane.prompts import CHAT, FINAL_ANSWER
 from mundane.snapshots import encode_snapshot
-from mundane.tokens import estimate
-from mundane.tools.filesystem import ReadFile
+from mundane.tokens import estimate, request_tokens
+from mundane.tools.filesystem import ReadFile, chat_definitions
 from scratch import scratch_workspace
 
 
@@ -160,6 +163,136 @@ class ResponsesTests(unittest.TestCase):
         self.assertNotIn("encrypted_content", json.dumps(summary["input"]))
         self.assertEqual([i for i in followup["input"] if i["type"] == "reasoning"], [item])
         self.assertLess(estimate(messages, []), history_budget(model))
+
+    def test_measured_prefix_preserves_full_cost_of_new_results(self):
+        trace = io.StringIO()
+        model = replace(self.client.model, context_window=2400, max_output_tokens=1000)
+        client = Client(model, Diagnostics(trace=trace))
+        messages = [dict(role="system", content="Rules"), dict(role="user", content="a " * 2250)]
+        schemas = [Probe().schema()]
+        local = estimate(messages, schemas)
+        usage = dict(input_tokens=950, input_tokens_details=dict(cached_tokens=900))
+        replies = [responses_reply(self.action, usage=usage), responses_reply(self.answer)]
+        with patch.object(client.opener, "open", side_effect=replies) as send:
+            messages.append(next_message(client, messages, schemas))
+            messages.append(dict(role="tool", tool_call_id="one", content="b" * 1600))
+            raw = estimate(messages, schemas)
+            self.assertGreater(raw, history_budget(model))
+            self.assertEqual(client.history_tokens(messages, schemas), 950 + raw - local)
+            self.assertEqual(client.history_tokens(messages, []), estimate(messages, []))
+            attachment = TimedMessage(self.question, None, images=(object(),))
+            for extra in (attachment, dict(role="system", content="Extra rules")):
+                changed = messages + [extra]
+                self.assertEqual(client.history_tokens(changed, schemas), estimate(changed, schemas))
+            messages[0]["content"] = "Other"
+            self.assertEqual(client.history_tokens(messages, schemas), estimate(messages, schemas))
+            messages[0]["content"] = "Rules"
+            client.model = replace(model, name="other")
+            self.assertEqual(client.history_tokens(messages, schemas), raw)
+            client.model = model
+            self.assertEqual(next_message(client, messages, schemas)["content"], "All done")
+        first, second = [json.loads(c.args[0].data) for c in send.call_args_list]
+        adjusted = request_tokens(second) - request_tokens(first) + 950
+        self.assertEqual(second["max_output_tokens"], model.context_window - adjusted)
+        self.assertEqual(client.history_tokens(messages, schemas), raw)  # Missing usage clears calibration.
+        rows = [json.loads(line) for line in trace.getvalue().splitlines()]
+        self.assertEqual(rows[1]["reported_input"], 950)
+        self.assertEqual(rows[-1]["phase"], "chat")
+        self.assertEqual(rows[-1]["history_tokens"], 950 + raw - local)
+        self.assertEqual(rows[-1]["estimated_input"], adjusted)
+        self.assertGreater(rows[-1]["parts"]["results"], 500)
+
+    def final_round(self, reported=1100):
+        model = replace(self.client.model, context_window=3000, max_output_tokens=2000)
+        client = Client(model)
+        messages = [dict(role="system", content="Temporary rules"), self.question,
+                    dict(role="assistant", content="a" * 5800), dict(role="user", content="current")]
+        schemas = [Probe().schema()]
+        reply = responses_reply(self.action, usage=dict(input_tokens=reported))
+        with patch.object(client.opener, "open", return_value=reply):
+            messages.append(next_message(client, messages, schemas))
+        messages.append(dict(role="tool", tool_call_id="one", content="b" * 2750))
+        self.assertGreater(estimate(messages, []), history_budget(model))
+        return client, messages, schemas
+
+    def test_final_round_budgets_changed_instructions_and_new_evidence(self):
+        client, messages, schemas = self.final_round()
+        original = messages.copy()
+        system = dict(role="system", content="Base prompt")
+        reminder = dict(role="user", content=FINAL_ANSWER)
+        additions = responses_body("test", [system, *messages[4:], reminder], [], None)
+        with patch.object(client.opener, "open", return_value=responses_reply(self.answer)) as send:
+            self.assertEqual(finish_turn(client, messages, schemas, "Base prompt", False), "All done")
+        send.assert_called_once()
+        body = json.loads(send.call_args.args[0].data)
+        self.assertNotIn("tools", body)
+        self.assertEqual(body["instructions"], "Base prompt")
+        self.assertEqual(body["input"][-1], dict(reminder, type="message"))
+        self.assertEqual(body["max_output_tokens"], 3000 - 1100 - request_tokens(additions))
+        self.assertEqual(messages[:-1], original)
+        self.assertIsNone(client.measured_prefix)
+
+    def test_removed_schemas_cannot_force_compaction_of_only_exchange(self):
+        model = replace(self.client.model, context_window=4096, max_output_tokens=800)
+        client = Client(model)
+        messages = [dict(role="system", content=CHAT), dict(role="user", content="Check stock.py.")]
+        schemas = [tool.schema() for tool in chat_definitions()]
+        replies = [responses_reply(self.action, usage=dict(input_tokens=1041)), responses_reply(self.answer)]
+        with patch.object(client.opener, "open", side_effect=replies) as send:
+            messages.append(next_message(client, messages, schemas))
+            messages.append(dict(role="tool", tool_call_id="one", content="1: quantity = 123\n" * 440))
+            self.assertEqual(finish_turn(client, messages, schemas, CHAT, False), "All done")
+        self.assertEqual(send.call_count, 2)
+        self.assertEqual(json.loads(send.call_args.args[0].data)["max_output_tokens"], 800)
+
+    def test_final_round_compacts_on_mismatch_overflow_or_rejection(self):
+        for reason in ("schema", "history", "budget", "rejected"):
+            with self.subTest(reason=reason):
+                client, messages, schemas = self.final_round(1850 if reason == "budget" else 1100)
+                if reason == "schema":
+                    schemas[0]["function"]["description"] = "Different"
+                if reason == "history":
+                    messages[2]["content"] += " changed"
+                replies = [responses_reply(self.answer), responses_reply(self.answer)]
+                if reason == "rejected":
+                    replies.insert(0, failure(413))
+                with patch.object(client.opener, "open", side_effect=replies) as send:
+                    finish_turn(client, messages, schemas, "Base prompt", False)
+                bodies = [json.loads(c.args[0].data) for c in send.call_args_list]
+                self.assertEqual(len(bodies), len(replies))
+                self.assertIn("Transcript:", str(bodies[-2]))
+                self.assertIn("b" * 2750, str(bodies[-1]))
+                self.assertNotIn("tools", bodies[-1])
+                self.assertEqual(messages[0]["content"], "Temporary rules")
+                if reason == "rejected":
+                    self.assertLessEqual(bodies[-1]["max_output_tokens"], bodies[0]["max_output_tokens"])
+
+    def test_measured_prefix_requires_matching_replay_and_valid_usage(self):
+        messages = [self.question]
+        item = dict(type="reasoning", id="rs", encrypted_content="opaque")
+        messages.append(responses_message(dict(status="completed", output=[item, self.action])))
+        messages.append(dict(role="tool", tool_call_id="one", content="42"))
+        schemas = [Probe().schema()]
+        raw = estimate(messages, schemas)
+        for usage in [None, {}, {"input_tokens": True}, {"input_tokens": -1}, {"input_tokens": 0}]:
+            with patch.object(self.client.opener, "open", return_value=responses_reply(self.answer, usage=usage)):
+                next_message(self.client, messages, schemas)
+            self.assertEqual(self.client.history_tokens(messages, schemas), raw)
+        with patch.object(self.client.opener, "open", return_value=responses_reply(self.answer, usage={"input_tokens": 80})):
+            next_message(self.client, messages, schemas)
+        self.assertEqual(self.client.history_tokens(messages, schemas), 80)
+        item["encrypted_content"] = "changed"
+        self.assertEqual(self.client.history_tokens(messages, schemas), raw)
+
+    def test_reported_usage_can_increase_estimate_but_never_changes_throttling(self):
+        schemas = [Probe().schema()]
+        messages = [self.question]
+        for rate in (0, 8000):
+            client = Client(replace(self.client.model, tokens_per_minute=rate))
+            reply = responses_reply(self.answer, usage=dict(input_tokens=240))
+            with patch.object(client.opener, "open", return_value=reply):
+                next_message(client, messages, schemas)
+            self.assertEqual(client.history_tokens(messages, schemas), estimate(messages, schemas) if rate else 240)
 
     def test_text_and_parallel_calls(self):
         text = dict(type="message", role="assistant", phase="commentary",

@@ -419,7 +419,7 @@ function demoSuggestions({tools, demoGit}) {
   ].filter(([name]) => tools.includes(name));
   const intro = tools.includes("edit_file") || tools.includes("write_file") ?
     "Review real edits in a disposable inventory project." : "Explore a sample inventory project.";
-  $("#intro").textContent = intro + " Replies are scripted." + (demoGit === false ? " Install Git to try commit review." : "");
+  $("#intro").textContent = intro + " Replies are scripted." + (demoGit === false ? " Install Git to try Review." : "");
   document.querySelectorAll(".suggestions button").forEach((button, i) => {
     button.hidden = !cards[i];
     if (button.hidden) return;

@@ -1,4 +1,4 @@
-# Desktop chat, commit review, Merge and migrations
+# Desktop chat, Review, Merge and migrations
 
 For your own workspace, [chat with a model](#chat-with-a-model).
 The browser starts with **Chat** only. To try the other workflows
@@ -23,7 +23,7 @@ unsaved messages, export them or press Ctrl+C again to exit. Stopping
 removes the temporary project, including saved sessions. Try
 `python -m mundane.browser.demo --history` for automatic recording.
 The demo enables **Merge** and **Migration** alongside **Chat**.
-It also enables **Commit review** if it can create the sample Git repository.
+It also enables **Review** if it can create the sample Git repository.
 
 ## Choose an illustration theme
 
@@ -49,7 +49,7 @@ migrations in their original location.
 ```toml
 [browser]
 theme = "office"
-review = true  # Commit review
+review = true  # Review
 merge = true   # Merge
 port = true    # Migration
 ```
@@ -64,7 +64,7 @@ terminal commands, Chat tools and permissions unchanged.
 
 - Hover over a question or reply to see when it was sent or received
   in your local time. Older messages without timestamps have no tooltip.
-  Chat and commit review activity show each event's local time to the
+  Chat and Review activity show each event's local time to the
   second. Hover over a time to see the date.
 - Open **formatting** for nested lists, task boxes, a table, a quote,
   a link and fenced code. Links open only when clicked. HTML and images
@@ -94,7 +94,7 @@ terminal commands, Chat tools and permissions unchanged.
   Changes apply to this chat across tabs. Locally, **New chat** starts from
   launch settings. Over SSH it clears the conversation and keeps your
   model, mode and individual tool choices. Agent availability resets to the
-  launch default. Commit review, Merge and migration have their own tools.
+  launch default. Review, Merge and migration have their own tools.
   Select **Check** beside **Jira · simulated**. Ask “Read Jira STOCK-42”
   in chat and reopen **Tools** to see the last request result.
   The demo uses an offline Jira fixture for both actions.
@@ -204,7 +204,7 @@ for local CLI chat.
 
 ## Review two commits
 
-1. Choose **Commit review**. Leave **Base** at `release`, **Head** at
+1. Choose **Review**. Leave **Base** at `release`, **Head** at
    `HEAD` and **Comparison** at **Common ancestor (PR style)**. Select
    **Compare commits** to pin the two IDs without making a model request.
    **Changes** shows the one file modified on the head branch, `stock.py`.
@@ -248,8 +248,16 @@ For your project use the Git repository root as the workspace. Supply
 a local branch, tag or SHA in each field. Use plain refs such as `main`
 and `HEAD`. Revision expressions such as `HEAD~1` are unsupported.
 The Git version on the workspace host must support `--attr-source`.
-The comparison is restricted to readable roots. The file summary, patch
-and source previews use the Git tools’ bounded pages. The model can
+The comparison is restricted to readable roots. **Changes** shows one
+page of a file's diff at a time, up to 500,000 UTF-8 bytes or 5,000 lines.
+**Load more** replaces that page and **Previous** goes back. An individual
+line too large to display gets a placeholder. Large committed files can
+still show small changes. Paging affects only the browser display. The
+reviewer's Git tools retain their existing access to the pinned comparison
+and their own output limits. Check the report's coverage for what the
+model actually inspected.
+
+The file summary and source previews use the Git tools’ bounded pages. The model can
 request further pages. A citation is a model claim. Check it against
 the pinned code. Only findings with an explicit primary location appear
 as inline comments. Deletions use the base line number. Other findings
@@ -265,7 +273,7 @@ versions or after stopping the server.
 
 ## Review local changes
 
-In **Commit review**, select **Staged changes** to compare HEAD with the
+In **Review**, select **Staged changes** to compare HEAD with the
 index, or **Working-tree changes** to compare HEAD with the net changes
 in tracked working files. Select **Compare changes**; no Base or Head ref
 is needed. Untracked files are excluded, and the report, patch and cited
@@ -518,6 +526,10 @@ python -m mundane.browser --workspace C:/Projects/example --no-open
 ### Seeing work in progress
 
 The current turn shows elapsed time, tool activity and any file outcomes.
+The status counts successful saves during the turn. Multiple saves can
+refer to the same file. **Summarizing earlier exchanges** means the model
+is making room for more work. Activity shows the estimated sizes before
+and after automatic compaction, then the next model or tool step.
 With [streaming enabled](../../docs/configuration.md#streaming-in-interactive-chat),
 all tabs viewing the chat can see its temporary preview. **Thinking** is
 a status. Only the finished answer appears as a reply you can copy or
@@ -555,7 +567,7 @@ Chat uses the same optional [services](../../docs/tools.md) as the CLI.
 The local Python process handles service authentication and requests,
 including when using an SSH workspace. The model can use the enabled
 read-only tools and receives their results. Service tools are unavailable
-in commit review, Merge and migrations.
+in Review, Merge and migrations.
 
 **Tools** shows what the model can call. A configured service without a
 token appears as disabled. Set the configured environment variable and
@@ -584,7 +596,7 @@ recipient before sending, especially when the draft includes images.
 Selecting another open chat in one tab leaves other tabs' selections alone.
 
 - Open up to eight local chats. Each starts from launch settings. Model
-  and tool changes stay with that chat. **Commit review**, **Merge** and
+  and tool changes stay with that chat. **Review**, **Merge** and
   **Migration** use the primary chat and remain shared across tabs.
 - By default jobs run in order. Use **Cancel queued job** to withdraw a
   waiting request and **Edit and retry** to revise it. A pending decision
@@ -711,7 +723,7 @@ conversation ID and count so a concurrent switch cannot mix sessions.
 Each turn includes its question, retained instructions, answer, error and
 file outcomes. Progress lives separately from those entries.
 
-[Commit review](reviews.py) keeps the original Markdown for display and
+[Review](reviews.py) keeps the original Markdown for display and
 export. The shared review prompt asks for a heading such as
 ``### High · Exact-stock orders fail — `head:stock.py:2` ``
 followed by an explanation. Only one explicit citation in the heading
@@ -740,6 +752,13 @@ Run the browser suite separately from the [core suite](../../docs/development.md
 ```sh
 python -B -m unittest discover -s mundane/browser/tests -v
 ```
+
+Set `MUNDANE_STRESS_PREVIEWS=1` to include a disposable 100 MiB file
+rewrite in [the preview tests](tests/test_review_previews.py). It checks
+the first page and jumps past two million patch lines to verify the final
+change, its line number and its missing newline. The regular suite includes
+large isolated edits, long lines, multibyte text and a scripted reviewer
+reading beyond the first browser page.
 
 Run the desktop regression checks with `python -B -m mundane.browser.tests.frontend`.
 Open the printed loopback URL in a desktop browser. The page runs against

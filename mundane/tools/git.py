@@ -16,6 +16,7 @@ from pathlib import Path
 from ..access import PROTECTED_NAMES, relative_path
 from ..interaction import check_cancelled
 from . import MAX_FILE_BYTES, page
+from .preview import read_preview
 
 
 def git_environment():
@@ -204,7 +205,7 @@ class WorkingTree:
                 return ""  # An empty pathspec would ask for the entire patch.
         return self._invoke([*args, "--", *pathspecs(paths)]).decode("utf-8", errors="replace")
 
-    def run(self, operation, *, paths=(), ref="", oid="", query="", commits=()):
+    def run(self, operation, *, paths=(), ref="", oid="", query="", commits=(), preview_start=None):
         if operation in ("changed", "patch", "search", "history"):
             paths = pathspecs(paths)
         stdin = b""
@@ -229,6 +230,8 @@ class WorkingTree:
                 args = ["diff", "--no-ext-diff", "--no-textconv", "--no-renames",
                         "--no-color", "--ignore-submodules=none", flag,
                         object_id(base), object_id(head), "--", *paths]
+                if preview_start is not None:
+                    return self._invoke(args, attributes=attributes, preview_start=preview_start)
             case "entry":
                 args = ["ls-tree", "-z", object_id(oid), "--", *paths]
             case "size" | "blob":
@@ -257,7 +260,7 @@ class WorkingTree:
     def environment(self):
         return git_environment()
 
-    def _invoke(self, args, stdin=b"", attributes=None, *, cwd=None, extra_env=None):
+    def _invoke(self, args, stdin=b"", attributes=None, *, cwd=None, extra_env=None, preview_start=None):
         options = ["--literal-pathspecs"] if args[0] == "ls-tree" else []
         if attributes:
             # An older Git must reject the option rather than silently use
@@ -269,6 +272,8 @@ class WorkingTree:
         try:
             check_cancelled()
             env = self.environment() | (extra_env or {})
+            if preview_start is not None:
+                return read_preview(command, cwd or self.workspace, env, preview_start)
             if args == ["config", "--default", "false", "--get", "core.autocrlf"]:
                 # The checkout can inherit this setting from Git for Windows or
                 # the user's defaults. Only the fixed lookup sees those files.
@@ -331,6 +336,12 @@ class Repository(WorkingTree):
         if name in ("head", self.head):
             return self.head
         raise ValueError("Use base or head.")
+
+    def preview(self, path, start):
+        if not isinstance(path, str) or not path or path == "." or type(start) is not int or start < 1:
+            raise ValueError("Expected a patch path and positive starting line.")
+        return self.run("patch", commits=(self.revision("base"), self.head),
+                        paths=self.paths(path), preview_start=start)
 
     def diff(self, path="", start=1, *, names=False):
         text = self.run("changed" if names else "patch", commits=(self.revision("base"), self.head),

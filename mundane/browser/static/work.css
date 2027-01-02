@@ -99,6 +99,9 @@
 #changes .patch, #source pre { min-height: 100px }
 .codeBar > strong { margin-right: auto; font: 600 14px ui-monospace, Consolas, monospace; white-space: pre-wrap; max-height: 12vh; overflow: auto }
 #changes .diffModes { margin-left: 4px }
+#patchPages { background: var(--tint); color: var(--ink); font-size: 13px; padding-block: 6px }
+#patchPages span { margin-right: auto }
+#patchPages button { font-size: 13px; padding: 4px 10px }
 #findingNav { font-size: 13px; color: var(--muted) }
 #findingNav button { padding: 3px 9px }
 #changes .patch { border: 0 }

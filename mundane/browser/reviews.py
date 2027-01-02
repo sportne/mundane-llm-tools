@@ -9,6 +9,7 @@ from ..diagnostics import redact
 from ..review import review
 from ..tools import source_lines
 from ..tools.git import revision_error
+from ..tools.preview import PAGE_BYTES
 from ..tools.snapshot import LOCAL_MODES, RETRY
 from ..workspace import open_local_review, prepare
 from .operations import ERRORS
@@ -37,6 +38,10 @@ def valid_request(data):
 
 
 def valid_evidence(data, fields=frozenset()):
+    if "start" in data:
+        if data.get("kind") != "files" or type(data["start"]) is not int or data["start"] < 1:
+            return False
+        fields = fields | {"start"}
     return (data.keys() == fields | {"comparison", "kind", "index"} and type(data["comparison"]) is int
             and data["kind"] in ("files", "references")
             and type(data["index"]) is int and data["index"] >= 0)
@@ -99,20 +104,38 @@ def review_details(report):
     return dict(report=report, references=list(refs.values()), findings=findings)
 
 
-def patch(workspace, path):
-    tool = workspace.tools["git_diff"]
-    return tool.execute(workspace.context, tool.validate(dict(path=path)))
+def patch(workspace, path, start=1):
+    return (workspace.remote or workspace.context).preview(path, start)
+
+
+def bound_masked_patch(item):
+    """Short credentials can expand when masked. Preserve row counts and page cursors."""
+    key = "patch" if "side" in item else "text"
+    text = item.get(key, "")
+    excess = len(text.encode()) - PAGE_BYTES
+    if excess <= 0:
+        return item
+    lines = text.split("\n")
+    for i in sorted(range(len(lines)), key=lambda i: len(lines[i].encode()), reverse=True):
+        line = lines[i]
+        sign = line[:1] if line.startswith((" ", "-", "+")) else ""
+        lines[i] = sign + "[Line too long to preview]"
+        excess -= len(line.encode()) - len(lines[i])
+        if excess <= 0:
+            break
+    item.update(clipped=True, **{key: "\n".join(lines)})
+    return item
 
 
 # A click in review.js sends a list name and position in the current comparison. Look up the
-# path here and read it through the same scoped Git tools as the reviewer.
+# path here and read it from the same scoped repository as the reviewer.
 def evidence(workspace, current, data):
     entries = current[data["kind"]]
     if data["index"] >= len(entries):
         raise ValueError("Unknown file or reference.")
     item = entries[data["index"]]
     if data["kind"] == "files":
-        return dict(item, text=patch(workspace, item["path"]))
+        return dict(item, **patch(workspace, item["path"], data.get("start", 1)))
 
     args = dict(path=item["path"], revision=item["side"], start=max(1, item["line"] - 5))
     tool = workspace.tools["git_read_file"]
@@ -128,7 +151,8 @@ def evidence(workspace, current, data):
     result = dict(item, text=text)
     if any(file["path"] == item["path"] for file in current["files"]):
         with suppress(*ERRORS):  # The numbered source is usable on its own.
-            result["patch"] = patch(workspace, item["path"])
+            preview = patch(workspace, item["path"])
+            result.update(preview, patch=preview["text"], text=text)
     return result
 
 
@@ -197,7 +221,7 @@ def read_evidence(chat, data):
         # A new review replaces citations. Re-comparing the same commits renews the ID.
         if chat.comparison["id"] != data["comparison"] or chat.comparison[data["kind"]] is not entries:
             return 409, {"error": "The comparison or its references changed."}
-    return 200, redact(preview, chat.credentials, session=True)
+    return 200, bound_masked_patch(redact(preview, chat.credentials, session=True))
 
 
 # Compare builds a file list and an optional first patch. Only Review asks the model for a
@@ -225,7 +249,7 @@ def run_review(chat, data):
                 if current["files"]:
                     first = current["files"][0]
                     with suppress(*ERRORS):  # An optional preview must not block review.
-                        preview = dict(first, text=patch(pinned, first["path"]))
+                        preview = dict(first, **patch(pinned, first["path"]))
             elif action == "review":
                 report = review(pinned, lambda: chat.client)
                 current = dict(current, **review_details(report))
@@ -253,6 +277,9 @@ def run_review(chat, data):
                 retain_review(chat, current)
             # Use exact paths and object IDs internally, even when their browser labels are masked.
             published = redact(current, chat.credentials, session=True)
+            # Resolve citations by index because masking can make file labels identical.
+            indexes = {file["path"]: i for i, file in enumerate(current["files"])}
+            published["referenceFiles"] = [indexes.get(ref["path"], -1) for ref in current["references"]]
             previous = chat.info.get("comparison")
             if previous and previous["report"] and previous["report"] != published["report"]:
                 # Archive only the last distinct public report, without active citation targets.
@@ -264,3 +291,5 @@ def run_review(chat, data):
             chat.finish(result, activity_key="reviewActivity", activity_error=result.get("error"))
         else:
             chat.finish(result)
+            if "evidence" in chat.result:
+                bound_masked_patch(chat.result["evidence"])

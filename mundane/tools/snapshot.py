@@ -71,13 +71,14 @@ class LocalRepository(Repository):
         self.head = self.tree(first)
         self.private = True
 
-    def in_snapshot(self, args, data=b"", attributes=None, *, worktree=None):
+    def in_snapshot(self, args, data=b"", attributes=None, *, worktree=None, preview_start=None):
         env = self.snapshot_env if worktree is None else self.snapshot_env | {"GIT_WORK_TREE": str(worktree)}
-        return super()._invoke(args, data, attributes, cwd=worktree or self.storage, extra_env=env)
+        return super()._invoke(args, data, attributes, cwd=worktree or self.storage, extra_env=env,
+                               preview_start=preview_start)
 
     def _invoke(self, args, stdin=b"", attributes=None, **kwargs):
         if getattr(self, "private", False):
-            return self.in_snapshot(args, stdin, attributes)
+            return self.in_snapshot(args, stdin, attributes, **kwargs)
         return super()._invoke(args, stdin, attributes, **kwargs)
 
     def attribute_source(self, oid):

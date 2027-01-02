@@ -1884,7 +1884,8 @@ async function chatInputs(state, input, pasteImage) {
   };
   const enter = options => input.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", ...options}));
   const chooser = $("#inputChoice");
-  const active = {action: "chat", id: 52, question: "Question A", writes: [], events: [], cancellable: true,
+  const active = {action: "chat", id: 52, question: "Question A", writes: [{write: "saved", text: "Saved a.py"},
+    {write: "failed", text: "Could not save b.py"}], events: [], cancellable: true,
     startedAt: Date.now() - 9000, preview: {kind: "thinking", text: "Private reasoning"}};
   state.active = active;
   state.revision++;
@@ -1893,6 +1894,15 @@ async function chatInputs(state, input, pasteImage) {
   check(preview.hidden && !$("#pending").textContent.includes("Private reasoning") &&
     $("#pending .status").textContent.includes("Thinking") && $("#pending .status time").textContent,
     "Thinking shows elapsed time without rendering private text");
+  active.preview = null;
+  active.events.push({text: "Summarizing earlier exchanges"});
+  state.revision++;
+  await until(() => $("#pending .status").textContent.includes("1 edit saved · Summarizing earlier exchanges"));
+  active.events.push({text: "Waiting for model (round 4/20)"});
+  state.revision++;
+  await until(() => $("#pending .status").textContent.includes("1 edit saved · Waiting for model"));
+  check($("#events").textContent.includes("Summarizing earlier exchanges"),
+    "Progress keeps completed saves visible through compaction and the next round");
   for (const [kind, label] of [["summary", "Reasoning summary"], ["commentary", "Commentary"], ["draft", "Draft answer"]]) {
     active.preview = {kind, text: kind + " <img src=bad> [test](https://example.org)"};
     state.revision++;
@@ -2006,8 +2016,10 @@ async function chatInputs(state, input, pasteImage) {
   $("#queueInput").click();
   await until(() => $("#pending .question")?.textContent === "Question B" && !input.value && !$("#stopChat").disabled);
   $("#stopChat").dispatchEvent(new MouseEvent("click", {detail: 1}));
+  // The new pending question can render before the preceding transcript page arrives.
+  await until(() => $("#transcript").textContent.includes("Answer A"));
   check(posts.length === 4 && posts[3].action === "queue" && !("round" in posts[3]) &&
-    state.active?.id === 53 && $("#transcript").textContent.includes("Answer A") && $("#transcript .receipt.saved code")?.textContent === "a.py",
+    state.active?.id === 53 && $("#pending").previousElementSibling.querySelector(".receipt.saved code")?.textContent === "a.py",
     "Direct handoff to a queued question preserves the answer and write receipt without resending");
   check(!$("#transcript").textContent.includes("Superseded draft") && !$(".writeDetails").open &&
     $("#transcript .direction") && serialize(state.turns, "md").includes(active.question),
@@ -2081,7 +2093,8 @@ async function reviews() {
       label + " stays keyboard accessible with room to read after review");
   }
   const mode = $("#compareMode");
-  check(mode.value === "merge-base", "Commit review defaults to the common ancestor");
+  check($("#reviewTab").textContent.trim() === "Review" && $("#review h1").textContent === "Review" &&
+    mode.value === "merge-base", "Review defaults to the common ancestor");
   function choose(value) {
     mode.value = value;
     mode.dispatchEvent(new Event("change"));
@@ -2093,7 +2106,7 @@ async function reviews() {
   let requested, respond, reviewActivity;
   const read = (path, args) => {
     requested = {path, ...args};
-    return new Promise(resolve => { respond = item => resolve(Response.json(item)); });
+    return new Promise(resolve => { respond = (item, status = 200) => resolve(Response.json(item, {status})); });
   };
   function update(result, active, previousReport) {
     const data = {comparison, result, active, previousReport, reviewActivity};
@@ -2301,6 +2314,56 @@ async function reviews() {
   check($("#report h5 [data-finding='4']")?.textContent === citation &&
     $("#report li [data-reference='5']")?.textContent === citation,
     "Unicode line separators in filenames stay inside heading and list citations");
+
+  // A full page ends mid-hunk. Changing pages must release the old rows while
+  // preserving the pinned comparison, both line counters and any matching comments.
+  $("#changes .diffModes button:first-child").click();
+  const large = {...file, text: "@@ -1,5000 +1,2 @@\n" + ("-" + "x".repeat(97) + "\n").repeat(4999).trimEnd(), next: 5001};
+  const tail = {...file, text: " same\n+[Line too long to preview]\n\\ No newline at end of file",
+    hunk: {base: 5000, head: 1}, clipped: true};
+  Object.assign(comparison, {id: 20, report: null, files: [file, {path: "other.py", status: "A"}],
+    references: [], findings: []});
+  update({id: 20, action: "compare", evidence: large});
+  const pages = $("#patchPages");
+  check(pages.clientHeight && pages.textContent.includes("Partial diff") &&
+    pages.querySelector("button").textContent === "Load more" && $("#changes [data-base='4999']"),
+    "A 5,000-line page offers a visible continuation");
+  pages.querySelector("button").click();
+  check(requested.start === 5001 && requested.comparison === 20 && requested.kind === "files" && requested.index === 0,
+    "Load more uses the server's next patch line in the same file");
+  respond({error: "Compare again."}, 422);
+  await until(() => $("#evidenceStatus").textContent === "Compare again.");
+  check($("#changes [data-base='4999']") && !pages.querySelector("[aria-busy]"),
+    "A failed read leaves the previous page available for retry");
+  pages.querySelector("button").click();
+  comparison.report = "Check `head:one.py:2`.";
+  comparison.references = [{side: "head", path: file.path, line: 2}];
+  comparison.findings = [{title: "Tail", primary: 0, severity: "High", body: "Check the new line."}];
+  update({id: 21, action: "review"});
+  respond(tail);
+  await until(() => $("#changes [data-base='5000']"));
+  check(!$("#changes .minus") && $("#changes [data-head='2'] .endnote") && $("#changes .plus + .finding") &&
+    pages.textContent.includes("omitted") && pages.querySelector("button").textContent === "Previous" &&
+    pages.querySelectorAll("button").length === 1, "The last page replaces earlier rows and warns about clipped lines");
+  $("#changes .diffModes button:last-child").click();
+  check($("#changes [data-base='5000']") && $("#changes [data-head='1']") && $("#changes .diffPair + .finding"),
+    "Split mode preserves continuation coordinates and inline findings");
+  pages.querySelector("button").click();
+  check(requested.start === 1, "Previous requests the original page");
+  $("#nextFinding").click();
+  respond(large);
+  await new Promise(resolve => setTimeout(resolve, 10));
+  check($("#changes [data-head='2'].focusLine"), "A late page cannot replace the newly focused finding");
+  pages.querySelector("button").click();
+  respond(large);
+  await until(() => $("#changes [data-base='4999']"));
+  check(!$("#changes .finding") && !pages.textContent.includes("omitted"), "Previous restores the first page");
+  $("#files button:last-child").click();
+  check(!("start" in requested), "Selecting another file resets the page");
+  respond({...comparison.files[1], text: "@@ -0,0 +1 @@\n+other"});
+  await until(() => pages.hidden);
+  check(!pages.children.length && $("#changes .plus code").textContent === "other",
+    "A complete file needs no page controls");
   $("#chatTab").click();
 }
 

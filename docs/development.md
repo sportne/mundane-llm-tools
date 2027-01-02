@@ -101,6 +101,26 @@ the copy on success. Cancelling discards that copy. Completed
 edits stay on disk. The context meter follows the active history, including
 tool descriptions and compaction. It excludes temporary final instructions.
 
+With `--trace` pointing to a new file in a writable directory, inspect response rows
+for `phase`, `history_tokens`, `history_budget`, `local_input`,
+`estimated_input` and `reported_input`. The last three compare the local
+wire estimate, the calibrated estimate and the provider input count.
+`parts` breaks down the local estimate by message role, tool results,
+schemas, replay and images. Rounding and framing can affect the sum.
+Each `compaction` row gives its trigger, threshold, elapsed seconds,
+before and candidate sizes and whether the replacement succeeded. Summary
+requests have a separate phase. Trace files can contain source and prompts.
+Keep raw traces private.
+
+Run `python -B -S tests/context_replay.py` for a scripted comparison of
+wide and focused reads in a disposable workspace. It also checks which
+versions of a changed value reach the summarizer at two batch sizes.
+It never sends a request.
+Optionally pass one study `events.jsonl` file per attempt to simulate
+calibration using adjacent size measurements. The simulation assumes an
+unchanged prefix when the estimate grows. Only the live client checks the
+contents and schema fingerprint.
+
 [run_turn](../mundane/agent.py) handles rounds, batches and repeated calls.
 [next_message](../mundane/context.py) budgets the request and selects tools
 and stop strings. [translate](../mundane/delegated.py) sends only the latest

@@ -1,4 +1,4 @@
-"""Launch local browser chat. Enable Commit review, Merge or Migration with
+"""Launch local browser chat. Enable Review, Merge or Migration with
 review, merge or port in the [browser] table of your TOML configuration."""
 
 import argparse

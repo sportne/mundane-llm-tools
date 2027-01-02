@@ -20,6 +20,7 @@ from .tools import Tool, tool_map
 from .tools.edits import confirm
 from .tools.execution import command_approval, unavailable
 from .tools.filesystem import chat_definitions
+from .tools.preview import PAGE_BYTES, PAGE_LINES
 from .tools.review import review_tools
 from .tools.snapshot import RETRY
 from .workspace import Workspace, WorkspaceError
@@ -213,6 +214,31 @@ class Worker:
         if self.channel is None:
             self.start(retry)
         return self.channel
+
+    def preview(self, path, start):
+        for attempt in range(self.model.retries + 1):
+            try:
+                reply = self.ensure_channel().exchange({"preview": path, "start": start})
+                break
+            except Disconnected:
+                self.close(failed=True)
+                if attempt == self.model.retries:
+                    raise
+        if isinstance(reply.get("error"), str):
+            raise ValueError(reply["error"])
+        result = reply.get("result")
+        if (not isinstance(result, dict) or result.keys() - {"text", "clipped", "next", "hunk"}
+                or not isinstance(result.get("text"), str) or len(result["text"].encode()) > PAGE_BYTES
+                or result["text"].count("\n") >= PAGE_LINES or type(result.get("clipped", False)) is not bool):
+            raise Disconnected("Invalid patch preview reply.")
+        if "next" in result and (type(result["next"]) is not int or not start < result["next"] <= start + PAGE_LINES):
+            raise Disconnected("Invalid patch continuation.")
+        if "hunk" in result:
+            hunk = result["hunk"]
+            if (not isinstance(hunk, dict) or hunk.keys() != {"base", "head"}
+                    or any(type(n) is not int or n < 0 for n in hunk.values())):
+                raise Disconnected("Invalid patch line numbers.")
+        return result
 
     def check_git(self):
         reply = self.ensure_channel().exchange({"check_git": True})

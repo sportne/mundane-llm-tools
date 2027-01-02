@@ -132,25 +132,29 @@ function overview(demo, reviewing) {
   reportActions(report, reviewText(current), "review-" + head.slice(0, 10) + ".md");
 }
 
+function referenceFile(index) {
+  return current.referenceFiles?.[index] ?? current.files.findIndex(file => file.path === current.references[index].path);
+}
+
 function files() {
   const list = $("#files");
   // This assignment takes the named properties from current into local variables. Each file
   // button uses its position in files when asking Python for a patch.
-  const {files, partial, findings, references} = current;
+  const {files, partial, findings} = current;
   const count = files.length + (partial ? "+" : "");
   $("#changesTab").textContent = "Changes (" + count + ")";
   list.replaceChildren(element("h2", count + (count === "1" ? " changed file" : " changed files")));
   files.forEach(({status, path}, i) => {
     const button = element("button", undefined, "evidenceLink");
     button.append(element("b", status, "status" + status), element("code", path));
-    const total = findings.filter(f => references[f.primary].path === path).length;
+    const total = findings.filter(f => referenceFile(f.primary) === i).length;
     if (total) {
       const badge = element("span", total);
       badge.title = total + (total === 1 ? " finding" : " findings");
       button.append(badge);
     }
-    button.setAttribute("aria-current", String(path === selected));
-    button.onclick = () => path === selected ? show($("#changes")) : load("files", i, button);
+    button.setAttribute("aria-current", String(i === selected));
+    button.onclick = () => i === selected ? show($("#changes")) : load("files", i, button);
     list.append(button);
   });
   if (partial) list.append(element("small", "Showing the first page of changes."));
@@ -158,8 +162,9 @@ function files() {
 
 // diff.js puts the original and updated line numbers on the displayed rows. A line number
 // alone is ambiguous, so match the filename and the side of the change too.
-function lineFor(ref) {
-  if (selected === ref.path) return patch.querySelector('[data-' + ref.side + '="' + ref.line + '"]');
+function lineFor(index) {
+  const ref = current.references[index];
+  if (selected === referenceFile(index)) return patch.querySelector('[data-' + ref.side + '="' + ref.line + '"]');
 }
 
 // Each finding points to one primary entry in the references list. Insert a collapsible
@@ -168,7 +173,7 @@ function comments() {
   for (const note of patch.querySelectorAll(".finding")) note.remove();
   current.findings.forEach(({primary, title, severity, body}, i) => {
     const ref = current.references[primary];
-    const line = lineFor(ref);
+    const line = lineFor(primary);
     if (!line) return;
     const note = element("details", undefined, "finding");
     note.open = true;
@@ -190,15 +195,40 @@ function comments() {
   });
 }
 
-function displayPatch(path, text) {
-  selected = path;
+// Replace the displayed page to bound the number of rows in the DOM. Remember only
+// its starting lines. Going back re-reads the same pinned file through evidence().
+function patchPages(index, starts, {next, clipped}) {
+  const bar = $("#patchPages");
+  bar.replaceChildren();
+  bar.hidden = starts.length === 1 && !next && !clipped;
+  if (bar.hidden) return;
+  let message = "Partial diff · Page " + starts.length;
+  if (!next && starts.length > 1) message += " (last)";
+  if (clipped) message += " · Some long lines are omitted from this preview.";
+  const status = element("span", message);
+  status.setAttribute("role", "status");
+  bar.append(status);
+  function page(label, target) {
+    const button = element("button", label);
+    button.onclick = () => load("files", index, button, target);
+    bar.append(button);
+  }
+  if (starts.length > 1) page("Previous", starts.slice(0, -1));
+  if (next) page("Load more", [...starts, next]);
+}
+
+function displayPatch(item, index, starts = [1]) {
+  const {path, hunk} = item;
+  const text = item.side ? item.patch : item.text;
+  selected = index;
+  patchPages(index, starts, item);
   const isLocal = local(current.mode);
   $("#patchName").textContent = isLocal ? comparisonName(current.mode) + " · " + path : path;
   const base = isLocal ? "HEAD" : current.mode === "merge-base" ? "Base (common ancestor)" : "Base";
   renderPatch(patch, text, [base, isLocal ? targetName(current.mode) : "Head"], () => {
     // Keep Git headers available without pushing the first change below the fold.
     const first = patch.querySelector(".hunk");
-    if (first && patch.querySelector(".line") && !first.textContent.startsWith("@@")) {
+    if (starts.length === 1 && first && patch.querySelector(".line") && !first.textContent.startsWith("@@")) {
       const info = element("details", undefined, "patchInfo");
       info.append(element("summary", first.textContent.startsWith("[Patch") ?
         "Patch headers · carriage returns and backslashes escaped" : "Patch headers"));
@@ -208,10 +238,10 @@ function displayPatch(path, text) {
       }
     }
     comments();
-  });
+  }, hunk);
   patch.scrollTop = patch.scrollLeft = 0;
   document.querySelectorAll("#files button").forEach((button, i) =>
-    button.setAttribute("aria-current", String(current.files[i].path === path)));
+    button.setAttribute("aria-current", String(i === index)));
   show($("#changes"));
 }
 
@@ -223,7 +253,7 @@ function countFindings() {
 }
 
 function jump(index) {
-  const line = lineFor(current.references[index]);
+  const line = lineFor(index);
   if (!line) return false;
   show($("#changes"));
   patch.querySelector(".focusLine")?.classList.remove("focusLine");
@@ -251,16 +281,18 @@ function step(delta, button) {
 
 // A read belongs to this tab, independently of the shared review job. Only the
 // most recent navigation may change the view, even when two reads finish out of order.
-async function load(kind, index, button) {
+async function load(kind, index, button, starts) {
   clearEvidence();
-  const target = {kind, index, button, expected: current[kind][index], from: report.hidden ? $("#changes") : report};
+  const target = {kind, index, button, starts, expected: current[kind][index], from: report.hidden ? $("#changes") : report};
   pending = target;
   button.setAttribute("aria-busy", "true");
   const status = $("#evidenceStatus");
   status.hidden = false;
   status.textContent = "Loading " + target.expected.path + "…";
   try {
-    const response = await request("evidence", {comparison: current.id, kind, index});
+    const args = {comparison: current.id, kind, index};
+    if (starts) args.start = starts.at(-1);
+    const response = await request("evidence", args);
     if (target !== pending) return;
     if (!response.ok) {
       const message = {409: "Comparison changed. Select the file again.", 429: "Another file is loading. Try again shortly."};
@@ -283,16 +315,17 @@ async function load(kind, index, button) {
 }
 
 function evidence(item) {
-  const {index, expected, button, from} = pending;
+  const {index, expected, button, from, starts} = pending;
   // Another tab can win a simultaneous request. Only open our own target.
   if (item.path !== expected.path || item.side !== expected.side || item.line !== expected.line) return;
   if (!item.side) {
     findingIndex = -1;
     countFindings();
-    displayPatch(item.path, item.text);
+    displayPatch(item, index, starts);
+    if (starts) patch.focus({preventScroll: true});
     return;
   }
-  if (item.patch && item.path !== selected) displayPatch(item.path, item.patch);
+  if (item.patch && referenceFile(index) !== selected) displayPatch(item, referenceFile(index));
   if (jump(index)) return;
   // Unchanged files and lines outside a bounded patch are source evidence.
   const pre = $("#source pre");
@@ -364,6 +397,8 @@ function newComparison(demo) {
   $("#source pre").replaceChildren();
   $("#backToReview").onclick = null;
   $("#patchName").textContent = "Select a file to inspect its changes";
+  $("#patchPages").hidden = true;
+  $("#patchPages").replaceChildren();
   $("#changes .diffModes").replaceChildren();
   patch.replaceChildren();
   show(report);
@@ -394,7 +429,7 @@ export function reviewPage(data, dispatch, submit, read) {
     $("#overviewTab").onclick = $("#reviewReady").onclick = () => show(report);
     $("#changesTab").onclick = () => {
       show($("#changes"));
-      if (!selected) $("#files button")?.click();
+      if (selected === undefined) $("#files button")?.click();
     };
     $("#prevFinding").onclick = e => step(-1, e.currentTarget);
     $("#nextFinding").onclick = e => step(1, e.currentTarget);
@@ -433,7 +468,7 @@ export function reviewPage(data, dispatch, submit, read) {
       findingIndex = -1;
       countFindings();
       if (changed && result?.action === "compare" && result.evidence && !current.report) {
-        displayPatch(result.evidence.path, result.evidence.text);
+        displayPatch(result.evidence, 0);
       } else if (!changed) comments();
     }
   }
@@ -477,7 +512,7 @@ export function reviewControls(data, busy) {
   locked = busy || Boolean(data.active);
   const controls = "#review input, #review select";
   for (const el of document.querySelectorAll(controls)) el.disabled = locked;
-  for (const el of document.querySelectorAll(".evidenceLink, #findingNav button")) {
+  for (const el of document.querySelectorAll(".evidenceLink, #findingNav button, #patchPages button")) {
     el.disabled = busy || data.active?.action === "compare";
   }
   $("#previousReview span").hidden = data.active?.action === "compare";

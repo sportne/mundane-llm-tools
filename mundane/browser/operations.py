@@ -9,7 +9,6 @@ from contextlib import contextmanager
 from .. import interaction
 from ..diagnostics import redact
 from ..message_times import now_ms
-from ..tokens import estimate
 from ..workspace import WorkspaceError
 from .approvals import proposal
 
@@ -247,7 +246,7 @@ class Operations:
 
     def progress(self, text, tool=None):
         interaction.check_cancelled()
-        used = estimate(self.current, self.schemas) if self.active["action"] == "chat" else None
+        used = self.client.history_tokens(self.current, self.schemas) if self.active["action"] == "chat" else None
         text = redact(text, self.credentials)
         with self.lock:
             if used is not None:

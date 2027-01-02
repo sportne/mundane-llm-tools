@@ -28,7 +28,6 @@ from .review import review
 from .terminal import banner, chat_input, fixed_layout, progress, read_question, show_answer, track_context
 from .chat import chat_turn, prepare_chat, turn_question
 from .live_input import LiveInput
-from .tokens import estimate
 from .tools import primary_schemas
 
 
@@ -128,7 +127,7 @@ def chat(model, workspace, diagnostics, services, session, resume, *, agents):
     advance = False
     first = True
     while True:
-        track_context(client.model, messages, tools)
+        track_context(client.model, messages, tools, client.history_tokens)
         save = session.save_policy(draft.dirty, tools.agents_enabled)
         eof = False
         queued, advance = advance, False
@@ -277,7 +276,8 @@ def chat(model, workspace, diagnostics, services, session, resume, *, agents):
                              "Use /agents context to select sharing again.")
                 if targets and draft.retry:
                     progress("Next message goes to the lead. Use /agents retry for failed recipients only.")
-                if targets and estimate(messages, primary_schemas(client.model, tools)) > history_budget(client.model):
+                if (targets and client.history_tokens(messages, primary_schemas(client.model, tools))
+                        > history_budget(client.model)):
                     progress("Agent reports have filled the lead's context. Use /compact to summarize earlier turns.")
         except EOFError:
             if eof:

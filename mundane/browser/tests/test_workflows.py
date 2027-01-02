@@ -135,6 +135,42 @@ class Workflows(BrowserCase):
                              status=422, timeout=20)
         self.assertIn("Compare again", error["error"])
 
+    def test_native_and_delegated_review_use_the_same_staged_evidence(self):
+        self.repo()
+        self.file.write_bytes(b"def can_fulfill(available, requested):\n    return requested < available\n")
+        self.git("add", "stock.py")
+        index = self.git("write-tree")
+        working = b"def can_fulfill(available, requested):\n    return requested <= available\n"
+        self.file.write_bytes(working)
+        report = "### High · Rejects exact orders — `head:stock.py:2`\n\nEquality must pass."
+        diff = {"call": "git_diff", "args": {"path": "stock.py"}}
+        for delegated in (False, True):
+            with self.subTest(delegated=delegated):
+                start = len(self.provider.requests)
+                if delegated:
+                    self.action("delegation", enabled=True)
+                pair = self.action("compare", mode="staged")["comparison"]
+                self.assertEqual(len(self.provider.requests), start)
+                if delegated:
+                    steps = [{"text": 'REQUEST: git_diff {"path":"stock.py"}'}, diff,
+                             {"text": "ANSWER: " + report}, {"text": "ANSWER"}]
+                else:
+                    steps = [diff, {"text": report}]
+                self.provider.steps.extend(steps)
+                reviewed = self.action("review", comparison=pair["id"])["comparison"]
+                requests = self.provider.requests[start:]
+                self.assertEqual(len(requests), len(steps))
+                evidence = requests[2 if delegated else 1]["messages"][-1]["content"]
+                self.assertIn("+    return requested < available", evidence)
+                self.assertNotIn("requested <= available", str(requests))
+                self.assertIn("Staged changes", reviewed["report"])
+                self.assertIn(report, reviewed["report"])
+                self.assertEqual(reviewed["references"], [dict(side="head", path="stock.py", line=2)])
+                ref = dict(comparison=pair["id"], kind="references", index=0)
+                self.assertIn("2:     return requested < available", self.request("/api/evidence", ref)["text"])
+                self.assertEqual(self.git("write-tree"), index)
+                self.assertEqual(self.file.read_bytes(), working)
+
     def test_unsupported_working_tree_filter_preserves_staged_comparison(self):
         self.repo()
         (self.root / ".gitattributes").write_bytes(b"stock.py filter=mundane-offline-review-test\n")
@@ -420,7 +456,7 @@ Fix the hint."""
 
         def stop(workspace, path):
             self.assertTrue(self.chat.cancel(self.chat.sequence))
-            return "Cancelled preview"
+            return {"text": "Cancelled preview"}
 
         with patch("mundane.browser.reviews.patch", stop):
             state = self.action("compare", base="baseline", head="HEAD")
@@ -513,6 +549,34 @@ Fix the hint."""
         self.repo()
         self.remote()
         self.check_local_comparisons()
+
+    def test_remote_preview_recovers_lost_continuation_on_pinned_snapshot(self):
+        self.repo()
+        self.file.write_bytes(b"changed\n" * 6000 + b"tail\n")
+        self.git("-c", "core.autocrlf=false", "add", "stock.py")
+        self.chat.client.model = replace(self.chat.client.model, retries=1)
+        self.remote()
+        state = self.action("compare", mode="staged")
+        first = state["result"]["evidence"]
+        self.assertEqual(len(first["text"].split("\n")), 5000)
+        args = dict(comparison=state["comparison"]["id"], kind="files", index=0, start=first["next"])
+        calls = []
+        original = Channel.exchange
+
+        def lose_first(channel, message, payload=None):
+            result = original(channel, message, payload)
+            if "preview" in message:
+                calls.append(message)
+                if len(calls) == 1:
+                    raise Disconnected("Lost preview")
+            return result
+
+        with patch.object(Channel, "exchange", lose_first):
+            last = self.request("/api/evidence", args, timeout=20)
+        self.assertEqual(calls, [{"preview": "stock.py", "start": first["next"]}] * 2)
+        self.assertIn("hunk", last)
+        self.assertTrue(last["text"].endswith("+tail"))
+        self.assertNotIn("next", last)
 
     def test_remote_review(self):
         self.repo()

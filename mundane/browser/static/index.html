@@ -68,7 +68,7 @@
     <svg><use href="#folder"/></svg><span id="workspace">Workspace</span>
     <div id="switch" role="group" aria-label="Workspace views" hidden>
       <button id="chatTab" aria-controls="layout"><svg><use href="#chat"/></svg>Chat</button>
-      <button id="reviewTab" aria-controls="review" hidden><svg><use href="#branch"/></svg>Commit review</button>
+      <button id="reviewTab" aria-controls="review" hidden><svg><use href="#branch"/></svg>Review</button>
       <button id="mergeTab" aria-controls="merge" hidden><svg><use href="#join"/></svg>Merge</button>
       <button id="portTab" aria-controls="port" hidden><svg><use href="#map"/></svg>Migration</button>
     </div>
@@ -230,7 +230,7 @@
   </div>
   <!-- review.js keeps the comparison controls on the left and switches the right side
        between a report, a patch and supporting source code. -->
-  <section class="work" id="review" aria-label="Commit review" hidden>
+  <section class="work" id="review" aria-label="Review" hidden>
     <div class="rail">
       <h2><svg><use href="#branch"/></svg>Compare revisions</h2>
       <label>Base<input id="base" placeholder="Branch, tag or SHA" spellcheck="false" maxlength="512"></label>
@@ -256,7 +256,7 @@
     </div>
     <div id="reviewDesk">
       <div class="bar reviewBar">
-        <h1>Commit review</h1>
+        <h1>Review</h1>
         <div class="pair"></div>
         <button id="runReview" class="primary">Run review</button>
         <button id="stopReview" hidden>Stop</button>
@@ -284,6 +284,7 @@
           </div>
           <div class="diffModes" role="group" aria-label="Diff view"></div>
         </div>
+        <div class="codeBar" id="patchPages" role="group" aria-label="Diff pages" hidden></div>
         <div class="patch" tabindex="0" role="region" aria-labelledby="patchName"></div>
       </section>
       <section id="source" hidden>

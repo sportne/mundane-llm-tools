@@ -17,6 +17,7 @@ from unittest.mock import Mock, patch
 from mundane import commands, keyboard, menu, sessions, snapshots
 from mundane.access import Access
 from mundane.config import Model
+from mundane.tokens import estimate
 from scratch import scratch_workspace
 
 
@@ -180,7 +181,7 @@ class SessionTests(unittest.TestCase):
         root = self.enterContext(scratch_workspace())
         self.access = Access(root, (root,), (root,), root / "config.toml")
         self.directory = self.access.session_dir
-        self.client = Mock(model=Model("url", "test", context_window=8192))
+        self.client = Mock(model=Model("url", "test", context_window=8192), history_tokens=estimate)
         self.client.diagnostics.secrets = ["hidden-key"]
         self.session = sessions.Session(self.access, self.client.diagnostics.secrets, automatic=False)
         self.addCleanup(self.session.reset)

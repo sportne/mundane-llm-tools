@@ -254,6 +254,7 @@ def chat_turn(client, messages, tools, context, question, *, session, sent_at=No
     finally:
         current.images = ()
     turn[0] = messages[0]
-    turn[-1] = TimedMessage(turn[-1], now_ms())
+    # Direct assignments assemble multiple reports without a primary model reply.
+    turn[-1] = TimedMessage(turn[-1], now_ms(), reply_model=None if targets else client.model.name)
     check_cancelled()
     return turn, answer

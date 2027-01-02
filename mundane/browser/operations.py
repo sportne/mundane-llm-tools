@@ -56,6 +56,14 @@ class Operations:
                            writeGrantNotes=access.grant_notes("writable_dirs")),
                       self.credentials, session=True)
 
+    def publish_uncertain_write(self):
+        if self.remote:
+            self.info["uncertain"] = redact(self.remote.uncertain, self.credentials)
+            if self.remote.uncertain:
+                self.info["uncertainId"] = self.remote.uncertain_id
+            else:
+                self.info.pop("uncertainId", None)
+
     def snapshot(self, after=-1, seen=0):
         with self.lock:
             if self.pending and self.connected():

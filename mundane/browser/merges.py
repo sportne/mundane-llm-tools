@@ -91,8 +91,7 @@ def execute_merge(chat, request):
         plans = chat.info.get("mergePlans", [])
         result.setdefault("error", "Unable to refresh saved plans.")
     with chat.lock:
-        if chat.remote:
-            chat.info["uncertain"] = redact(chat.remote.uncertain, chat.credentials)
+        chat.publish_uncertain_write()
         chat.info["mergePlans"] = plans
         chat.finish(result, activity_key="mergeActivity", activity_error=result.get("error"))
         chat.info["mergeResult"] = chat.result

@@ -91,7 +91,10 @@
   <div id="otherChat" hidden>
     <span role="status"></span><button>Go to chat</button>
   </div>
-  <div id="uncertain" role="alert" hidden></div>
+  <div id="uncertain" hidden>
+    <span role="alert"></span>
+    <button id="dismissUncertain" aria-label="Dismiss warning" title="Dismiss warning"><svg aria-hidden="true"><use href="#close"/></svg></button>
+  </div>
   <!-- The chat layout has three columns. sessions.js fills the left list,
        conversation.js manages the central transcript, and app.js updates the workspace
        details on the right. -->
@@ -115,7 +118,7 @@
         <button id="copyFolder" hidden><svg><use href="#copy"/></svg></button>
         <span id="savedState"></span>
         <button id="exportChat" disabled title="Download the conversation" aria-haspopup="dialog"><svg><use href="#download"/></svg>Export</button>
-        <button id="save" title="Save conversation"><svg><use href="#disk"/></svg><span>Save</span></button>
+        <button id="save" title="Save conversation" aria-label="Save"><svg aria-hidden="true"><use href="#disk"/></svg></button>
       </div>
       <div id="feedback" role="status" hidden></div>
       <div id="historyWarning" role="status" hidden>

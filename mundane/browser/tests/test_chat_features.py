@@ -14,7 +14,7 @@ from test_services import SETTINGS, TOKENS, payload
 
 
 class TranscriptTests(BrowserCase):
-    def test_message_times_survive_save_autosave_and_reload_without_reaching_model(self):
+    def test_message_times_and_models_survive_reload_without_reaching_provider(self):
         before = time.time_ns() // 1_000_000
         self.provider.steps.append({"text": "One"})
         self.submit("First")
@@ -25,14 +25,17 @@ class TranscriptTests(BrowserCase):
         self.assertLessEqual(sent, generation)
         self.chat.run_next()
         first, = self.request()["turns"]
+        self.assertEqual(first["model"], "test")
         self.assertEqual(first["sentAt"], sent)
         self.assertIs(type(first["receivedAt"]), int)
         self.assertLessEqual(generation, first["receivedAt"])
         self.assertLessEqual(first["receivedAt"], time.time_ns() // 1_000_000)
 
         selected = self.action("save", name="timed")["selected"]
+        self.action("model", role="primary", name="other")
         self.turn("Second", "Two")
         second = self.request()["turns"][-1]
+        self.assertEqual(second["model"], "other")
         self.assertLessEqual(first["receivedAt"], second["sentAt"])
         self.assertLessEqual(second["sentAt"], second["receivedAt"])
         self.action("new")
@@ -54,6 +57,7 @@ class TranscriptTests(BrowserCase):
         self.turn("Repeat", "Another answer")
         original = self.request()
         for turn in original["turns"]:
+            self.assertEqual(turn["model"], "test")
             self.assertIs(type(turn["sentAt"]), int)
             self.assertIs(type(turn["receivedAt"]), int)
         self.provider.steps.append({"text": "Short recap"})
@@ -98,6 +102,8 @@ class TranscriptTests(BrowserCase):
         self.assertEqual(latest["question"], "Next")
         self.assertIsNone(latest["sentAt"])
         self.assertIsNone(latest["receivedAt"])
+        for turn in (first, second, latest):
+            self.assertNotIn("model", turn)
 
     # The screen and the download read the same public turns. Use more than two pages so the
     # test can catch a missing first or last entry.
@@ -136,7 +142,7 @@ class TranscriptTests(BrowserCase):
         self.chat.run_next()
         state = self.request()
         turn, = state["turns"]
-        self.assertEqual(set(turn), {"question", "retained", "answer", "error", "writes",
+        self.assertEqual(set(turn), {"question", "retained", "answer", "model", "error", "writes",
                                      "sentAt", "receivedAt", "retainedAt"})
         self.assertEqual(turn["writes"], active["writes"])
         self.assertEqual(len(state["activity"]["events"]), 60)

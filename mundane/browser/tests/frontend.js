@@ -343,6 +343,27 @@ async function sessions() {
     "Startup warnings are visible as plain text without blocking chat");
   warnings.querySelector("summary").click();
   check(!warnings.open && $("#notice").hidden, "Collapse startup warnings independently of live notices");
+  const banner = $("#uncertain"), close = $("#dismissUncertain");
+  state.uncertain = "sample.py";
+  state.uncertainId = 1;
+  state.revision++;
+  await until(() => !banner.hidden);
+  const beforeDismiss = $("#layout").clientHeight;
+  close.click();
+  check(banner.hidden && $("#layout").clientHeight > beforeDismiss && state.uncertain === "sample.py",
+    "Dismiss recovers transcript space without clearing remote write uncertainty");
+  state.used = 100;
+  state.revision++;
+  await until(() => $("#percent").textContent === "10%");
+  check(banner.hidden, "An unrelated update keeps the warning dismissed");
+  state.uncertainId++;
+  state.revision++;
+  await until(() => !banner.hidden);
+  check(banner.textContent.includes("sample.py"), "A new unknown save at the same path restores its warning");
+  state.uncertain = null;
+  state.used = 0;
+  state.revision++;
+  await until(() => banner.hidden);
   const warnsBeforeLeaving = () => !window.dispatchEvent(new Event("beforeunload", {cancelable: true}));
   check(!warnsBeforeLeaving(), "An empty composer needs no unload warning");
   permissions({...state, writable: ["."], policy: "never"});
@@ -427,10 +448,13 @@ async function sessions() {
   state.turns.push({retained: ["First", "Second"], question: null, answer: "Recap\n".repeat(150), writes: []});
   for (let i = 1; i <= 24; i++) state.turns.push({question: String(i), answer: "Done", writes: []});
   const sentAt = Date.UTC(2026, 1, 8, 18, 12), receivedAt = sentAt + 45000;
-  Object.assign(state.turns[1], {sentAt, receivedAt});
+  Object.assign(state.turns[1], {sentAt, receivedAt, model: "previous-model"});
   $("#refreshList").click();
   await until(() => $("#range").textContent === "2–25 of 25");
   check($("#events").textContent === "Session loaded", "Loaded sessions have no live activity");
+  check($("#transcript .byline .replyModel")?.textContent === "previous-model" &&
+    document.querySelectorAll("#transcript .replyModel").length === 1,
+    "Show the recorded model beside Mundane without guessing the model of older replies");
   check($("#transcript .question").title === "Sent " + new Date(sentAt).toLocaleString() &&
     $("#transcript .answer").title === "Received " + new Date(receivedAt).toLocaleString() &&
     !$("#transcript article:last-child .answer").title, "Use each message's local hover time when known");
@@ -568,12 +592,15 @@ async function sessions() {
   state.revision++;
   await until(() => $("#agentCleanup").hidden && $("#savedState").textContent === "Chat saved");
   check($("#save").disabled, "After deferred cleanup a clean kept chat no longer needs Save");
+  check($("#save").getAttribute("aria-label") === "Save" && $("#save").title === "Save conversation",
+    "The save icon names its action for screen readers and on hover");
   state.sessions.at(-1).kept = false;
   state.days = 0;
   state.revision++;
   $("#refreshList").click();
   await until(() => $("#savedState").textContent === "Keep to autosave");
-  check($("#save span").textContent === "Keep", "An unkept chat with history off does not claim autosaving");
+  check($("#save").getAttribute("aria-label") === "Keep" && $("#save").title === "Keep conversation",
+    "The save icon offers to keep an unkept chat with history off");
   $("#filter").value = " STOCK   Boundary ";
   $("#filter").dispatchEvent(new Event("input"));
   check(document.querySelectorAll(".openChat").length === 1 && $(".openChat strong").textContent === "stock-boundary",

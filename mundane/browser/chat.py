@@ -14,7 +14,7 @@ from ..context import compact, history_budget
 from ..config import credential_values
 from ..diagnostics import Diagnostics, redact
 from ..merge.host import Files
-from ..message_times import timestamp
+from ..message_times import reply_model, timestamp
 from ..models import advertised, endpoint, model_state, remember_catalog, select_model, valid_name
 from ..sessions import Session, title_text
 from ..tokens import estimate
@@ -409,10 +409,10 @@ class Chat(MigrationActions, Operations):
             result["message"] = "Sessions refreshed."
 
     def append_turn(self, data, answer, error, reports=()):
+        reply = self.messages[-1] if answer is not None else None
         turn = public_turn(self.active["question"], answer, error=error, writes=self.active["writes"],
                            sent_at=self.active["sentAt"], original_question=self.active.get("originalQuestion"),
-                           directions=self.active.get("directions"),
-                           received_at=timestamp(self.messages[-1]) if answer is not None else None)
+                           directions=self.active.get("directions"), model=reply_model(reply), received_at=timestamp(reply))
         if error and data.get("images"):
             turn["imageCount"] = len(data["images"])
         if reports:
@@ -524,8 +524,7 @@ class Chat(MigrationActions, Operations):
             failure = "Stopped. Previous context retained." if self.stop.is_set() else error
             if failure and action != "chat":
                 result["error"] = failure
-            if self.remote:
-                self.info["uncertain"] = redact(self.remote.uncertain, self.credentials)
+            self.publish_uncertain_write()
             if action in ("models", "model", "delegation"):
                 self.info.update(model_state(self.client))
                 if self.client.model.name != previous_model:

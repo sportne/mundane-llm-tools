@@ -563,6 +563,7 @@ Fix the hint."""
             self.submit()
             state = self.respond([True])
         self.assertEqual(state["uncertain"], "stock.py")
+        self.assertEqual(state["uncertainId"], 1)
         self.assertEqual(state["connection"], "Disconnected")
         self.assertEqual(state["recentWork"][-1]["outcome"], "unknown")
         selected = self.action("save", name="uncertain")["selected"]
@@ -577,6 +578,7 @@ Fix the hint."""
         self.submit()
         self.chat.run_next()
         self.assertIsNone(self.request()["uncertain"])
+        self.assertNotIn("uncertainId", self.request())
         self.assertEqual(self.request()["connection"], "Connected")
 
     # A scripted model runs the normal workflow in the temporary source and target folders.

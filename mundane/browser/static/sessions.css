@@ -21,7 +21,7 @@
 #otherChat button { flex-shrink: 0; background: var(--surface); color: var(--ink); padding: 4px 10px }
 #otherChat span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
 #refreshList svg { width: 15px }
-#newChat, #save, #models, .filter, .entry, .openChat, #chatbar, .actions { display: flex; align-items: center; gap: 8px }
+#newChat, #models, .filter, .entry, .openChat, #chatbar, .actions { display: flex; align-items: center; gap: 8px }
 #newChat, #confirm { font-size: 14px; font-weight: 600; color: white; background: #c94a1c; border: 1px solid #bc441b; padding: 9px 15px; border-radius: 10px; justify-content: center }
 #newChat:enabled:hover, #confirm:enabled:hover { background: #b74013 }
 .filter, #sessionName { color: var(--muted); border: 1px solid var(--line); padding: 8px 10px; border-radius: 9px; background: var(--surface); margin-top: 12px }
@@ -52,12 +52,12 @@
 .remove:hover { color: #d84b37; background: var(--surface) }
 #storage { border-top: 1px solid var(--line); font-size: 12px; padding: 17px 9px 20px; line-height: 1.55 }
 #storage strong { display: block; color: var(--text); font-weight: 600; font-size: 13px; margin-bottom: 3px }
-#chatbar { padding: 10px 5%; min-height: 54px; border-bottom: 1px solid var(--line); width: 100%; font-size: 14px }
+#chatbar { flex: none; padding: 0 5%; gap: 3px; border-bottom: 1px solid var(--line); width: 100%; font-size: 10px }
 #chatName { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
-#chatbar svg { width: 15px; height: 15px }
-#savedState { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap }
-#save, #compact, #dismiss { background: var(--surface); border: 1px solid var(--line); font-size: 13px; padding: 5px 11px; white-space: nowrap }
-#save:enabled:hover, #compact:enabled:hover, #dismiss:hover { border-color: var(--accent) }
+#savedState { margin-left: auto; color: var(--muted); white-space: nowrap }
+#exportChat { display: flex; align-items: center; gap: 3px }
+#compact, #dismiss { background: var(--surface); border: 1px solid var(--line); white-space: nowrap; font-size: 13px; padding: 5px 11px }
+#compact:enabled:hover, #dismiss:hover { border-color: var(--accent) }
 #layout button:disabled:not(.openChat, .remove, #newChat, #send) { color: var(--muted); opacity: .62 }
 #layout #newChat:disabled { color: white; opacity: .55 }
 #models { margin-left: -6px; padding: 4px 6px; min-width: 0 }

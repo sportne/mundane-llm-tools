@@ -3,14 +3,16 @@
 from ..context import combined_question, dialogue
 from ..diagnostics import redact
 from ..history import entries
-from ..message_times import timestamp
+from ..message_times import reply_model, timestamp
 
 
-def public_turn(question, answer, *, retained=None, error=None, writes=None,
+def public_turn(question, answer, *, model=None, retained=None, error=None, writes=None,
                 sent_at=None, received_at=None, retained_at=None, original_question=None, directions=None):
     """Only these fields belong in transcript pages and downloads."""
     turn = dict(question=question, retained=retained or [], answer=answer, error=error, writes=writes or [],
                 sentAt=sent_at, receivedAt=received_at, retainedAt=retained_at or [])
+    if model:
+        turn["model"] = model
     if directions:
         turn.update(originalQuestion=original_question, directions=directions)
     return turn
@@ -43,10 +45,10 @@ def restore_work(turns, session):
         turn["error"] = f"{reason} {counts} {guidance}"
 
 
-def answered(question, directions, answer, received_at):
+def answered(question, directions, answer, received_at, model):
     text = combined_question(question["content"], [item["text"] for item in directions])
     return public_turn(text, answer, sent_at=question.get("timestamp", timestamp(question)), received_at=received_at,
-                       original_question=question["content"], directions=directions)
+                       original_question=question["content"], directions=directions, model=model)
 
 
 def transcript(messages, session):
@@ -70,7 +72,7 @@ def transcript(messages, session):
             pairs.append(public_turn(None, answer, retained=retained,
                                      retained_at=[timestamp(q) for q, _ in questions], received_at=timestamp(message)))
         else:
-            pairs.append(answered(*questions[-1], answer, timestamp(message)))
+            pairs.append(answered(*questions[-1], answer, timestamp(message), reply_model(message)))
     return pairs
 
 
@@ -84,7 +86,7 @@ def recorded(log):
             else:
                 question, directions = entry, []
         elif entry["role"] == "assistant" and not entry.get("calls") and question is not None:
-            pairs.append(answered(question, directions, entry["content"], entry.get("timestamp")))
+            pairs.append(answered(question, directions, entry["content"], entry.get("timestamp"), entry.get("model")))
             question = None
     return pairs
 

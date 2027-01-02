@@ -109,6 +109,7 @@ class Worker:
         self.channel = None
         self.identity = None
         self.uncertain = None
+        self.uncertain_id = 0
         self._writer = None
         self.before_write = None
 
@@ -221,6 +222,7 @@ class Worker:
             raise Disconnected("Invalid Git check reply.")
 
     def uncertain_write(self, name):
+        self.uncertain_id += 1
         self.uncertain = name
         self._writer = self.channel
 

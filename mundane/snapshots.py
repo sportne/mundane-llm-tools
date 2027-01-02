@@ -10,7 +10,7 @@ import re
 from collections import Counter, defaultdict, deque
 
 from .diagnostics import redact
-from .message_times import CompactionSummary, TimedMessage, timestamp, valid_timestamp
+from .message_times import CompactionSummary, TimedMessage, reply_model, timestamp, valid_timestamp
 from .tools import message_text, unpack_call
 
 
@@ -67,6 +67,8 @@ def snapshot_message(message, secrets, *, reader_fields=None):
     if not isinstance(message, dict) or "content" not in message:
         raise ValueError("Invalid conversation message.")
     saved = message.copy()
+    if reply_model(saved):
+        saved.reply_model = redact(saved.reply_model, secrets)
     saved["content"] = message_content(message, secrets, reader_fields)
     if "tool_call_id" in message:
         saved["tool_call_id"] = redact(message["tool_call_id"], secrets, session=True)
@@ -99,6 +101,9 @@ def encode_snapshot(history, *, pending_only=False):
     times = [timestamp(message) for message in history]
     if any(t is not None for t in times):
         data["timestamps"] = times
+    models = [reply_model(message) for message in history]
+    if any(models):
+        data["reply_models"] = models
     return json.dumps(data, ensure_ascii=False, allow_nan=False, indent=2).encode("utf-8")
 
 
@@ -187,7 +192,7 @@ def legacy_summary(message):
     return text.startswith(heading) or (bool(redacted) and heading.startswith(prefix))
 
 
-def restore_summaries(data, messages):
+def restore_reply_metadata(data, messages):
     answers = {i for i, m in enumerate(messages) if m["role"] == "assistant"
                and not m.get("tool_calls") and not delegated_request(messages, i)}
     if "summaries" in data:
@@ -199,6 +204,17 @@ def restore_summaries(data, messages):
         indices = [i for i in answers if legacy_summary(messages[i])]
     for i in indices:
         messages[i] = CompactionSummary(messages[i], timestamp(messages[i]))
+    if "reply_models" in data:
+        models = data["reply_models"]
+        if not isinstance(models, list) or len(models) != len(messages):
+            raise ValueError("Invalid saved reply models.")
+        answers.difference_update(indices)
+        for i, model in enumerate(models):
+            if model is None:
+                continue
+            if i not in answers or not isinstance(model, str) or not model.isprintable():
+                raise ValueError("Invalid saved reply model.")
+            messages[i] = TimedMessage(messages[i], timestamp(messages[i]), reply_model=model)
 
 
 def read_snapshot(path, *, pending_only=False):
@@ -214,7 +230,7 @@ def read_snapshot(path, *, pending_only=False):
                         or not all(valid_timestamp(t) for t in times)):
                     raise ValueError("Invalid saved message timestamps.")
                 messages = [TimedMessage(m, t) if t is not None else m for m, t in zip(messages, times)]
-            restore_summaries(data, messages)
+            restore_reply_metadata(data, messages)
             return messages
     except (KeyError, TypeError, ValueError, RecursionError):
         pass

@@ -354,6 +354,21 @@ function showPage(page, data) {
   connection(data);
 }
 
+// Dismiss only this warning in this tab. A later uncertain write can target the
+// same path, even if the intervening verification happened between polls.
+let warningKey;
+function writeWarning(data) {
+  const key = data.uncertain && JSON.stringify([data.chatId, data.conversation, data.uncertainId, data.uncertain]);
+  if (key === warningKey) return;
+  warningKey = key;
+  const banner = $("#uncertain");
+  banner.hidden = !key;
+  if (!key) return;
+  banner.querySelector("span").textContent =
+    "Remote write outcome unknown. Ask to read " + data.uncertain + " before editing again.";
+  guardAction($("#dismissUncertain"), key, () => { banner.hidden = true; });
+}
+
 function connection(data) {
   if (!data.host) return;
   const reviewing = !$("#review").hidden;
@@ -537,6 +552,9 @@ function renderTurn(turn, active, index) {
   logo.src = "/mark.svg";
   logo.alt = "";
   byline.append(logo, turn.direct ? "Agent reports" : "Mundane");
+  if (turn.model && !turn.direct && !turn.error && turn.question !== null) {
+    byline.append(element("span", turn.model, "replyModel"));
+  }
   const answer = element("div", undefined, "answer");
   if (!active && !turn.error) {
     timestamp(byline, "Received", turn.receivedAt);
@@ -595,9 +613,7 @@ function update(data) {
   const migrating = owner === "port";
   const merging = owner === "merge";
   connection(data);
-  $("#uncertain").hidden = !data.uncertain;
-  if (data.uncertain) $("#uncertain").textContent =
-    "Remote write outcome unknown. Ask to read " + data.uncertain + " before editing again.";
+  writeWarning(data);
   $("#stopEdit").textContent = migrating ? "Pause migration" : merging ? "Stop merge task" : "Stop turn";
   const closingPreview = $("#approval").open && !data.approval;
   const preview = data.approval?.path || data.approval?.command ? data.approval : null;
@@ -658,7 +674,7 @@ function update(data) {
   $("#welcome").hidden = !welcome;
   if (welcome && (!state || data.reset || state.chatId !== data.chatId)) welcomeScene();
   updateConversation(data, request, renderTurn, notice);
-  if (chat && !$("#pending")) transcript.append(renderTurn(chat, true));
+  if (chat && !$("#pending")) transcript.append(renderTurn({...chat, model: data.model}, true));
   updateOutput(data, true);
   if (owner === "chat") {
     const result = jobPage(data.result) === "chat" ? data.result : null;

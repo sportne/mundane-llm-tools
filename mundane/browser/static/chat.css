@@ -1,8 +1,6 @@
 /* This sheet adds the menus, paging and draft controls to the base chat styles in
    app.css. Selectors separated by a comma share the same rules. */
-#tools, #exportChat { display: flex; align-items: center; gap: 6px; font-size: 13px; padding: 5px 8px }
-#exportChat { border: 1px solid var(--line); background: var(--surface) }
-#exportChat:enabled:hover { border-color: var(--ink) }
+#tools { display: flex; align-items: center; gap: 6px; font-size: 13px; padding: 5px 8px }
 #exportChat:disabled, #paging button:disabled { opacity: .5 }
 #toolBadge { font-size: 12px; padding: 0 6px; background: var(--soft); border-radius: 6px }
 #tools.issue #toolBadge { color: var(--ink); background: var(--tint) }

@@ -16,7 +16,7 @@ from . import agent_store, session_store as store
 from .access import relative_path, within
 from .diagnostics import redact
 from .history import History, validate_log
-from .message_times import now_ms, timestamp
+from .message_times import now_ms, reply_model, timestamp
 from .prompts import SESSION_NAME
 from .snapshots import encode_snapshot, read_snapshot, snapshot_message, text_history
 from .interaction import progress
@@ -460,7 +460,7 @@ class Session:
         # If writing the reply fails, a manual save must also clear its prompt.
         self.pending = ""
         if self.history:
-            self.history.finish(answer, timestamp=timestamp(messages[-1]))
+            self.history.finish(answer, timestamp=timestamp(messages[-1]), model=reply_model(messages[-1]))
         # The CLI can roll back an interrupted turn until autosave may begin.
         self.turns += 1
         if self.autosave:

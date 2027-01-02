@@ -51,9 +51,9 @@ class History:
             if name != "search_history":
                 self.record("tool", result, name=name, tool_call_id=call_id)
 
-    def finish(self, answer, *, timestamp=None):
+    def finish(self, answer, *, timestamp=None, model=None):
         """Keep the completed turn available if autosave needs a manual retry."""
-        self.record("assistant", answer, timestamp=timestamp)
+        self.record("assistant", answer, timestamp=timestamp, model=model)
         self.finished = True
 
     def append(self, path):
@@ -100,6 +100,7 @@ def entries(path, boundary):
                 if (entry["role"] in ("user", "assistant", "tool")
                         and isinstance(entry["content"], str)
                         and valid_timestamp(entry.get("timestamp"))
+                        and (entry.get("model") is None or isinstance(entry["model"], str))
                         and isinstance(entry.get("name", ""), str)
                         and type(entry["id"]) is int and type(entry["turn"]) is int
                         and isinstance(entry.get("calls", []), list)

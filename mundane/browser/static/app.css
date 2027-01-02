@@ -48,16 +48,23 @@ button:disabled { cursor: default }
    controls with Tab. */
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px }
 svg { width: 19px; height: 19px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round }
+/* Keep 24px click targets around the compact toolbar and warning icons. */
+#chatbar button, #dismissUncertain { flex: none; min-height: 24px; padding: 5px 7px; line-height: 1.25; border-radius: 5px }
+#chatbar svg, #dismissUncertain svg { width: 10px; height: 10px }
 /* A hidden panel must stay hidden even when its layout sets display: grid or flex. */
 [hidden] { display: none !important }
 .symbols, #transcript:empty { display: none }
 header, h2, .controls, .badge, .byline { display: flex; align-items: center; gap: 9px }
-header { padding: 0 26px; min-height: 66px; border-bottom: 1px solid var(--line); background: var(--surface); color: var(--muted) }
-header strong { font-size: 21px; color: var(--text); letter-spacing: -.8px }
-.slash { font-size: 20px; font-weight: 300; margin: 0 8px; color: var(--muted); opacity: .5 }
-#workspace, #model { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 14px; font-weight: 500 }
+/* The mark sets the height of a single row. Let longer labels wrap when necessary. */
+header { flex: none; padding: 8px 26px; border-bottom: 1px solid var(--line); background: var(--surface); color: var(--muted) }
+header > img { flex: none }
+header > button { padding: 5px }
+header > svg, header > button svg { width: 18px; height: 18px }
+header strong { font-size: 19px; line-height: 1.25; color: var(--text); letter-spacing: -.7px }
+.slash { font-size: 18px; font-weight: 300; margin: 0 8px; color: var(--muted); opacity: .5 }
+#workspace, #model { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; font-weight: 500 }
 #workspace { color: var(--text); margin-right: 5px }
-.badge { flex: none; margin-left: auto; font-size: 12px; font-weight: 500; background: var(--side); border: 1px solid var(--line); border-radius: 20px; padding: 4px 11px; gap: 6px; margin-right: 7px }
+.badge { flex: none; margin-left: auto; font-size: 12px; font-weight: 500; background: var(--side); border: 1px solid var(--line); border-radius: 20px; padding: 3px 9px; gap: 6px; margin-right: 7px }
 .badge svg { width: 14px; height: 14px }
 #toggle[aria-expanded=true] { color: var(--text); background: var(--soft) }
 #setupWarnings { background: var(--tint); padding: 0 24px; font-size: 14px; flex: none }
@@ -79,21 +86,20 @@ h1 { font-size: clamp(31px, 3vw, 42px); margin: 0; line-height: 1.15; font-weigh
 .suggestions svg + svg { width: 16px; color: var(--muted) }
 .suggestions span { grid-column: 1/-1 }
 .suggestions button:hover { border-color: var(--accent); transform: translateY(-2px) }
-footer { flex: none; padding: 14px 0 18px }
-form { border: 1px solid var(--line); border-radius: 19px; padding: 17px 14px 13px 20px; background: var(--surface); box-shadow: var(--shadow), 0 0 0 4px var(--side) }
+footer { flex: none; padding: 9px 0 7px }
+form { border: 1px solid var(--line); border-radius: 19px; padding: 12px 14px 8px 20px; background: var(--surface); box-shadow: var(--shadow), 0 0 0 4px var(--side) }
 /* Highlight the whole message box while any of its controls has keyboard focus. */
 form:focus-within { border-color: color-mix(in srgb, var(--accent) 60%, var(--line)) }
 textarea { display: block; font-size: 16px; overflow-y: auto; resize: none; width: 100%; padding: 0; outline: none !important; max-height: min(26dvh, 210px) }
 form textarea { min-height: 1.5em }
 textarea::placeholder { color: var(--muted) }
-.controls { margin-top: 19px; color: var(--muted) }
+.controls { margin-top: 8px; color: var(--muted) }
 .controls svg { width: 17px }
-#model { font-size: 13px }
 #send { margin-left: auto; color: white; background: var(--accent); width: 35px; height: 35px; border-radius: 11px; flex-shrink: 0 }
 #send svg { width: 21px; height: 21px; stroke-width: 2.25 }
 #send:enabled:hover { filter: brightness(.9) }
 #send:disabled { opacity: .68 }
-.hint { text-align: center; color: var(--muted); font-size: 12px; margin-top: 14px }
+.hint { text-align: center; color: var(--muted); font-size: 12px; margin-top: 7px }
 .hint span { margin: 0 6px }
 aside { flex-shrink: 0; width: clamp(270px, 22vw, 340px); background: var(--side); border-left: 1px solid var(--line); overflow: auto; font-size: 13px; color: var(--muted) }
 aside section { margin: 0 23px; padding: 24px 0; overflow-wrap: anywhere }
@@ -129,6 +135,7 @@ progress::-moz-progress-bar { background: var(--accent) }
 .question { white-space: pre-wrap; width: fit-content; max-width: 88%; background: var(--soft); margin: 0 0 22px auto; border-radius: 18px 18px 4px 18px; padding: 12px 18px }
 .byline { font-weight: 600; margin-bottom: 8px }
 .byline img { width: 22px }
+.replyModel { font-size: 10px; font-weight: 400; color: var(--muted); min-width: 0 }
 .answer { line-height: 1.67; font-size: 16px; margin-bottom: 36px }
 .answer h3, .answer h4 { margin: 1.2em 0 .5em; line-height: 1.35 }
 .answer p, .answer ul, .answer ol { margin: .65em 0 }
@@ -156,7 +163,6 @@ progress::-moz-progress-bar { background: var(--accent) }
   #intro { margin: 8px 0 18px }
   .suggestions button { padding: 12px 14px; row-gap: 7px }
   aside section { padding: 16px 0 }
-  footer { padding: 10px 0 12px }
 }
 @media (prefers-reduced-motion: reduce) {
   .status::before { animation: none }

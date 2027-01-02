@@ -1,15 +1,17 @@
-#switch { display: flex; align-items: center; gap: 2px; background: var(--side); border-radius: 11px; padding: 3px; margin: 0 12px 0 auto; border: 1px solid var(--line) }
+#switch { display: flex; align-items: center; gap: 2px; background: var(--side); border-radius: 9px; padding: 1px; margin: 0 12px 0 auto; border: 1px solid var(--line) }
 #switch button, .work button { font-size: 14px; display: flex; align-items: center; justify-content: center; gap: 7px; font-weight: 500; padding: 7px 12px }
-#switch button { font-size: 13px; white-space: nowrap }
+#switch button { font-size: 12px; padding: 3px 10px; white-space: nowrap }
 #portScope { white-space: pre-line; overflow-wrap: anywhere }
 #switch svg { width: 16px; height: 16px }
 #switch button[aria-pressed=true] { color: var(--ink); background: var(--surface); box-shadow: var(--shadow) }
-#remote { color: var(--ok); font-size: 13px; overflow-wrap: anywhere }
-#notice, #uncertain, #agentCleanup { padding: 8px 24px; background: var(--tint); text-align: center }
+#remote { color: var(--ok); font-size: 12px; overflow-wrap: anywhere }
+#notice, #uncertain, #agentCleanup { padding: 6px 24px; background: var(--tint); text-align: center; font-size: 10px; overflow-wrap: anywhere }
 #backgroundJob { display: flex; align-items: center; gap: 8px; background: var(--tint); padding: 3px 14px; font-size: 14px }
 #jobStatus { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 #backgroundJob button { font-size: 13px; font-weight: 600; padding: 6px 10px; color: var(--ink); background: var(--surface) }
 #remote.error, #uncertain { color: var(--ink) }
+#uncertain { display: flex; align-items: center; padding: 0 10px 0 38px; gap: 4px }
+#uncertain span { flex: 1; max-height: 16dvh; overflow: auto }
 /* The review and migration screens share a two-column grid. The left rail has a bounded
    width. The right column gets the rest and can shrink to fit the window. */
 .work:not([hidden]) { flex: 1; display: grid; grid-template-columns: clamp(285px, 26vw, 390px) minmax(0, 1fr); min-height: 0; overflow-wrap: anywhere }
@@ -161,7 +163,7 @@
   #files button { padding-block: 6px }
 }
 @media (max-width: 890px) {
-  header { padding: 0 12px; gap: 4px }
+  header { padding-inline: 12px; gap: 4px }
   header strong, header .slash, #switch svg, header > svg { display: none }
   #switch { margin-right: 2px }
   .work:not([hidden]) { grid-template-columns: 220px minmax(0, 1fr) }

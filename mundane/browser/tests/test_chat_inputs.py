@@ -512,7 +512,7 @@ class ChatInputTests(BrowserCase):
 
     def test_answer_only_round_accepts_only_queue_and_uncertain_write_holds_it(self):
         self.configure(max_rounds=1)
-        self.chat.remote = SimpleNamespace(channel=None, uncertain="stock.py")
+        self.chat.remote = SimpleNamespace(channel=None, uncertain="stock.py", uncertain_id=1)
         self.submit("First")
         self.provider.steps.append({"text": "Answer"})
 

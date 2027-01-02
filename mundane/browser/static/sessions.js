@@ -394,7 +394,10 @@ export function updateSessions(data) {
   $("#rename").hidden = !current;
   $("#savedState").textContent = data.agents?.unverified ? "Check save" : data.dirty ? "Unsaved chat" : !current ? "" :
     current.kept ? "Chat saved" : data.days ? "Auto-saved" : "Keep to autosave";
-  $("#save span").textContent = current && !current.kept ? "Keep" : "Save";
+  const save = $("#save");
+  const action = current && !current.kept ? "Keep" : "Save";
+  save.setAttribute("aria-label", action);
+  save.title = action + " conversation";
   const job = data.active || data.result;
   if (data.chatId !== previous?.chatId || jobPage(job) !== "chat" || job?.action === "check") {
     feedback("");

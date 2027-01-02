@@ -63,17 +63,14 @@ form #models { flex: 0 1 auto; max-width: min(40%, 250px) }
 @media (max-width: 799px) {
   body:has(#layout:not([hidden])) { min-width: 0 }
   #transcript, footer { width: 93% }
-  #chatbar { padding: 7px 3%; gap: 5px }
-  form .controls { gap: 4px; margin-top: 10px }
-  footer { padding: 9px 0 }
-  .hint { margin-top: 8px }
+  #chatbar { padding-inline: 3% }
+  form .controls { gap: 4px }
 }
 @media (max-width: 560px) {
   body:has(#layout:not([hidden])) header { padding: 6px 10px; gap: 3px }
   #switch button { padding: 6px; font-size: 12px }
   #remote { flex-basis: 100%; text-align: center }
   #chatbar #exportChat { font-size: 0; gap: 0 }
-  #chatbar #save { padding: 5px 7px }
   .suggestions { grid-template-columns: 1fr }
   #welcome { padding: 12px 0 }
   #intro { margin-bottom: 14px }
@@ -97,6 +94,6 @@ form #models { flex: 0 1 auto; max-width: min(40%, 250px) }
   .agentField :is(input, select, textarea) { font-size: 16px }
 }
 @media (max-width: 375px) {
-  #workspace, #savedState, #chatbar #save span { display: none }
+  #workspace, #savedState { display: none }
   form #models { max-width: 19% }
 }

@@ -611,6 +611,10 @@ the workspace is on an SSH host.
   and check for running processes before retrying an unknown operation.
   Opening a chat never replays a tool. The list records past outcomes and
   cannot tell you whether a file has changed since.
+  Use **×** to dismiss an unknown remote write warning in this tab.
+  Its receipt stays in the conversation. A read of the affected file is
+  still required before further edits. A new uncertain save shows a fresh
+  warning, even for the same file.
 - With automatic history on, the first operation can create a provisional
   session before the first answer. With history off, use **Save** to keep
   an interrupted first turn before leaving. Receipts expire or are deleted

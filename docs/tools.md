@@ -54,12 +54,13 @@ diagnostics from this migration.
 Each stage ends with a [submission tool](PORT.md#how-a-model-finishes-a-stage).
 Port has no Git, chat history or service tools.
 
-Chat uses Git's file list in a checkout and skips ignored files during
-discovery. Use the exact spelling of granted paths and Git paths, including
-on Windows. Within a grant, recursive discovery skips links and accepts
+In a checkout, Chat uses Git's file list for discovery and directory
+searches, skipping ignored files. Use the exact spelling of granted paths
+and Git paths, including on Windows. Within a grant, recursive discovery skips links and accepts
 ordinary Windows case differences in the starting directory.
 If a case-only rename leaves the Git index with a different spelling,
-align the names or search from a readable parent directory.
+use the current on-disk name for a direct file search. For Git-backed
+discovery, align the names or search from a readable parent directory.
 An explicit `read_file` can read ignored files or follow links when both
 the requested and resolved paths are readable.
 Keep secrets outside those grants. Read permissions
@@ -127,9 +128,11 @@ leave out the caller or a surrounding condition. For example, “Find
 calls to `select_model(` and include two lines on each side.” The model
 can use `search_text` with
 `{"query":"select_model(","path":"mundane","context":2}`.
-When the relevant folder or file is known, set `path` to it. Every search
-discovers current files and rechecks access. On Windows, a broad Git
-search also checks directories for junctions before asking Git for names.
+When the relevant folder or file is known, set `path` to it. Naming a
+regular file searches it directly without invoking Git, even if Git
+ignores it. Search still skips links and checks read access on every
+call. On Windows, a broad Git search also checks directories for
+junctions before asking Git for names.
 
 - `context` accepts integers from 0 to 5. Zero (the default) returns
   matching lines only. Each file must be readable UTF-8 text up to 4 MB.

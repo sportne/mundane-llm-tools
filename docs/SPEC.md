@@ -843,7 +843,9 @@ Validate nested arguments for batch edits and
 Label source excerpts and search matches with a workspace-relative path,
 line numbers, and the commit ID or working-tree label. Preserve these
 references when shortening results. Respect Git ignore rules during
-chat discovery and search in Git. Explicit reads still require permission.
+chat discovery and directory searches. Search an explicitly named regular
+file directly, even if Git ignores it. Keep search link exclusions and
+check read permission before opening the file.
 Review uses tracked content from the selected commits.
 Count LF boundaries for file reads and searches, as Git does. Treat CRLF
 as one line ending. For chat `search_text`, accept optional integer

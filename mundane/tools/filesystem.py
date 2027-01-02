@@ -31,7 +31,7 @@ def in_git(access):
     return False
 
 
-def discover(access, path, git, pattern=None):
+def discover(access, path, git, pattern=None, *, direct_file=False):
     def matches(name):
         return (pattern is None or fnmatchcase(name, pattern)
                 or fnmatchcase(name.rpartition("/")[2], pattern))
@@ -44,6 +44,11 @@ def discover(access, path, git, pattern=None):
         if base is None:
             raise ValueError("Search skips links. Use a direct path to the target.")
         roots = [base.relative_to(access.workspace).as_posix()]
+        # An explicit text search can read a permitted ignored file. Keep
+        # glob discovery and directory searches on the normal Git path.
+        if git and direct_file and base.is_file():
+            yield roots[0]
+            return
     if not roots:
         return
     if git:
@@ -221,7 +226,7 @@ class SearchText(TreeTool):
     def files(self, access, args):
         if not args.query:
             raise ValueError("Specify a nonempty search query.")
-        for name in discover(access, args.path, self.git):
+        for name in discover(access, args.path, self.git, direct_file=True):
             check_cancelled()
             try:
                 content = text_file(access.check_read(name))
@@ -244,10 +249,9 @@ class SearchText(TreeTool):
 
 
 class ChatSearchText(SearchText):
-    description = ("Find literal text in non-ignored UTF-8 files up to 4 MB. Scope path to a known file or "
-                   "folder to avoid scanning the entire workspace. Default view='lines' "
-                   "shows matches with 0-5 context lines on each side. For broad searches use "
-                   "view='files' for counts and sample line numbers (context=0). "
+    description = ("Find literal text in UTF-8 files up to 4 MB. Scope path to a file (even if ignored) or "
+                   "folder (skips Git-ignored files). Default view='lines' shows 0-5 context lines per side. "
+                   "Use view='files' for counts and sample line numbers (context=0). "
                    "Start at match 1 or matching file 1.")
     input_model = ChatSearch
 

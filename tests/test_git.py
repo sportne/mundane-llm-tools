@@ -12,10 +12,12 @@ import subprocess
 import unittest
 from contextlib import chdir, redirect_stderr
 from dataclasses import replace
+from threading import Event
 from unittest.mock import patch
 
 from mundane.access import Access
 from mundane.diagnostics import open_trace
+from mundane.interaction import Cancelled, using
 from mundane.tools import page
 from mundane.tools.filesystem import chat_tools
 from mundane.tools.git import Repository, WorkingTree, find_git, git_environment, page_patch
@@ -112,6 +114,59 @@ class GitFixture(unittest.TestCase):
 
 
 class GitTests(GitFixture):
+    def test_single_file_search_skips_git_even_for_ignored_files(self):
+        tools = chat_tools(self.access)
+        search = tools["search_text"]
+        (self.root / ".gitignore").write_text("src/ignored.txt\n")
+        for path in ("src/file.txt", "src/new.txt", "src/ignored.txt"):
+            with self.subTest(path=path), patch.object(search.git, "_invoke", side_effect=AssertionError):
+                file = self.root / path
+                file.write_bytes(b"hit\r\nbetween\r\nhit\r\n")
+                args = search.validate(dict(path=path, query="hit", context=1, start=2))
+                self.assertTrue(search.execute(self.access, args).endswith(f"{path}\n  2: between\n> 3: hit"))
+                file.write_text("hit changed\n")
+                args = search.validate(dict(path=path, query="hit", view="files"))
+                self.assertTrue(search.execute(self.access, args).endswith(f"{path} | 1 matching line | 1"))
+        for scope in (".", "src"):
+            results = search.execute(self.access, search.validate(dict(path=scope, query="changed")))
+            self.assertIn("src/file.txt", results)
+            self.assertIn("src/new.txt", results)
+            self.assertNotIn("src/ignored.txt", results)
+        find = tools["find_files"]
+        args = find.validate(dict(path="src/ignored.txt", pattern="*.txt"))
+        self.assertNotIn("ignored.txt", find.execute(self.access, args))
+
+    def test_direct_search_skips_nontext_and_oversized_files_and_observes_stop(self):
+        search = chat_tools(self.access)["search_text"]
+        path = self.root / "src/file.txt"
+        args = search.validate(dict(path="src/file.txt", query="hit"))
+        with patch.object(search.git, "_invoke", side_effect=AssertionError):
+            for content in (b"hit\n\x00", b"hit\n\xff", b"hit\n" + b"x" * 4_000_000):
+                path.write_bytes(content)
+                self.assertTrue(search.execute(self.access, args).endswith("(no lines)"))
+            stop = Event()
+            stop.set()
+            with using(None, stop), self.assertRaises(Cancelled):
+                search.execute(self.access, args)
+
+    def test_single_file_search_enforces_current_grants_and_link_exclusions(self):
+        src = self.root / "src"
+        tool = chat_tools(self.access)["search_text"]
+        args = tool.validate(dict(query="uncommitted", path="src/file.txt"))
+        self.assertIn("uncommitted", tool.execute(self.access, args))
+        for access in (replace(self.access, readable=()), replace(self.access, trace=src / "file.txt")):
+            with self.assertRaises(PermissionError):
+                tool.execute(access, args)
+        (src / "alias.txt").hardlink_to(src / "file.txt")
+        with self.assertRaises(PermissionError):
+            tool.execute(self.access, args)
+        folder = src / "real"
+        folder.mkdir()
+        (folder / "linked.txt").write_text("hit")
+        link_directory(folder, src / "linkdir")
+        with self.assertRaisesRegex(ValueError, "skips links"):
+            tool.execute(self.access, tool.validate(dict(query="hit", path="src/linkdir/linked.txt")))
+
     @unittest.skipUnless(os.name == "nt", "Windows uses a separate index probe")
     def test_tracked_file_skips_untracked_scan_only_while_regular(self):
         tree = WorkingTree(self.access)
@@ -397,6 +452,10 @@ class GitTests(GitFixture):
             self.access.check_read("SRC")
         (self.root / "src").rename(self.root / "Src")
         self.assertIn("uncommitted", search.execute(access, search.validate({"query": "uncommitted"})))
+        direct = search.validate({"path": "src/file.txt", "query": "uncommitted"})
+        self.assertIn("Src/file.txt:1: uncommitted", search.execute(access, direct))
+        with self.assertRaises(PermissionError):
+            search.execute(self.access, direct)  # The original grant has stale spelling.
         for path in ("src", "Src"):
             with self.subTest(path=path), self.assertRaisesRegex(ValueError, "Git index"):
                 search.execute(access, search.validate({"path": path, "query": "uncommitted"}))

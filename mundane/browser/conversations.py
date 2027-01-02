@@ -16,6 +16,33 @@ def public_turn(question, answer, *, retained=None, error=None, writes=None,
     return turn
 
 
+def restore_work(turns, session):
+    """Show historical outcomes only beside the corresponding saved exchange."""
+    by_sent = {}
+    for turn in turns:
+        by_sent.setdefault((turn["sentAt"], bool(turn["error"])), []).append(turn)
+    for item in session.work:
+        if item["sent"] is None:
+            continue  # The send time was reused.
+        candidates = by_sent.get((item["sent"], item["state"] != "answered"), [])
+        if len(candidates) != 1:
+            continue  # Compacted or ambiguous receipts remain in Recent operations.
+        turn = candidates[0]
+        turn["writes"].append(dict(write=item["outcome"], at=item["at"], text=item["name"],
+                                   change=None, historical=True))
+    if turns and turns[-1]["error"] and turns[-1]["writes"]:
+        turn = turns[-1]
+        reason = {"failed": "Request failed.", "stopped": "Stopped."}.get(session.work[-1]["state"],
+                                                                         "No saved reply.")
+        outcomes = [item["write"] for item in turn["writes"]]
+        counts = f"Recorded saves: {outcomes.count('saved')}. Commands passed: {outcomes.count('command')}."
+        if "commandUnknown" in outcomes or "unknown" in outcomes:
+            guidance = "Inspect files and running processes before retrying. An outcome is unknown."
+        else:
+            guidance = "Check current files before retrying. These are historical results."
+        turn["error"] = f"{reason} {counts} {guidance}"
+
+
 def answered(question, directions, answer, received_at):
     text = combined_question(question["content"], [item["text"] for item in directions])
     return public_turn(text, answer, sent_at=question.get("timestamp", timestamp(question)), received_at=received_at,

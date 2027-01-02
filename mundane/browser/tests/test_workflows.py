@@ -108,6 +108,48 @@ class Workflows(BrowserCase):
         self.assertEqual(review["references"], [dict(side="head", path=path, line=1)])
         self.assertEqual(review["findings"][0]["primary"], 0)
 
+    def test_local_review_compares_the_selected_snapshot_and_rejects_stale_evidence(self):
+        self.repo()
+        self.file.write_bytes(b"def can_fulfill(available, requested):\n    return False\n")
+        self.git("add", "stock.py")
+        self.file.write_bytes(b"def can_fulfill(available, requested):\n    return available >= requested\n")
+        staged = self.action("compare", mode="staged")
+        pair = staged["comparison"]
+        self.assertEqual(pair["mode"], "staged")
+        self.assertIn("+    return False", staged["result"]["evidence"]["text"])
+        self.assertFalse(self.provider.requests)
+        self.provider.steps.append({"text": "### High · Rejects stock — `head:stock.py:2`\n\nReturns false."})
+        reviewed = self.action("review", comparison=pair["id"])["comparison"]
+        self.assertTrue(reviewed["findings"])
+        ref = dict(comparison=pair["id"], kind="references", index=0)
+        self.assertIn("2:     return False", self.request("/api/evidence", ref, timeout=20)["text"])
+
+        working = self.action("compare", mode="uncommitted")
+        pair = working["comparison"]
+        self.assertEqual(pair["mode"], "uncommitted")
+        self.assertIn("+    return available >= requested", working["result"]["evidence"]["text"])
+        self.assertEqual(pair["findings"], [])
+        self.request("/api/evidence", ref, status=409)
+        self.file.write_bytes(b"changed again\n")
+        error = self.request("/api/evidence", dict(comparison=pair["id"], kind="files", index=0),
+                             status=422, timeout=20)
+        self.assertIn("Compare again", error["error"])
+
+    def test_unsupported_working_tree_filter_preserves_staged_comparison(self):
+        self.repo()
+        (self.root / ".gitattributes").write_bytes(b"stock.py filter=mundane-offline-review-test\n")
+        self.git("add", ".gitattributes")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                 "-c", "commit.gpgsign=false", "commit", "-qm", "Assign a clean filter")
+        self.file.write_bytes(b"staged change\n")
+        self.git("add", "stock.py")
+        staged = self.action("compare", mode="staged")["comparison"]
+        self.assertEqual(staged["files"], [{"path": "stock.py", "status": "M"}])
+        failed = self.action("compare", mode="uncommitted")
+        self.assertIn("external clean filter: stock.py", failed["result"]["error"])
+        self.assertEqual(failed["comparison"], staged)
+        self.assertFalse(self.provider.requests)
+
     def test_direct_review_keeps_base_only_changes_and_citations(self):
         self.repo()
         pair = self.action("compare", base="release", head="HEAD", mode="direct")["comparison"]
@@ -299,6 +341,19 @@ class Workflows(BrowserCase):
                 self.assertNotIn("Old citation", str(read.result()))
         self.assertEqual(self.request("/api/evidence", data)["side"], "base")
 
+    def test_demo_review_uses_local_evidence(self):
+        self.repo()
+        self.chat.client = DemoClient(self.chat.client.model)
+        self.file.write_text("def can_fulfill(available, requested):\n    return available >= requested\n")
+        self.git("add", "stock.py")
+        for mode in ("staged", "uncommitted"):
+            with self.subTest(mode=mode), patch("mundane.browser.demo.pause"):
+                pair = self.action("compare", mode=mode)["comparison"]
+                report = self.action("review", comparison=pair["id"])["comparison"]["report"]
+                self.assertIn("No actionable findings", report)
+                self.assertIn("## Coverage", report)
+                self.assertNotIn("Tool error", report)
+
     def test_demo_review_distinguishes_primary_line_and_supporting_test(self):
         self.repo()
         self.chat.client = DemoClient(self.chat.client.model)
@@ -425,6 +480,40 @@ Fix the hint."""
         self.assertIn("Line 99 is outside head:stock.py", result["error"])
         self.assertNotIn("evidence", result)
 
+    def check_local_comparisons(self):
+        self.file.write_bytes(b"staged version\n")
+        self.git("add", "stock.py")
+        self.file.write_bytes(b"working version\n")
+        staged = self.action("compare", mode="staged")
+        self.assertIn("+staged version", staged["result"]["evidence"]["text"])
+        pair = staged["comparison"]
+        self.provider.steps.append({"text": "See head:stock.py:1"})
+        self.action("review", comparison=pair["id"])
+        self.file.write_bytes(b"new working version\n")
+        evidence = dict(comparison=pair["id"], kind="files", index=0)
+        self.assertIn("+staged version", self.request("/api/evidence", evidence, timeout=15)["text"])
+        self.git("add", "stock.py")
+        error = self.request("/api/evidence", evidence, status=422, timeout=15)
+        self.assertIn("Compare again", error["error"])
+        working = self.action("compare", mode="uncommitted")
+        self.assertIn("+new working version", working["result"]["evidence"]["text"])
+        self.assertEqual(working["previousReport"]["mode"], "staged")
+        self.assertIsNone(working["comparison"]["report"])
+        self.assertEqual(working["comparison"]["references"], [])
+        self.file.write_bytes(b"changed since compare\n")
+        stale = self.action("review", comparison=working["comparison"]["id"])
+        self.assertIn("Compare again", stale["result"]["error"])
+        self.assertEqual(len(self.provider.requests), 1)
+
+    def test_local_comparisons_refresh_and_isolate_reports(self):
+        self.repo()
+        self.check_local_comparisons()
+
+    def test_local_comparisons_on_worker(self):
+        self.repo()
+        self.remote()
+        self.check_local_comparisons()
+
     def test_remote_review(self):
         self.repo()
         self.remote()
@@ -458,7 +547,7 @@ Fix the hint."""
     def test_remote_browser_approval_and_uncertain_write(self):
         self.remote()
         self.assertEqual(self.request()["connection"], "Connected")
-        self.provider.steps.extend([EDIT, {"echo": True}, EDIT, READ, {"text": "Verified"}])
+        self.provider.steps.extend([EDIT, {"echo": True}, EDIT, EDIT, READ, {"text": "Verified"}])
         self.submit()
         state = self.respond([False])
         self.assertIn("declined", state["turns"][-1]["answer"])
@@ -475,6 +564,15 @@ Fix the hint."""
             state = self.respond([True])
         self.assertEqual(state["uncertain"], "stock.py")
         self.assertEqual(state["connection"], "Disconnected")
+        self.assertEqual(state["recentWork"][-1]["outcome"], "unknown")
+        selected = self.action("save", name="uncertain")["selected"]
+        self.action("new")
+        self.assertEqual(self.action("load", id=selected)["turns"][-1]["writes"][-1]["write"], "unknown")
+        self.submit("Retry before verification")
+        self.chat.run_next()
+        blocked = self.request()
+        self.assertIn("Verify", blocked["turns"][-1]["error"])
+        self.assertEqual([row["outcome"] for row in blocked["recentWork"]], ["rejected", "unknown"])
         self.assertIn(">=", self.file.read_text())
         self.submit()
         self.chat.run_next()
@@ -634,12 +732,24 @@ Fix the hint."""
         # Refreshing the sidebar must not change Resume into a request for conversion.
         refreshed = self.action("port", task="list")
         self.assertEqual(refreshed["result"]["pausedTask"], "plan")
+        self.assertEqual(refreshed["result"]["recovery"]["task"], "plan")
         self.assertEqual(refreshed["result"]["message"], "Migrations refreshed.")
         saved = self.migrate(refreshed["result"]["pausedTask"], ["save"])
         self.assertNotIn("pausedTask", self.action("port", task="list")["result"])
         self.assertFalse(saved["migration"]["approved"])
         state = self.migrate("resume", ["exclude tests", "approve", "guided", "file", True, "no"])
         self.assertEqual(state["result"]["message"], "Paused · before final review")
+
+    def test_unsaved_repair_returns_to_draft_on_file_error(self):
+        self.create_migration()
+        self.migrate("resume", ["Port stock", "extend", "approve", "guided", "file", True, "no"])
+        target = self.root / "target/stock.js"
+        target.unlink()
+        target.mkdir()
+        failed = self.migrate("repair", [], text="Fix stock")
+        self.assertIn("regular text file", failed["result"]["error"])
+        self.assertFalse(failed["migration"]["repairPending"])
+        self.assertEqual(failed["result"]["recovery"]["task"], "draft")
 
     def test_port_interrupted_assessment_and_repair_distinguish_saved_work(self):
         from mundane.interaction import Cancelled
@@ -652,7 +762,8 @@ Fix the hint."""
         self.assertIn("error", unavailable["result"])
         self.assertEqual(unavailable["result"]["pausedTask"], "instruct")
         reopened = self.action("port", task="open", name="sample")["result"]
-        self.assertEqual(reopened["pausedTask"], "instruct")
+        self.assertNotIn("pausedTask", reopened)
+        self.assertNotIn("recovery", reopened)
         self.assertEqual(reopened["message"], "Checkpoint loaded.")
         self.assertNotIn("Revise stock", assessment["migration"]["report"])
         self.assertEqual(assessment["migration"]["components"][1]["status"], "pending")
@@ -660,12 +771,57 @@ Fix the hint."""
             early = self.migrate("repair", [], text="Fix stock")
         self.assertEqual(early["result"]["pausedTask"], "repair")
         self.assertFalse(early["migration"]["repairPending"])
+        self.assertEqual(early["result"]["recovery"]["task"], "draft")
         with patch("mundane.browser.migrations.Workflow.change", side_effect=Cancelled):
             saved = self.migrate("repair", [], text="Fix stock")
         self.assertTrue(saved["migration"]["repairPending"])
+        self.assertEqual(saved["migration"]["recovery"]["label"], "Continue repair")
         other = self.action("port", task="create", name="other", source="legacy", target="target")
         self.assertEqual(other["migration"]["name"], "other")
         self.assertNotIn("pausedTask", other["result"])
+
+    def test_port_cancellation_before_checkpoint_preserves_the_new_action(self):
+        from mundane.interaction import Cancelled
+
+        self.create_migration()
+        saved = self.migrate("resume", ["Port stock", "extend", "approve", "guided", "file", True, "no"])
+        self.assertEqual(saved["result"]["pausedTask"], "resume")
+        for task, recovery, options in (
+                ("plan", "plan", {}), ("instruct", "draft", {"text": "Revise stock"}),
+                ("repair", "draft", {"text": "Fix stock"}), ("reapprove", "reapprove", {})):
+            with self.subTest(task=task), patch("mundane.browser.migrations.store.resume", side_effect=Cancelled):
+                paused = self.migrate(task, [], **options)
+                self.assertEqual(paused["result"]["pausedTask"], task)
+                self.assertEqual(paused["result"]["recovery"]["task"], recovery)
+                self.assertEqual(paused["migration"], saved["migration"])
+
+    def test_port_reloads_rejected_repair_and_accepts_replacement(self):
+        from mundane.client import ContextTooLarge
+
+        self.create_migration()
+        self.migrate("resume", ["Port stock", "extend", "approve", "guided", "file", True, "no"])
+        target = self.root / "target/stock.js"
+        original = target.read_bytes()
+        with patch("mundane.browser.migrations.Workflow.change", side_effect=ContextTooLarge("Too large")):
+            failed = self.migrate("repair", [], text="Oversized diagnostics")
+        self.assertIn("error", failed["result"])
+        reopened = self.action("port", task="open", name="sample")["migration"]
+        self.assertEqual(reopened["recovery"]["task"], "replace")
+        self.assertTrue(reopened["recovery"]["retry"])
+
+        def change(item, request, stage):
+            self.assertEqual(stage, "repair")
+            self.assertEqual(item["diagnostics"], "Short log")
+            self.assertNotIn("context_rejected", item)
+            return True, "No edits needed"
+
+        with (patch("mundane.browser.migrations.Workflow.change", side_effect=change),
+              patch("mundane.browser.migrations.Workflow.review")):
+            replaced = self.migrate("repair", [], text="Short log")
+        self.assertNotIn("error", replaced["result"])
+        self.assertFalse(replaced["migration"]["repairPending"])
+        self.assertEqual(replaced["migration"]["components"], reopened["components"])
+        self.assertEqual(target.read_bytes(), original)
 
     def test_port_plan_pause_resume_and_approve(self):
         self.assertEqual(self.create_migration()["migration"]["name"], "sample")
@@ -838,7 +994,11 @@ Fix the hint."""
         page = result["migration"]
         self.assertEqual(page["verification"][0]["status"], "unrun")
         self.assertFalse(page["checks"][0]["current"])
-        self.assertIn("Current verify: unrun", page["report"])
+        self.assertEqual(page["verification"][0]["label"], "Stale")
+        self.assertIn("- verify: Stale", page["report"])
+        previous = page["checks"][0]
+        self.assertEqual(previous["status"], "passed")
+        self.assertIn(f"- verify at revision {previous['revision']}: passed", page["report"])
         self.assertEqual(page["components"][0]["status"], "review")
         self.assertIsNone(page["final"])
         self.assertIn("Destination files changed", result["result"]["message"])

@@ -15,7 +15,7 @@ def settings_check(validate, settings):
     return "Settings valid."
 
 
-def workspace_check(args, data, path, base, defaults):
+def workspace_check(args, data, path, base, defaults, check, label):
     remote = args.worker or "worker" in data
     settings = config.workspace_settings(args, data, path, base, defaults, remote=remote, workflows=("chat", "port"))
     if remote:
@@ -35,10 +35,15 @@ def workspace_check(args, data, path, base, defaults):
         connection = nullcontext(prepare(settings))
     with connection as workspace:
         access = workspace.access
+        secrets = config.credential_values(settings.credentials)
+
+        def display(text):
+            print(config.diagnostic_text(redact(text, secrets)))
         if remote:
             connection_type = "Command" if settings.command else "SSH"
             print(f"{connection_type} connected. Worker running Python {workspace.remote.python_version}.")
-        config.warn_permissions(access, remote=settings if remote else None)
+        display(f"Workspace connection: {'worker connected' if remote else 'local directory available'} · {access.workspace}")
+        config.warn_permissions(access, warn=display)
         commands = settings.commands.get("chat", {})
         if not commands and not settings.unavailable_commands:
             print("Chat commands are disabled.")
@@ -50,16 +55,29 @@ def workspace_check(args, data, path, base, defaults):
             print(f"Chat command {name} - {mode}")
         if commands:
             print(COMMAND_ACCESS)
-        reads = len(access.relative_roots(access.readable))
-        writes = len(access.relative_roots(access.writable))
-        print(f"File tools - Read roots: {reads}. Write roots: {writes}. Write approval: {access.write_approval}.")
+        reads = access.relative_roots(access.readable)
+        writes = access.relative_roots(access.writable)
+        print(f"File tools - Read roots: {len(reads)}. Write roots: {len(writes)}. Write approval: {access.write_approval}.")
+        if reads:
+            display(f"Effective read roots: {', '.join(map(repr, reads))}")
+        if writes:
+            display(f"Effective write roots: {', '.join(map(repr, writes))}")
+        from .tools.filesystem import unavailable_tools
+
+        for name, reason in unavailable_tools(access, workspace.tools).items():
+            display(f"{name} unavailable. {reason}")
         if "git_status" not in workspace.tools:
-            return "Git tools require a readable checkout."
-        if remote:
-            workspace.remote.check_git()
-        else:
-            workspace.tools["git_status"].git.check_checkout()
-        return "Git checkout accessible."
+            return "Connected. Git tools require a readable checkout."
+
+        def probe():
+            if remote:
+                workspace.remote.check_git()
+            else:
+                workspace.tools["git_status"].git.check_checkout()
+            return "Git checkout accessible."
+
+        check(f"{label} Git checkout", probe)
+        return "Connected."
 
 
 def service_check(name, services, diagnostics):
@@ -107,7 +125,7 @@ def run(args):
         label = "Worker" if args.worker or "worker" in data else "Local"
         if isinstance(worker, dict) and worker.get("type") == "ssh":
             label = "SSH"
-        check(f"{label} workspace", workspace_check, args, data, path, base, defaults)
+        check(f"{label} workspace connection", workspace_check, args, data, path, base, defaults, check, label)
     if args.all:
         if "browser" in data:
             check("Browser", settings_check, config.browser_settings, data["browser"])

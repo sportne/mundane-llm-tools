@@ -57,8 +57,11 @@ def render(record, *, verification=None):
     if not state.get("reviews"):
         lines.append("No reviews recorded.")
     lines.extend(["", "## Verification", ""])
-    for row in checks.rows(record) if verification is None else verification:
-        lines.append(f"- Current {row['name']}: {row['status']} {quote(row['reason'])}")
+    rows = checks.rows(record) if verification is None else verification
+    if not rows:
+        lines.append("No checks configured")
+    for row in rows:
+        lines.append(f"- {row['name']}: {row['label']} {quote(row['reason'])}")
     for title, items in (("Baseline", state.get("baseline", {}).values()),
                          ("Subsequent checks", state.get("checks", []))):
         lines.extend(["", f"### {title}", ""])

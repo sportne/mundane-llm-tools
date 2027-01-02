@@ -225,7 +225,7 @@ class Handler(BaseHTTPRequestHandler):
                 if "targets" in data:
                     if not self.headers.get("X-Mundane-Chat"):
                         raise ValueError
-                    data["targets"] = agents.parse_targets(data)
+                    data["targets"] = agents.parse_targets(data, owner.settings.agents)
                 elif data.keys() - {"images"} != {"question", "revision"}:
                     raise ValueError
                 attachments = data.get("images", [])

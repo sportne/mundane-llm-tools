@@ -9,6 +9,7 @@ from ..diagnostics import redact
 from ..port import checks, planning, report, store
 from ..port.changes import observe
 from ..port.cli import settings_for_run
+from ..port.status import paused_recovery, recovery
 from ..port.workflow import ReviewPaused, Workflow
 from .operations import ERRORS
 
@@ -49,7 +50,7 @@ def valid_request(data):
     fields = {"action", "revision", "task"}
     if task == "list":
         return data.keys() == fields
-    if task not in ("create", "open", "plan", "resume", "reapprove", "repair", "instruct"):
+    if task not in ("create", "open", "plan", "resume", "reapprove", "reconcile", "repair", "instruct"):
         return False
     fields.add("name")
     if task == "create":
@@ -86,7 +87,7 @@ def details(record):
                 objective=state.get("objective"), mode=state.get("mode"), policy=state.get("write_policy"),
                 approved=state.get("approved", False), components=parts, checks=results, verification=verification,
                 repairPending="repair" in state,
-                needsReapproval=record.status == "unknown" and "command_pending" in state and state.get("mode") == "unattended",
+                recovery=recovery(record),
                 final=state.get("final", {}).get("status"), report=report.render(record, verification=verification))
 
 
@@ -96,6 +97,7 @@ class MigrationActions:
     host = None
     record = None
     paused_at = ""
+    resume_task = None
 
     def configure_migrations(self, host, run_settings=None):
         access = host.access
@@ -216,7 +218,8 @@ class MigrationActions:
                                   self.retries, approve_edit=self.approve)
                 text = redact(data.get("text"), self.credentials)
                 worker.run(dry_run=task == "plan", instruction=text if task == "instruct" else None,
-                           diagnostics=text if task == "repair" else None, reapprove=task == "reapprove")
+                           diagnostics=text if task == "repair" else None, reapprove=task == "reapprove",
+                           reconcile=task == "reconcile")
             except ReviewPaused as reason:
                 self.paused_at = str(reason)
             except interaction.Cancelled:
@@ -241,8 +244,9 @@ class MigrationActions:
         task = data["task"]
         browsing = task in ("create", "open", "list")
         previous = (self.info.get("migration") or {}).get("name")
-        if not browsing and not self.paused_at:
-            self.resume_task = task  # Cancellation before opening the checkpoint.
+        previous_task = self.resume_task
+        if not browsing:
+            self.resume_task = None  # Set after checkpoint validation, or on early cancellation.
         try:
             # The migration worker has a separate connection to the same files.
             # Only browsing and dry-run planning cannot change the project.
@@ -259,24 +263,36 @@ class MigrationActions:
                 self.migrate(task, data)
             if task != "create":  # Creation commits after checking the roots.
                 self.commit()
+            if task in ("open", "create"):
+                self.paused_at = ""
             result["message"] = {"list": "Migrations refreshed.", "create": "Migration created.",
                                  "open": "Checkpoint loaded.", "plan": "Plan saved."}.get(task, "Checkpoint saved.")
         except interaction.Cancelled:
             if browsing:
                 result["message"] = "Paused before creating the migration." if task == "create" else "Paused."
-            elif not self.paused_at:
+            elif self.resume_task is None:
+                self.resume_task = task
                 self.paused_at = "saved checkpoint"
+            else:
+                self.paused_at = self.paused_at or "saved checkpoint"
         except ERRORS as exc:
             result["error"] = str(exc)
+            if self.resume_task == task and task in ("repair", "instruct", "reapprove"):
+                self.paused_at = self.paused_at or "saved checkpoint"
         except (KeyError, TypeError, IndexError, OverflowError):
             result["error"] = "Invalid migration checkpoint. Check saved data before reopening."
-        selected = (self.info.get("migration") or {}).get("name")
-        if selected != previous:
+        if not browsing and self.resume_task is None:
+            self.resume_task = previous_task  # Failed before validating the selected checkpoint.
+        selected = self.info.get("migration") or {}
+        if selected.get("name") != previous:
             self.paused_at = ""
         if self.paused_at:
             if not browsing and "error" not in result:
                 result["message"] = f"Paused · {self.paused_at}"
             result["pausedTask"] = self.resume_task
+            if "recovery" in selected:
+                result["recovery"] = paused_recovery(selected["recovery"], self.resume_task,
+                                                     selected["repairPending"])
         if not self.stop.is_set() and self.port_connection() != "Disconnected":
             try:
                 rows = self.choices()

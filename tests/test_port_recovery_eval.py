@@ -23,11 +23,11 @@ class RecoveryTests(PortCase):
                                                done("a"), passed("a"), passed("integration")])
         (self.root / "src/x").write_text("different source")
         self.assertEqual(self.invoke(RESUME, "", []), [])
-        self.assertIn("Current test: passed", self.record("report.md"))
+        self.assertIn("test: Current: passed", self.record("report.md"))
         self.target.write_text("manual")
         self.invoke(RESUME, "", [passed("manual edit"), passed("integration")])
         self.assertEqual(self.target.read_text(), "manual")
-        self.assertIn("Current test: unrun", self.record("report.md"))
+        self.assertIn("test: Stale", self.record("report.md"))
         self.assertEqual(len(self.state()["checks"]), 1)
 
     def test_inspection_rechecks_targets_without_calling_the_model(self):
@@ -37,7 +37,7 @@ class RecoveryTests(PortCase):
         for flag in ("--setup", "--dry-run"):
             self.target.write_text(flag)
             self.assertEqual(self.invoke([*RESUME, flag], "", []), [])
-            self.assertIn("Current test: unrun", self.record("report.md"))
+            self.assertIn("test: Stale", self.record("report.md"))
             self.assertEqual(self.state()["files"]["dst/a"], flag)
             self.assertEqual(self.state()["components"][0]["status"], "review")
             self.assertEqual(len(self.state()["checks"]), 1)
@@ -164,12 +164,12 @@ class RecoveryTests(PortCase):
         self.configure_test("print('first test')")
         self.invoke(NEW, AUTOMATIC + "yes\n", [plan(component("a")), SAVE_A, CHECK,
                                                done("a"), passed("a"), passed("integration")])
-        self.assertIn("Current test: passed", self.record("report.md"))
+        self.assertIn("test: Current: passed", self.record("report.md"))
         original = self.state()["checks"]
         self.configure_test("raise SystemExit(1)")
         self.invoke(RESUME, "", [])
         self.assertEqual(self.state()["checks"], original)
-        self.assertNotIn("Current test: passed", self.record("report.md"))
+        self.assertIn("test: Stale", self.record("report.md"))
 
     def test_edit_to_next_planned_build_file_invalidates_test(self):
         build = self.root / "dst/CMakeLists.txt"
@@ -177,11 +177,11 @@ class RecoveryTests(PortCase):
         self.configure_test("from pathlib import Path; assert Path('CMakeLists.txt').read_text() == 'original'")
         self.invoke(NEW, GUIDED + "yes\nno\n", [
             plan(component("a"), component("CMakeLists.txt")), SAVE_A, CHECK, done("a"), passed("a")])
-        self.assertIn("Current test: passed", self.record("report.md"))
+        self.assertIn("test: Current: passed", self.record("report.md"))
         build.write_text("manually changed")
         self.invoke(RESUME, "yes\n", [done("build"), passed("build"), passed("integration")])
         self.assertEqual(build.read_text(), "manually changed")
-        self.assertNotIn("Current test: passed", self.record("report.md"))
+        self.assertIn("test: Stale", self.record("report.md"))
 
     def test_pause_at_second_correction_approval_preserves_pending_finding(self):
         self.invoke(NEW, GUIDED + "yes\n/pause\n", [

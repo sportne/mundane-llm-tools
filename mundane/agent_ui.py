@@ -4,7 +4,7 @@ import sys
 from dataclasses import dataclass, replace
 
 from .agent_context import available
-from .agents import MAX_GROUP, Followup, Spawn, direct_requests, target_label
+from .agents import MAX_GROUP, Followup, PresetSpawn, Spawn, direct_requests, target_label
 from .config import EFFORTS, diagnostic_text
 from .diagnostics import redact
 from .terminal import confirm_delete, progress, read_question
@@ -46,6 +46,10 @@ class NamedRecipient(Spawn):
     selection: int = 0
 
 
+class PresetRecipient(NamedRecipient, PresetSpawn):
+    pass
+
+
 def recipient_hint(targets, messages, roster):
     count, compacted = available(messages) if any(t.context != "none" for t in targets) else (0, False)
     labels = []
@@ -78,21 +82,39 @@ def sharing_choice():
 
 
 def guided_target(roster, client, can_create):
-    name = field("Name (or #ID for a follow-up)" if can_create else "#ID for a follow-up")
-    if name.startswith("#"):
+    preset = None
+    choices = roster.visible_personalities() if can_create and sys.stdin.isatty() else ()
+    if choices:
+        for choice in choices:
+            progress(f"  {choice.key}: " + diagnostic_text(roster.clean(choice.name, session=True)) + f" ({choice.profile})")
+        keys = tuple(p.key for p in choices)
+        key = field("Personality key [Enter for ad hoc or #ID]", keys, literal=True)
+        if key:
+            if key not in keys:
+                raise ValueError("Choose a configured agent personality from the list.")
+            preset = roster.settings.personality(key)
+    name = preset.name if preset else field("Name (or #ID for a follow-up)" if can_create else "#ID for a follow-up")
+    if not preset and name.startswith("#"):
         target = Followup(roster.resolve(name), "")
     else:
         if not can_create:
             raise ValueError("Only existing agents are available. Use #ID for a follow-up.")
         if not name:
             raise ValueError("Give the new agent a name.")
-        profile = field("Profile [opinion] or explorer", ("opinion", "explorer")) or "opinion"
-        instructions = field("Standing instructions [optional]")
+        if preset:
+            profile, instructions = preset.profile, preset.instructions
+            progress(diagnostic_text(roster.clean(name, session=True)) + f" | {profile}")
+            preview = roster.clean(instructions, session=True)
+            progress("Standing instructions: " + diagnostic_text(preview or "(none)"))
+        else:
+            profile = field("Profile [opinion] or explorer", ("opinion", "explorer")) or "opinion"
+            instructions = field("Standing instructions [optional]")
         choices = (client.model.name, *roster.settings.allowed_models)
         progress("Available models: " + diagnostic_text(redact(", ".join(choices), roster.secrets)))
         model = field("Model [current]", choices, literal=True)
         effort = field("Reasoning effort [inherit] or " + ", ".join(EFFORTS), EFFORTS)
-        target = NamedRecipient(name, "", instructions, profile, model, effort)
+        recipient = PresetRecipient if preset else NamedRecipient
+        target = recipient(name, "", instructions, profile, model, effort)
     context, count = sharing_choice()
     return replace(target, context=context, context_turns=count)
 
@@ -260,7 +282,7 @@ def agents_command(argument, tools, draft, client, session, messages):
         progress(roster.describe(tools, client))
         progress("The lead can follow up with your agents. Only you can close them.")
         progress("Saving this chat includes private agent messages and read results in plaintext.")
-        progress("/agents new sets up named recipients. /agents use PROFILE[,PROFILE] or /agents use #ID "
+        progress("/agents new sets up ad hoc or configured recipients. /agents use PROFILE[,PROFILE] or /agents use #ID "
                  "selects recipients for one message. /agents context none|recent N|full controls sharing.")
         progress("Use /agents cancel, /agents retry, /agents show #ID, /agents clear #ID or /agents clear all.")
         if draft.targets:

@@ -6,6 +6,46 @@ from test_browser import BrowserCase, Chat, EDIT, READ, STOCK
 
 
 class BrowserToolTests(BrowserCase):
+    def test_disjoint_and_partial_read_grants(self):
+        outside = self.file.parent.parent / "outside"
+        outside.mkdir(exist_ok=True)
+        partial = self.file.parent / "part"
+        partial.mkdir()
+        (partial / "stock.py").write_text(STOCK, encoding="utf-8")
+        base = self.chat.context
+        for roots in ((), (outside,), (outside, partial)):
+            self.chat = self.server.chat = Chat(self.chat.client, replace(base, readable=roots, writable=()))
+            self.addCleanup(self.chat.session.reset)
+            state = self.request()
+            if partial in roots:
+                self.assertEqual(state["roots"], ["part"])
+                self.assertIn("read_file", state["availableTools"])
+                self.assertIn(outside.name, " ".join(state["readGrantNotes"]))
+                self.provider.steps.append(dict(READ, args={"path": "part/stock.py"}))
+                self.turn("Read the granted directory", "Done")
+                self.assertIn("available > requested", self.provider.requests[-1]["messages"][-1]["content"])
+            else:
+                reason = state["unavailableWorkspace"]["read_file"]
+                self.assertIn(str(outside) if roots else "No directories configured", reason)
+                self.assertNotIn("read_file", state["availableTools"])
+                self.turn("Answer directly", "Done")
+                self.assertNotIn("tools", self.provider.requests[-1])
+
+    def test_disjoint_writes_keep_creation_without_offering_replacement(self):
+        inputs, outputs = self.root / "inputs", self.root / "outputs"
+        inputs.mkdir()
+        outputs.mkdir()
+        access = replace(self.chat.context, readable=(inputs,), writable=(outputs,), write_approval="never")
+        self.chat = self.server.chat = Chat(self.chat.client, access)
+        self.addCleanup(self.chat.session.reset)
+        state = self.request()
+        self.assertNotIn("edit_file", state["availableTools"])
+        self.assertIn("overlapping", state["unavailableWorkspace"]["edit_file"])
+        self.assertIn("write_file", state["availableTools"])
+        self.provider.steps.append(dict(call="write_file", args=dict(path="outputs/example", content="new")))
+        self.turn("Create the output", "Done")
+        self.assertEqual((outputs / "example").read_text(), "new")
+
     def test_filtered_updates_leave_hidden_tools_and_write_permissions_alone(self):
         access = replace(self.chat.context, write_approval="never")
         self.chat = self.server.chat = Chat(self.chat.client, access)

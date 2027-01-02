@@ -7,7 +7,7 @@ from time import monotonic
 from ..agent_context import available, validate_context
 from ..agent_runner import readers, validate_scope
 from ..agent_store import KEY
-from ..agents import MAX_GROUP, FollowupAgent, SpawnAgent, validate_profiles, validate_role
+from ..agents import MAX_GROUP, FollowupAgent, PresetSpawn, SpawnAgent, validate_profiles, validate_role
 from ..diagnostics import redact
 
 
@@ -25,7 +25,7 @@ def valid_action(data):
             and (data["id"] == "all" or valid_id(data["id"])))
 
 
-def parse_targets(data):
+def parse_targets(data, settings):
     """Reject forged fields before enqueueing. The worker checks grants and loads history."""
     items = data["targets"]
     if (data.keys() - {"requestId"} != {"question", "revision", "conversation", "targets"}
@@ -48,6 +48,14 @@ def parse_targets(data):
                 raise ValueError
             ids.add(item["id"])
             target = FollowupAgent().validate(dict(item, task=""))
+        elif "personality" in item:
+            if item.keys() - {"personality", "model", "reasoning_effort", "context", "context_turns"}:
+                raise ValueError
+            options = dict(item)
+            preset = settings.personality(options.pop("personality"))
+            resolved = SpawnAgent().validate(dict(options, task="", name=preset.name, profile=preset.profile,
+                                                  instructions=preset.instructions))
+            target = PresetSpawn(**vars(resolved))
         else:
             if "profile" not in item:
                 raise ValueError
@@ -84,7 +92,10 @@ def summary(chat, generation=0):
     model = chat.client.model
     models = dict.fromkeys((model.name, *settings.allowed_models))
     policy = chat.session.save_policy(chat.dirty, enabled)
+    personalities = [dict(key=p.key, name=roster.clean(p.name, session=True), profile=p.profile,
+                          instructions=roster.clean(p.instructions, session=True)) for p in roster.visible_personalities()]
     return dict(enabled=enabled, max=settings.max_agents, entries=entries, readers=list(allowed),
+                personalities=personalities,
                 models=[name for name in models if roster.clean(name) == name], effort=model.reasoning_effort or "",
                 exchanges=exchanges, compacted=compacted, generation=generation,
                 cleanupPending=chat.session.cleanup_pending, unverified=chat.session.unverified is not None,

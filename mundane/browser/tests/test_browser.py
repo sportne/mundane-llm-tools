@@ -742,6 +742,10 @@ class ApprovalTests(BrowserCase):
         turn = self.run_edit(EDIT)
         self.assertIn("Stopped", turn["error"])
         self.assertIn("expired", [e.get("write") for e in turn["writes"]])
+        selected = self.action("save", name="expired")["selected"]
+        self.action("new")
+        restored = self.action("load", id=selected)
+        self.assertEqual([row["write"] for row in restored["turns"][-1]["writes"]], ["expired"])
         self.assertEqual(self.file.read_text(), STOCK)
         self.assertEqual(len(self.provider.requests), 1)
 
@@ -771,6 +775,12 @@ class ApprovalTests(BrowserCase):
         self.assertIn("Stopped", turn["error"])
         self.assertIn("saved", [e.get("write") for e in turn["writes"]])
         self.assertEqual(self.file.read_text(), STOCK.replace(" > ", " >= "))
+        self.assertEqual(len(self.provider.requests), 1)
+        selected = self.action("save", name="stopped")["selected"]
+        self.action("new")
+        restored = self.action("load", id=selected)
+        self.assertIn("Stopped", restored["turns"][0]["error"])
+        self.assertEqual(restored["turns"][0]["writes"][0]["write"], "saved")
         self.assertEqual(len(self.provider.requests), 1)
 
     def test_policy_and_grants(self):

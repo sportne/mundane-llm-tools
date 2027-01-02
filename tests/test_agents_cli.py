@@ -213,6 +213,34 @@ class AgentCliTests(unittest.TestCase):
         self.assertIn("No agents in this chat", err)
         self.assertEqual(err.count("Command failed"), 1)
 
+    def test_interactive_personality_preview_and_ordered_group(self):
+        config = ('[agents.personalities.qa]\nname="explorer"\nprofile="explorer"\n'
+                  'instructions="Authorization: Check call sites."\n')
+        setup = ["/agents new", "qa", "", "", "", "yes",
+                 "qa", "", "", "", "no"]
+        marker = "synthetic-personality-credential"
+        hidden = config.replace("personalities.qa", f"personalities.hidden-{marker}")
+        reviewer = ('[port.review_model]\nname="review"\nbase_url="https://example.invalid"\n'
+                    'api_key_env="MUNDANE_TEST_REVIEW_KEY"\n')
+        with patch.dict(os.environ, MUNDANE_TEST_REVIEW_KEY=marker):
+            requests, err = self.interactive(
+                [READ, {"text": "First report"}, {"text": "Second report"}],
+                [*setup, "/agents", "Review stock.py"], access=config + hidden + reviewer)
+        self.assertIn("qa: explorer (explorer)", err)
+        self.assertNotIn(marker, err)
+        self.assertNotIn("hidden-", err)
+        self.assertNotIn("Command failed", err)
+        self.assertIn("explorer | explorer", err)
+        self.assertEqual(err.count("Standing instructions: Authorization: Check call sites."), 2)
+        self.assertIn("No agents in this chat.", err)
+        first, reading, second = requests
+        for request in (first, second):
+            self.assertIn("Authorization: Check call sites.", request["messages"][0]["content"])
+            self.assertEqual(request["messages"][-1]["content"], "Review stock.py")
+        self.assertIn("return available > requested", reading["messages"][-1]["content"])
+        self.assertNotIn("return available > requested", str(second))
+        self.assertNotIn("First report", str(second))
+
     def test_named_recipients_independent_with_different_sharing_and_effort(self):
         questions = ["Prior task", "/agents new",
                      "Kim", "", "Question assumptions, always.", "reviewer", "high", "recent", "3", "y",
@@ -312,10 +340,13 @@ class AgentCliTests(unittest.TestCase):
 
     def test_guided_pipe_still_consumes_final_choice_and_rejects_invalid_group(self):
         first = "/agents new\nKim\n\nFind risks\n\n\n\n"
-        config = "[agents]\nenabled=true\nmax_agents=1\n"
+        config = ('[agents]\nenabled=true\nmax_agents=1\n'
+                  '[agents.personalities.qa]\nname="Tomás"\nprofile="opinion"\ninstructions="Not used in pipes."\n')
         result, requests = session(self.root, [{"text": "OK"}], access=config, questions=first + "no\nAssess\n")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(requests[0]["messages"][-1]["content"], "Assess")
+        self.assertIn("Find risks", requests[0]["messages"][0]["content"])
+        self.assertNotIn("Not used in pipes.", str(requests[0]))
         result, requests = session(self.root, [], access=config, questions=first + "yes\nSam\n")
         self.assertEqual(result.returncode, 1)
         self.assertFalse(requests)

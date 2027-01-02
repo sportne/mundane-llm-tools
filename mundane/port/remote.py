@@ -78,15 +78,16 @@ class RemoteHost:
         if (not isinstance(ready, dict) or ready.get("commands") != commands
                 or ready.get("baseline") != list(self.baseline)):
             raise WorkspaceError("Invalid remote command definitions.")
-        if self.identity is not None and self.identity != ready:
+        identity = {k: v for k, v in ready.items() if k != "grant_misses"}
+        if self.identity is not None and self.identity != identity:
             raise WorkspaceError("Remote workspace or permissions changed. Restart before continuing.")
-        self.identity = ready
+        self.identity = identity
         self.path = PureWindowsPath if ready["windows"] else PurePosixPath
         root = self.path(ready["workspace"])
         self.access = Access(root, tuple(root / p for p in ready["readable"]),
                              tuple(root / p for p in ready["writable"]), self.settings.config,
                              write_approval=ready["write_approval"],
-                             worker_identity=self.settings.host)
+                             worker_identity=self.settings.host, remote_grant_misses=ready.get("grant_misses", {}))
         if self.scope is not None:
             result = self._send("prepare", source=self.scope["source"], target=self.scope["target"])
             if result != self.scope or self._send("stage", name=self.current) != self.scope["tools"]:

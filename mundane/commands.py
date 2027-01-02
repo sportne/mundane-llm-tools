@@ -11,6 +11,7 @@ from dataclasses import dataclass, field, replace
 
 from . import images
 from .chat import set_delegation
+from .config import diagnostic_text
 from .context import compact, history_budget
 from .diagnostics import redact
 from .models import endpoint, model_state, select_model, show_models
@@ -160,6 +161,10 @@ def tools_command(argument, client, messages, tools):
             for row in commands:
                 progress(row)
             tools.warn_commands()
+        if tools.unavailable_workspace:
+            progress("Unavailable workspace tools")
+            for name, reason in redact(tools.unavailable_workspace, client.diagnostics.secrets).items():
+                progress(f"{name:20}  {diagnostic_text(reason)}")
         if tools.unavailable_commands:
             progress("Unavailable project commands")
             for name, reason in tools.unavailable_commands.items():
@@ -259,6 +264,12 @@ def restore(session, client, messages, name=None, *, tools=None):
         if info and info.pending:
             prompt = redact(info.pending, session.credentials, session=True)
             progress(f"No saved reply to {prompt!r}. Check for file changes before resending.")
+            for item in info.work:
+                if item["sent"] is not None and item["sent"] == info.pending_at and item["state"] != "answered":
+                    name = redact(item["name"], session.credentials)
+                    label = {"command": "command passed", "commandFailed": "command did not pass",
+                             "commandUnknown": "command outcome unknown", "unknown": "save outcome unknown"}
+                    progress(f"Recorded {label.get(item['outcome'], item['outcome'])} {name!r}")
             if title_text(info.pending) != info.pending:
                 progress("The next message goes to the lead. Reselect recipients and sharing with /agents "
                          "before re-entering the brief.")
@@ -373,7 +384,7 @@ def run(question, client, messages, tools, session, *, draft=None):
     elif command == "/delete":
         session.delete(argument, confirm_delete)
     elif command == "/save":
-        if len(messages) == 1:
+        if len(messages) == 1 and not session.pending:
             progress("Nothing to save yet.")
         else:
             draft.save(session, client, messages)

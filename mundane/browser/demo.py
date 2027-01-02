@@ -11,7 +11,7 @@ from ..access import Access
 from ..client import Client
 from ..config import Model
 from ..interaction import pause, waiting
-from ..prompts import CHAT, REVIEW, SUMMARY, PORT_PLAN, PORT_REVIEW, PORT_CHANGE
+from ..prompts import CHAT, LOCAL_REVIEW, REVIEW, SUMMARY, PORT_PLAN, PORT_REVIEW, PORT_CHANGE
 from ..sessions import Session
 from .chat import Chat
 from .server import serve
@@ -103,7 +103,7 @@ class DemoClient(Client):
             else:
                 answer = "This scripted demo cannot assess this change. Compare the supplied evidence with the destination."
             return dict(role="assistant", content=answer), {}
-        if prompt.startswith(REVIEW):
+        if prompt.startswith((REVIEW, LOCAL_REVIEW)):
             return demo_review(messages)
         for stage in (PORT_PLAN, PORT_CHANGE, PORT_REVIEW):
             if prompt.startswith(stage):
@@ -202,7 +202,7 @@ def call(messages, name, **args):
 # Each tool result comes back as another message. Use that history to step through the diff,
 # the implementation and the test before returning a report.
 def demo_review(messages):
-    with waiting("Reviewing the committed stock check"):
+    with waiting("Reviewing the stock check"):
         pause(0.65)
     results = [m["content"] for m in messages if m["role"] == "tool"]
     if not results:
@@ -224,7 +224,7 @@ With five units in stock, `5 > 5` is false. The boundary test in `head:test_stoc
 ```python
 return available >= requested
 ```"""
-    coverage = "\n\n## Coverage\n\nI read the committed patch, stock check and boundary test. I did not run the tests."
+    coverage = "\n\n## Coverage\n\nI read the patch, stock check and boundary test. I did not run the tests."
     return dict(role="assistant", content=answer + coverage), {}
 
 

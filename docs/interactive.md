@@ -32,13 +32,40 @@ python -m mundane review a31bc42 f891da0 --workspace C:/Projects/example > revie
   ignores case and surrounding whitespace. Any other reply declines the
   edit. Use `/save` to keep the conversation before `/exit`. Send piped
   questions as UTF-8, including on Windows.
-- **Review** takes a base and head commit ID or simple local ref. Replace
-  the example hashes and use the repository root as the workspace. Findings
-  go to stdout and progress to stderr. A completed review exits zero even
-  when it finds problems.
+- **Review** compares two commits or reviews local changes. Use the Git
+  repository root as the workspace. Findings go to stdout and progress
+  to stderr. A completed review exits zero even when it finds problems.
 
-Chat reads the working copy of a permitted root `AGENTS.md`. Review uses
-the base commit's copy when the whole repository is readable. Both skip
+### Review local changes
+
+```sh
+python -m mundane review --staged --workspace C:/Projects/example
+python -m mundane review --uncommitted --workspace C:/Projects/example
+```
+
+Use `--staged` to compare HEAD with the index: an unstaged fix won't hide
+a staged regression. Use `--uncommitted` to compare HEAD with the net
+changes in tracked working files, including staged additions and tracked
+deletions. Neither mode includes untracked files. These flags cannot be
+combined with each other or with the two-commit `review BASE HEAD` form.
+
+Both modes are read-only and respect configured readable roots. They use
+a consistent snapshot for patches, source, searches and citations;
+`base` means committed HEAD and `head` means the captured index or working
+tree. If capture detects a change, rerun the review. Make an initial
+commit if HEAD is missing, or resolve and stage any index conflicts before
+trying again.
+
+Working-tree capture uses Git's built-in normalization (including line
+endings) with HEAD attributes. It does not run external clean filters.
+If HEAD names a filter for a permitted tracked path, or the index contains
+an in-scope submodule, use `--staged` to review the recorded blob or gitlink
+instead. If capture hits a size limit, narrow the readable roots or use
+staged review. See the [specification](SPEC.md#review) for capture limits.
+
+Chat reads the working copy of a permitted root `AGENTS.md`. Two-commit
+review uses the base commit's copy; local-change review uses HEAD's copy.
+Review reads this file only when the whole repository is readable. Both skip
 binary files and files over 4 MB. They use only the first 8,000 characters
 of eligible guidance. Long conversations are summarized in memory.
 Set `context_window` to match your endpoint. Token counts are estimates.
@@ -135,7 +162,17 @@ valid recipients or choose to add another. When the roster is full,
 you can still select existing agents by ID. For a quick second opinion, enter
 `/agents use opinion` and then type your question.
 
-For piped `/agents new` input, put each field on its own line. For a new
+**Reuse a named reviewer.** If you have [configured personalities](configuration.md#named-personalities),
+interactive `/agents new` lists their keys when you can create a new agent.
+Enter a key to preview the display name, permission profile and standing
+instructions before entering a brief. Model, effort and dialogue sharing
+still use the usual prompts and defaults. Press Enter at the personality
+prompt to continue with an ad hoc name or existing `#ID`. A personality
+starts fresh; only `#ID` continues that agent's private conversation.
+Previewing does not allocate an ID or make a model request.
+
+Piped `/agents new` does not prompt for a personality, even when presets
+are configured. Put each field on its own line. For a new
 agent supply the name, profile, instructions, model, reasoning effort and
 parent dialogue choice. Use a blank line to accept a default. For an
 existing agent supply just the ID and dialogue choice. Use `recent N`

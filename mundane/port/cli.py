@@ -3,11 +3,13 @@
 import sys
 from datetime import datetime
 
-from ..client import Client
+from ..client import Client, ContextTooLarge
 from ..config import add_worker_option, credential_values, load_model, resume_hint, warn_permissions
 from ..diagnostics import Diagnostics, redact
 from ..terminal import discard_pending_input, show_answer
+from . import checks
 from .questions import Prompt
+from .status import recovery
 
 
 def register(commands):
@@ -19,6 +21,7 @@ def register(commands):
     task.add_argument("--dry-run", action="store_true", help="Save a plan without edits or execution")
     task.add_argument("--repair", metavar="LOG", help="Repair from a workspace log path or - for pasted text")
     task.add_argument("--instruct", metavar="TEXT", help="Assess revised instructions for a saved plan")
+    task.add_argument("--reconcile", action="store_true", help="Resolve an interrupted operation without continuing")
     task.add_argument("--reapprove", action="store_true", help="Change approvals and retry deferred components")
     parser.add_argument("--workspace", help="Root containing both projects (absolute remote path for SSH workers)")
     parser.add_argument("--source", help="Existing source directory, relative to the workspace or absolute")
@@ -111,7 +114,7 @@ def run(args, settings, model, options):
         raise ValueError("Configure a model to plan, revise or repair a migration.")
     if args.repair == "" or (args.instruct is not None and not args.instruct.strip()):
         raise ValueError("Specify nonempty instructions or a diagnostic path.")
-    if (args.repair or args.instruct or args.reapprove) and not args.resume:
+    if (args.repair or args.instruct or args.reapprove or args.reconcile) and not args.resume:
         raise ValueError("Specify --resume NAME for repairs, approvals or new instructions.")
     review, retries = settings_for_run(options)
     with connect(settings, baseline=options.get("baseline", ()), model=model) as host:
@@ -154,36 +157,51 @@ def migrate(args, host, model, review, retries):
         show_answer(f"{action} migration {record.name!r}.\n"
                     f"Source: {record.source}\nDestination: {record.target}\n"
                     f"Readable roots: {reads}\nCheckpoint: {record.status}\nReport: {record.report}")
-        if model is None:
+        show_recovery(args, record)
+        if model is None and not args.reconcile:
+            show_verification(record)
             show_answer("Setup only. No project files changed.")
             return
         from .workflow import ReviewPaused, Workflow
-        workflow = Workflow(record, host, Client(model, Diagnostics(args.verbose)), review, ask, retries)
+        client = Client(model, Diagnostics(args.verbose)) if model is not None else None
+        workflow = Workflow(record, host, client, review, ask, retries)
         try:
             diagnostics = read_log(record, host, args.repair) if args.repair else None
             workflow.run(dry_run=args.dry_run, instruction=args.instruct, diagnostics=diagnostics,
-                         reapprove=args.reapprove)
+                         reapprove=args.reapprove, reconcile=args.reconcile)
         except EOFError:
-            # Plain resume can start conversion using the previous approvals.
-            # Unattended recovery still needs an interactive decision.
-            reconcile = record.status == "unknown" and record.state.get("mode") == "unattended"
-            repair = record.state.get("repair")
-            task = ""
-            if args.dry_run:
-                task = " --dry-run"
-            elif args.instruct and repair:
-                print("Finish the saved repair before supplying new instructions.", file=sys.stderr)
-            elif args.instruct:
-                task = " --instruct TEXT"
-            elif args.reapprove and (not workflow.reapproved or reconcile):
-                task = " --reapprove"
-            elif args.repair and (not repair or repair.get("context_rejected")):
-                task = " --repair -" if args.repair == "-" else " --repair LOG"
-            print(f"Paused. Continue with {resume_hint(args, 'NAME' + task)}", file=sys.stderr)
+            paused = ("plan" if args.dry_run else "instruct" if args.instruct else
+                      "reapprove" if args.reapprove and not workflow.reapproved else "repair" if args.repair else None)
+            show_recovery(args, record, paused, prefix="Paused. ")
+        except ContextTooLarge:
+            if record.state.get("repair", {}).get("context_rejected"):
+                show_recovery(args, record, prefix="Paused. ")
+            raise
         except ReviewPaused as reason:
             print(f"Paused. {reason}", file=sys.stderr)
+        else:
+            if args.reconcile or recovery(record)["task"] in ("draft", "reapprove"):
+                show_recovery(args, record)
         parts = [p for p in record.state.get("components", []) if not p["excluded"]]
         done = sum(p["status"] == "complete" for p in parts)
         final = record.state.get("final", {}).get("status", "pending")
         show_answer(f"Saved {record.name!r}. {done}/{len(parts)} components complete. "
-                    f"Integration review: {final}.\nReport: {record.report}")
+                    f"Integration review: {final}.")
+        show_verification(record)
+        show_answer(f"Report: {record.report}")
+
+
+def show_recovery(args, record, paused=None, *, prefix=""):
+    decision = recovery(record, paused)
+    if decision["task"] == "none":
+        return
+    print(f"{prefix}{decision['label']}: {decision['reason']} "
+          f"Use {resume_hint(args, 'NAME' + decision['flags'])}", file=sys.stderr)
+    if decision.get("retry"):
+        print(f"Retry saved diagnostics after increasing the budget: {resume_hint(args, 'NAME')}", file=sys.stderr)
+
+
+def show_verification(record):
+    rows = checks.rows(record)
+    show_answer("Verification: " + ("; ".join(f"{row['name']} — {row['label']}" for row in rows)
+                                    or "No checks configured"))

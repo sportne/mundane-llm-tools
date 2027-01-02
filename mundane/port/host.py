@@ -145,6 +145,7 @@ class LocalHost:
         return {"workspace": str(self.access.workspace), "windows": os.name == "nt",
                 "readable": self.access.relative_roots(self.access.readable),
                 "writable": self.access.relative_roots(self.access.writable),
+                "grant_misses": self.access.grant_misses(),
                 "write_approval": self.access.write_approval,
                 "commands": {name: execution.fields(cmd) for name, cmd in self.commands.items()},
                 "baseline": list(self.baseline)}

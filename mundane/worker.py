@@ -9,11 +9,12 @@ is valid. Closing the pipe discards any pending proposal.
 import json
 import os
 import sys
+from contextlib import ExitStack
 from pathlib import Path
 
 from .access import Access, directory, roots
 from .tools import ARGUMENTS, tool_error
-from .workspace import WorkspaceError, prepare
+from .workspace import WorkspaceError, open_local_review, prepare
 
 
 def receive():
@@ -50,19 +51,32 @@ def workspace_access(request):
                   approve=approve if request["interactive"] else None)
 
 
-def setup(request, access, chat_commands, merge_commands):
-    workspace = prepare(access, request["base"], request["head"], merge_base=request.get("merge_base", False))
+def setup(request, access, chat_commands, merge_commands, stack):
+    if "local_mode" in request:
+        if request["base"] is not None or request["head"] is not None or request.get("merge_base"):
+            raise ValueError("Local review cannot also specify commit revisions.")
+        workspace = stack.enter_context(open_local_review(access, request["local_mode"]))
+    else:
+        workspace = prepare(access, request["base"], request["head"], merge_base=request.get("merge_base", False))
     send(ready={"workspace": str(access.workspace), "windows": os.name == "nt",
                 "python": sys.version_info[:3],
                 "readable": access.relative_roots(access.readable),
                 "writable": access.relative_roots(access.writable),
+                "grant_misses": access.grant_misses(),
                 "chat_commands": chat_commands, "merge_commands": merge_commands,
                 "tools": list(workspace.tools), "guidance": workspace.guidance,
-                "base": workspace.base, "head": workspace.head, "changed": workspace.changed})
+                "base": workspace.base, "head": workspace.head, "changed": workspace.changed,
+                **({"local_mode": workspace.local_mode, "snapshot_base": workspace.snapshot_base}
+                   if workspace.local_mode else {})})
     return workspace
 
 
 def serve(request):
+    with ExitStack() as stack:
+        serve_workspace(request, stack)
+
+
+def serve_workspace(request, stack):
     try:
         if request.get("mode") == "port":
             from .port.host import LocalHost
@@ -84,7 +98,8 @@ def serve(request):
         merger = None
         chat_commands = {}
         merge_commands = {}
-        if request["base"] is not None and ("chat_commands" in request or "merge_commands" in request):
+        if ((request["base"] is not None or "local_mode" in request)
+                and ("chat_commands" in request or "merge_commands" in request)):
             raise ValueError("Project commands are unavailable in review.")
         if "chat_commands" in request:
             from . import execution
@@ -98,7 +113,7 @@ def serve(request):
             merge_commands = merger.commands
             if any(command["writes"] for command in merge_commands.values()):
                 raise ValueError("Merge checks cannot declare source rewrites.")
-        workspace = setup(request, access, chat_commands, merge_commands)
+        workspace = setup(request, access, chat_commands, merge_commands, stack)
     except (OSError, RuntimeError, ValueError, TypeError, KeyError) as error:
         send(error=str(error))
         return

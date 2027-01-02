@@ -3,15 +3,17 @@ import { activityItem, element, format, reportActions, sceneRotation } from "./f
 import { guardAction, guardActions, jobPage } from "./live.js";
 
 const $ = selector => document.querySelector(selector);
-// Compare asks Python for the committed changes, Review requests model feedback, and
-// Evidence loads a patch or cited source. These actions share a comparison ID once the
-// commits are pinned.
+// Compare pins evidence, Review requests model feedback, and Evidence loads a patch
+// or cited source. All three actions share a comparison ID.
 const mode = $("#compareMode");
-const comparisonName = value => value === "merge-base" ? "Common ancestor" : "Branch tips";
+const local = value => value === "staged" || value === "uncommitted";
+const targetName = value => value === "staged" ? "Index" : "Working tree";
+const comparisonName = value => ({"merge-base": "Common ancestor", direct: "Branch tips",
+  staged: "Staged changes (HEAD → index)", uncommitted: "Working-tree changes (HEAD → tracked working files)"})[value];
 let current, action, request, rendered, lastResult;
 const refs = () => [$("#base").value.trim(), $("#head").value.trim()];
 guardActions($(".reviewBar"), () => [current?.id]);
-guardActions($("#compare"), () => [...refs(), mode.value]);
+guardActions($("#compare"), () => [mode.value, ...(local(mode.value) ? [] : refs())]);
 
 const patch = $("#changes .patch");
 const report = $("#report");
@@ -71,8 +73,10 @@ function narrative(node, text, linked) {
 // Use the comparison stored with the report when exporting. The reader may already have
 // entered new branch names or selected a different mode.
 export function reviewText({mode, base, head, report}) {
-  return "# Commit review\n\nComparison: " + comparisonName(mode) +
-    "\nBase: " + base + "\nHead: " + head + "\n\n" + report + "\n";
+  const title = local(mode) ? "Local changes review" : "Commit review";
+  const sides = local(mode) ? "\nHEAD: " + base + "\nCaptured " + targetName(mode).toLowerCase() + ": " + head :
+    "\nBase: " + base + "\nHead: " + head;
+  return "# " + title + "\n\nComparison: " + comparisonName(mode) + sides + "\n\n" + report + "\n";
 }
 
 function overview(demo, reviewing) {
@@ -81,8 +85,8 @@ function overview(demo, reviewing) {
   if (!current?.report) {
     intro.append(art);
     if (!current) {
-      intro.append(element("h3", "Choose two commits"),
-        element("p", "Compare local branches, tags or commit IDs. Only committed files are reviewed. Your chat stays separate."));
+      intro.append(element("h3", "Choose a comparison"),
+        element("p", "Compare two commits, staged changes or tracked working files. Your chat stays separate."));
       if (demo) intro.append(element("p", "Try release → HEAD to review a stock regression. Choose Branch tips to see the release notes too. Model replies are scripted."));
     } else if (!current.files.length) intro.append(element("h3", "No changes in the permitted scope."));
     else if (reviewing) intro.append(element("h3", "Review in progress"),
@@ -187,9 +191,10 @@ function comments() {
 
 function displayPatch(path, text) {
   selected = path;
-  $("#patchName").textContent = path;
-  const base = current.mode === "merge-base" ? "Base (common ancestor)" : "Base";
-  renderPatch(patch, text, [base, "Head"], () => {
+  const isLocal = local(current.mode);
+  $("#patchName").textContent = isLocal ? comparisonName(current.mode) + " · " + path : path;
+  const base = isLocal ? "HEAD" : current.mode === "merge-base" ? "Base (common ancestor)" : "Base";
+  renderPatch(patch, text, [base, isLocal ? targetName(current.mode) : "Head"], () => {
     // Keep Git headers available without pushing the first change below the fold.
     const first = patch.querySelector(".hunk");
     if (first && patch.querySelector(".line") && !first.textContent.startsWith("@@")) {
@@ -290,7 +295,8 @@ function evidence(item) {
   if (jump(index)) return;
   // Unchanged files and lines outside a bounded patch are source evidence.
   const pre = $("#source pre");
-  $("#sourceName").textContent = "Read-only source · " + label(item);
+  const sourceLabel = local(current.mode) ? comparisonName(current.mode) + " · " : "";
+  $("#sourceName").textContent = sourceLabel + "Read-only source · " + label(item);
   pre.replaceChildren();
   for (const line of item.text.split("\n")) {
     pre.append(element("div", line || " ", line.startsWith(item.line + ":") ? "focusLine" : ""));
@@ -322,11 +328,14 @@ function matchPair() {
   const pair = refs();
   const stale = current && (current.mode !== mode.value || current.refs.some((v, i) => v !== pair[i]) ||
     !$("#compareError").hidden);
-  $("#compareHelp").textContent = mode.value === "merge-base" ?
-    "Show changes on Head since it diverged from Base." :
-    "Compare both commits directly, including changes unique to Base.";
+  const isLocal = local(mode.value);
+  $("#base").parentElement.hidden = $("#head").parentElement.hidden = isLocal;
+  $("#compareHelp").textContent = isLocal ? comparisonName(mode.value) + ". Untracked files are excluded." :
+    mode.value === "merge-base" ? "Show changes on Head since it diverged from Base." :
+      "Compare both commits directly, including changes unique to Base.";
   $("#previousReview").hidden = !stale;
-  $("#compare").disabled = locked || !pair.every(Boolean);
+  $("#compare").textContent = isLocal ? "Compare changes" : "Compare commits";
+  $("#compare").disabled = locked || (!isLocal && !pair.every(Boolean));
   $("#runReview").disabled = locked || !current?.files.length || stale;
   $("#runReview").textContent = current?.report ? "Run again" : "Run review";
 }
@@ -334,8 +343,10 @@ function matchPair() {
 function newComparison(demo) {
   selected = undefined;
   comparisonError();
-  $("#base").value = current?.refs[0] || (demo ? "release" : "");
-  $("#head").value = current?.refs[1] || "HEAD";
+  if (!local(current?.mode)) {
+    $("#base").value = current?.refs[0] || (demo ? "release" : "");
+    $("#head").value = current?.refs[1] || "HEAD";
+  }
   mode.value = current?.mode || "merge-base";
   $("#overviewTab").hidden = $("#changesTab").hidden = !current?.files.length;
   if (!current) return;
@@ -344,7 +355,8 @@ function newComparison(demo) {
   [current.base, current.head].forEach((sha, i) => {
     if (i) pair.append("→");
     const ancestor = !i && current.mode === "merge-base";
-    const chip = element("code", (ancestor ? "" : current.refs[i] + " · ") + sha.slice(0, 10));
+    const side = local(current.mode) ? (i ? targetName(current.mode) : "HEAD") : current.refs[i];
+    const chip = element("code", (ancestor ? "" : side + " · ") + sha.slice(0, 10));
     chip.title = ancestor ? "Common ancestor of " + current.refs.join(" and ") + " · " + sha : sha;
     pair.append(chip);
   });
@@ -388,7 +400,7 @@ export function reviewPage(data, dispatch, submit, read) {
     $("#compare").onclick = () => {
       comparing = true;
       const [base, head] = refs();
-      action("compare", {base, head, mode: mode.value});
+      action("compare", local(mode.value) ? {mode: mode.value} : {base, head, mode: mode.value});
     };
     $("#runReview").onclick = () => action("review", {comparison: current.id});
     $("#base").oninput = $("#head").oninput = mode.onchange = () => { comparisonError(); matchPair(); };

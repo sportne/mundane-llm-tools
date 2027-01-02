@@ -243,8 +243,8 @@ control characters. Preview formatting never changes the bytes written.
 ### Review
 
 Run one noninteractive conversation with a predefined review prompt and a
-read-only set of tools. Resolve both commit IDs before contacting the model.
-Terminal review compares the two supplied snapshots directly, as in
+read-only set of tools. Pin the comparison before contacting the model.
+Two-commit terminal review compares the two supplied snapshots directly, as in
 `git diff <base> <head>`. Never check out either commit or mix uncommitted
 changes into the evidence.
 Use Git's [attribute source](https://git-scm.com/docs/git)
@@ -257,6 +257,27 @@ Give the model the resolved IDs and access to the permitted diff, history,
 and file reads and searches at those revisions. Exclude working-tree tools from
 review. Let the model choose which surrounding code to inspect. Large diffs
 must be available in smaller pieces by file or range.
+
+`review --staged` compares HEAD with the index. `review --uncommitted`
+compares HEAD with the net tracked working changes, including staged
+additions, intent-to-add files present on disk, and tracked deletions.
+Missing sparse-checkout files use their index versions. Neither mode
+includes untracked files, changes the checkout or index, or offers history
+tools. Both use permitted HEAD `AGENTS.md` and HEAD attributes, and keep
+changed paths, patch, source, search and citations on the same captured
+versions. `base` is committed HEAD and `head` is the captured target.
+Require an initial commit and an index without unresolved conflicts. If a
+capture changes while being taken, stop and ask the user to retry. The
+browser also checks snapshot identity when reopening local evidence.
+
+Working-tree capture uses built-in Git conversion, not external drivers
+or checkout-local attribute overrides. If HEAD assigns a named filter to
+a permitted tracked path, or the index contains an in-scope gitlink, stop
+and suggest staged review. Per pass, capture allows up to 16 MiB per
+regular file, 1 GiB of file data scanned, and 256 MiB of raw data copied
+into temporary storage for conversion. If a limit is exceeded, stop and
+suggest narrowing scope or using staged review. Staged review uses recorded
+blobs and gitlinks as-is.
 
 The review prompt asks for regressions introduced by the change. Follow
 changed behavior into callers, dependencies, and tests where relevant.
@@ -505,7 +526,7 @@ Names are display labels and never determine filesystem paths.
 
 | File | Contents |
 | --- | --- |
-| `metadata.json` | Version, ID, name, times, turn count, workspace, read scope, retention, active context file, committed history boundary, saved agent index when present and any unanswered prompt |
+| `metadata.json` | Version, ID, name, times, turn count, workspace, read scope, retention, active context file, committed history boundary, saved agent index when present, recent browser operation receipts and any unanswered prompt |
 | `context.json` or `context-2.json` | Working context with summaries and recent messages |
 | `history.jsonl` | Original recorded exchanges, including evidence removed by compaction |
 | `agent-<id>-<slot>.json` | Private agent checkpoint selected by the parent metadata. Slots alternate between 0 and 1. New writes pair each checkpoint with a matching generation in the index. |
@@ -526,6 +547,16 @@ send and clear it when committing a reply.
 If recording a completed turn fails, allow a manual save before the next
 turn to commit both context and history exactly once. Exclude cancelled
 and unfinished turns from recorded history.
+
+In browser Chat keep up to 128 recent file and command receipts in
+session metadata. Keep a timestamp, turn association, operation name or
+permitted path, outcome and turn status. Never copy a diff, command output
+or private agent report into the receipts. Checkpoint receipts as they
+arrive when autosave is enabled, including during the first turn. An
+interrupted first turn can have a pending question and an empty context.
+Leave unsaved chats in memory when history is off. Display historical
+results separately from live evidence. Loading a receipt must never run
+a command, send a request, or apply a change.
 
 If publication cannot be verified, block further turns, compaction and
 agent closure until a save retry or reload resolves the uncertainty.

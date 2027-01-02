@@ -5,7 +5,7 @@ from secrets import token_hex
 from time import monotonic
 
 from . import interaction
-from .access import AgentSettings
+from .access import PROFILES, AgentSettings, agent_role_error
 from .agent_context import background, validate_context
 from .agent_runner import Job, make_route, readers, run_one, validate_route, validate_scope
 from .agent_scheduler import INTERRUPTED, SKIPPED, run_batch
@@ -17,7 +17,6 @@ from .tools import ARGUMENTS, Tool, primary_schemas
 from .tools.filesystem import READER_FIELDS
 
 
-PROFILES = ("opinion", "explorer")
 SUCCESS_STATUSES = ("completed", "limited")
 MAX_GROUP = 4
 MAX_ASSIGNMENTS = 8
@@ -36,6 +35,10 @@ class Spawn:
     reasoning_effort: str = ""
     context: str = "none"
     context_turns: int = 0
+
+
+class PresetSpawn(Spawn):
+    """A resolved named recipient, even when its display name equals its profile."""
 
 
 @dataclass
@@ -186,18 +189,15 @@ def direct_requests(targets, task):
 
 
 def validate_profiles(requests):
-    simple = [r.profile for r in requests if isinstance(r, Spawn) and r.name == r.profile]
+    simple = [r.profile for r in requests if isinstance(r, Spawn) and not isinstance(r, PresetSpawn)
+              and r.name == r.profile]
     if len(set(simple)) != len(simple):
         raise ValueError("Select each profile only once or name your agents.")
 
 
 def validate_role(role):
-    if role.profile not in PROFILES:
-        raise ValueError("Choose profile opinion or explorer.")
-    if not role.name.strip() or not role.name.isprintable() or len(role.name) > 48:
-        raise ValueError("Use a printable agent name of 1 to 48 characters.")
-    if len(role.instructions.encode()) > 8192:
-        raise ValueError("Shorten the agent instructions to 8 KiB.")
+    if error := agent_role_error(role.name, role.profile, role.instructions):
+        raise ValueError(error[1])
 
 
 class Roster:
@@ -268,8 +268,12 @@ class Roster:
         else:
             self.entries.clear()
 
-    def clean(self, value):
-        return printable(redact(value, self.secrets))
+    def clean(self, value, *, session=False):
+        return printable(redact(value, self.secrets, session=session))
+
+    def visible_personalities(self):
+        # A masked key would no longer address the configured personality.
+        return tuple(p for p in self.settings.personalities if self.clean(p.key) == p.key)
 
     def line(self, key, entry, available=None, client=None):
         status = "saved" if entry.saved else "in memory"

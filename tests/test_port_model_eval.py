@@ -293,12 +293,48 @@ class PortModelEvaluation(PortCase):
         repair = [*RESUME, "--repair", "-"]
         rejected = self.invoke(repair, "x" * 180000 + "\n.\n", [], code=1)
         self.assertEqual(rejected, [])
+        self.assertTrue(self.state()["repair"]["context_rejected"])
+        # Explicit retry is still possible; the unchanged budget rejects without a request.
+        self.assertEqual(self.invoke(RESUME, "", [], code=1), [])
+        self.assertTrue(self.state()["repair"]["context_rejected"])
         self.assertEqual(self.target.read_text(), "first")
         retry = self.invoke(repair, "Short diagnostic\n.\n", [
             save("dst/a", "fixed", old_text="first"), done("fixed"), passed("checked")])
         self.assertIn("Short diagnostic", retry[0]["messages"][1]["content"])
         self.assertEqual(self.target.read_text(), "fixed")
         self.assertNotIn("repair", self.state())
+
+    def test_retry_rejected_diagnostics_after_increasing_context(self):
+        self.invoke(NEW, APPROVE, [plan(component("a")), save("dst/a", "first"),
+                                   done("saved"), passed("checked"), passed("integrated")])
+        diagnostic = "Start diagnostic " + "x" * 180000 + " end diagnostic"
+        self.assertEqual(self.invoke([*RESUME, "--repair", "-"], diagnostic + "\n.\n", [], code=1), [])
+        before = self.state()
+        self.assertTrue(before["repair"]["context_rejected"])
+        retry = self.invoke([*RESUME, "--context-window", "400000"], "", [
+            save("dst/a", "fixed", old_text="first"), done("fixed"), passed("checked")])
+        self.assertIn(diagnostic, retry[0]["messages"][1]["content"])
+        after = self.state()
+        self.assertNotIn("repair", after)
+        self.assertEqual(after["approved"], before["approved"])
+        self.assertEqual(self.target.read_text(), "fixed")
+
+    def test_replacing_diagnostics_does_not_apply_a_confirmed_replacement_twice(self):
+        self.invoke(NEW, APPROVE, [plan(component("a")), save("dst/a", "first last"),
+                                   done("saved"), passed("checked"), passed("integrated")])
+        repair = [*RESUME, "--repair", "-"]
+        change = save("dst/a", "first plus", old_text="first")
+        other = save("dst/a", "last plus", old_text="last")
+        self.invoke(repair, "Full diagnostic\n.\n", [
+            change, other, {"status": 413}, {"text": "Saved edits."}, {"status": 413}], code=1)
+        interrupted = self.state()
+        self.assertTrue(interrupted["repair"]["context_rejected"])
+        self.invoke(repair, "Short\n.\n", [change, done("fixed"), passed("checked")])
+        self.assertEqual(self.target.read_text(), "first plus last plus")
+        self.assertEqual(self.state()["revision"], interrupted["revision"])
+        self.assertNotIn("repair_edits", self.state())
+        self.invoke(repair, "New request\n.\n", [change, done("fixed"), passed("checked")])
+        self.assertEqual(self.target.read_text(), "first plus plus last plus")
 
     def test_shorter_diagnostics_preserve_interrupted_repair_and_review_stage(self):
         self.invoke(NEW, APPROVE, [plan(component("a")), save("dst/a", "first"),
@@ -318,5 +354,8 @@ class PortModelEvaluation(PortCase):
         self.assertNotIn("Full diagnostic", review["messages"][1]["content"])
         self.assertEqual(self.target.read_text(), "fixed")
         self.assertEqual(self.state()["revision"], interrupted["revision"])
+        self.assertEqual(self.state()["components"], interrupted["components"])
+        self.assertEqual(self.state()["write_policy"], interrupted["write_policy"])
+        self.assertEqual(self.state().get("command_approvals"), interrupted.get("command_approvals"))
         self.assertEqual(self.state()["current"], interrupted["repair"]["prior"])
         self.assertNotIn("repair", self.state())

@@ -112,6 +112,21 @@ class GitFixture(unittest.TestCase):
 
 
 class GitTests(GitFixture):
+    @unittest.skipUnless(os.name == "nt", "Windows uses a separate index probe")
+    def test_tracked_file_skips_untracked_scan_only_while_regular(self):
+        tree = WorkingTree(self.access)
+        name = "src/file.txt"
+        with patch.object(tree, "_invoke", wraps=tree._invoke) as invoke:
+            self.assertEqual(list(tree.working_files([name])), [name])
+            self.assertEqual(invoke.call_count, 1)
+            self.assertIn("--cached", invoke.call_args.args[0])
+        path = self.root / name
+        path.unlink()
+        path.mkdir()
+        (path / "new.txt").write_text("new")
+        self.assertEqual(list(tree.working_files([name])), [name + "/new.txt"])
+        self.assertEqual(list(tree.working_files([name + "/new.txt"])), [name + "/new.txt"])
+
     def test_ownership_hint_keeps_diagnostics_private_and_direct_reads_available(self):
         tools = chat_tools(self.access)
         failure = subprocess.CompletedProcess([], 128, stderr=b"fatal: detected dubious ownership in repository "

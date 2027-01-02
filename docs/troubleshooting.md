@@ -20,7 +20,13 @@ than starting the process implicitly. Other configured checks still run.
 The model probe may incur charges. Separate
 worker and service checks need no model. Workspace checks accept
 `--workspace PATH`, read the configured grants and inspect available
-tools without trying an edit. A write grant alone cannot guarantee that
+tools without trying an edit. A connected workspace and a ready model do
+not imply file access. Check the effective read and write roots separately.
+A grant that misses the workspace names the setting, resolved directory and
+active workspace; it does not widen the grant. An intentionally empty grant
+still allows model-only chat. If only some grants apply, their tools remain
+available for those paths. Use `/tools` or the browser **Tools** panel to
+see unavailable tools and why. A write grant alone cannot guarantee that
 the operating system will allow a particular change. A reachable service
 may allow anonymous requests. For example, a public Bitbucket project
 listing cannot verify a token.

@@ -106,6 +106,37 @@ class SessionTests(unittest.TestCase):
         self.session.history.begin(question, self.session.turns + 1)
         self.session.completed(question, answer, self.messages)
 
+    def test_keep_interrupted_browser_turn_without_requesting_a_name(self):
+        self.session.track_work = True
+        self.session.sent("Change file", 1000)
+        self.session.record_work("saved", "stock.py", 1001, self.messages)
+        self.session.finish_work("failed")
+        self.session.publish_work()
+        name = self.session.info.name
+        self.session.reset()
+        self.session = self.open()
+        self.session.load(self.client, name)
+        commands.run("/save", self.client, self.messages, {}, self.session)
+        self.client.complete.assert_not_called()
+        saved = metadata(self.session.root / self.session.info.id)
+        self.assertTrue(saved.kept)
+        self.assertEqual(saved.pending, "Change file")
+        self.assertEqual(saved.work[0]["name"], "stock.py")
+        self.assertEqual(saved.turns, 0)
+
+    def test_interrupted_prompt_adopts_all_published_fields(self):
+        self.turn()
+
+        def interrupted(directory, info):
+            publish(directory, info)
+            raise KeyboardInterrupt
+
+        with patch.object(session_store, "publish", interrupted), self.assertRaises(KeyboardInterrupt):
+            self.session.sent("New request", 1000, image_count=2)
+        self.session.save(self.messages)
+        saved = metadata(self.session.root / self.session.info.id)
+        self.assertEqual((saved.pending, saved.pending_at, saved.pending_images), ("New request", 1000, 2))
+
     def test_competing_writer_and_failed_switch(self):
         self.turn()
         name = self.session.info.name

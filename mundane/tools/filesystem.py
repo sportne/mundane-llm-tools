@@ -244,11 +244,20 @@ class SearchText(TreeTool):
 
 
 class ChatSearchText(SearchText):
-    description = ("Find literal text in non-ignored UTF-8 files up to 4 MB. Default view='lines' "
+    description = ("Find literal text in non-ignored UTF-8 files up to 4 MB. Scope path to a known file or "
+                   "folder to avoid scanning the entire workspace. Default view='lines' "
                    "shows matches with 0-5 context lines on each side. For broad searches use "
                    "view='files' for counts and sample line numbers (context=0). "
                    "Start at match 1 or matching file 1.")
     input_model = ChatSearch
+
+    def schema(self):
+        schema = super().schema()
+        fields = schema["function"]["parameters"]["properties"]
+        fields["context"].update(minimum=0, maximum=5)
+        fields["start"].update(minimum=1)
+        fields["view"].update(enum=["lines", "files"])
+        return schema
 
     def execute(self, access, args):
         if args.view == "files":
@@ -391,14 +400,44 @@ def chat_definitions(git=None):
             Status(git), WorkingDiff(git), EditFile(), WriteFile()]
 
 
+def can_edit(access):
+    """An exact replacement must be able to read and write the same file."""
+    return any(within(read, write) or within(write, read)
+               for read in access.readable if access.relative_roots((read,))
+               for write in access.writable if access.relative_roots((write,)))
+
+
 def chat_tools(access):
-    git = WorkingTree(access) if in_git(access) and access.relative_roots(access.readable) else None
+    allow_reads = bool(access.relative_roots(access.readable))
+    git = WorkingTree(access) if allow_reads and in_git(access) else None
     allow_writes = writes_enabled(access) and bool(access.relative_roots(access.writable))
     tools = []
     for tool in chat_definitions(git):
+        if not tool.writes and not allow_reads:
+            continue
         if isinstance(tool, (Status, WorkingDiff)) and not git:
             continue
         if tool.writes and not allow_writes:
             continue
+        if isinstance(tool, EditFile) and not can_edit(access):
+            continue
         tools.append(tool)
     return tool_map(tools)
+
+
+def unavailable_tools(access, tools):
+    """Explain missing registrations without probing the controller's filesystem."""
+    def reason(tool):
+        key = "writable_dirs" if tool.writes else "readable_dirs"
+        roots = access.writable if tool.writes else access.readable
+        if not access.relative_roots(roots):
+            return " ".join(access.grant_notes(key)) or f"No applicable access.{key} grants."
+        if not tool.writes:
+            return "Git tools require a readable checkout."
+        if access.write_approval == "disabled":
+            return "access.write_approval disables file editing tools."
+        if isinstance(tool, EditFile) and not can_edit(access):
+            return "Editing requires overlapping access.readable_dirs and access.writable_dirs."
+        return "File edits need an interactive approval interface."
+
+    return {tool.name: reason(tool) for tool in chat_definitions() if tool.name not in tools}

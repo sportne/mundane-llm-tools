@@ -18,7 +18,7 @@ from .agents import failed_positions
 from .client import Client, doctor
 from .config import add_agent_option, add_worker_option, credential_values, diagnostic_text, load, warn_permissions
 from .context import history_budget
-from .workspace import WorkspaceError, prepare
+from .workspace import WorkspaceError, open_local_review, prepare
 from .diagnostics import Diagnostics, open_trace
 from .sessions import Session
 from .models import show_models
@@ -35,9 +35,15 @@ from .tools import primary_schemas
 def parse_args(argv):
     parser = argparse.ArgumentParser(prog="python -m mundane")
     commands = parser.add_subparsers(dest="command", required=True)
-    review = commands.add_parser("review", help="Review two Git commits")
-    review.add_argument("base")
-    review.add_argument("head")
+    review = commands.add_parser("review", help="Review two Git commits or uncommitted changes",
+                                 usage="%(prog)s (BASE HEAD | --staged | --uncommitted) [options]")
+    review.add_argument("base", nargs="?", metavar="BASE")
+    review.add_argument("head", nargs="?", metavar="HEAD")
+    comparison = review.add_mutually_exclusive_group()
+    comparison.add_argument("--staged", dest="local_mode", action="store_const", const="staged",
+                            help="Compare HEAD with the index")
+    comparison.add_argument("--uncommitted", dest="local_mode", action="store_const", const="uncommitted",
+                            help="Compare HEAD with tracked working files (excludes untracked files)")
     doctor = commands.add_parser("doctor", help="Check the model, workspace or chat services",
                                  description="By default, check model connectivity and tool calling.",
                                  epilog="Timeout options apply to model and worker checks. --retries applies only "
@@ -89,6 +95,11 @@ def parse_args(argv):
         command.add_argument("--timeout-seconds", type=int, help="Response inactivity timeout (default: 180)")
         command.add_argument("--retries", type=int, help="Transient retries, 0-5 (default: 2)")
     args = parser.parse_args(argv)
+    if args.command == "review":
+        if args.local_mode and (args.base is not None or args.head is not None):
+            review.error("Do not supply BASE or HEAD with --staged or --uncommitted.")
+        if not args.local_mode and (args.base is None or args.head is None):
+            review.error("Supply BASE and HEAD, --staged, or --uncommitted.")
     if args.command == "doctor" and args.workspace is not None and not (args.worker or args.all):
         doctor.error("--workspace requires --worker or --all")
     return args
@@ -327,9 +338,10 @@ def main(argv=None):
                 else:
                     print(doctor(client))
                 return 0
+            local_mode = getattr(args, "local_mode", None)
             if args.command == "review":
                 stack.enter_context(diagnostics.timed("action", "review"))
-                progress("Checking committed changes...")
+                progress("Capturing local changes..." if local_mode else "Checking committed changes...")
             base, head = getattr(args, "base", None), getattr(args, "head", None)
             # The local configuration also controls agents for worker workspaces.
             agents = access.agents
@@ -337,9 +349,12 @@ def main(argv=None):
                 diagnostics.secrets.extend(credential_values(access.credentials))
             if args.worker:
                 from .remote_worker import connect
-                workspace = stack.enter_context(connect(access, model, base, head, chat=args.command == "chat"))
+                workspace = stack.enter_context(connect(access, model, base, head, chat=args.command == "chat",
+                                                        local_mode=local_mode))
                 warn_permissions(workspace.access, remote=access, read_only=args.command == "review")
                 access = workspace.access
+            elif local_mode:
+                workspace = stack.enter_context(open_local_review(access, local_mode))
             else:
                 workspace = prepare(access, base, head)
             if args.command == "chat":

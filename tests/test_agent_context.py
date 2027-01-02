@@ -120,6 +120,29 @@ class RouteTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "endpoint"):
             validate_route(route, self.client, self.workspace, "opinion")
 
+    def test_personality_fields_report_the_offending_config_key(self):
+        role = dict(name="Tomás", profile="opinion", instructions="")
+        for table, key in (
+            ([], "personalities"),
+            ({"bad key": role}, "personalities.bad key"),
+            ({"qa": []}, "personalities.qa"),
+            ({"qa": dict(role, profile="writer")}, "personalities.qa.profile"),
+            ({"qa": dict(role, name="\n")}, "personalities.qa.name"),
+            ({"qa": dict(role, instructions=False)}, "personalities.qa.instructions"),
+            ({"qa": dict(role, instructions="é" * 4097)}, "personalities.qa.instructions"),
+            ({"qa": dict(role, tools=[])}, "personalities.qa.tools"),
+            ({"qa": dict(name="Tomás", profile="opinion")}, "personalities.qa.instructions"),
+        ):
+            with self.subTest(key=key), self.assertRaises(ValueError) as error:
+                agent_settings({"personalities": table})
+            self.assertIn("agents." + key, str(error.exception))
+        settings = agent_settings({"personalities": {"QA": role}})
+        self.assertFalse(settings.enabled)
+        self.assertFalse(agent_settings({}).personalities)
+        self.assertEqual(settings.personality("QA").instructions, "")
+        with self.assertRaises(ValueError):
+            settings.personality("qa")
+
     def test_revalidate_scope_translator_and_shape(self):
         self.client.model = replace(self.model, translator=replace(self.model, name="router"))
         route = make_route(self.client, self.workspace, "explorer")

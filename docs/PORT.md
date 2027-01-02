@@ -216,6 +216,11 @@ Read the generated `report.md` for component status, decisions, blockers,
 review findings, repairs and verification results. Keep annotations
 elsewhere because Mundane regenerates the report. A completed integration
 review does not guarantee every component was converted or every test ran.
+The CLI, dashboard and report show **Verification** separately. **No checks
+configured** means there are no live verification commands. A baseline-only
+result applies before edits, a stale result no longer applies, and a current
+result can pass or fail. An unknown outcome is not a pass. Historical results
+remain in the report even when the corresponding command is removed.
 
 ## Pause, repair and resume
 
@@ -234,13 +239,15 @@ Use `--setup` to inspect the checkpoint.
 
 | Situation | How to continue |
 | --- | --- |
-| Saved work, including a repair with saved diagnostics | Plain resume continues from the checkpoint and can run immediately with saved approvals. |
+| Saved work, including an ordinary saved repair | Plain resume continues from the checkpoint and can run immediately with saved approvals. |
+| Saved diagnostics rejected by the context budget | Choose **Replace diagnostics**, then submit a shorter log. In the CLI use `--resume NAME --repair -` or `--resume NAME --repair LOG`. After increasing the budget, **Retry saved diagnostics** (plain `--resume NAME`) keeps the original input. |
 | Planning only | Repeat `--dry-run` to keep execution disabled. |
 | Interrupted approval change | Repeat `--reapprove` if the new approvals were not saved. |
 | Unsaved instructions or diagnostics | Repeat `--instruct "your instruction"`, `--repair LOG` or `--repair -` and supply the input again. |
 | Blocked component | Resolve unmet dependencies. Use `--reapprove` to choose mode and write policy again and retry blocked work. Execution can continue immediately with prior command approvals. |
+| Unresolved integration review | Use `--reapprove` to revisit approvals and start a fresh integration review. Reopen unresolved or closed components first if they need changes. |
 | Unresolved component | Plain resume skips it. Use `--instruct "Retry after fixing the dependency"` with an appropriate instruction. Select its ID, affected blocked dependents and any shared-file owners you need to reopen. Resume again to continue. |
-| Uncertain command outcome | Check for running processes and inspect their effects before acknowledging the prompt. For unattended work use `--reapprove` to get the prompt. Mundane does not replay the uncertain command automatically. |
+| Uncertain command outcome | Check for running processes and inspect their effects before acknowledging the prompt. Use `--resume NAME --reconcile` or **Reconcile command** to acknowledge without changing approvals, replaying the command or continuing conversion. |
 | External build failure | Use `--repair replacement/build.log` for a readable workspace-relative log with no links, or `--repair -` to paste diagnostics. Finish pasted text with a single dot on a line. |
 
 **Interrupted file save.** If the file matches neither the original nor the
@@ -252,7 +259,13 @@ Restore either version and resume, or explicitly accept
 a manual repair. Only the proposed version counts as a verified save.
 Accepting a manual repair replaces the saved original and discards the
 proposal. To keep both copies, pause and back up the checkpoint first.
-For unattended runs, use `--resume NAME --reapprove` to get the prompt.
+Use `--resume NAME --reconcile` or **Reconcile save** to handle the interrupted save without running the migration.
+
+**Repeated edits during repair.** Port remembers confirmed replacements for
+each file during the active repair. If the model repeats an identical edit
+after a retry, Port skips it and asks the model to read the file again.
+An observed external change clears that file's record. A new repair starts
+with an empty record.
 
 **Reopening work.** On an approved plan, `--instruct` assesses the change
 and lists eligible IDs. Enter the IDs to reopen, separated by spaces.
@@ -273,8 +286,10 @@ no targets. Files shared with closed components stay protected. Fix
 unplanned files manually. Resume again afterward to continue
 conversion. Finish an interrupted repair before giving new instructions.
 If diagnostics exceed the context window, repeat `--repair` with a shorter
-excerpt. Mundane retains the stage, attempts and confirmed edits. For an
-older stalled record, resume once to register the context error.
+excerpt. Opening **Replace diagnostics** only focuses the draft; the
+migration stays paused until you submit. Mundane retains the stage, attempts,
+approvals and confirmed edits. For an older stalled record without a recorded
+context rejection, resume once to register the error.
 
 Remove sensitive information before submitting logs. Mundane masks
 configured secrets and common authentication headers in new diagnostics

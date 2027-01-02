@@ -9,7 +9,8 @@ from ..diagnostics import redact
 from ..review import review
 from ..tools import source_lines
 from ..tools.git import revision_error
-from ..workspace import prepare
+from ..tools.snapshot import LOCAL_MODES, RETRY
+from ..workspace import open_local_review, prepare
 from .operations import ERRORS
 
 
@@ -22,6 +23,8 @@ def valid_request(data):
     action = data["action"]
     fields = {"action", "revision"}
     if action == "compare":
+        if data.get("mode") in LOCAL_MODES:
+            return data.keys() == fields | {"mode"}
         if "mode" in data:
             if data["mode"] not in ("merge-base", "direct"):
                 return False
@@ -47,14 +50,17 @@ def comparison(workspace, refs, mode, sequence):
         status, tab, path = line.partition("\t")
         if tab:
             files.append(dict(status=status, path=path))
-    return dict(id=sequence, refs=refs, mode=mode, base=workspace.base, head=workspace.head, files=files,
-                partial="[More available:" in workspace.changed, references=[], findings=[], report=None)
+    result = dict(id=sequence, refs=refs, mode=mode, base=workspace.base, head=workspace.head, files=files,
+                  partial="[More available:" in workspace.changed, references=[], findings=[], report=None)
+    if mode in LOCAL_MODES:
+        result["snapshot_base"] = workspace.snapshot_base
+    return result
 
 
 def retain_review(chat, current):
     """Carry findings forward only when the resolved commits and comparison mode match."""
     previous = chat.comparison
-    if previous and all(previous[key] == current[key] for key in ("base", "head", "mode")):
+    if previous and all(previous.get(key) == current.get(key) for key in ("base", "head", "mode", "snapshot_base")):
         current.update(report=previous["report"], references=previous["references"], findings=previous["findings"])
         return
     chat.info["reviewActivity"] = None
@@ -127,9 +133,14 @@ def evidence(workspace, current, data):
 
 
 @contextmanager
-def review_workspace(chat, base, head, *, merge_base=False, pinned=False):
+def review_workspace(chat, base=None, head=None, *, merge_base=False, pinned=False, mode=None, expected=None):
     """Open a separate read-only workspace for each comparison, review or evidence read."""
-    if chat.remote:
+    if mode in LOCAL_MODES:
+        if chat.remote:
+            workspace = remote_worker.connect(chat.settings, chat.client.model, local_mode=mode)
+        else:
+            workspace = open_local_review(chat.settings, mode)
+    elif chat.remote:
         workspace = remote_worker.connect(chat.settings, chat.client.model, base, head, merge_base=merge_base)
     else:
         workspace = nullcontext(prepare(chat.settings, base, head, merge_base=merge_base))
@@ -137,9 +148,18 @@ def review_workspace(chat, base, head, *, merge_base=False, pinned=False):
         interaction.check_cancelled()
         if opened.access.workspace != chat.context.workspace or opened.access.readable != chat.context.readable:
             raise ValueError("Workspace scope changed. Restart before continuing.")
+        if expected and (opened.base, opened.head, opened.snapshot_base) != (
+                expected["base"], expected["head"], expected["snapshot_base"]):
+            raise ValueError(RETRY)
         if pinned and (opened.base, opened.head) != (base, head):
             raise ValueError("Pinned commits changed. Compare the revisions again.")
         yield opened
+
+
+def reopen_comparison(chat, current):
+    if current["mode"] in LOCAL_MODES:
+        return review_workspace(chat, mode=current["mode"], expected=current)
+    return review_workspace(chat, current["base"], current["head"], pinned=True)
 
 
 class EvidenceReader:
@@ -167,7 +187,7 @@ def read_evidence(chat, data):
         return 429, {"error": "Evidence reads are busy. Try again."}
     try:
         with chat.diagnostics.timed("action", "evidence"), interaction.using(EvidenceReader(), None):
-            with review_workspace(chat, current["base"], current["head"], pinned=True) as workspace:
+            with reopen_comparison(chat, current) as workspace:
                 preview = evidence(workspace, current, data)
     except ERRORS as error:
         return 422, {"error": redact(str(error) or "Could not read evidence.", chat.credentials)}
@@ -190,17 +210,18 @@ def run_review(chat, data):
     try:
         interaction.check_cancelled()
         if action == "compare":
-            base, head = data["base"], data["head"]
             mode = data.get("mode", "merge-base")
+            refs = [] if mode in LOCAL_MODES else [data["base"], data["head"]]
+            workspace = review_workspace(chat, *refs, merge_base=mode == "merge-base", mode=mode)
         else:
             if not current or current["id"] != data["comparison"]:
                 raise ValueError("Compare the revisions again.")
-            base, head = current["base"], current["head"]
-            mode = "direct"  # The pinned base already accounts for the selected mode.
-        chat.progress("Checking committed changes…")
-        with review_workspace(chat, base, head, merge_base=mode == "merge-base", pinned=action != "compare") as pinned:
+            mode = current["mode"]
+            workspace = reopen_comparison(chat, current)
+        chat.progress("Capturing local changes…" if mode in LOCAL_MODES else "Checking committed changes…")
+        with workspace as pinned:
             if action == "compare":
-                current = comparison(pinned, [base, head], mode, chat.sequence)
+                current = comparison(pinned, refs, mode, chat.sequence)
                 if current["files"]:
                     first = current["files"][0]
                     with suppress(*ERRORS):  # An optional preview must not block review.
@@ -214,7 +235,7 @@ def run_review(chat, data):
         if preview is not None:
             result["evidence"] = preview
         result["message"] = {"compare": "Comparison ready", "review": "Review complete",
-                             "evidence": "Committed evidence loaded"}[action]
+                             "evidence": "Local evidence loaded" if mode in LOCAL_MODES else "Committed evidence loaded"}[action]
     except interaction.Cancelled:
         result["error"] = "Stopped. No changes to chat."
     except ERRORS as exc:

@@ -16,7 +16,7 @@ from dataclasses import dataclass, field, replace
 from difflib import get_close_matches
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
-from .access import Access, AgentSettings, directory, grant_names, roots
+from .access import Access, AgentSettings, Personality, agent_role_error, directory, grant_names, roots
 
 
 DEFAULT_CONNECT_TIMEOUT = 10
@@ -206,9 +206,36 @@ def resume_hint(args, name):
     return f"{prefix}--resume {name}.{suffix}"
 
 
+def agent_personalities(table):
+    if not isinstance(table, dict):
+        raise ValueError("agents.personalities must be a table.")
+    fields = ("name", "profile", "instructions")
+    presets = []
+    for key, values in table.items():
+        path = "agents.personalities." + diagnostic_text(key)
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", key):
+            raise ValueError(f"{path}: Use 1 to 64 ASCII letters, digits, underscores or hyphens for the key.")
+        if not isinstance(values, dict):
+            raise ValueError(f"{path} must be a table.")
+        for field in values:
+            if field not in fields:
+                raise ValueError(f"{path}.{diagnostic_text(field)}: Unknown personality field.")
+        for field in fields:
+            if field not in values:
+                raise ValueError(f"{path}.{field} is required.")
+        if error := agent_role_error(**values):
+            field, why = error
+            raise ValueError(f"{path}.{field}: {why}")
+        presets.append(Personality(key, **values))
+    return tuple(presets)
+
+
 def agent_settings(settings, override=None):
-    if not isinstance(settings, dict) or settings.keys() - {"enabled", "max_agents", "allowed_models"}:
-        raise ValueError("Invalid [agents] settings. Use enabled, max_agents and allowed_models.")
+    if not isinstance(settings, dict):
+        raise ValueError("[agents] must be a table.")
+    for field in settings:
+        if field not in {"enabled", "max_agents", "allowed_models", "personalities"}:
+            raise ValueError(f"agents.{diagnostic_text(field)}: Unknown agent setting.")
     enabled = settings.get("enabled", False)
     if type(enabled) is not bool:
         raise ValueError("agents.enabled must be a boolean.")
@@ -220,7 +247,8 @@ def agent_settings(settings, override=None):
         not isinstance(m, str) or not m or m != m.strip() or not m.isprintable() for m in models
     ):
         raise ValueError("agents.allowed_models must be a list of model IDs without leading or trailing whitespace.")
-    return AgentSettings(maximum, tuple(models), enabled if override is None else override)
+    return AgentSettings(maximum, tuple(models), enabled if override is None else override,
+                         agent_personalities(settings.get("personalities", {})))
 
 
 @dataclass(frozen=True)
@@ -359,12 +387,12 @@ def warn_service_url(name, settings, warn):
 
 def warn_permissions(access, warn=warning, remote=None, *, read_only=False):
     """Compare requested grants with those effective on the workspace host."""
-    for key, paths in (("readable_dirs", access.readable), ("writable_dirs", access.writable)):
-        if read_only and key == "writable_dirs":
-            continue
-        requested = remote.access.get(key) if remote else paths
-        if requested and not access.relative_roots(paths):
-            warn(f"No access.{key} grants apply to file tools here. Check --workspace and the configured directories.")
+    from .diagnostics import redact
+
+    for key, misses in access.grant_misses().items():
+        if misses and not (read_only and key == "writable_dirs"):
+            for note in access.grant_notes(key):
+                warn(diagnostic_text(redact(note, credential_values(remote.credentials if remote else access.credentials))))
     if not read_only and access.writable and access.write_approval == "disabled":
         warn("Writable directories are configured but access.write_approval disables file editing tools.")
 
@@ -440,7 +468,7 @@ def _load(args, warn, workflows, snapshot, *, discover=False):
         for name, settings in data.get("services", {}).items():
             warn_service_url(name, settings, warn)
     model = None
-    if args.command != "port" or (not args.setup and ("model" in data or args.name or args.base_url)):
+    if args.command != "port" or (not (args.setup or args.reconcile) and ("model" in data or args.name or args.base_url)):
         model = configured_model(args, data, discover=discover)
     if args.command == "doctor":
         access_settings(data)
@@ -449,7 +477,11 @@ def _load(args, warn, workflows, snapshot, *, discover=False):
         raise ValueError(f"Unsupported command: {args.command}")
     permissions = workspace_settings(args, data, config, base, defaults, remote=remote, workflows=workflows, warn=warn)
     if args.command == "chat":
-        agents = agent_settings(data.get("agents", {}), getattr(args, "agents", None))
+        try:
+            agents = agent_settings(data.get("agents", {}), getattr(args, "agents", None))
+        except ValueError as error:
+            from .diagnostics import redact
+            raise ValueError(redact(str(error), credential_values(permissions.credentials))) from None
         permissions = replace(permissions, agents=agents)
     if not remote:
         warn_permissions(permissions, warn, read_only=args.command == "review")

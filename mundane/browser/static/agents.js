@@ -11,7 +11,7 @@ const actions = $("#agentActions");
 const limit = 4;
 const verifySave = "Use Save to check the previous save before continuing.";
 const privacy = "Agents make extra model requests. Saving this chat also saves their private conversations and read results in plaintext.";
-let state, locked, request, submit, select, selection, chosen, sharingReset, readEditor, editorChanged;
+let state, locked, request, submit, select, selection, chosen, sharingReset, readEditor, editorChanged, refreshPersonalities;
 
 function button(text, click, style, disabled = false) {
   const control = element("button", text, style);
@@ -39,8 +39,10 @@ export function address(data, targets) {
 
 export function targetsForSend({targets}) {
   return targets.map(target => {
-    const {id, context, context_turns} = target;
-    return id ? {id, context, context_turns} : target;
+    const {id, personality, context, context_turns, model, reasoning_effort} = target;
+    if (id) return {id, context, context_turns};
+    if (personality) return {personality, context, context_turns, model, reasoning_effort};
+    return target;
   });
 }
 
@@ -104,6 +106,15 @@ function explorerIssue() {
   return "";
 }
 
+function personalityIssue(target) {
+  if (!target.personality) return "";
+  const preset = state.agents.personalities?.find(p => p.key === target.personality);
+  if (!preset) return "Personality unavailable. Choose another personality or remove this recipient.";
+  if (["name", "profile", "instructions"].some(field => preset[field] !== target[field]))
+    return "Personality changed. Open Settings and select it again to review the new instructions.";
+  return "";
+}
+
 function unavailable(target) {
   if (target.id) {
     const agent = entry(target.id);
@@ -112,7 +123,7 @@ function unavailable(target) {
     if (!state.tools.includes("followup_agent")) return "Enable followup_agent in Tools.";
   } else if (!state.tools.includes("spawn_agent")) return "Enable spawn_agent in Tools.";
   else if (target.model && !state.agents.models.includes(target.model)) return "Model unavailable. Choose a model in Settings.";
-  return target.profile === "explorer" ? explorerIssue() : "";
+  return personalityIssue(target) || (target.profile === "explorer" ? explorerIssue() : "");
 }
 
 function nameError(name, profile, others) {
@@ -120,7 +131,7 @@ function nameError(name, profile, others) {
   // Unicode separators, and controls and format characters are excluded.
   if (!name.trim() || [...name].length > 48 || /[\p{C}\p{Z}]/u.test(name.replaceAll(" ", "")))
     return "Use 1 to 48 printable characters and ordinary spaces.";
-  if (name === profile && others.some(t => !t.id && t.profile === profile && t.name === profile))
+  if (name === profile && others.some(t => !t.id && !t.personality && t.profile === profile && t.name === profile))
     return "Already selected Quick " + profile + ". Give this agent a different name.";
   return "";
 }
@@ -129,7 +140,7 @@ function problem(targets) {
   const fresh = targets.filter(t => !t.id);
   if (fresh.length && fresh.length + state.agents.entries.length > state.agents.max) return "No room for these new agents. Close an agent or remove a recipient.";
   for (const target of fresh) {
-    const error = nameError(target.name, target.profile, fresh.filter(t => t !== target));
+    const error = target.personality ? "" : nameError(target.name, target.profile, fresh.filter(t => t !== target));
     if (error) return error;
   }
   for (const target of targets) {
@@ -188,7 +199,9 @@ function drawAddress() {
 export function agentControls(data, draft, busy, offline) {
   const switched = state?.chatId !== data?.chatId || state?.conversation !== data?.conversation;
   const refresh = switched || state?.agents?.generation !== data?.agents?.generation || state?.count !== data?.count;
-  const workChanged = state?.active?.id !== data?.active?.id || state?.pendingInput?.id !== data?.pendingInput?.id ||
+  const before = state?.agents?.personalities, after = data?.agents?.personalities;
+  const personalitiesChanged = before !== after && JSON.stringify(before) !== JSON.stringify(after);
+  const workChanged = personalitiesChanged || state?.active?.id !== data?.active?.id || state?.pendingInput?.id !== data?.pendingInput?.id ||
     state?.uncertain !== data?.uncertain || state?.agents?.readers?.length !== data?.agents?.readers?.length ||
     state?.agents?.toggleBlocked !== data?.agents?.toggleBlocked || state?.agents?.saveBlocked !== data?.agents?.saveBlocked ||
     state?.agents?.unverified !== data?.agents?.unverified;
@@ -198,8 +211,10 @@ export function agentControls(data, draft, busy, offline) {
     if (switched || !state.agents) menu.close();
     else if (chosen) {
       if (refresh) resetSharing();
-      if (body.querySelector("textarea")) updateEditor(refresh);
-      else roster();
+      if (body.querySelector("textarea")) {
+        if (personalitiesChanged) refreshPersonalities();
+        updateEditor(refresh);
+      } else roster();
     }
   }
   if (menu.open) {
@@ -266,12 +281,12 @@ export function setupAgents(fetchData, dispatch, apply) {
     if (menu.open) return;
     body.replaceChildren();
     actions.replaceChildren();
-    chosen = readEditor = editorChanged = undefined;
+    chosen = readEditor = editorChanged = refreshPersonalities = undefined;
   };
 }
 
 function page(title, subtitle, ...controls) {
-  readEditor = editorChanged = undefined;
+  readEditor = editorChanged = refreshPersonalities = undefined;
   $("#agentTitle").textContent = title;
   $("#agentCount").textContent = subtitle;
   body.replaceChildren();
@@ -536,8 +551,16 @@ function edit(target, detail, close) {
   const levels = ["none", "minimal", "low", "medium", "high", "xhigh"];
   const reasoning = options([["", "Inherit · " + inherited], ...levels.map(level => [level, level])], target.reasoning_effort);
   const advanced = element("details");
-  const customFields = () => ({name: name.value || "Unnamed agent", profile: profile.value,
-    instructions: instructions.value, model: model.value, reasoning_effort: reasoning.value});
+  const oldPreset = ":previous:"; // Not a valid configured key.
+  const personality = element("select");
+  personality.id = "agentPersonality";
+  let preview = target.personality ? {...target, key: target.personality} : undefined;
+  const previewIssue = () => preview && personalityIssue({...preview, personality: preview.key});
+  const customFields = () => {
+    const role = preview ? {personality: preview.key, name: preview.name, profile: preview.profile, instructions: preview.instructions} :
+      {name: name.value || "Unnamed agent", profile: profile.value, instructions: instructions.value};
+    return {...role, model: model.value, reasoning_effort: reasoning.value};
+  };
   if (detail) {
     actions.append(close);
     note([agent.profile, agent.model, "Requested effort " + (agent.effort || "provider default"), detail.mode, detail.api].join(" · "));
@@ -559,15 +582,44 @@ function edit(target, detail, close) {
     name.autocomplete = "off";
     instructions.value = target.instructions || "";
     instructions.rows = 3;
-    instructions.placeholder = "You’re a skeptical tester. Find a case the proposed fix misses.";
     profile.id = "agentProfile";
+    const personalityStatus = element("p", "", "error");
     profile.onchange = () => {
       const reason = explorerIssue();
       profile.options[1].disabled = Boolean(reason);
       profile.options[1].text = "Explorer · " + (reason || "includes workspace readers");
-      actions.querySelector(".primary").disabled = Boolean((profile.value === "explorer" && reason) || (index < 0 && chosen.length >= limit));
+      const issue = previewIssue();
+      personalityStatus.textContent = issue || "";
+      personalityStatus.hidden = !issue;
+      actions.querySelector(".primary").disabled = Boolean(issue || (profile.value === "explorer" && reason) ||
+        (index < 0 && chosen.length >= limit));
     };
-    body.append(field("Name", name), field("Profile", profile), field("Standing instructions · Optional", instructions));
+    let adHoc = target.personality ? ["", "opinion", ""] : [name.value, profile.value, instructions.value];
+    const instructionLabel = field("Standing instructions · Optional", instructions);
+    const personalityLabel = field("Personality", personality);
+    refreshPersonalities = () => {
+      const catalog = state.agents.personalities || [];
+      const previous = previewIssue();
+      personality.replaceChildren(new Option("Ad hoc", ""),
+        ...catalog.map(p => new Option(p.name + " (" + p.key + ")", p.key)));
+      if (previous) personality.add(new Option(preview.key + " · Previous selection", oldPreset));
+      personality.value = previous ? oldPreset : preview?.key || "";
+      personalityLabel.hidden = !catalog.length && !preview;
+    };
+    personality.onchange = () => {
+      if (!preview) adHoc = [name.value, profile.value, instructions.value];
+      if (personality.value !== oldPreset)
+        preview = state.agents.personalities?.find(p => p.key === personality.value);
+      [name.value, profile.value, instructions.value] = preview ? [preview.name, preview.profile, preview.instructions] : adHoc;
+      name.readOnly = instructions.readOnly = profile.disabled = Boolean(preview);
+      instructions.placeholder = preview ? "No standing instructions" :
+        "You’re a skeptical tester. Find a case the proposed fix misses.";
+      refreshPersonalities();
+      profile.onchange();
+    };
+    body.append(personalityLabel);
+    body.append(personalityStatus);
+    body.append(field("Name", name), field("Profile", profile), instructionLabel);
     const summary = element("summary");
     setModels(model, target.model);
     model.onchange = reasoning.onchange = () => {
@@ -576,7 +628,7 @@ function edit(target, detail, close) {
     model.onchange();
     advanced.append(summary, field("Model", model), field("Requested effort", reasoning));
     readEditor = targets => {
-      if (index < 0 && !name.value && !instructions.value && !model.value && !reasoning.value && profile.value === "opinion") return;
+      if (index < 0 && !preview && !name.value && !instructions.value && !model.value && !reasoning.value && profile.value === "opinion") return;
       targets[index < 0 ? targets.length : index] = {...customFields(), context: "none"};
     };
     name.focus();
@@ -602,8 +654,10 @@ function edit(target, detail, close) {
   share.onchange();
   body.append(field("Parent dialogue · " + exchanges + " available", share), count, hint);
   const fields = agent ? [share, turns] : [name, profile, instructions, model, reasoning, share, turns];
-  const initial = fields.map(field => field.value);
-  const changed = () => fields.some((field, i) => field.value !== initial[i]);
+  // A catalog refresh changes the dropdown value, not the staged role.
+  const values = () => [preview?.key, preview?.instructions, ...fields.map(field => field.value)];
+  const initial = values();
+  const changed = () => values().some((value, i) => value !== initial[i]);
   if (!agent) {
     body.append(advanced);
     editorChanged = changed;
@@ -617,17 +671,22 @@ function edit(target, detail, close) {
     if (agent) {
       updated = {...updated, id: target.id, name: target.name, profile: target.profile};
     } else {
-      name.value = name.value.trim();
-      name.setCustomValidity(nameError(name.value, profile.value, chosen.filter(t => t !== target)));
-      instructions.setCustomValidity(new TextEncoder().encode(instructions.value).length > 8192 ? "Use up to 8 KiB of instructions." : "");
-      if (!name.reportValidity() || !instructions.reportValidity()) return;
+      if (!preview) {
+        name.value = name.value.trim();
+        name.setCustomValidity(nameError(name.value, profile.value, chosen.filter(t => t !== target)));
+        instructions.setCustomValidity(new TextEncoder().encode(instructions.value).length > 8192 ? "Use up to 8 KiB of instructions." : "");
+        if (!name.reportValidity() || !instructions.reportValidity()) return;
+      }
       updated = {...updated, ...customFields()};
     }
     if (index < 0) chosen.push(updated);
     else chosen[index] = updated;
     roster();
   }, "primary", index < 0 && chosen.length >= limit));
-  if (!agent) profile.onchange();
+  if (!agent) {
+    refreshPersonalities();
+    personality.onchange();
+  }
 }
 
 // Only structured, host-supplied outcomes can label a report or attribute

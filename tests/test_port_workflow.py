@@ -69,7 +69,26 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("repair", self.state())
         self.assertIn("--resume NAME. Reuse the same --config and --workspace.", self.errors)
 
-    def test_pausing_at_unattended_command_reconciliation_still_needs_reapproval(self):
+    def test_repair_review_that_fits_clears_rejection_before_correction_pause(self):
+        self.invoke(self.new, "Port\n\napprove\nguided\ndestination\nyes\nno\n", [
+            plan(component("a")), save("dst/a", "first"), done("first"), passed("checked")])
+        self.invoke([*self.resume, "--repair", "-", "--context-window", "8192"],
+                    "Original diagnostic\n.\n", [done("repair"), {"status": 413}], code=1)
+        rejected = self.state()["repair"]
+        self.assertEqual(rejected["status"], "review")
+        self.assertTrue(rejected["context_rejected"])
+
+        review, = self.invoke([*self.resume, "--context-window", "32768"], "/pause\n", [fix("A")])
+        self.assertIn("Check against the external diagnostic evidence:\nOriginal diagnostic",
+                      review["messages"][1]["content"])
+        paused = self.state()["repair"]
+        self.assertNotIn("context_rejected", paused)
+        self.assertEqual(paused["diagnostics"], rejected["diagnostics"])
+        self.assertEqual(paused["pending_correction"], self.state()["revision"])
+        self.assertIn("Paused. Continue repair:", self.errors)
+        self.assertNotIn("Paused. Replace diagnostics:", self.errors)
+
+    def test_pausing_at_unattended_command_reconciliation_requires_acknowledgement(self):
         with self.config.open("a") as config:
             config.write(baseline_config("test", [sys.executable, "-c", "pass"]))
         with patch.object(LocalHost, "command", side_effect=WorkspaceError("Lost reply.")):
@@ -77,7 +96,12 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(self.checkpoint()["status"], "unknown")
         self.invoke([*self.resume, "--reapprove"], "unattended\nfile\n/pause\n", [])
         self.assertIn("Outcome of test unknown", self.errors)
-        self.assertIn("--resume NAME --reapprove", self.errors)
+        self.assertIn("Paused. Reconcile command:", self.errors)
+        self.assertIn("--resume NAME --reconcile", self.errors)
+        with patch.object(LocalHost, "command", side_effect=AssertionError):
+            self.invoke([*self.resume, "--reconcile"], "yes\n", [])
+        self.assertEqual(self.checkpoint()["status"], "confirmed")
+        self.assertNotIn("command_pending", self.state())
 
     def test_guided_pause_pasted_repair_and_instruction(self):
         self.invoke(self.new, "Port\n\napprove\nguided\ndestination\nyes\nno\n", [
@@ -189,6 +213,7 @@ class WorkflowTests(unittest.TestCase):
         part, = self.state()["components"]
         self.assertEqual(part["status"], "unresolved")
         self.assertIn("No exact match", part["reason"])
+        self.assertIn("--resume NAME --instruct TEXT", self.errors)
         self.assertEqual((self.root / "dst/a").read_text(), "original")
 
     def interrupt_correction(self, *, written):
@@ -292,6 +317,7 @@ class WorkflowTests(unittest.TestCase):
         self.invoke(self.resume, "", [passed("integration")])
         final = self.state()["final"]
         self.assertEqual(final["status"], "unresolved")
+        self.assertIn("--resume NAME --reapprove", self.errors)
         self.assertIn("dst/a: Save not confirmed", final["reason"])
         self.assertEqual(target.read_text(), original)
 
@@ -331,7 +357,8 @@ class WorkflowTests(unittest.TestCase):
         target.write_text("manual repair")
         reapprove = [*self.resume, "--reapprove"]
         self.invoke(reapprove, "unattended\ndestination\nyes\n/pause\n", [])
-        self.assertIn("--resume NAME --reapprove", self.errors)
+        self.assertIn("Paused. Reconcile save:", self.errors)
+        self.assertIn("--resume NAME --reconcile", self.errors)
         self.invoke(reapprove, "unattended\ndestination\nyes\nno\n", [])
         self.assertEqual(self.checkpoint()["status"], "unknown")
         self.assertEqual(self.state()["files"], checkpoint["state"]["files"])
@@ -352,8 +379,8 @@ class WorkflowTests(unittest.TestCase):
         target = self.root / "dst/a"
         target.write_text("partial")
         self.invoke([*self.resume, "--instruct", "Preserve IDs"], "/pause\n", [])
-        self.assertIn("Finish the saved repair", self.errors)
-        self.assertIn("--resume NAME. Reuse the same --config and --workspace.", self.errors)
+        self.assertIn("Paused. Reconcile save:", self.errors)
+        self.assertIn("--resume NAME --reconcile. Reuse the same --config and --workspace.", self.errors)
         target.write_text("original")
         with patch.object(LocalHost, "apply", self.fail), patch("mundane.port.workflow.show_answer") as show:
             self.invoke(self.resume, "", [passed("inspected")])
@@ -386,6 +413,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertFalse((self.root / "dst/build.gradle").exists())
         self.assertEqual(self.state()["components"][0]["status"], "blocked")
         self.assertTrue((self.root / "dst/b").exists())
+        self.assertIn("--resume NAME --reapprove", self.errors)
 
     def test_partial_conversion_preserves_manual_changes_on_restart(self):
         pair = component("a")

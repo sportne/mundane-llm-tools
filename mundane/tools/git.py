@@ -118,6 +118,13 @@ class WorkingTree:
                     if stat.S_ISDIR(info.st_mode):
                         pending.append(entry.path)
 
+    @staticmethod
+    def check_index_case(paths, files):
+        prefixes = tuple(path + "/" for path in paths)
+        if any(name not in paths and not name.startswith(prefixes) for name in files):
+            raise ValueError("Path case differs from the Git index. Align the spelling or search "
+                             "from a readable parent directory.")
+
     def working_files(self, paths, matches=None):
         """List existing files by name. A match grants no access to its contents."""
         self.check_worktree(paths)
@@ -129,11 +136,12 @@ class WorkingTree:
             # Git's index can retain an older spelling after a case-only rename.
             # Probe only the index with icase. Never broaden a working-tree scan.
             files = names(["--cached"], icase=True)
-            prefixes = tuple(path + "/" for path in paths)
-            if any(name not in paths and not name.startswith(prefixes) for name in files):
-                raise ValueError("Path case differs from the Git index. Align the spelling or search "
-                                 "from a readable parent directory.")
-            files.update(names(["--others", "--exclude-standard"]))
+            self.check_index_case(paths, files)
+            # A tracked regular file cannot also contain untracked children.
+            # Recheck its type because a directory can replace an index entry.
+            if (len(paths) != 1 or files != {paths[0]}
+                    or not (self.workspace / paths[0]).is_file()):
+                files.update(names(["--others", "--exclude-standard"]))
         else:
             files = names(["--cached", "--others", "--exclude-standard"])
         directories = {}
@@ -216,7 +224,7 @@ class WorkingTree:
                 args = ["merge-base", "--all", object_id(base), object_id(head)]
             case "changed" | "patch":
                 base, head = commits
-                attributes = head
+                attributes = self.attribute_source(head)
                 flag = "--name-status" if operation == "changed" else "--patch"
                 args = ["diff", "--no-ext-diff", "--no-textconv", "--no-renames",
                         "--no-color", "--ignore-submodules=none", flag,
@@ -226,7 +234,7 @@ class WorkingTree:
             case "size" | "blob":
                 args = ["cat-file", "-s" if operation == "size" else "blob", object_id(oid)]
             case "search":
-                attributes = oid
+                attributes = self.attribute_source(oid)
                 if not query or "\0" in query or "\n" in query:
                     raise ValueError("Specify a single literal search term.")
                 args = ["grep", "--no-textconv", "--no-color", "-n", "-I", "-F",
@@ -243,7 +251,13 @@ class WorkingTree:
 
         return self._invoke(args, stdin, attributes).decode("utf-8", errors="replace")
 
-    def _invoke(self, args, stdin=b"", attributes=None):
+    def attribute_source(self, oid):
+        return oid
+
+    def environment(self):
+        return git_environment()
+
+    def _invoke(self, args, stdin=b"", attributes=None, *, cwd=None, extra_env=None):
         options = ["--literal-pathspecs"] if args[0] == "ls-tree" else []
         if attributes:
             # An older Git must reject the option rather than silently use
@@ -254,7 +268,16 @@ class WorkingTree:
                    "-c", "core.quotePath=false", "-c", "color.ui=false", *args]
         try:
             check_cancelled()
-            result = subprocess.run(command, cwd=self.workspace, env=git_environment(), timeout=30,
+            env = self.environment() | (extra_env or {})
+            if args == ["config", "--default", "false", "--get", "core.autocrlf"]:
+                # The checkout can inherit this setting from Git for Windows or
+                # the user's defaults. Only the fixed lookup sees those files.
+                # Conversion, filters and all evidence commands stay isolated.
+                env.pop("GIT_CONFIG_NOSYSTEM", None)
+                env.pop("GIT_CONFIG_GLOBAL", None)
+                env.update({k: os.environ[k] for k in ("HOME", "USERPROFILE", "XDG_CONFIG_HOME") if k in os.environ})
+            result = subprocess.run(command, cwd=cwd or self.workspace, env=env,
+                                    timeout=30,
                                     capture_output=True, input=stdin, shell=False)
         except subprocess.TimeoutExpired:
             raise RuntimeError(f"Git {args[0]} timed out.") from None
@@ -310,7 +333,7 @@ class Repository(WorkingTree):
         raise ValueError("Use base or head.")
 
     def diff(self, path="", start=1, *, names=False):
-        text = self.run("changed" if names else "patch", commits=(self.base, self.head),
+        text = self.run("changed" if names else "patch", commits=(self.revision("base"), self.head),
                         paths=self.paths(path))
         if not text:
             return ""

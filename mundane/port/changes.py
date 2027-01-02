@@ -1,6 +1,8 @@
 """Client-side approval and durable evidence for destination edits."""
 
 import difflib
+import hashlib
+import json
 import re
 from dataclasses import dataclass
 from pathlib import PurePosixPath, PureWindowsPath
@@ -48,6 +50,7 @@ def invalidate_reviews(state, path):
 def observe_file(state, path, current):
     saved = state["files"]
     if path in saved and current != saved[path]:
+        state.get("repair_edits", {}).pop(path, None)
         old = saved[path] or ""
         excerpt = manual_excerpt(old, current or "")
         detail = f"External change to {path}. Preserve it and apply relevant corrections elsewhere."
@@ -114,6 +117,8 @@ def note_edit(record, host, path, content):
                 changed.append(key)
     for key in changed:
         saved[key] = content
+        if receipt := state.get("pending_edit", {}).get("repair_receipt"):
+            state.setdefault("repair_edits", {}).setdefault(key, []).append(receipt)
         resolve_failure(state, key)
         # Integration and repair review their own edits across components.
         if not state["current"].startswith("@"):
@@ -154,7 +159,7 @@ def recover(record, host, ask=None):
                    "Inspect it before continuing.")
         if ask is None:
             raise WorkspaceError(f"{warning} Restore the original or proposed contents and resume, "
-                                 "or use --reapprove (Change approvals) to accept a manual repair.")
+                                 "or use --reconcile (Reconcile save) to accept a manual repair.")
         prompt = Prompt("recover", f"{warning} Accept the current file as a manual change "
                                    "and discard the saved original and proposal?")
         if ask(prompt).strip().lower() != "yes":
@@ -240,6 +245,14 @@ class SaveTarget(Tool):
         old = self.host.read(path)
         if old != state["files"][path]:
             raise WorkspaceError(f"{path} changed. Resume to inspect the manual change.")
+        receipt = None
+        if state.get("current") == "@repair" and "repair" in state:
+            # A replacement can still match inside its own result, even after
+            # another block in the same file has been successfully edited.
+            payload = json.dumps([args.old_text, args.content])
+            receipt = hashlib.sha256(payload.encode()).hexdigest()
+            if receipt in state.get("repair_edits", {}).get(path, ()):
+                return f"Already saved this edit to {path} during this repair. Read the current file before editing."
         content = args.content
         if old:
             content = replace_block(old, args.old_text, content)
@@ -275,7 +288,10 @@ class SaveTarget(Tool):
             # Store this with the pending edit. An interruption can skip both
             # the normal result and the error handler after dispatch.
             self.refuse(path, "Save not confirmed.", persist=False)
-            with store.dispatch(record, f"Save {path}", "pending_edit", {"path": path, "content": content}):
+            pending = {"path": path, "content": content}
+            if receipt:
+                pending["repair_receipt"] = receipt
+            with store.dispatch(record, f"Save {path}", "pending_edit", pending):
                 try:
                     self.host.apply(path, old, content)
                 except (OSError, ValueError) as error:

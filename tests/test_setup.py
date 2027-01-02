@@ -233,6 +233,53 @@ class SetupTests(unittest.TestCase):
                 self.assertIn("outside file grants", result)
             run.assert_not_called()
 
+    def test_effective_grants_local_and_worker(self):
+        workspace = self.root / "checkout"
+        workspace.mkdir()
+        (workspace / "part").mkdir()
+        config_dir = self.root / "config-dir"
+        config_dir.mkdir()
+        self.config = config_dir / "config.toml"
+        worker = '[worker]\ntype="ssh"\nhost="example"\n'
+        command = [sys.executable, "-I", "-u", "-c", LAUNCHER]
+        with (patch("mundane.remote_worker.ssh_command", return_value=command),
+              patch("mundane.checks.doctor", return_value="Ready")):
+            for remote, grants, roots in ((False, [], 0), (False, ["."], 0),
+                                          (False, [".", "../checkout/part"], 1),
+                                          (False, ["../checkout"], 1),
+                                          (True, [], 0), (True, [str(self.root / "outside")], 0),
+                                          (True, ["part", str(self.root / "outside")], 1),
+                                          (True, ["."], 1)):
+                with self.subTest(remote=remote, grants=grants):
+                    (self.root / "outside").mkdir(exist_ok=True)
+                    text = MODEL + f'[access]\nreadable_dirs={json.dumps(grants)}\nwritable_dirs={json.dumps(grants)}\nwrite_approval="never"\n'
+                    output = self.doctor(text + (worker if remote else ""), "--all", "--workspace", str(workspace))
+                    self.assertIn("OK Model", output)
+                    self.assertIn("Workspace connection:", output)
+                    self.assertIn(f"Read roots: {roots}. Write roots: {roots}.", output)
+                    self.assertEqual("read_file unavailable" in output, not roots)
+                    self.assertEqual("write_file unavailable" in output, not roots)
+                    if not grants:
+                        self.assertIn("No directories configured in access.readable_dirs.", output)
+                    elif (remote and grants != ["."]) or (not remote and "." in grants):
+                        self.assertIn("does not grant access in workspace", output)
+                        self.assertIn(str(self.root / "outside" if remote else config_dir), output)
+
+    def test_edit_requires_overlapping_grants_on_each_host(self):
+        for name in ("inputs", "outputs", "outputs/sub"):
+            (self.root / name).mkdir()
+        command = [sys.executable, "-I", "-u", "-c", LAUNCHER]
+        with (patch("mundane.remote_worker.ssh_command", return_value=command),
+              patch("mundane.checks.doctor", return_value="Ready")):
+            for host in ("", '[worker]\ntype="ssh"\nhost="example"\n'):
+                for reads, editable in (([], False), (["inputs"], False), (["outputs/sub"], True), (["."], True)):
+                    with self.subTest(worker=bool(host), reads=reads):
+                        access = (f'[access]\nreadable_dirs={json.dumps(reads)}\n'
+                                  'writable_dirs=["outputs"]\nwrite_approval="never"\n')
+                        output = self.doctor(MODEL + host + access, "--all", "--workspace", str(self.root))
+                        self.assertNotIn("write_file unavailable", output)
+                        self.assertEqual("edit_file unavailable. Editing requires overlapping" in output, not editable)
+
     def test_git_check_runs_on_the_workspace_host(self):
         access = '[access]\nreadable_dirs=["."]\n'
         ssh = '[worker]\ntype="ssh"\nhost="example"\n'
@@ -244,14 +291,16 @@ class SetupTests(unittest.TestCase):
             env = dict(git_environment(), GIT_TEST_ASSUME_DIFFERENT_OWNER="1")
             with patch("mundane.tools.git.git_environment", return_value=env):
                 result = self.doctor(MODEL + access, "--all", *args, expected=1)
-                self.assertIn("FAIL Local workspace", result)
+                self.assertIn("OK Local workspace connection", result)
+                self.assertIn("FAIL Local Git checkout", result)
                 self.assertIn("project owner", result)
                 self.assertNotIn("safe.directory", result)
         with patch("mundane.remote_worker.ssh_command", return_value=command):
             self.assertIn("Git checkout accessible", self.doctor(access + ssh, "--worker", *args))
             (self.root / ".git/config").write_text("[invalid")
             result = self.doctor(access + ssh, "--worker", *args, expected=1)
-            self.assertIn("FAIL SSH workspace", result)
+            self.assertIn("OK SSH workspace connection", result)
+            self.assertIn("FAIL SSH Git checkout", result)
             self.assertIn("Git rev-parse failed", result)
 
     def test_all_reports_independent_failures_and_still_probes_model(self):

@@ -22,6 +22,26 @@ class LocalCommandTests(BrowserCase):
         self.chat = self.server.chat = Chat(self.chat.client, access)
         self.addCleanup(self.chat.session.reset)
 
+    def test_rejected_arguments_do_not_record_an_unrun_command(self):
+        self.provider.steps.extend([dict(call="unit", args={"argv": []}), {"status": 401}])
+        self.submit()
+        self.chat.run_next()
+        self.assertFalse(self.log.exists())
+        self.assertIn("Unknown tool argument", str(self.request()["turns"]))
+        self.assertEqual(self.request()["recentWork"], [])
+
+    def test_saved_command_receipt_does_not_run_it_again(self):
+        self.provider.steps.extend([dict(call="run_check", args={}), {"status": 401}])
+        self.submit()
+        self.chat.run_next()
+        selected = self.action("save", name="check")["selected"]
+        self.action("new")
+        turn, = self.action("load", id=selected)["turns"]
+        self.assertEqual(turn["writes"][0]["text"], "run_check")
+        self.assertIn("Commands passed: 1", turn["error"])
+        self.assertEqual(self.log.read_text(), "ran")
+        self.assertEqual(len(self.provider.requests), 2)
+
     def test_local_commands_are_not_file_editors_or_parallel_readers(self):
         state = self.request()
         self.assertEqual(state["chatCommands"], {"run_check": {"permission": "allow", "writes": False},
@@ -48,6 +68,7 @@ class LocalCommandTests(BrowserCase):
             receipt, = self.request()["turns"][-1]["writes"]
             self.assertEqual(receipt["write"], "command")
             self.assertIn("run_check · passed", receipt["text"])
+            self.assertEqual(self.request()["recentWork"][-1]["name"], "run_check")
             self.action("tool", name="run_check", enabled=False)
             self.provider.steps.extend([dict(call="run_check", args={}), {"text": "Done"}])
             self.submit()
@@ -157,6 +178,7 @@ class BrowserCommandTests(BrowserCase):
         turn = state["turns"][-1]
         self.assertIn("Stopped", turn["error"])
         self.assertCountEqual([item["write"] for item in turn["writes"]], ["commandFailed", "cleanup"])
+        self.assertCountEqual([item["outcome"] for item in state["recentWork"]], ["commandUnknown", "cleanup"])
         self.assertIn("Command outcome unknown", str(turn["writes"]))
         warning = f"Worker {channel.run_id} cleanup"
         self.assertIn(warning, str(state["activity"]["events"]))

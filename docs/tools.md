@@ -127,6 +127,9 @@ leave out the caller or a surrounding condition. For example, “Find
 calls to `select_model(` and include two lines on each side.” The model
 can use `search_text` with
 `{"query":"select_model(","path":"mundane","context":2}`.
+When the relevant folder or file is known, set `path` to it. Every search
+discovers current files and rechecks access. On Windows, a broad Git
+search also checks directories for junctions before asking Git for names.
 
 - `context` accepts integers from 0 to 5. Zero (the default) returns
   matching lines only. Each file must be readable UTF-8 text up to 4 MB.

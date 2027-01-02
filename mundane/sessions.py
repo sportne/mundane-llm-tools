@@ -13,6 +13,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 
 from . import agent_store, session_store as store
+from .access import relative_path, within
 from .diagnostics import redact
 from .history import History, validate_log
 from .message_times import now_ms, timestamp
@@ -60,10 +61,10 @@ def unique_name(prefix, names):
     return name
 
 
-def read_context(path, client):
+def read_context(path, client, *, pending_only=False):
     """Read a stored or legacy snapshot, rendering tool calls as text for delegated chat."""
     store.check_file(path)
-    messages = read_snapshot(path)
+    messages = read_snapshot(path, pending_only=pending_only)
     return text_history(messages) if client.model.translator else messages
 
 
@@ -74,11 +75,12 @@ class SavePolicy:
 
 
 class Session:
-    def __init__(self, access, credentials, *, automatic, cleanup=True):
+    def __init__(self, access, credentials, *, automatic, cleanup=True, track_work=False):
         self.access = access
         self.base = access.session_dir
         self.root = self.base / "sessions"
         self.credentials = credentials
+        self.track_work = track_work
         self.history = History(credentials) if automatic else None
         self.roster = None
         self.recover_on_save = cleanup and not automatic
@@ -118,6 +120,10 @@ class Session:
             self.turns = info.turns if info else sum(m["role"] == "user" and not m.get("name") for m in messages)
             self.first_question = ""
             self.pending = info.pending if info else ""
+            self.pending_at = info.pending_at if info else None
+            self.pending_images = info.pending_images if info else 0
+            self.work = info.work if info else []
+            self.current_work = []
             self.unverified = None
             self.after_publish = None
             self.agent_cleanup_pending = cleanup_pending
@@ -180,7 +186,8 @@ class Session:
         lock = self.lock if same else store.open_session(directory)
         try:
             store.check_current(directory, info)
-            messages = read_context(directory / info.context, client)
+            messages = read_context(directory / info.context, client,
+                                    pending_only=bool(info.pending and not info.turns))
             log = directory / "history.jsonl"
             if info.boundary:
                 store.check_file(log)
@@ -312,6 +319,9 @@ class Session:
         """Keep the writer locked through publication, catalog release and adoption."""
         self.verify_recovery()
         naming = not self.info or name is not None or bool(prefix)
+        if info.work:
+            # Credentials may have changed since an earlier checkpoint.
+            info = replace(info, work=[dict(item, name=self.receipt_name(item["name"])) for item in info.work])
         try:
             with store.acquire(self.root, wait=True) if naming else nullcontext():
                 if naming:
@@ -337,7 +347,7 @@ class Session:
                 if pending:
                     # A pending prompt must not launch a model request after Stop.
                     self.info = info
-                    self.pending = info.pending
+                    adopt(info)
                     self.unverified = None
                     raise
                 self.save_interrupted = True
@@ -369,6 +379,16 @@ class Session:
         self.verify_recovery()
         if sent_at is None:
             sent_at = now_ms()
+        # A repeated timestamp can identify a superseded prompt or a turn
+        # hidden by compaction. Keep its receipts in Recent operations only.
+        work = self.work if revised else [
+            dict(item, sent=None) if item["sent"] == sent_at else item
+            for item in self.work]
+        if not self.info or not self.autosave:
+            self.work = work
+            if self.track_work:
+                self.pending = redact(question, self.credentials, session=True)
+                self.pending_at, self.pending_images = sent_at, image_count
         if not self.info:
             return sent_at
         directory = self.root / self.info.id
@@ -380,14 +400,57 @@ class Session:
             pending = redact(question, self.credentials, session=True)
             pending.encode("utf-8")  # Piped input can contain undecodable bytes.
             info = replace(self.info, updated=time.time_ns(), readable=readable,
-                           pending=pending, pending_at=sent_at, pending_images=image_count)
-            self.publish(directory, info, pending=True)
+                           pending=pending, pending_at=sent_at, pending_images=image_count,
+                           work=self.info.work if revised else work)
+
+            def sent(published):
+                self.pending = published.pending
+                self.pending_at, self.pending_images = published.pending_at, published.pending_images
+                self.work = work
+
+            self.publish(directory, info, pending=True, adopt=sent)
         except (ValueError, RuntimeError, OSError) as error:
             if revised:
                 raise ValueError(f"Could not save the revised question. The earlier reply was discarded. {error}") from error
             raise ValueError(f"Could not save the message. Nothing was sent. {error}") from error
-        self.pending = info.pending
         return sent_at
+
+    def receipt_name(self, name):
+        name = redact(name, self.credentials)
+        return name if name.isprintable() and len(name) <= 512 else ""
+
+    def record_work(self, outcome, name, at, messages, *, command=False):
+        """Checkpoint a receipt independently of model history and tentative agent state."""
+        if not self.track_work or not self.pending or self.pending_at is None:
+            return
+        if name and not command:
+            try:
+                path = self.access.workspace / relative_path(name, path_type=type(self.access.workspace))
+                if not any(within(path, root) for root in self.access.readable) or path == self.access.trace:
+                    name = ""
+            except (OSError, ValueError):
+                name = ""
+        name = self.receipt_name(name)
+        receipt = dict(outcome=outcome, name=name, at=at, sent=self.pending_at, state="interrupted")
+        self.current_work = [*self.current_work, receipt][-store.WORK_LIMIT:]
+        if self.autosave:
+            if self.info:
+                self.publish_work()
+            else:
+                # Even the first turn can change a file before a reply arrives.
+                self.save(messages)
+
+    def publish_work(self):
+        directory = self.root / self.info.id
+        store.check_current(directory, self.info)
+        work = (self.work + self.current_work)[-store.WORK_LIMIT:]
+        self.publish(directory, replace(self.info, work=work, updated=time.time_ns()))
+
+    def finish_work(self, state):
+        if self.current_work:
+            receipts = [dict(item, state=state) for item in self.current_work]
+            self.work = (self.work + receipts)[-store.WORK_LIMIT:]
+            self.current_work = []
 
     def completed(self, question, answer, messages):
         """Adopt even an interrupted publication, but tell the CLI to hold its queue."""
@@ -427,13 +490,16 @@ class Session:
             created=now, updated=now, turns=self.turns, workspace=str(self.access.workspace),
             ssh_host=self.access.worker_identity, readable=[])
         prefix = ""
-        if client and not info.kept:
+        if client and not info.kept and history:
             progress("Saving plaintext history including tool results. Asking for a name...")
             prefix = suggest_name(client, history)
             info = replace(info, kept=True)
         elif not info.name:
-            prefix = re.sub("[^a-z0-9]+", "-", self.first_question.lower()).strip("-")
+            question = self.first_question or redact(title_text(self.pending), self.credentials)
+            prefix = re.sub("[^a-z0-9]+", "-", question.lower()).strip("-")
             prefix = prefix[:19].rstrip("-") or "chat"
+        if client and not history:
+            info = replace(info, kept=True)
         return info, prefix
 
     def commit_compaction(self, messages, compacted):
@@ -451,7 +517,7 @@ class Session:
         if name is not None:
             self.validate_name(name)
         history = [snapshot_message(m, self.credentials) for m in messages[1:]]
-        data = encode_snapshot(history)
+        data = encode_snapshot(history, pending_only=bool(self.pending and not self.turns))
         self.prepare()
         if self.recover_on_save:
             # Retry stale private files even with history off. Never expire parents here.
@@ -484,8 +550,9 @@ class Session:
             store.atomic_write(directory / slot, data)
             info = replace(info, context=slot, updated=time.time_ns(), turns=self.turns,
                            pending=redact(self.pending, self.credentials, session=True),
-                           pending_at=info.pending_at if self.pending else None,
-                           pending_images=info.pending_images if self.pending else 0,
+                           pending_at=self.pending_at if self.pending else None,
+                           pending_images=self.pending_images if self.pending else 0,
+                           work=(self.work + self.current_work)[-store.WORK_LIMIT:],
                            readable=readable)
 
             def saved(published):
@@ -493,7 +560,7 @@ class Session:
                 # current system prompt and use the original, unredacted summary.
                 if into is not None:
                     into[1:] = messages[1:]
-                if self.history:
+                if self.history and not self.current_work:
                     self.history.attach(log, published.boundary, published.count)
                 if changes:
                     self.roster.saved(published.agents)

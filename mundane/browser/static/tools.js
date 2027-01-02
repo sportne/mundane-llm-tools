@@ -104,15 +104,18 @@ function draw() {
   group(state.workerSource ? "Worker workspace" : state.host ? "SSH workspace" : "Workspace",
     available.filter(t => !remote.has(t) && !agents.includes(t) && t !== "search_history" && !commands.includes(t)));
   group("Project commands", commands);
-  const unavailable = element("section");
-  unavailable.append(element("h3", "Unavailable project commands"));
-  for (const [name, reason] of Object.entries(state.unavailableCommands || {})) {
-    const note = name + " · " + reason;
-    if (("unavailable project commands " + note.toLowerCase()).includes(query)) {
-      unavailable.append(element("small", note, "serviceHint"));
+  for (const [title, items] of [["Unavailable workspace tools", state.unavailableWorkspace],
+                                ["Unavailable project commands", state.unavailableCommands]]) {
+    const unavailable = element("section");
+    unavailable.append(element("h3", title));
+    for (const [name, reason] of Object.entries(items || {})) {
+      const note = name + " · " + reason;
+      if ((title + " " + note).toLowerCase().includes(query)) {
+        unavailable.append(element("small", note, "serviceHint"));
+      }
     }
+    if (unavailable.childElementCount > 1) groups.append(unavailable);
   }
-  if (unavailable.childElementCount > 1) groups.append(unavailable);
   if (agents.length) group("Agents", agents);
   if (available.includes("search_history")) group("Session history", ["search_history"]);
   if (!groups.childElementCount) groups.append(element("p", "No tools match your filter."));

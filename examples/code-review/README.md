@@ -44,6 +44,11 @@ is readable, review uses up to 8,000 characters from the base commit's
 root `AGENTS.md`. It skips missing, binary or oversized (over 4 MB)
 guidance. A successful run can still report problems.
 
+To review changes before committing, use `review --staged` for the index
+or `review --uncommitted` for tracked working files instead of supplying
+commit IDs. See [Review local changes](../../docs/interactive.md#review-local-changes)
+for the commands, evidence coverage and limits.
+
 ## Read the report
 
 For a commit that changed `>=` to `>` in the [stock example](../interactive-chat/README.md),

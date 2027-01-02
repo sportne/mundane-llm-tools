@@ -21,6 +21,7 @@ from .tools.edits import confirm
 from .tools.execution import command_approval, unavailable
 from .tools.filesystem import chat_definitions
 from .tools.review import review_tools
+from .tools.snapshot import RETRY
 from .workspace import Workspace, WorkspaceError
 
 
@@ -79,7 +80,7 @@ def destination(settings, root, secrets, *, approval=False):
 
 class Worker:
     def __init__(self, settings, model, base, head, *, approve=None, merge_base=False, merge_commands=None,
-                 chat=False, approve_command=None):
+                 chat=False, approve_command=None, local_mode=None):
         self.approve = approve
         self.approve_command = approve_command
         self.settings = settings
@@ -92,7 +93,9 @@ class Worker:
         self.merge_commands = merge_commands
         if merge_commands is not None:
             self.request["merge_commands"] = {name: execution.fields(c) for name, c in merge_commands.items()}
-        self.chat = chat and base is None
+        if local_mode:
+            self.request["local_mode"] = local_mode
+        self.chat = chat and base is None and not local_mode
         if self.chat:
             approval = command_approval(approve_command)
             # Only the worker can resolve the configured grants against its workspace.
@@ -150,6 +153,11 @@ class Worker:
             # Reconnect using the resolved IDs, even if branch names moved.
             identity = {k: ready[k] for k in ("workspace", "windows", "readable", "writable",
                                               "tools", "base", "head")}
+            local_mode = self.request.get("local_mode", "")
+            if ready.get("local_mode", "") != local_mode:
+                raise ValueError
+            if local_mode:
+                identity["snapshot_base"] = ready["snapshot_base"]
             workspace = self.workspace(ready)
             for key in ("chat_commands", "merge_commands"):
                 expected = self.request.get(key, {})
@@ -159,7 +167,7 @@ class Worker:
                     raise WorkspaceError("Unexpected worker command definitions. Restart before continuing.")
                 identity[key] = ready.get(key, {})
             if self.identity is not None and identity != self.identity:
-                raise WorkspaceError("Remote workspace changed. Restart before continuing.")
+                raise WorkspaceError(RETRY if local_mode else "Remote workspace changed. Restart before continuing.")
             version = ready["python"]
             if not isinstance(version, list) or len(version) != 3 or any(type(n) is not int for n in version):
                 raise ValueError
@@ -178,11 +186,13 @@ class Worker:
         access = Access(root, tuple(root / p for p in ready["readable"]),
                         tuple(root / p for p in ready["writable"]), self.settings.config,
                         write_approval=self.settings.access.get("write_approval", "always"),
-                        history_days=self.settings.history_days, worker_identity=self.settings.host)
-        if self.request["base"] is None:
+                        history_days=self.settings.history_days, worker_identity=self.settings.host,
+                        remote_grant_misses=ready.get("grant_misses", {}))
+        local_mode = self.request.get("local_mode", "")
+        if self.request["base"] is None and not local_mode:
             definitions = tool_map(chat_definitions())
         else:
-            definitions = review_tools()
+            definitions = review_tools(local=bool(local_mode))
         tools = []
         for name in ready["tools"]:
             definition = definitions[name]
@@ -192,7 +202,8 @@ class Worker:
                 raise WorkspaceError("Unexpected write tool in workspace response.")
             tools.append(WorkspaceTool(definition, self))
         return Workspace(access, tool_map(tools), None, ready["guidance"], ready["base"],
-                         ready["head"], ready["changed"], remote=self)
+                         ready["head"], ready["changed"], remote=self, local_mode=local_mode,
+                         snapshot_base=ready.get("snapshot_base", ""))
 
     def ensure_channel(self, retry=""):
         # Recover an idle disconnect before dispatching any operation.
@@ -333,8 +344,8 @@ class Worker:
 
 
 @contextmanager
-def connect(settings, model, base=None, head=None, *, merge_base=False, chat=False):
-    worker = Worker(settings, model, base, head, merge_base=merge_base, chat=chat)
+def connect(settings, model, base=None, head=None, *, merge_base=False, chat=False, local_mode=None):
+    worker = Worker(settings, model, base, head, merge_base=merge_base, chat=chat, local_mode=local_mode)
     try:
         workspace = worker.start()
         progress(worker.destination(workspace.access.workspace))

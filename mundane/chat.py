@@ -17,6 +17,7 @@ from .prompts import CHAT, HISTORY, LIVE_CHAT
 from .snapshots import text_history
 from .tools import tool_map
 from .tools.execution import COMMAND_ACCESS, ChatCommands
+from .tools.filesystem import unavailable_tools
 from .tools.history import SearchHistory
 from .tools.remote import service_tools
 
@@ -35,6 +36,8 @@ class ChatTools(Mapping):
     def __init__(self, workspace, definitions, agents, commands=None):
         self.agents = agents
         registry = tool_map(definitions)
+        self.unavailable_workspace = ({} if workspace.base else
+                                      unavailable_tools(workspace.access, registry))
         self.unavailable_commands = commands.unavailable if commands else {}
         self.command_host = redact(commands.host, commands.secrets) if commands else ""
         self.command_directory = redact(commands.directory, commands.secrets) if commands else ""

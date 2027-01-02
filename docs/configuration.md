@@ -519,6 +519,38 @@ model. To permit specific alternatives, add their exact model IDs to
 `allowed_models`. A restored model must be the startup or current model
 or an approved alternative. Effort is a request to the provider.
 
+#### Named personalities
+
+Define reusable reviewers in the same trusted TOML configuration:
+
+```toml
+[agents.personalities.architect]
+name = "Mira"
+profile = "explorer"
+instructions = "Trace callers and dependencies. Cite paths and explain the trade-offs."
+
+[agents.personalities.qa]
+name = "Tomás"
+profile = "opinion"
+instructions = "Challenge the supplied design. Give a failure scenario and a regression test."
+```
+
+Keys are case-sensitive and use 1–64 ASCII letters, digits, underscores,
+or hyphens. All three fields are required: a nonblank printable display
+name of up to 48 characters, an existing profile (`opinion` or `explorer`),
+and a string of up to 8 KiB of UTF-8 instructions (which may be empty).
+Layered configuration merges these tables by key and field.
+
+A personality is a recipe for a new agent, not an identity or access grant.
+Defining or previewing one does not enable agents, reserve a roster slot,
+or call a model. An opinion agent receives supplied text only; an explorer
+gets only currently permitted readers. Neither can write or run project
+commands. Use the existing agent ID to continue its history. After a config
+change and relaunch, new assignments use the new definitions; restored agents
+keep their original instructions and are still subject to the usual access checks.
+
+#### Saved rosters
+
 Saving the parent always saves its open agents, including their private
 working conversations, instructions and read results, in plaintext in the
 same protected session directory. There is no separate child recording

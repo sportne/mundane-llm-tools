@@ -27,7 +27,7 @@ from .workspace import WorkspaceError
 
 MODULES = (
     "__init__", "access", "terminal", "interaction", "workspace", "worker",
-    "tools/__init__", "tools/edits", "tools/filesystem", "tools/git", "tools/review",
+    "tools/__init__", "tools/edits", "tools/filesystem", "tools/git", "tools/review", "tools/snapshot",
 )
 
 # Encode only this constant to avoid shell-specific multiline quoting.

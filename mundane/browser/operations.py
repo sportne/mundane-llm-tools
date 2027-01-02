@@ -51,7 +51,9 @@ class Operations:
         """Build display fields only after all configured credentials are known."""
         path = getattr(getattr(self.remote, "settings", None), "host_workspace", None)
         return redact(dict(host=access.worker_identity, workerSource=str(path) if path else None,
-                           workspace=str(access.workspace), name=access.workspace.name or str(access.workspace)),
+                           workspace=str(access.workspace), name=access.workspace.name or str(access.workspace),
+                           readGrantNotes=access.grant_notes("readable_dirs"),
+                           writeGrantNotes=access.grant_notes("writable_dirs")),
                       self.credentials, session=True)
 
     def snapshot(self, after=-1, seen=0):
@@ -90,6 +92,8 @@ class Operations:
                 return False
             self.stop.clear()
             self.last_change = None
+            self.operation_name = ""
+            self.expired_command = None
             self.sequence = self.registry.sequence if self.registry else self.sequence + 1
             self.result = None
             self.active = dict(id=self.sequence, action=action, events=[], startedAt=now_ms(),
@@ -123,6 +127,8 @@ class Operations:
         if time.monotonic() - self.last_poll < self.disconnect_timeout:
             return True
         self.add_event("Approval expired after disconnection.", write="expired")
+        # The polling thread may notice first. Only the owner can checkpoint.
+        self.expired_command = "command" in self.pending
         self.cancel(self.active["id"])
         return False
 
@@ -186,6 +192,26 @@ class Operations:
             self.active["eventStart"] = self.active.get("eventStart", 0) + 1
         self.revision += 1
 
+    def begin_operation(self, name):
+        self.operation_name = name
+        self.already_uncertain = bool(self.remote and self.remote.uncertain)
+
+    def record_operation(self, status, name=None, *, command=False):
+        if self.active["action"] != "chat":
+            return
+        # Validation errors are live feedback. No operation started.
+        if not self.operation_name and name is None:
+            return
+        target = self.operation_name if name is None else name
+        if status != "cleanup":
+            self.operation_name = ""
+        try:
+            self.session.record_work(status, target, now_ms(), self.messages, command=command)
+        except ERRORS as error:
+            # A recording error cannot turn an applied operation into a tool failure.
+            with self.lock:
+                self.add_event(redact(f"Could not checkpoint operation. {error}", self.credentials))
+
     def write_result(self, text, *, failed):
         # Publish the outcome even if Stop arrived between opening and closing.
         if failed or text.startswith("Tool error:"):
@@ -199,11 +225,13 @@ class Operations:
         with self.lock:
             self.add_event(text, write=status, change=self.last_change)
             self.last_change = None
+        self.record_operation(status)
 
     def command_result(self, text, status):
         receipt = {"passed": "command", "declined": "rejected"}.get(status, "commandFailed")
         with self.lock:
             self.add_event(redact(text, self.credentials), write=receipt)
+        self.record_operation("commandUnknown" if status == "unknown" else receipt, command=True)
 
     def track_context(self, model, messages, tools):
         if self.active["action"] == "chat":
@@ -221,6 +249,7 @@ class Operations:
     def notice(self, text):
         with self.lock:
             self.add_event(redact(text, self.credentials), write="cleanup")
+        self.record_operation("cleanup", "")
 
     def show_answer(self, text):
         self.progress(text)

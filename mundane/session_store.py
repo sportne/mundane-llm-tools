@@ -29,6 +29,9 @@ SESSION_ID = re.compile("[0-9a-f]{32}")
 LABEL = re.compile("[a-z0-9][a-z0-9-]{0,63}")
 LOG_NAME = re.compile(r"chat-[0-9a-f]{32}\.jsonl")
 CONTEXTS = ("context.json", "context-2.json")
+WORK_LIMIT = 128
+OUTCOMES = {"saved", "failed", "unchanged", "rejected", "expired", "unknown",
+            "command", "commandFailed", "commandUnknown", "cleanup"}
 INITIALIZING = ".initializing"
 # On Windows, even resolving a file during a catalog scan can block
 # replacement. Guard validation through close, never a whole scan or save.
@@ -93,6 +96,7 @@ class Info:
     pending_at: int | None = None
     pending_images: int = 0
     agents: dict = field(default_factory=dict)
+    work: list = field(default_factory=list)
 
     def path(self, name):
         if not self.ssh_host:
@@ -140,6 +144,7 @@ def metadata(directory):
             data.setdefault("pending", "")  # Older sessions only stored completed turns.
             data.setdefault("pending_at", None)
             data.setdefault("pending_images", 0)
+            data.setdefault("work", [])
             if data.get("version") == 1:
                 if "agents" in data:
                     raise ValueError("Unexpected agent index.")
@@ -152,7 +157,24 @@ def metadata(directory):
     raise ValueError("Invalid session metadata.")
 
 
+def valid_work(work):
+    if not isinstance(work, list) or len(work) > WORK_LIMIT:
+        return False
+    for item in work:
+        if (not isinstance(item, dict) or item.keys() != {"at", "sent", "name", "outcome", "state"}
+                or item["outcome"] not in OUTCOMES
+                or item["state"] not in ("interrupted", "stopped", "failed", "answered")
+                or not isinstance(item["name"], str) or len(item["name"]) > 512
+                or not item["name"].isprintable()
+                or item["at"] is None or not valid_timestamp(item["at"])
+                or not valid_timestamp(item["sent"])):
+            return False
+    return True
+
+
 def valid_metadata(info, directory):
+    if not valid_work(info.work):
+        return False
     if not isinstance(info.ssh_host, str) or not isinstance(info.workspace, str):
         return False
     if not isinstance(info.pending, str) or not valid_timestamp(info.pending_at):
@@ -267,6 +289,8 @@ def publish(directory, info):
     # Keep the v1 wire format for parents without private conversations.
     if not info.agents:
         del data["agents"]
+    if not info.work:
+        del data["work"]
     atomic_write(directory / "metadata.json", json.dumps(data).encode("utf-8"))
 
 

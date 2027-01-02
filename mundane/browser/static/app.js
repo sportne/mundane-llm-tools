@@ -10,7 +10,7 @@ import { mergePage, mergeControls, mergeApproval, hasMergeDraft } from "./merge.
 import { copyButton, element, format, sceneRotation } from "./format.js";
 import { setupSessions, updateSessions, sessionControls, confirmDraft, confirmDiscard, closeChat } from "./sessions.js";
 import { openChats, primaryChat, liveControls, queueLabel, isOpen, jobPage, guardAction, guardActions } from "./live.js";
-import { permissions, composerHint, approvalControls, showProposal, writeReceipts } from "./approval.js";
+import { permissions, composerHint, approvalControls, showProposal, writeReceipts, recentWork } from "./approval.js";
 import { chooseInput, inputControls } from "./chat-input.js";
 import { setupOutput, updateOutput, updateActivity } from "./chat-output.js";
 import { setupAgents, agentControls, pickerDraft, targetsForSend, renderReports, recipientName, viewRecipients } from "./agents.js";
@@ -646,6 +646,7 @@ function update(data) {
   if (data.reset || !data.active) discardOnSwitch = undefined;
   reconcileAssignment(data);
   $("#agentCleanup").hidden = !data.agents?.cleanupPending;
+  if (!state || data.reset || state.chatId !== data.chatId || !data.active) recentWork(data.recentWork);
   $("#historyWarning").hidden = !(data.completed && data.used > data.historyBudget);
   updateSessions(data);
   // Reuse the live row across preview updates to preserve scroll and focus.

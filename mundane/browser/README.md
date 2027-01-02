@@ -121,6 +121,17 @@ Pick up to four new or existing agents, choose **Use for next message**,
 then send one text brief in the usual message box. Check the recipients above the draft before sending. You can remove
 them without sending. Attachments require a message to the lead.
 
+If you have [configured named personalities](../../docs/configuration.md#named-personalities),
+select one from **Personality** in **New agent** to preview its name,
+permission profile and standing instructions. Choose **Ad hoc** to enter
+your own. Preview and selection are local to the tab and do not allocate
+an ID or make a model request. Sending to a personality creates a fresh
+agent; selecting an existing roster entry continues that agent by ID.
+If a draft or retry refers to a removed personality, it is blocked until
+you explicitly choose another option or remove the recipient. If the
+definition changed, select it again in **Settings** to review the new role.
+Saved agents retain their original instructions and normal access checks.
+
 Returning agents remember their own work. By default each gets no extra
 parent dialogue. Choose a number of recent exchanges or all retained
 dialogue for each recipient if needed. If another tab changes the chat
@@ -215,7 +226,7 @@ Git runs on the workspace host, including over SSH. If the available
 history has no common ancestor or has several equally good merge bases,
 the browser explains the problem. Select **Branch tips** to compare the
 snapshots directly or supply a specific ancestor as Base in that mode.
-Mundane never fetches missing history. Both modes use committed files
+Mundane never fetches missing history. These two modes use committed files
 only. Compare again to pick up branch movement.
 
 For your project use the Git repository root as the workspace. Supply
@@ -236,6 +247,26 @@ Each review uses the same isolated, read-only workflow as terminal review.
 No chat history goes into the review. All tabs share the latest comparison.
 Download reports you want to keep beyond the current and previous
 versions or after stopping the server.
+
+## Review local changes
+
+In **Commit review**, select **Staged changes** to compare HEAD with the
+index, or **Working-tree changes** to compare HEAD with the net changes
+in tracked working files. Select **Compare changes**; no Base or Head ref
+is needed. Untracked files are excluded, and the report, patch and cited
+source identify the selected comparison. Neither mode edits working files
+or the index. Local reviews use project guidance from HEAD.
+
+If the evidence changes before a later review or source request, select
+**Compare changes** again. Findings from a different snapshot or mode
+won't appear on the new patch. Make an initial commit if HEAD is missing,
+or resolve and stage conflicting paths if the index is unmerged.
+
+Working-tree capture uses built-in Git normalization with HEAD attributes.
+It stops rather than running an external clean filter or guessing at a
+submodule's working state. Choose **Staged changes** for recorded blobs and
+gitlinks, or narrow the readable roots if capture exceeds its size limits.
+See the [terminal commands](../../docs/interactive.md#review-local-changes).
 
 ## Merge
 
@@ -360,12 +391,12 @@ previously approved command can run again without a prompt.
   the tab clears the draft. The saved checkpoint determines which approvals
   still apply. **Change approvals** updates those choices and retries
   deferred components. Resolve uncertain operations before continuing.
-  An unattended command with an unknown outcome requires **Change approvals**
+  An unattended command with an unknown outcome requires **Reconcile command**
   so you can confirm what happened before work resumes.
 - If an interrupted save left unexpected contents, choose **Pause here**
   to keep the original and proposed versions in the checkpoint. Inspect
   the file before choosing **Accept inspected file**. For unattended runs,
-  use **Change approvals** to confirm a [manual repair](../../docs/PORT.md#pause-repair-and-resume).
+  use **Reconcile save** to confirm a [manual repair](../../docs/PORT.md#pause-repair-and-resume).
 - Paste diagnostics to **Repair from diagnostics**, or use **Assess
   instructions** for plan changes. Expand **Migration report and findings**
   to inspect the current report. Download a Markdown copy to keep it.
@@ -390,8 +421,10 @@ chat shares the same files, so the comparison would already be fixed.
 
 The demo writes only in its disposable project. For your own project,
 configure [writable directories and approval](../../docs/configuration.md#workspace-and-directory-permissions).
-The header reports **File tools read only** with no effective write grant
-or when file edits are disabled. Project commands in chat, Merge and
+With no active project commands, the header reports **No file access**
+when there are no readable roots and file editing is unavailable. It shows
+**File tools read only** when there is read access but no active writer.
+Project commands in chat, Merge and
 Port have separate permissions. **Ask before writing** is the default with a grant.
 **Automatic writes** means `write_approval = "never"` and permits the
 model to change files without asking.
@@ -571,6 +604,17 @@ the workspace is on an SSH host.
   recipients and sharing again and re-enter your brief.
   The question stays out of the model context and search. Your next
   message replaces it.
+- **Recent operations** in Workspace details lists up to 128 file and
+  command outcomes, newest first. Reopening a saved chat shows recorded
+  results beside the corresponding turns when available. An interrupted
+  turn may have saved files even if it has no answer. Inspect those files
+  and check for running processes before retrying an unknown operation.
+  Opening a chat never replays a tool. The list records past outcomes and
+  cannot tell you whether a file has changed since.
+- With automatic history on, the first operation can create a provisional
+  session before the first answer. With history off, use **Save** to keep
+  an interrupted first turn before leaving. Receipts expire or are deleted
+  with the session. Older sessions may have no receipts.
 - If an answer appears but autosave fails, use **Save** or **Keep** before
   sending another message or leaving. If agents are enabled or the chat
   has an agent roster, save before sending or compacting. With automatic

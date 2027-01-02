@@ -89,8 +89,8 @@ def snapshot_message(message, secrets, *, reader_fields=None):
     return saved
 
 
-def encode_snapshot(history):
-    if not valid_history(history):
+def encode_snapshot(history, *, pending_only=False):
+    if not (pending_only and history == []) and not valid_history(history):
         raise ValueError("Invalid conversation history.")
     # Even an empty list distinguishes ordinary replies quoting the heading
     # from older snapshots that lack provenance entirely.
@@ -201,13 +201,13 @@ def restore_summaries(data, messages):
         messages[i] = CompactionSummary(messages[i], timestamp(messages[i]))
 
 
-def read_snapshot(path):
+def read_snapshot(path, *, pending_only=False):
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         if type(data["version"]) is int and data["version"] == 1:
             # Check round-trip safety. JSON escapes can hide invalid UTF-8.
             messages = data["messages"]
-            encode_snapshot(messages)
+            encode_snapshot(messages, pending_only=pending_only)
             if "timestamps" in data:
                 times = data["timestamps"]
                 if (not isinstance(times, list) or len(times) != len(messages)

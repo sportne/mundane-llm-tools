@@ -28,8 +28,9 @@ class SearchTests(unittest.TestCase):
 
     def test_optional_for_chat_only(self):
         params = self.tool.schema()["function"]["parameters"]
-        self.assertEqual(params["properties"]["context"], {"type": "integer"})
-        self.assertEqual(params["properties"]["view"], {"type": "string"})
+        self.assertEqual(params["properties"]["context"], {"type": "integer", "minimum": 0, "maximum": 5})
+        self.assertEqual(params["properties"]["start"]["minimum"], 1)
+        self.assertEqual(params["properties"]["view"], {"type": "string", "enum": ["lines", "files"]})
         self.assertEqual(params["required"], ["query"])
         for value in (-1, 6, True, 1.0, "2", None):
             with self.subTest(value=value), self.assertRaises(ValueError):

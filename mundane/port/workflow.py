@@ -167,6 +167,10 @@ class Workflow:
             task += "\nCheck against the external diagnostic evidence:\n" + item["diagnostics"]
         progress(f"Review — {item['id']}")
         review = self.turn(PORT_REVIEW, task, stage="review")
+        if item["id"] == "@repair":
+            # The saved diagnostics fit this turn. Clear the rejection before
+            # checkpointing a finding or pausing for a correction.
+            item.pop("context_rejected", None)
         # Check the same files used for the existence check below. Integration
         # also depends on tracked files outside its editable targets.
         self.check_revision(() if item["id"] == "@final" else item["targets"])
@@ -288,29 +292,31 @@ class Workflow:
         if diagnostics is not None:
             item["diagnostics"] = diagnostics
             state.setdefault("repairs", []).append("External diagnostics: " + diagnostics)
-        item.pop("context_rejected", None)
+            item.pop("context_rejected", None)
         self.record.save()
         try:
             if item["status"] == "pending":
                 request = "Repair the reported problem. Treat diagnostics as evidence."
                 ok, summary = self.change(item, request, "repair")
+                item.pop("context_rejected", None)
                 state["repairs"].append(summary)
                 if ok:
                     item.update(summary=summary, status="review")
                     self.record.save()
             if item["status"] == "review":
                 self.review(item, "repair")
-        except ContextTooLarge as error:
+        except ContextTooLarge:
             # Only the evidence can be replaced. Keep the stage, attempts and confirmed edits.
             item["context_rejected"] = True
             self.record.save()
-            raise ContextTooLarge(f"{error} Resume with --repair and shorter diagnostics.") from error
+            raise
         outcome = None
         if item["status"] == "unresolved":
             outcome = "@repair unresolved: " + item["reason"]
             state["repairs"].append(outcome)
         state["current"] = item["prior"]
         del state["repair"]
+        state.pop("repair_edits", None)
         self.record.save()
         if outcome:
             show_answer(outcome)
@@ -371,8 +377,15 @@ class Workflow:
         item.update(status="blocked", reason=reason)
         self.record.save()
 
-    def run(self, *, dry_run=False, instruction=None, diagnostics=None, reapprove=False):
+    def run(self, *, dry_run=False, instruction=None, diagnostics=None, reapprove=False, reconcile=False):
         state = self.state
+        if reconcile:
+            # Reconcile only: no new approvals, commands, model turns or proposed edits.
+            if state.get("command_pending"):
+                checks.reconcile(self.record, self.ask, refresh=lambda: refresh_files(self.record, self.host))
+            elif recover(self.record, self.host, self.ask) and state.get("files"):
+                observe(self.record, self.host)
+            return
         if not state.get("approved"):
             if instruction or diagnostics:
                 raise ValueError("Approve the migration plan before resuming with instructions or repairs.")
@@ -411,7 +424,7 @@ class Workflow:
         # Resolve interrupted commands and edits before treating differences
         # on disk as external changes or running any baseline commands.
         if not checks.reconcile(self.record, ask):
-            progress("Command outcome unknown. Verify it, then use --resume NAME --reapprove.")
+            progress("Command outcome unknown. Verify it, then use --resume NAME --reconcile.")
             return
         if not recover(self.record, self.host, ask):
             progress("Paused. The interrupted save remains unconfirmed.")

@@ -28,19 +28,23 @@ export function permissions(data) {
   const automatic = data.policy === "never" || Boolean(immediate.length);
   const details = [immediate.length && "Runs immediately · " + immediate.join(", "),
     ask.length && "Asks each time · " + ask.join(", "), commandScope(data), commandAccess].filter(Boolean).join("\n");
-  const mode = { always: "Ask before writing", never: "Automatic writes", disabled: "Read only" };
+  const mode = { always: "Ask before writing", never: "Automatic writes",
+    disabled: data.roots.length ? "Read only" : "No file access" };
+  const filePolicy = data.policy === "disabled" && data.roots.length ? "File tools read only" : mode[data.policy];
   $("#policy").textContent = commands ?
     (immediate.length ? immediate.length + " automatic" + (ask.length ? " · " + ask.length + " ask" : "") :
-      "Ask before running") : data.policy === "disabled" ? "File tools read only" : mode[data.policy];
+      "Ask before running") : filePolicy;
   $(".badge").classList.toggle("automatic", automatic);
   $(".badge use").setAttribute("href", data.writable.length || commands ? "#pencil" : "#lock");
   $("#commandAccess").hidden = !commands;
   $("#commandAccess").textContent = commands ? details : "";
   $("#rootCount").textContent = data.roots.length;
-  $("#roots").textContent = data.roots.join("\n") || "No readable roots granted";
-  $("#writeCount").textContent = data.writable.length;
-  $("#writable").textContent = (commands ? mode[data.policy] + "\n" : "") +
-    (data.writable.join("\n") || "No writable roots granted");
+  $("#roots").textContent = [data.roots.join("\n") || "No readable roots granted",
+    ...(data.readGrantNotes || [])].join("\n");
+  const writable = data.configuredWritable ?? data.writable;
+  $("#writeCount").textContent = writable.length;
+  $("#writable").textContent = [writable.join("\n") || "No writable roots granted",
+    mode[data.policy], ...(data.writeGrantNotes || [])].join("\n");
   $(".badge").title = commands ? details + "\nFile tools · " + mode[data.policy] :
     automatic ? "The configured model can write in permitted directories without asking." : "";
   composerHint(data);
@@ -148,7 +152,29 @@ export function writeLabel(status) {
   // A stopped command can have an unknown outcome even if it already changed files.
   return { saved: "Saved", rejected: "Rejected", failed: "Write failed",
     command: "Command", commandFailed: "Command warning", cleanup: "Cleanup warning",
+    unknown: "Save outcome unknown", commandUnknown: "Command outcome unknown",
     expired: "Expired", unchanged: "Unchanged" }[status] || status;
+}
+
+export function recentWork(items = []) {
+  const panel = $("#recentWork");
+  panel.hidden = !items.length;
+  const list = panel.querySelector("ol");
+  list.replaceChildren();
+  if (!items.length) return;
+  panel.querySelector("summary").textContent = items.length === 1 ? "1 operation" : items.length + " operations";
+  for (const item of [...items].reverse()) {
+    const row = element("li");
+    const time = new Date(item.at).toLocaleString();
+    const label = recordedLabel(item.outcome);
+    row.append(element("strong", label), " ", element("code", item.name),
+      element("small", time + (item.state === "answered" ? "" : " · Turn interrupted")));
+    list.append(row);
+  }
+}
+
+function recordedLabel(status) {
+  return {command: "Command passed", commandFailed: "Command did not pass"}[status] || writeLabel(status);
 }
 
 // An approval grants permission. The tool can still fail, so show the outcome Python
@@ -160,9 +186,11 @@ export function writeReceipts(answer, writes, collapse = false) {
     answer.append(details);
     answer = details;
   }
-  for (const {write, change, text} of writes) {
+  for (const {write, change, text, historical, at} of writes) {
     const box = element("div", undefined, "receipt " + write);
-    box.append(element("strong", writeLabel(write)));
+    const label = historical ? recordedLabel(write) : writeLabel(write);
+    box.append(element("strong", label));
+    if (historical) box.append(element("small", "Recorded " + new Date(at).toLocaleString()));
     if (change) box.append(element("code", change.path));
     if (change && write === "saved") {
       box.append(element("span", "+" + change.added + "  −" + change.removed));

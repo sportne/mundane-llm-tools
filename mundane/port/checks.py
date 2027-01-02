@@ -53,15 +53,26 @@ def rows(record):
             continue
         result = applicable.get(name)
         last = latest.get(name)
-        if result:
+        pending = record.state.get("command_pending") or {}
+        if record.status == "unknown" and name == pending.get("name"):
+            status, label, reason = "unknown", "Outcome unknown", "Reconcile the interrupted command."
+        elif result:
+            status = result["status"]
+            label = {"unrun": "Not run", "unknown": "Outcome unknown"}.get(
+                status, "Current: " + status.replace("_", " "))
             reason = result["reason"]
-        elif last and last["baseline"]:
+        elif (last and last["baseline"]
+              and last.get("definition") == signature(record, name, record.commands[name])):
+            status, label = "unrun", "Baseline only: " + last["status"].replace("_", " ")
             reason = "Baseline · " + last["reason"] if last["reason"] else "Only the baseline ran."
         elif last:
-            reason = "Earlier result no longer applies."
+            status, label, reason = "unrun", "Stale", "Earlier result no longer applies."
+            if last["status"] != "passed":
+                outcome = "outcome unknown" if last["status"] == "unknown" else last["status"].replace("_", " ")
+                label += " · " + outcome
         else:
-            reason = "No result for this revision."
-        summaries.append(dict(name=name, status=result["status"] if result else "unrun", reason=reason))
+            status, label, reason = "unrun", "Not run", "No result for this revision."
+        summaries.append(dict(name=name, status=status, label=label, reason=reason))
     return summaries
 
 
@@ -174,18 +185,23 @@ def finish(record, result):
     progress(f"{result['name']}: {result['status']} {result['reason']}".rstrip())
 
 
-def reconcile(record, ask):
+def reconcile(record, ask, *, refresh=None):
     """Account for a lost reply without ever retrying the original operation."""
     pending = record.state.get("command_pending")
     if not pending:
         return True
     if record.status == "pending":
+        if refresh:
+            refresh()
         record.cancel_pending("command_pending")
         return True
     prompt = (f"Outcome of {pending['name']} unknown. Check the destination and any running "
               "processes.")
     if not ask or ask(Prompt("reconcile", prompt)).strip().lower() != "yes":
         return False
+    # Publish the acknowledgement and observed destination in the same checkpoint.
+    if refresh:
+        refresh()
     pending.update(status="unknown", reason="Outcome unknown. Developer acknowledged.")
     finish(record, pending)
     return True

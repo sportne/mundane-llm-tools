@@ -387,7 +387,7 @@ export function updateSessions(data) {
   }
   current = data.sessions.find(item => item.id === data.selected);
   if (data.reset || data.chatId !== previous?.chatId) $("#filter").value = "";
-  $("#chatName").textContent = current?.name || (data.completed ? "Untitled chat" : "New chat");
+  $("#chatName").textContent = current?.name || (data.completed || data.pendingSave ? "Untitled chat" : "New chat");
   $("#chatName").title = sessionLocation(data, data.selected);
   if (data.sessionRoot !== previous?.sessionRoot || data.selected !== previous?.selected ||
       data.chatId !== previous?.chatId) updateFolderButton();
@@ -413,7 +413,7 @@ export function sessionControls(busy) {
     if (dialog.open) finishName();
     finishName = null;
   }
-  $("#save").disabled = busy || !state.completed ||
+  $("#save").disabled = busy || !(state.completed || state.pendingSave) ||
     (current?.kept && !state.dirty && !state.agents?.cleanupPending && !state.agents?.unverified);
   busy = busy || Boolean(state.pendingInput);
   const changed = disabled !== busy;

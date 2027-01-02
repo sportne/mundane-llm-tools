@@ -27,7 +27,7 @@ from .inputs import ChatInputs
 from .migrations import MigrationActions
 from . import agents, merges
 from .reviews import REVIEW_ACTIONS, run_review
-from .conversations import catalog, public_turn, transcript
+from .conversations import catalog, public_turn, restore_work, transcript
 
 
 PAGE_SIZE = 24
@@ -165,7 +165,7 @@ class Chat(MigrationActions, Operations):
         for tool in extra_tools:
             workspace.tools[tool.name] = tool
         self.session = Session(self.context, client.diagnostics.secrets, automatic=bool(access.history_days),
-                               cleanup=not secondary)
+                               cleanup=not secondary, track_work=True)
         self.tools = prepare_chat(workspace, client.diagnostics, services, self.session.history,
                                   agents=self.settings.agents, approve_command=self.approve_command,
                                   service_registry=service_registry)
@@ -193,12 +193,14 @@ class Chat(MigrationActions, Operations):
         self.info = dict(withPort=False, services=states,
                          **model_state(client), primaryRevision=0, window=client.model.context_window,
                          roots=access.relative_roots(access.readable), agents=agents.summary(self), agentReceipts=[],
-                         configuredWritable=access.relative_roots(access.writable) if writers else [],
+                         configuredWritable=access.relative_roots(access.writable),
                          configuredPolicy=access.write_approval if writers else "disabled", writeTools=writers,
                          chatCommands=commands, unavailableCommands=self.tools.unavailable_commands,
+                         unavailableWorkspace=redact(self.tools.unavailable_workspace, self.credentials),
                          commandHost=redact(self.tools.command_host, self.credentials),
                          commandDirectory=redact(self.tools.command_directory, self.credentials),
                          days=access.history_days, sessions=rows, selected=None, dirty=False, completed=0,
+                         pendingSave=False, recentWork=[],
                          activity=None, reviewActivity=None, previousReport=None)
         self.update_tools()
 
@@ -299,6 +301,7 @@ class Chat(MigrationActions, Operations):
             if targets:
                 result["agentReports"] = workers.outcomes
         self.dirty = True
+        self.session.finish_work("answered")
         try:
             if self.session.completed(turn_question(turn), answer, turn):
                 result["error"] = "Answer saved after interruption. Review before continuing."
@@ -330,12 +333,13 @@ class Chat(MigrationActions, Operations):
                                              error="No saved reply. Check for file changes before retrying."))
                     if session.info.pending_images:
                         turns[-1]["imageCount"] = session.info.pending_images
+                restore_work(turns, session)
             self.tools.set_agents(self.settings.agents.enabled, self.client.model, self.messages)
             self.schemas = primary_schemas(self.client.model, self.tools)
             self.dirty = False
             return redact(turns, session.credentials, session=True)
         if action == "save":
-            if len(self.messages) == 1:
+            if len(self.messages) == 1 and not session.pending:
                 raise ValueError("Send a message before saving.")
             if session.info and session.info.kept:
                 session.save(self.messages)
@@ -481,6 +485,24 @@ class Chat(MigrationActions, Operations):
             error = "Stopped. Previous context retained."
         except ERRORS as exc:
             error = str(exc) or "Request failed."
+        if action == "chat" and error:
+            if self.expired_command is not None:
+                self.record_operation("expired", command=self.expired_command)
+            elif self.remote and self.remote.uncertain and self.operation_name and not self.already_uncertain:
+                self.record_operation("unknown", self.remote.uncertain)
+            if self.session.current_work or (self.session.pending and (not self.session.autosave or not self.session.info)):
+                self.session.finish_work("stopped" if self.stop.is_set() else "failed")
+                if self.session.autosave:
+                    try:
+                        if self.session.info:
+                            self.session.publish_work()
+                        else:
+                            self.session.save(self.messages)
+                    except ERRORS as exc:
+                        self.dirty = True
+                        result["error"] = f"Could not save operation history. Save manually before leaving. {exc}"
+                else:
+                    self.dirty = True
         refreshed = None
         # An unsaved turn or compaction cannot change the session list.
         catalog_actions = ("new", "load", "save", "rename", "delete", "refresh", "agentClose")
@@ -527,7 +549,9 @@ class Chat(MigrationActions, Operations):
                 else:
                     self.items, self.info["sessions"] = refreshed
             self.info.update(selected=self.session.info.id if self.session.info else None,
-                             dirty=self.dirty, completed=self.session.turns)
+                             dirty=self.dirty, completed=self.session.turns,
+                             pendingSave=bool(self.session.pending),
+                             recentWork=redact(self.session.work, self.credentials, session=True))
             if action == "chat":
                 self.finish_chat(result, failure, answer)
             else:

@@ -68,11 +68,44 @@ def relative_path(name: str, *, path_type=Path) -> PurePath:
     return path
 
 
+PROFILES = ("opinion", "explorer")
+
+
+def agent_role_error(name, profile, instructions):
+    if profile not in PROFILES:
+        return "profile", "Choose profile opinion or explorer."
+    if not isinstance(name, str) or not name.strip() or not name.isprintable() or len(name) > 48:
+        return "name", "Use a printable agent name of 1 to 48 characters."
+    if not isinstance(instructions, str):
+        return "instructions", "Use a string for agent instructions."
+    try:
+        size = len(instructions.encode())
+    except UnicodeError:
+        return "instructions", "Use valid UTF-8 for agent instructions."
+    if size > 8192:
+        return "instructions", "Shorten the agent instructions to 8 KiB."
+
+
+@dataclass(frozen=True)
+class Personality:
+    key: str
+    name: str
+    profile: str
+    instructions: str
+
+
 @dataclass(frozen=True)
 class AgentSettings:
     max_agents: int = 8
     allowed_models: tuple[str, ...] = ()
     enabled: bool = False
+    personalities: tuple[Personality, ...] = ()
+
+    def personality(self, key):
+        for preset in self.personalities:
+            if preset.key == key:
+                return preset
+        raise ValueError("Choose a configured agent personality.")
 
 
 @dataclass(frozen=True)
@@ -102,6 +135,8 @@ class Access:
 
     commands: dict = field(default_factory=dict, repr=False)
     unavailable_commands: dict = field(default_factory=dict, repr=False)
+    # Remote Access retains only effective roots; the worker reports misses separately.
+    remote_grant_misses: dict[str, list[str]] | None = field(default=None, repr=False, compare=False)
 
     @property
     def session_dir(self):
@@ -125,6 +160,23 @@ class Access:
             return ["."]
         return [root.relative_to(self.workspace).as_posix() for root in roots
                 if within(root, self.workspace) and not protected(root)]
+
+    def grant_misses(self):
+        """Describe resolved grants that do not intersect usable workspace paths."""
+        if self.remote_grant_misses is not None:
+            return self.remote_grant_misses
+        return {key: [str(root) for root in paths if not self.relative_roots((root,))]
+                for key, paths in (("readable_dirs", self.readable), ("writable_dirs", self.writable))}
+
+    def grant_notes(self, key):
+        paths = self.readable if key == "readable_dirs" else self.writable
+        misses = self.grant_misses().get(key, [])
+        if misses:
+            return [f"access.{key}: {path} does not grant access in workspace {self.workspace}."
+                    for path in misses]
+        if not paths:
+            return [f"No directories configured in access.{key}."]
+        return []
 
     def _require_allowed(self, path, roots):
         if protected(path):

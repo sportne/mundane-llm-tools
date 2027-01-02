@@ -16,6 +16,12 @@ from mundane import session_store
 
 KIM = dict(name="Kim", profile="opinion", instructions="Look for counterexamples.")
 SOL = dict(name="Sol", profile="explorer")
+MIRA = dict(personality="architect")
+QA = dict(personality="qa")
+ARCHITECT = ('[agents.personalities.architect]\nname="Mira"\nprofile="explorer"\n'
+             'instructions="Trace the original callers."\n')
+REVIEWER = ('[agents.personalities.qa]\nname="Tomás"\nprofile="opinion"\n'
+            'instructions="Find a concrete counterexample."\n')
 
 
 class AgentTests(BrowserCase):
@@ -36,17 +42,154 @@ class AgentTests(BrowserCase):
         self.assertEqual(state["agentReceipts"][-1]["id"], job["id"])
         return state
 
+    def launch_personalities(self, config_text):
+        config = self.provider.write_config(self.root, access=config_text)
+        with patch("mundane.browser.__main__.serve") as serve:
+            self.assertEqual(main(["--config", str(config), "--workspace", str(self.root)]), 0)
+        self.chat = self.server.chat = serve.call_args.args[0]
+
+    def target_tool_names(self, request):
+        return [item["function"]["name"] for item in request.get("tools", [])]
+
+    def test_personality_is_fresh_per_chat_and_followup_keeps_private_history(self):
+        self.launch_personalities(ARCHITECT + REVIEWER)
+        preview = self.request()["agents"]
+        self.assertFalse(preview["enabled"])
+        self.assertEqual(preview["entries"], [])
+        self.assertIn(dict(key="architect", name="Mira", profile="explorer",
+                           instructions="Trace the original callers."), preview["personalities"])
+        self.post("chat", question="Inspect", targets=[MIRA], status=409)
+        self.assertFalse(self.provider.requests)
+        self.change()
+        self.post("chat", question="Inspect", targets=[dict(MIRA, profile="opinion")], status=400)
+        self.assertFalse(self.request()["agents"]["entries"])
+        self.assertFalse(self.provider.requests)
+        self.file.write_text("Private first-chat excerpt", encoding="utf-8")
+        self.provider.steps.extend([READ, dict(text="First private report")])
+        first = self.assign(MIRA, question="First private brief")
+        original = first["agents"]["entries"][0]["id"]
+        first_request, first_read = self.provider.requests
+        self.assertIn("Private first-chat excerpt", str(first_read))
+        self.assertIn("read_file", self.target_tool_names(first_request))
+
+        other = self.request("/api/chats", {"action": "open"})["id"]
+        headers = {"X-Mundane-Chat": other}
+
+        def post(path, **fields):
+            state = self.request(**headers)
+            body = dict(revision=state["revision"], **fields)
+            if path == "chat" or fields.get("action") in ("agents", "agentClose"):
+                body["conversation"] = state["conversation"]
+            self.request("/api/" + path, body, status=202, **headers)
+            self.chat.run_next()
+            return self.request(**headers)
+
+        self.assertFalse(self.request(**headers)["agents"]["entries"])
+        post("action", action="agents", enabled=True)
+        post("action", action="tool", name="all", enabled=False)
+        state = post("action", action="tool", names=["spawn_agent", "list_directory"], enabled=True)
+        self.assertEqual(state["agents"]["readers"], ["list_directory"])
+        self.provider.steps.extend([dict(text="Fresh assessment"), dict(text="Fresh counterexample")])
+        second = post("chat", question="Shared new brief", targets=[MIRA, QA])
+        fresh, opinion = self.provider.requests[2:]
+        self.assertNotEqual(second["agents"]["entries"][0]["id"], original)
+        self.assertEqual(self.target_tool_names(fresh), ["list_directory"])
+        self.assertEqual(self.target_tool_names(opinion), [])
+        self.assertEqual([r["messages"][-1]["content"] for r in (fresh, opinion)], ["Shared new brief"] * 2)
+        for request in (first_request, fresh):
+            self.assertIn("Trace the original callers.", request["messages"][0]["content"])
+        self.assertNotIn("First private", str(fresh))
+        self.assertNotIn("Private first-chat excerpt", str(fresh))
+        self.assertNotIn("Fresh assessment", str(opinion))
+        self.assertEqual([r["report"] for r in second["turns"][-1]["agentReports"]],
+                         ["Fresh assessment", "Fresh counterexample"])
+
+        self.provider.steps.append(dict(text="Continued"))
+        self.assign(dict(id=original), question="Continue the original task")
+        follow = self.provider.requests[-1]
+        for text in ("First private brief", "First private report", "Continue the original task"):
+            self.assertIn(text, str(follow["messages"]))
+        self.assertNotIn("Shared new brief", str(follow))
+
+    def test_restore_keeps_original_role_and_reader_checks_after_config_change(self):
+        self.launch_personalities(ARCHITECT + REVIEWER)
+        self.change()
+        self.action("tool", name="all", enabled=False)
+        self.action("tool", names=["spawn_agent", "read_file"], enabled=True)
+        self.provider.steps.append(dict(text="Saved assessment"))
+        key = self.assign(MIRA)["agents"]["entries"][0]["id"]
+        saved = self.action("save", name="preset-team")["selected"]
+
+        self.launch_personalities(ARCHITECT.replace("Trace the original callers.", "Review the new design."))
+        self.action("load", id=saved)
+        self.change()
+        self.assertTrue(self.request()["agents"]["entries"][0]["unloaded"])
+        self.action("tool", name="read_file", enabled=False)
+        detail = self.post("agent-detail", id=key, status=200)
+        self.assertEqual(detail["instructions"], "Trace the original callers.")
+        self.assertEqual(detail["allowed"], ["read_file"])
+        self.assertIn("original selection", detail["paused"])
+        refused = self.assign(dict(id=key))
+        self.assertFalse(refused["agentReceipts"][-1]["success"])
+        self.assertEqual(len(self.provider.requests), 1)
+        self.post("chat", question="Retry removed preset", targets=[QA], status=400)
+        self.action("tool", name="read_file", enabled=True)
+        self.provider.steps.extend([dict(text="Continued assessment"), dict(text="New assessment")])
+        self.assign(dict(id=key))
+        self.assign(MIRA)
+        restored, fresh = self.provider.requests[1:]
+        self.assertEqual(self.target_tool_names(restored), ["read_file"])
+        self.assertIn("Trace the original callers.", restored["messages"][0]["content"])
+        self.assertIn("Saved assessment", str(restored["messages"]))
+        self.assertIn("Review the new design.", fresh["messages"][0]["content"])
+        self.assertNotIn("Saved assessment", str(fresh))
+
+    def test_legacy_ad_hoc_optional_fields_still_send(self):
+        self.launch_personalities(REVIEWER)
+        self.change()
+        self.provider.steps.append(dict(text="Ad hoc report"))
+        state = self.assign(dict(KIM, context="none", context_turns=0, model="", reasoning_effort=""))
+        self.assertEqual(state["turns"][-1]["agentReports"][0]["report"], "Ad hoc report")
+        request, = self.provider.requests
+        self.assertEqual(self.target_tool_names(request), [])
+        self.assertIn(KIM["instructions"], request["messages"][0]["content"])
+
+    def test_personality_preview_matches_header_examples_in_prompt(self):
+        instruction = "Authorization: Check the example headers."
+        self.launch_personalities(REVIEWER.replace("Find a concrete counterexample.", instruction))
+        self.assertEqual(self.request()["agents"]["personalities"][0]["instructions"], instruction)
+        self.change()
+        self.provider.steps.append(dict(text="Assessment"))
+        self.assign(QA, question="Review")
+        self.assertIn(instruction, self.provider.requests[0]["messages"][0]["content"])
+
+    def test_invalid_personality_masks_key_but_identifies_field(self):
+        marker = "synthetic-review-value"
+        config = self.provider.write_config(self.root)
+        with config.open("a", encoding="utf-8") as stream:
+            stream.write('[port.review_model]\nname="review"\nbase_url="https://example.invalid"\n'
+                         'api_key_env="MUNDANE_TEST_REVIEW_KEY"\n' +
+                         REVIEWER.replace("personalities.qa", f"personalities.hidden-{marker}").replace("opinion", "bad"))
+        with patch.dict(os.environ, MUNDANE_TEST_REVIEW_KEY=marker), redirect_stderr(io.StringIO()) as errors:
+            self.assertNotEqual(main(["--config", str(config), "--workspace", str(self.root)]), 0)
+        self.assertNotIn(marker, errors.getvalue())
+        self.assertIn("hidden-[redacted].profile", errors.getvalue())
+
     def test_chat_masks_configured_reviewer_even_without_migration_dashboard(self):
         marker = "synthetic-review-value"
         config = self.provider.write_config(self.root)
         with config.open("a", encoding="utf-8") as stream:
             stream.write('[port.review_model]\nname="review"\nbase_url="https://example.invalid"\n'
-                         'api_key_env="MUNDANE_TEST_REVIEW_KEY"\n')
+                         'api_key_env="MUNDANE_TEST_REVIEW_KEY"\n' + REVIEWER +
+                         REVIEWER.replace("personalities.qa", f"personalities.hidden-{marker}"))
         with (patch.dict(os.environ, MUNDANE_TEST_REVIEW_KEY=marker),
               patch("mundane.browser.__main__.serve") as serve):
             self.assertEqual(main(["--agents", "--config", str(config), "--workspace", str(self.root)]), 0)
             self.chat = self.server.chat = serve.call_args.args[0]
             self.addCleanup(self.chat.session.reset)
+            preview = self.request()
+            self.assertEqual([p["key"] for p in preview["agents"]["personalities"]], ["qa"])
+            self.assertNotIn(marker, str(preview))
             self.provider.steps.append(dict(text="Assessment"))
             state = self.assign(KIM, question=f"Review {marker}")
         self.assertIn("Review [redacted]", str(self.provider.requests))
@@ -96,7 +239,8 @@ class AgentTests(BrowserCase):
                       [dict(KIM, name="Kim\u00a0Morris")], [quick, dict(quick, instructions="Review")],
                       [dict(KIM, context="current")], [dict(KIM, instructions="x" * 8193)],
                       [dict(KIM, name="")], [dict(KIM, instructions="\ud800")], [dict(KIM, tools=[])],
-                      [dict(KIM, context="recent", context_turns=True)], [dict(KIM, task="Other")]):
+                      [dict(KIM, context="recent", context_turns=True)], [dict(KIM, task="Other")],
+                      [dict(personality="missing")], [dict(personality=[])], [dict(KIM, personality="missing")]):
             self.post("chat", targets=items, question="Inspect", status=400)
         self.post("chat", conversation=10, status=409, **body)
         self.post("chat", revision=state["revision"] - 1, status=409, **body)

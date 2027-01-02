@@ -123,9 +123,11 @@ def command_result(text, status):
         write_result(text)
 
 
-def tool_started(name, message, *, writes):
+def tool_started(name, message, *, writes, operation=None):
     output = _output.get()
     output.tool_started(name, message)
+    if operation is not None and hasattr(output, "begin_operation"):
+        output.begin_operation(operation)
     if output is terminal and not writes:
         return terminal.reading_tool(message)
     return nullcontext()

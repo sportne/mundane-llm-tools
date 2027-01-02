@@ -171,9 +171,30 @@ class CheckTests(unittest.TestCase):
             rows = checks.rows(record)
             self.assertEqual([r["name"] for r in rows], ["last", "test", "changed", "dropped", "first"])
             self.assertTrue(all(r["status"] == "unrun" for r in rows))
+            self.assertEqual(rows[0]["label"], "Baseline only: passed")
+            self.assertEqual(rows[1]["label"], "Not run")
             report = record.report.read_text(encoding="utf-8")
             self.assertNotIn("Current removed:", report)
             self.assertIn("removed at revision 0", report)
+
+    def test_replaced_command_does_not_inherit_a_passing_baseline(self):
+        self.host = LocalHost(self.host.access, {"test": command(python("pass"), permission="allow")},
+                              baseline=["test"])
+        with self.create() as record:
+            self.assertTrue(checks.baseline(record, self.host, self.fail))
+            saved = record.state["baseline"]["test"]
+            self.assertEqual(saved["status"], "passed")
+            self.assertEqual(checks.rows(record)[0]["label"], "Baseline only: passed")
+
+        self.host = LocalHost(self.host.access, {"test": command(python("print('replacement')"), permission="allow")},
+                              baseline=["test"])
+        with self.resume() as record:
+            row, = checks.rows(record)
+            self.assertEqual((row["status"], row["label"]), ("unrun", "Stale"))
+            self.assertEqual(record.state["baseline"]["test"], saved)
+            report = record.report.read_text(encoding="utf-8")
+            self.assertIn("test: Stale", report)
+            self.assertIn("test at revision 0: passed", report)
 
     def test_empty_plan_stays_empty_after_interrupted_start(self):
         self.host = LocalHost(self.host.access, self.host.commands)
@@ -511,6 +532,50 @@ class CheckTests(unittest.TestCase):
                 self.assertTrue(checks.reconcile(record, self.fail))
                 self.assertNotIn("command_pending", record.state)
                 self.assertEqual(record.status, "confirmed")
+
+    def test_reconcile_only_observes_manual_changes_without_replaying_or_changing_approvals(self):
+        tracked = self.target / "tracked.txt"
+        tracked.write_text("original", encoding="utf-8")
+        with self.create() as record:
+            record.state.update(files={"project/tracked.txt": "original"}, approved=True, revision=0,
+                                mode="guided", write_policy="file", baseline={})
+            self.host.stage("conversion")
+            passed = checks.perform(record, self.host, "test", lambda _: "yes", before=False)
+            self.assertTrue(checks.current(record, passed))
+            with (patch.object(self.host, "command", side_effect=WorkspaceError("Lost reply")),
+                  self.assertRaisesRegex(WorkspaceError, "Outcome of build unknown")):
+                checks.perform(record, self.host, "build", lambda _: "yes", before=False)
+            approvals = record.state["command_approvals"].copy()
+        tracked.write_text("manual edit", encoding="utf-8")
+
+        with self.resume() as record, patch.object(self.host, "command", side_effect=AssertionError) as dispatch:
+            workflow = Workflow(record, self.host, None, None, lambda _: "no", retries=0)
+            with patch.object(self.host, "observations", side_effect=AssertionError):
+                workflow.run(reconcile=True)
+            self.assertEqual(record.status, "unknown")
+            self.assertEqual(record.state["files"]["project/tracked.txt"], "original")
+            workflow.ask = lambda _: "yes"
+            with patch.object(workflow, "turn", side_effect=AssertionError) as turn:
+                workflow.run(reconcile=True)
+            dispatch.assert_not_called()
+            turn.assert_not_called()
+
+        with self.resume() as record:
+            self.assertEqual(record.status, "confirmed")
+            self.assertNotIn("command_pending", record.state)
+            self.assertEqual(record.state["files"]["project/tracked.txt"], "manual edit")
+            self.assertEqual(record.state["command_approvals"], approvals)
+            self.assertTrue(record.state["approved"])
+            self.assertEqual(record.state["mode"], "guided")
+            self.assertEqual(record.state["write_policy"], "file")
+            self.assertEqual(record.state["checks"][0], passed)
+            self.assertEqual(record.state["checks"][1]["status"], "unknown")
+            build = next(row for row in checks.rows(record) if row["name"] == "build")
+            self.assertEqual((build["status"], build["label"]), ("unrun", "Stale · outcome unknown"))
+            self.assertFalse(checks.current(record, passed))
+            report = record.report.read_text(encoding="utf-8")
+            self.assertIn("- test: Stale", report)
+            self.assertIn(f"- test at revision {passed['revision']}: passed", report)
 
     def test_cancelled_lookup_does_not_count_as_a_baseline(self):
         with self.create() as record, patch.object(execution, "executable", side_effect=interaction.NotDispatched):

@@ -4,7 +4,7 @@ import { portControls, portPage } from "/port.js";
 import { mergeApproval, mergeControls, mergePage } from "/merge.js";
 import { format } from "/format.js";
 import { clearReviewRequest, reviewPage, reviewControls, reviewText } from "/review.js";
-import { approvalControls, permissions, showProposal, writeReceipts } from "/approval.js";
+import { approvalControls, permissions, showProposal, writeReceipts, recentWork } from "/approval.js";
 import { liveControls, openChats } from "/live.js";
 
 const $ = selector => document.querySelector(selector);
@@ -350,6 +350,9 @@ async function sessions() {
     "Automatic write warnings preserve the unsent draft indicator");
   const explainsCommands = text => text.includes("read and change files") && text.includes("outside file grants") &&
     text.includes("to the model");
+  permissions({...state, roots: [], tools: []});
+  check($("#policy").textContent === "No file access" && $("#writable").textContent.includes("No file access"),
+    "A model-only workspace does not promise file reads");
   permissions({...state, roots: [], tools: ["suite"]});
   check($("#policy").textContent === "Ask before running" && $("#roots").textContent.includes("No readable roots") &&
     $("#rootCount").textContent === "0" && !$("#commandAccess").hidden && explainsCommands($("#commandAccess").textContent),
@@ -1037,8 +1040,9 @@ async function agentDialogs(state, input, pasteImage, chats) {
   const original = window.fetch;
   const id = "#" + "a".repeat(32);
   const entry = {id, name: "Ada", profile: "explorer", owner: "lead", model: "Other", effort: "high", saved: true};
+  const qa = {key: "qa", name: "Kim", profile: "opinion", instructions: "Question assumptions."};
   const agents = {enabled: false, toggleBlocked: true, generation: 0, exchanges: 2, entries: [entry], readers: ["read_file"],
-    models: [state.model, "Other"], max: 8};
+    personalities: [qa, {...qa, key: "blank", instructions: ""}], models: [state.model, "Other"], max: 8};
   Object.assign(state, {agents, demo: false, dirty: false, tools: [...state.tools, "spawn_agent", "followup_agent"]});
   const active = {action: "chat", id: 81, question: "Question", events: [], writes: [], cancellable: true};
   const menu = $("#agentMenu");
@@ -1331,6 +1335,25 @@ async function agentDialogs(state, input, pasteImage, chats) {
   check($("#agentActions .primary").disabled && $("#agentBody").textContent.includes("Model unavailable"),
     "Explicit agent model cannot silently change when it becomes unavailable");
   $(".agentRow:last-of-type button").click();
+  const personality = $("#agentPersonality");
+  const choose = key => {
+    personality.value = key;
+    personality.onchange();
+  };
+  $(".agentField textarea").value = "Unapplied ad hoc instructions";
+  choose("blank");
+  check($(".agentField textarea").readOnly && !$(".agentField textarea").value &&
+    $(".agentField textarea").placeholder === "No standing instructions",
+    "An empty personality does not preview the ad hoc example");
+  choose("qa");
+  check($(".agentField input").value === "Kim" && $(".agentField input").readOnly &&
+    $("#agentProfile").disabled && $("#agentProfile").value === "opinion" &&
+    $(".agentField textarea").readOnly && $(".agentField textarea").value === qa.instructions && !sent,
+    "Choosing a personality previews the read-only role without submitting work");
+  choose("");
+  check(!$(".agentField textarea").readOnly && $(".agentField textarea").value === "Unapplied ad hoc instructions",
+    "Returning to ad hoc restores the local draft");
+  choose("qa");
   $("#agentBody details select").value = "";
   $("#agentSharing").value = "recent";
   $("#agentSharing").onchange();
@@ -1350,8 +1373,9 @@ async function agentDialogs(state, input, pasteImage, chats) {
   $("#send").click();
   await until(() => !input.value && $("#pending") && $("#recipients").hidden);
   check(sent.targets[0].id === id && !sent.targets[0].name && sent.targets[0].context === "none" && sent.targets[1].context_turns === 1 &&
-    sent.targets[1].model === "" && sent.targets[1].instructions === "Question assumptions." && Boolean(sent.requestId),
-    "A matching job reconciles a lost acknowledgement and only new recipients carry instructions");
+    sent.targets[1].model === "" && sent.targets[1].personality === "qa" &&
+    ["name", "profile", "instructions"].every(field => !(field in sent.targets[1])) && Boolean(sent.requestId),
+    "A matching job reconciles a lost acknowledgement and the preset sends only its key and assignment options");
   type("Lead follow-up");
   $("#send").click();
   check($("#inputChoice").open && $("#steerInput").hidden && !$("#queueInput").disabled,
@@ -1385,9 +1409,33 @@ async function agentDialogs(state, input, pasteImage, chats) {
   type("Retry");
   check($("#send").disabled && $("#composerHint").textContent.includes("Review recipients"),
     "A retry after a model change requires deliberate review");
+  agents.personalities = [];
+  state.revision++;
   $("#agents").click();
+  await until(() => $("#agentBody").textContent.includes("Personality unavailable"));
+  check($("#agentActions .primary").disabled, "A retry cannot send a removed personality");
   $(".agentRow:last-of-type button").click();
-  check($(".agentField textarea").value === "Question assumptions." && $("#agentSharing").value === "none",
+  check($("#agentPersonality").value !== "" && $(".agentField textarea").value === qa.instructions &&
+    $(".agentField textarea").readOnly && $("#agentActions .primary").disabled,
+    "Editing a removed personality preserves the old preview without silently becoming ad hoc");
+  const retryPersonality = $("#agentPersonality");
+  const revisedQA = {...qa, instructions: "Check the revised design."};
+  agents.personalities = [revisedQA];
+  state.revision++;
+  await until(() => Array.from(retryPersonality.options).some(option => option.value === "qa"));
+  check($("#agentPersonality") === retryPersonality && $(".agentField textarea").value === qa.instructions &&
+    $("#agentActions .primary").disabled, "Refreshing an open editor offers the new definition without adopting it");
+  retryPersonality.value = "qa";
+  retryPersonality.onchange();
+  check($(".agentField textarea").value === revisedQA.instructions && !$("#agentActions .primary").disabled,
+    "Deliberate reselection previews the current definition and unblocks Apply");
+  agents.personalities = [qa];
+  state.revision++;
+  await until(() => $("#agentActions .primary").disabled);
+  retryPersonality.value = "qa";
+  retryPersonality.onchange();
+  check($("#agentPersonality").value === "qa" && $(".agentField textarea").value === "Question assumptions." &&
+    $("#agentSharing").value === "none",
     "Standing instructions survive a model change without carrying shared dialogue into the retry");
   $("#agentActions button").click();
   $(".agentSetting button").click();
@@ -1430,10 +1478,20 @@ async function agentDialogs(state, input, pasteImage, chats) {
     $("#restoreDraft").click();
     $(".editAgents").click();
     $(".agentRow:last-of-type button").click();
-    check(input.value === "Next" && $(".agentField input").value === "Kim" &&
+    check(input.value === "Next" && $("#agentPersonality").value === "qa" && $(".agentField input").value === "Kim" &&
       $(".agentField textarea").value === "Question assumptions." && $("#draftRecovery").hidden,
-      "Restoring the failed brief recovers the original recipient and instructions exactly once");
+      "Restoring the failed brief recovers the original personality and instructions exactly once");
     $("#dismissAgents").click();
+    if (editing) {
+      agents.personalities = [];
+      state.revision++;
+      await until(() => $("#send").disabled && $("#composerHint").textContent.includes("Personality unavailable"));
+      check(input.value === "Next" && $(".agentChip").textContent.includes("Kim"),
+        "A restored draft with a removed personality cannot be sent as ad hoc or to the lead");
+      agents.personalities = [qa];
+      state.revision++;
+      await until(() => !$("#send").disabled);
+    }
   }
   $("#send").click();
   await until(() => !input.value && $("#pending") && $("#recipients").hidden);
@@ -1967,6 +2025,22 @@ async function reviews() {
     "Comparison opens the first patch in place");
   check(mode.value === "direct" && $("#review .pair").textContent.includes("release · a"),
     "A shared branch tips comparison restores the mode and base ref");
+  for (const value of ["staged", "uncommitted"]) {
+    choose(value);
+    check($("#base").parentElement.hidden && $("#head").parentElement.hidden &&
+      $("#compareHelp").textContent.includes("Untracked files are excluded") && $("#runReview").disabled,
+      value + " hides commit inputs and disables review of a previous comparison");
+    $("#compare").click();
+    check(requested.mode === value && !("base" in requested) && !("head" in requested),
+      value + " sends only the local comparison choice");
+    clearReviewRequest();
+    const text = reviewText({...comparison, mode: value, report: "Checked."});
+    check(text.includes(value === "staged" ? "Captured index: b" : "Captured working tree: b"),
+      value + " identifies the captured evidence on export");
+  }
+  choose("direct");
+  check(!$("#base").parentElement.hidden && $("#base").value === "release" && !$("#runReview").disabled,
+    "Switching back to branch tips restores the pinned refs");
   const at = Date.UTC(2026, 1, 8, 18, 12);
   const running = {action: "review", startedAt: at - 1000, events: [{text: "Reading one.py", at}], cancellable: true};
   update(null, running);
@@ -2118,7 +2192,16 @@ async function reviews() {
 
 function exportsAndFormatting() {
   const declined = {write: "rejected", change: null, text: "User declined command."};
+  recentWork([{name: "sample.py", outcome: "unknown", at: 1234, state: "interrupted"}]);
+  check(!$("#recentWork").hidden && $("#recentWork li").textContent.includes("Save outcome unknown") &&
+    $("#recentWork code").textContent === "sample.py", "Recent operations distinguish an uncertain save");
+  recentWork([]);
+  check($("#recentWork").hidden && !$("#recentWork li"), "Switching away clears previous operations");
   const receipts = document.createElement("div");
+  const historical = document.createElement("div");
+  writeReceipts(historical, [{write: "saved", at: 1234, text: "sample.py", historical: true}]);
+  check(historical.textContent.includes("Recorded") && historical.textContent.includes("sample.py"),
+    "Restored receipts identify historical results");
   writeReceipts(receipts, [declined], true);
   check(receipts.querySelector("summary").textContent === "1 operation" && receipts.textContent.includes(declined.text),
     "A declined command is listed without suggesting a file operation");
@@ -2197,7 +2280,8 @@ function migration() {
   const active = {id: 1, events: [{text: "Starting"}]};
   const data = {workspace: ".", commands: {unit: {permission: "ask"}, lint: {permission: "allow"}},
     baseline: ["lint", "unit"], migrations: [], active, model: "Fixture"};
-  const first = {name: "Sample", components: [], approved: true, report: "Original",
+  const saved = {task: "resume", label: "Run with saved approvals"};
+  const first = {name: "Sample", components: [], approved: true, report: "Original", recovery: saved,
     checks: [{name: "build", current: true, status: "passed", output: "Original output"}]};
   portPage({...data, active: null, migration: null});
   check(!$("#portScene").hidden && $("#portScene").getAttribute("src") === "/dry-dock.svg",
@@ -2227,22 +2311,25 @@ function migration() {
   check($("#portLog pre").textContent === "Latest" && !log.isConnected, "Catch up after a gap in activity");
 
   const part = {id: "stock", description: "Convert stock", sources: [], targets: [], depends: [], status: "complete"};
-  const complete = {...first, final: "complete", components: [part], checks: [
+  const complete = {...first, final: "complete", recovery: {task: "none"}, components: [part], checks: [
     {name: "build", current: true, status: "failed"}, first.checks[0],
     {name: "test", baseline: true, status: "passed"}, {name: "test", current: false, status: "passed"}]};
-  complete.verification = [{name: "lint", status: "passed"},
-    {name: "unit", status: "unrun", reason: "Earlier result no longer applies."}];
+  complete.verification = [{name: "lint", status: "passed", label: "Current: passed"},
+    {name: "unit", status: "unrun", label: "Stale", reason: "Earlier result no longer applies."}];
   portPage({...data, active: null, migration: complete});
   check($("#portScene").hidden, "A completed migration leaves the report free of welcome art");
   const summary = $("#migrationSummary");
-  check(summary.textContent.includes("Integration review complete") && summary.textContent.includes("lint · passed") &&
-    summary.textContent.includes("unit · not run") && summary.textContent.includes("Earlier result") &&
+  check(summary.textContent.includes("Integration review complete") && summary.textContent.includes("lint · Current: passed") &&
+    summary.textContent.includes("unit · Stale") && summary.textContent.includes("Earlier result") &&
     !summary.textContent.includes("build") && $("#migrationChecks").textContent.includes("build"),
     "The report's verification rows are separate from historical checks");
   portPage({...data, migration: {...complete, verification: [
-    {name: "lint", status: "unrun", reason: "Developer declined execution."}]}});
+    {name: "lint", status: "unrun", label: "Not run", reason: "Developer declined execution."}]}});
   check(summary.textContent.includes("Developer declined execution.") && !summary.textContent.includes("unit"),
     "Unrun checks explain why next to integration status");
+  portPage({...data, active: null, migration: {...complete, verification: []}});
+  check(summary.textContent.includes("Verification") && summary.textContent.includes("No checks configured"),
+    "Completed integration does not imply verification when no checks are configured");
 
   const plan = {...complete, target: "/target", approved: false, final: null, recommendations: [], gaps: ["Move stock before tests."]};
   const resumedPlan = {...complete, baseline: ["unit", "lint"],
@@ -2267,36 +2354,54 @@ function migration() {
   }
   check(!$("#pausePort").hidden && $("#resume").hidden, "An active migration can be paused");
   let resumed;
-  portPage({...data, migration: plan, active: null, result: {pausedTask: "plan", message: "Paused · plan editing"}},
+  portPage({...data, migration: plan, active: null, result: {pausedTask: "plan", message: "Paused · plan editing",
+      recovery: {task: "plan", label: "Continue planning"}}},
     (_, args) => { resumed = args; });
   check($("#pausePort").hidden && !$("#resume").hidden && $("#resume").parentNode === $("#pausePort").parentNode &&
     $("#resume").textContent === "Continue planning" && $("#portStatus").textContent.includes("plan editing"),
     "A paused dry run offers planning only");
   $("#resume").click();
   check(resumed.task === "plan", "Resume keeps a paused dry run read-only");
-  portPage({...data, migration: {...complete, checkpoint: "unknown", needsReapproval: true}, active: null},
+  portPage({...data, migration: {...complete, checkpoint: "unknown",
+    recovery: {task: "reconcile", label: "Reconcile command"}}, active: null},
     (_, args) => { resumed = args; });
   $("#resume").click();
-  check(resumed.task === "reapprove" && $("#resume").textContent === "Change approvals",
-    "Unattended commands with unknown outcomes need interactive reconciliation");
+  check(resumed.task === "reconcile" && $("#resume").textContent === "Reconcile command",
+    "Unknown commands need reconciliation before resuming");
   for (const pausedTask of ["instruct", "repair"]) {
     resumed = null;
-    portPage({...data, migration: complete, active: null, result: {pausedTask}},
+    portPage({...data, migration: complete, active: null, result: {pausedTask,
+      recovery: {task: "draft", label: "Return to draft", reason: "Review before submitting to retry."}}},
       (_, args) => { resumed = args; });
     $("#resume").click();
     check($("#resume").textContent === "Return to draft" && !resumed &&
       document.activeElement === $("#instructions") && $("#portStatus").textContent.includes("retry"),
       "Paused " + pausedTask + " returns to the draft without starting conversion");
   }
-  portPage({...data, migration: {...complete, repairPending: true}, active: null, result: {pausedTask: "repair"}},
+  portPage({...data, migration: {...complete, repairPending: true,
+    recovery: {task: "resume", label: "Continue repair"}}, active: null},
     (_, args) => { resumed = args; });
   $("#resume").click();
   check($("#resume").textContent === "Continue repair" && resumed.task === "resume",
     "A saved repair continues from its checkpoint");
+  resumed = null;
+  portPage({...data, active: null, migration: {...complete, repairPending: true,
+    recovery: {task: "replace", label: "Replace diagnostics", reason: "Context budget exceeded", retry: true}}},
+    (_, args) => { resumed = args; });
+  $("#resume").click();
+  check($("#resume").textContent === "Replace diagnostics" && !resumed && !$("#retryPort").hidden &&
+    document.activeElement === $("#instructions"), "Opening replacement leaves a rejected repair paused");
+  $("#retryPort").click();
+  check(resumed.task === "resume", "Retry is explicit and reuses saved diagnostics");
+  $("#instructions").value = "short diagnostics";
+  $("#repair").click();
+  check(resumed.task === "repair" && resumed.text === "short diagnostics", "Replacement requires submission");
 
   const resume = $("#resume");
   function showResume(name, updated, pausedTask) {
-    portPage({...data, active: null, migration: {...first, name, updated}, result: {pausedTask}},
+    const recovery = pausedTask === "reapprove" ? {task: "reapprove", label: "Change approvals"} :
+      pausedTask === "instruct" ? {task: "draft", label: "Return to draft"} : saved;
+    portPage({...data, active: null, migration: {...first, name, updated}, result: {pausedTask, recovery}},
       (_, args) => { resumed = args; });
   }
   showResume("Sample", 1, "reapprove");

@@ -165,7 +165,9 @@ class ModelSelectionTests(unittest.TestCase):
         translator = self.enterContext(running_provider(
             [{"text": "ANSWER"}, {"text": "ANSWER"}], models=[{"id": "translator-catalog"}]))
         config = root / "config.toml"
-        config.write_text(f'[model]\nname="original"\nbase_url="{primary.url}"\n'
+        # The translator is only used when the workspace offers tools.
+        config.write_text('[access]\nreadable_dirs=["."]\n'
+                          f'[model]\nname="original"\nbase_url="{primary.url}"\n'
                           f'[translator]\nname="helper"\nbase_url="{translator.url}"\n', encoding="utf-8")
         original = config.read_bytes()
         questions = ("/models\n/models translator\n/model\n/translator\n"

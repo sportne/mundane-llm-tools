@@ -66,7 +66,7 @@ class TransportTests(unittest.TestCase):
                                  for name in files.namelist()))
         channel = Channel([sys.executable, *argv[1:]], 10)
         self.addCleanup(channel.close)
-        ready = channel.exchange({"workspace": str(self.root), "access": {}, "interactive": False,
+        ready = channel.exchange({"workspace": str(self.root), "access": {"readable_dirs": ["."]}, "interactive": False,
                                   "base": None, "head": None}, data)
         self.assertIn("read_file", ready["ready"]["tools"])
         self.assertEqual(ready["ready"]["python"], list(sys.version_info[:3]))
@@ -288,8 +288,8 @@ class WorkerTests(unittest.TestCase):
                           '[worker]\ntype="ssh"\nhost="example-host"\nworkspace=' + json.dumps(str(self.remote)))
         with patch("sys.stdin", io.StringIO("/exit\n")):
             self.assertEqual(main(["chat", "--no-fixed", "--worker", "--config", str(config)]), 0)
-        self.assertIn("No access.readable_dirs grants apply", self.err.getvalue())
-        self.assertNotIn("No access.writable_dirs grants apply", self.err.getvalue())
+        self.assertRegex(self.err.getvalue(), r"access\.readable_dirs: .*does not grant access in workspace")
+        self.assertNotIn("access.writable_dirs:", self.err.getvalue())
 
     def test_identical_model_requests_for_local_and_ssh_in_both_modes(self):
         for delegated in (False, True):
@@ -537,8 +537,11 @@ class WorkerTests(unittest.TestCase):
         for windows, name in [(False, "/srv/my app"), (True, "D:\\My App")]:
             worker = Worker(config, MODEL, None, None)
             ready = dict(windows=windows, workspace=name, readable=["src"], writable=[], tools=[],
-                         guidance="", base="", head="", changed="")
-            access = worker.workspace(ready).access
+                         guidance="", base="", head="", changed="", python=[3, 11, 0])
+            access = worker._ready({"ready": ready}).access
+            self.assertEqual(access.grant_misses(), {})
+            self.assertEqual(worker._ready({"ready": dict(ready, grant_misses={"readable_dirs": []})}).access,
+                             access)
             session = Session(access, [], automatic=True)
             self.addCleanup(session.reset)
             session.history.begin("Question", 1)
@@ -595,6 +598,7 @@ class WorkerTests(unittest.TestCase):
                     execute(ws, "write_file", path=path, content="bad", overwrite=True)
             execute(ws, "write_file", path="src/hello.txt", content="hello")
             self.assertEqual((src / "hello.txt").read_text(), "hello")
+            self.assertIn("hello", execute(ws, "read_file", path="src/hello.txt"))
             self.assertEqual((target / "secret").read_text(), "restricted")
 
     def test_invalid_workspace_reports_path_before_startup(self):

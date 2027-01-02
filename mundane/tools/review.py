@@ -76,5 +76,8 @@ class History(Tool):
         return repo.history(args.path, args.start)
 
 
-def review_tools():
-    return tool_map([ChangedFiles(), Diff(), ReadFile(), SearchText(), History()])
+def review_tools(*, local=False):
+    tools = [ChangedFiles(), Diff(), ReadFile(), SearchText()]
+    if not local:
+        tools.append(History())
+    return tool_map(tools)

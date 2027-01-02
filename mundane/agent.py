@@ -107,7 +107,8 @@ def execute_tool(tool, context, raw, call_id, diagnostics, *, rejection=None, li
         if command and declined is not None and tool.name in declined:
             raise ValueError("Command already declined this turn. Do not retry.")
         label = f"Requested {tool.name}" if command else tool_activity(tool.name, args, diagnostics.secrets)
-        with tool_started(tool.name, label, writes=tool.writes):
+        operation = tool.name if command else (getattr(args, "path", "") if tool.writes else None)
+        with tool_started(tool.name, label, writes=tool.writes, operation=operation):
             result = tool.execute(context, args) or "(no results)"
     except (OSError, ValueError, RuntimeError) as error:
         reason = tool_error(error)

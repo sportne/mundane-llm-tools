@@ -206,6 +206,14 @@
         <div id="tokens"></div>
         <button id="compact">Compact context</button>
       </section>
+      <section id="recentWork" hidden>
+        <h2>Recent operations</h2>
+        <details>
+          <summary></summary>
+          <p>Historical results only. Check current files before retrying. Only the latest 128 operations are kept.</p>
+          <ol></ol>
+        </details>
+      </section>
       <section class="activity">
         <h2><svg><use href="#pulse"/></svg>Activity</h2>
         <details id="activityDetails">
@@ -226,6 +234,8 @@
         <select id="compareMode" aria-describedby="compareHelp">
           <option value="merge-base">Common ancestor (PR style)</option>
           <option value="direct">Branch tips</option>
+          <option value="staged">Staged changes</option>
+          <option value="uncommitted">Working-tree changes</option>
         </select>
       </label>
       <p id="compareHelp"></p>
@@ -246,7 +256,7 @@
         <button id="runReview" class="primary">Run review</button>
         <button id="stopReview" hidden>Stop</button>
       </div>
-      <div id="previousReview" hidden>Showing the previous comparison. <span>Compare again to refresh the files. Run a new review if the commits or mode change.</span></div>
+      <div id="previousReview" hidden>Showing the previous comparison. <span>Compare again to refresh the files. Run a new review if the snapshots or mode change.</span></div>
       <div id="reviewNav" hidden>
         <button id="overviewTab" aria-controls="report">Overview</button>
         <button id="changesTab" aria-controls="changes">Changes</button>
@@ -269,11 +279,11 @@
           </div>
           <div class="diffModes" role="group" aria-label="Diff view"></div>
         </div>
-        <div class="patch" tabindex="0" role="region" aria-label="Committed changes"></div>
+        <div class="patch" tabindex="0" role="region" aria-labelledby="patchName"></div>
       </section>
       <section id="source" hidden>
         <div class="codeBar"><strong id="sourceName"></strong><button id="backToReview">← Back to review</button></div>
-        <pre tabindex="0" aria-label="Committed source"></pre>
+        <pre tabindex="0" aria-labelledby="sourceName"></pre>
       </section>
     </div>
   </section>
@@ -295,6 +305,7 @@
         <button id="plan" title="Plan without writing files or running checks." hidden>Edit plan only</button>
         <button id="pendingPort" hidden>Review file</button>
         <button id="pausePort" title="Stop the current operation and keep the saved checkpoint." hidden>Pause</button>
+        <button id="retryPort" hidden>Retry saved diagnostics</button>
         <button id="resume" class="primary" hidden>Resume</button>
       </div>
       <div id="portStatus" role="status"></div>
@@ -432,7 +443,7 @@
       <button id="closePreviousReport" autofocus>Close</button>
     </div>
     <div id="previousDownloads"></div>
-    <pre tabindex="0" aria-label="Previous report and pinned commits"></pre>
+    <pre tabindex="0" aria-label="Previous report and pinned comparison"></pre>
   </dialog>
   <!-- A dialog stays closed until JavaScript opens it. showModal() keeps keyboard focus
        inside and blocks interaction with the page behind it. -->

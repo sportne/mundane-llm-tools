@@ -1,0 +1,232 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 176" fill="none" stroke-linejoin="round" stroke-linecap="round">
+  <defs>
+    <linearGradient id="melon" x2="0" y2="1">
+      <stop stop-color="#ffda8c"/><stop offset="1" stop-color="#fa8163"/>
+    </linearGradient>
+    <linearGradient id="blue" x2="0" y2="1">
+      <stop stop-color="#bcebe0"/><stop offset="1" stop-color="#54aaa7"/>
+    </linearGradient>
+    <pattern id="lines" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(38)">
+      <path d="M0 0v6" stroke="#212e43" stroke-width="3"/>
+    </pattern>
+    <g id="sky">
+      <circle cx="221" cy="83" r="78" fill="url(#melon)"/>
+      <path fill="#f8b473" d="M41 82q14-12 32-9 26-24 49-4 28-2 36 13zm235-24q9-9 25-9 15-24 37-6 10-3 18 8l25 7z"/>
+      <path stroke="#ffce8d" stroke-width="2" d="M39 89h53m12 0h16m177-23h68m7 0h21"/>
+      <path fill="#ea824f" d="m117 23 3 10 9 3-9 2-3 10-3-10-9-2 9-3zm205 55 2 7 7 3-7 2-2 8-3-8-7-2 7-3z"/>
+    </g>
+    <g id="sprig">
+      <path fill="#3e9482" d="M0 0q-86 5-107-39 54-7 85 20-58-37-45-78Q-28-83 0 0Z"/>
+      <path fill="#22716c" d="M-4-2Q-34-60 8-80 32-29-4-2m-11-2q-35-55-84-59 13 51 84 59"/>
+      <path stroke="#94c78e" stroke-width="2" d="m-7-5 13-61m-24 59-38-69m39 70-65-47m47 44-56-23"/>
+    </g>
+    <g id="ground">
+      <use href="#sprig" transform="translate(136 145) scale(.88)"/>
+      <use href="#sprig" transform="translate(305 144) scale(-.77 .74)"/>
+      <path fill="#163b47" d="M12 146q57-15 125-11l106-9 118 9 67 11-79 11-130 10-112-6Z"/>
+      <path fill="#3e9482" d="m35 141 68 1 62 13-67-6zm218 17 60-20 79 6-45 1z"/>
+      <path stroke="#b4d677" stroke-width="3" d="m68 130-16-4m7 8-15 1m324-5 14-8m-9 13 18-3m-82 15 32-2"/>
+    </g>
+    <g id="water">
+      <circle cx="214" cy="83" r="77" fill="url(#blue)"/>
+      <path fill="#79ceca" d="M8 119q55-18 103-8l111-15 126 8 83 14-107 30-103 16-124-14Z"/>
+      <path fill="#326583" d="m12 119 95 7 41-4 78 15 111-16 86-2-90 28-110 16-109-14Z"/>
+      <path stroke="#d7fff2" stroke-width="3" d="M66 118h48m-13 18h56m101 3 83-6m-18-18h35m-179 36h60"/>
+      <path stroke="#52b5c3" stroke-width="3" d="M106 154h49m-44 6h14m137-4h55m-26 7h11M56 98h26m278 5h29"/>
+      <path stroke="#70bccd" stroke-width="2" d="M75 79q7-10 14 0 5-9 13-7m196-36q6-5 12 2 3-8 10-8m8 20q4-5 10 2 5-6 9-4"/>
+    </g>
+    <g id="eye">
+      <ellipse rx="5.5" ry="7" fill="#152c3c"/>
+      <circle cx="-1.5" cy="-2.5" r="2" fill="#fffbed"/>
+    </g>
+    <g id="snout">
+      <path fill="#fff0cd" d="M-29 4Q0-38 29 4 31 25 0 21-31 25-29 4"/>
+      <path fill="#1c3041" d="M-11-5Q0-11 11-5 7 4 0 5-7 4-11-5"/>
+      <path stroke="#1c3041" stroke-width="2.5" d="M0 2v7q-6 6-12 0m12 0q6 6 12 0"/>
+    </g>
+    <g id="ice">
+      <path fill="#5799ad" d="m36 127 62-11 67 2 132-12 91 13-18 24-132 14-157-10Z"/>
+      <path fill="#dfffee" d="m36 127 62-11 67 2 132-12 91 13-54 14-133 11-99-8Z"/>
+    </g>
+    <g id="penguin">
+      <path fill="#eb783b" d="M-5-6q-35-6-36 8 23 6 36 0M4-6q31-7 37 7-21 6-37 0"/>
+      <path fill="#24394f" d="M-28-72q1-42 29-43t31 43Q67-49 55-21L35-43Q48-3 8 0h-21Q-45-4-33-49L-59-25Q-65-47-28-72"/>
+      <path fill="#fff9e0" d="M0-87q19-24 25 3-7 25 3 45T0-3q-39-4-26-38t3-39q2-26 23-7"/>
+      <use href="#eye" x="-13" y="-76"/><use href="#eye" x="13" y="-76"/>
+      <path fill="#ff9345" d="m-11-65 12-5 12 5-12 8z"/>
+      <path fill="#c8ebde" d="M-18-13Q5-7 26-31 24-7 1-6Z"/>
+    </g>
+    <g id="twig">
+      <path fill="#693e36" d="m20 131 87-3-34-32 52 30 173-8 83-40-35 35 80-3-73 16-87 5-107 13-76-2Z"/>
+      <path fill="#d3864e" d="m61 130 127-6-38 7-55 2zm122 2 153-15-78 13z"/>
+      <path fill="#3c8674" d="M93 115Q41 113 40 77q37 2 53 38m-14-14q-8-32 18-44 13 24-18 44m271 8q25-34 53-12-12 17-53 12"/>
+    </g>
+    <g id="bird">
+      <path fill="currentColor" d="M-32-48q1-41 34-39 30 5 30 36 8 54-50 52l-51-19 33-3z"/>
+      <path fill="#ffebbf" d="M27-59Q43-2-19-1 5-16 5-42q4-18 22-17"/>
+      <path fill="#274356" d="M3-45Q-18-9-55-18-31-54 3-45"/>
+      <use href="#eye" x="14" y="-66"/>
+      <path fill="#ffaf46" d="m31-66 17 9-17 5Z"/>
+      <path stroke="#7f4936" stroke-width="4" d="M-10-5v10m12-10v10"/>
+    </g>
+    <g id="goose">
+      <path fill="#293b50" d="M-23-5Q-41-65-82-50l22 14-8 1 23 14-5 1 18 19-22-11 15 21 59 7 45-30 2-12Q44-31 33-8L7-5Z"/>
+      <path fill="#fff6db" d="m-49-8 29 8-27-25 10-2-23-17Q-33-52-8-8L28-9l-5 13Q-28 18-49-8Z"/>
+      <path fill="#ec8441" d="M65-25 84-17 63-16Z"/>
+      <circle cx="56" cy="-21" r="2" fill="white"/>
+    </g>
+  </defs>
+
+  <view id="welcomeScene1" viewBox="0 0 440 176"/>
+  <g transform="translate(0 0)">
+    <title>Fox in the fern patch</title>
+    <use href="#sky"/><use href="#ground"/>
+    <path fill="#cc492d" d="M152 145Q139 75 215 71 290 59 302 132L223 151Z"/>
+    <path fill="#fa813a" d="M237 142q59-26 32-82 87 26 49 77-18 18-81 12Z"/>
+    <path fill="#ffe7be" d="M269 60q36 8 51 34l-16-6 5 15-19-15-4 18-9-14Z"/>
+    <path fill="#fb7535" d="m134 72-5-60 45 30q18-7 39 0l46-32-6 62 16 22-29 10-49 27-68-39Z"/>
+    <path fill="#253846" d="m134 26 32 24-24 16zm94 24 25-26-7 40z"/>
+    <path fill="#fff2cf" d="M126 87q39-18 67 19 27-37 69-17l-41 24-29 21-27-22Z"/>
+    <use href="#eye" x="165" y="74"/><use href="#eye" x="222" y="74"/>
+    <path fill="#253846" d="M181 102q12-5 24 0-10 19-24 0"/>
+    <path fill="#ffe2ad" d="M147 145q0-23 32-14l9 14zm49 0q12-26 39-12l5 12z"/>
+    <path stroke="#a33b28" stroke-width="3" d="m184 47 5 9m4-12 2 10m7-9-2 12"/>
+  </g>
+
+  <view id="welcomeScene2" viewBox="0 200 440 176"/>
+  <g transform="translate(0 200)">
+    <title>A bear and a bee</title>
+    <use href="#sky"/><use href="#ground"/>
+    <g fill="#673e39" stroke="#322f39" stroke-width="3">
+      <circle cx="158" cy="46" r="23"/><circle cx="260" cy="45" r="23"/>
+      <path d="M127 141Q118 95 147 74 149 23 206 22t65 53q40 28 24 70Z"/>
+    </g>
+    <path fill="#ae6444" d="M139 85q8-58 66-55t69 58q-17 50-67 41t-68-44"/>
+    <path fill="#e6995d" d="M149 71q39-72 109-19-54-29-109 19"/>
+    <use href="#eye" x="186" y="71"/><use href="#eye" x="245" y="67"/>
+    <use href="#snout" transform="translate(221 92) rotate(-9) scale(1.22)"/>
+    <path fill="#ffefc9" stroke="#46707b" stroke-width="2" d="M311 48q-25-20-9-23 12 2 9 23 7-22 19-14 2 11-19 14"/>
+    <ellipse cx="308" cy="53" rx="15" ry="10" fill="#ffbf33" stroke="#213646" stroke-width="3"/>
+    <path stroke="#213646" stroke-width="4" d="M306 45v16m9-15v14m-16-9h0"/>
+    <path stroke="#d78c51" stroke-dasharray="4 5" stroke-width="2" d="M328 56q44 4 28-24-18-14-17 3t51 0"/>
+  </g>
+
+  <view id="welcomeScene3" viewBox="0 400 440 176"/>
+  <g transform="translate(0 400)">
+    <title>A rabbit at breakfast</title>
+    <use href="#sky"/><use href="#ground"/>
+    <g fill="#e7ded1" stroke="#284252" stroke-width="3">
+      <path d="M175 82Q111 15 149 6q27-4 43 71m30-4q17-74 43-66 32 14-22 76"/>
+      <path d="M155 148q-17-11 2-29-20-57 48-60t53 59q18 14 4 30z"/>
+    </g>
+    <path stroke="#ed997d" stroke-width="10" d="M174 59q-9-29-24-39m86 39q10-28 24-36"/>
+    <use href="#eye" x="179" y="92"/><use href="#eye" x="233" y="92"/>
+    <use href="#snout" transform="translate(206 109) scale(.65)"/>
+    <path fill="#f67732" d="M164 160q19-25 85-46 12 5 13 24z"/>
+    <path stroke="#bd4933" stroke-width="3" d="m196 141 5 5m15-13 5 5m13-14 5 7"/>
+    <path fill="#8db345" d="M254 120q-2-48 18-42 6 10-9 34 36-50 42-26 0 19-35 32 37-12 36 4-25 14-52-2"/>
+    <ellipse cx="180" cy="137" rx="15" ry="10" fill="#fff8da"/>
+  </g>
+
+  <view id="welcomeScene4" viewBox="0 600 440 176"/>
+  <g transform="translate(0 600)">
+    <title>Otter taking a break</title>
+    <use href="#water"/>
+    <path fill="#773e31" d="M93 106q58-42 133-17 86 14 134-24-8 88-243 58Z"/>
+    <path fill="#e5ad75" d="M150 91q16-20 109 4l47 3q-41 45-156-7"/>
+    <path fill="#693b36" d="M207 90q-4-33 18-22l10 26q4-32 23-22 15 26-24 38Zm78 11q21-48 33-30l-5 21q38-58 33-8l-19 18Z"/>
+    <g transform="translate(146 72) rotate(-16)">
+      <circle cx="-37" cy="-20" r="15" fill="#573432"/><circle cx="37" cy="-20" r="15" fill="#573432"/>
+      <ellipse rx="53" ry="44" fill="#a65737"/>
+      <path stroke="#222e38" stroke-width="4" d="M-32-7q10 10 17 0m31 0q8 10 17 0"/>
+      <use href="#snout" y="15"/>
+      <path stroke="#fff2bd" stroke-width="2" d="m-19 15-43-9m42 15-45 1m86-6 41-8m-40 14 43 4"/>
+    </g>
+    <path stroke="#95ddd3" stroke-width="6" d="M96 117h84m4 6h92m7-9h65"/>
+  </g>
+
+  <view id="welcomeScene5" viewBox="0 800 440 176"/>
+  <g transform="translate(0 800)">
+    <title>A very small iceberg</title>
+    <use href="#water"/><use href="#ice"/>
+    <use href="#penguin" transform="translate(214 130) rotate(-7) scale(1.04)"/>
+    <path fill="#f56741" d="M172 74q36 12 68-9l3 16-17 7 29 28-19 8-25-32-38-4z"/>
+    <path fill="#58918d" d="m283 126 22-13 24 11-7 5-21-3-14 5z"/>
+    <circle cx="314" cy="121" r="2" fill="#12253f"/>
+  </g>
+
+  <view id="reviewScene1" viewBox="0 1000 440 176"/>
+  <g transform="translate(0 1000)">
+    <title>The night watch</title>
+    <use href="#sky"/><use href="#twig"/>
+    <path fill="#6c443b" d="M152 77 142 19l42 18q33-7 69-1l39-20-11 65q3 58-65 50t-64-54Z"/>
+    <path fill="#df8c51" d="m157 64-3-28 42 16 20 25 28-30 35-15-6 40q0 51-57 51t-59-59"/>
+    <path fill="url(#lines)" d="M172 79h92q1 48-48 48t-44-48"/>
+    <g stroke="#302d3d" stroke-width="4" fill="#ffeabc">
+      <circle cx="184" cy="70" r="31"/><circle cx="248" cy="70" r="31"/>
+    </g>
+    <circle cx="188" cy="68" r="18" fill="#193648"/><circle cx="244" cy="68" r="18" fill="#193648"/>
+    <path stroke="#fff" stroke-width="8" d="M183 62h0m56 0h0"/>
+    <path fill="#ffad32" d="m205 87 11-9 12 9-12 16z"/>
+    <path stroke="#ffb346" stroke-width="6" d="M189 120v10m9-10v10m34-12v10m10-10v10"/>
+  </g>
+
+  <view id="reviewScene2" viewBox="0 1200 440 176"/>
+  <g transform="translate(0 1200)">
+    <title>Raccoon on patrol</title>
+    <use href="#sky"/><use href="#ground"/>
+    <path stroke="#293348" stroke-width="42" d="M233 130Q359 139 312 51"/>
+    <path stroke="#91aaa8" stroke-width="43" stroke-linecap="butt" stroke-dasharray="16 16" d="M237 130Q359 139 312 51"/>
+    <path fill="#718589" d="M130 137q-12-75 74-77t66 82Z"/>
+    <path fill="#263445" stroke="#9db4b4" stroke-width="7" d="M136 72q-27-85 40-32m43-1q70-56 39 33"/>
+    <path fill="#94a9ac" d="M115 92q26-62 82-62t83 62l-82 45Z"/>
+    <path fill="#f9f0d6" d="M116 95q14-56 81-20 66-36 82 20l-82 39Z"/>
+    <path fill="#233043" d="M120 90q37-42 77-8 43-32 77 9l-23 18-54-11-51 12z"/>
+    <path stroke="#fff7d7" stroke-width="8" d="M162 86h0m70 0h0"/>
+    <use href="#snout" transform="translate(197 108) scale(.8)"/>
+  </g>
+
+  <view id="reviewScene3" viewBox="0 1400 440 176"/>
+  <g transform="translate(0 1400)">
+    <title>Slow and steady</title>
+    <use href="#sky"/><use href="#ground"/>
+    <path fill="#9ab747" stroke="#284a4b" stroke-width="3" d="M71 140q159-44 191-31 23-55 48-34t-16 31q-2 47-65 42Z"/>
+    <path stroke="#638842" stroke-width="6" d="M292 77 272 44m31 34 19-40"/>
+    <circle cx="272" cy="43" r="12" fill="#eef8ad"/><circle cx="322" cy="38" r="12" fill="#eef8ad"/>
+    <use href="#eye" x="275" y="42"/><use href="#eye" x="325" y="37"/>
+    <path stroke="#254242" stroke-width="3" d="M288 90q5 13 21 6"/>
+    <path fill="#f87945" stroke="#934235" stroke-width="4" d="M147 125q-50-76 24-96t82 93Z"/>
+    <path stroke="#ffcb76" stroke-width="8" d="M229 125q-78-1-70-50t58-13q23 40-18 35-19-6-7-21"/>
+  </g>
+
+  <view id="mergeScene1" viewBox="0 1600 440 176"/>
+  <g transform="translate(0 1600)">
+    <title>Sharing a berry</title>
+    <use href="#sky"/><use href="#twig"/>
+    <use href="#bird" transform="translate(161 123) scale(1.15)" color="#378696"/>
+    <use href="#bird" transform="translate(275 119) scale(-1.04 1.04)" color="#dc5542"/>
+    <circle cx="220" cy="64" r="10" fill="#be3641"/>
+    <path fill="#396849" d="M218 56q-26-11-11-23 10 3 11 23m2 0q0-25 19-21-1 13-19 21"/>
+  </g>
+
+  <view id="mergeScene2" viewBox="0 1800 440 176"/>
+  <g transform="translate(0 1800)">
+    <title>Huddle on the ice</title>
+    <use href="#water"/><use href="#ice"/>
+    <use href="#penguin" transform="translate(158 119) rotate(10) scale(.93)"/>
+    <use href="#penguin" transform="translate(277 120) rotate(-9) scale(.94)"/>
+    <use href="#penguin" transform="translate(219 134) scale(.65)"/>
+  </g>
+
+  <view id="portScene1" viewBox="0 2000 440 176"/>
+  <g transform="translate(0 2000)">
+    <title>Heading south</title>
+    <use href="#sky"/>
+    <path fill="#439188" d="M15 127q53-29 129-10l95 9 80-18 103 20-99 24-100 13-122-11Z"/>
+    <path fill="#22546a" d="m19 129 122 11 86-4 110 2 84-10-89 21-109 16-111-9Z"/>
+    <path stroke="#84d4c3" stroke-width="3" d="M86 144h54m30 5h86m45-7h35m-95 12h44"/>
+    <use href="#goose" transform="translate(240 92) rotate(-7) scale(1.25)"/>
+    <use href="#goose" transform="translate(108 53) scale(.68)"/>
+    <use href="#goose" transform="translate(98 114) scale(.5)"/>
+  </g>
+</svg>

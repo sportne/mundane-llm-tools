@@ -167,13 +167,27 @@ def read_settings(explicit, *, discover, command, service=None):
     return settings, config, base, tuple(p.resolve() for p in defaults)
 
 
+@dataclass(frozen=True)
+class BrowserSettings:
+    enabled: frozenset[str]
+    theme: str
+
+
 def browser_settings(settings):
-    if not isinstance(settings, dict) or settings.keys() - {"review", "merge", "port"}:
-        raise ValueError("Invalid [browser] settings. Use review, merge and port.")
-    for name, value in settings.items():
-        if type(value) is not bool:
+    switches = {"review", "merge", "port"}
+    if not isinstance(settings, dict) or settings.keys() - switches - {"theme"}:
+        raise ValueError("Invalid [browser] settings. Use review, merge, port and theme.")
+    for name in switches:
+        if type(settings.get(name, False)) is not bool:
             raise ValueError(f"browser.{name} must be a boolean.")
-    return frozenset(name for name, value in settings.items() if value)
+    theme = settings.get("theme", "office")
+    if isinstance(theme, str):
+        theme = theme.strip().lower()
+        if theme == "the office":
+            theme = "office"
+    if theme not in ("animals", "nature", "naval", "tech", "office"):
+        raise ValueError("Set browser.theme to animals, nature, naval, tech or office.")
+    return BrowserSettings(frozenset(name for name in switches if settings.get(name)), theme)
 
 
 def history_days(settings):
@@ -451,11 +465,11 @@ def load_browser(args, *, warn=warning):
     """Select tabs and project commands from the same configuration snapshot."""
     snapshot = read_settings(args.config, discover=False, command="browser")
     data = snapshot[0]
-    enabled = browser_settings(data.get("browser", {}))
-    workflows = ["chat"] + [name for name in ("merge", "port") if name in enabled]
+    browser = browser_settings(data.get("browser", {}))
+    workflows = ["chat"] + [name for name in ("merge", "port") if name in browser.enabled]
     model, access = _load(args, warn, workflows, snapshot)
-    port = data.get("port", {}) if "port" in enabled else None
-    return model, access, data.get("services", {}), port, enabled
+    port = data.get("port", {}) if "port" in browser.enabled else None
+    return model, access, data.get("services", {}), port, browser
 
 
 def _load(args, warn, workflows, snapshot, *, discover=False):

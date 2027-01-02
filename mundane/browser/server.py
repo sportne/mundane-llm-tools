@@ -20,11 +20,12 @@ PUBLIC_FILES = {
     "text/javascript": (
         "agents.js", "app.js", "approval.js", "chat-input.js", "chat-output.js", "conversation.js", "diff.js",
         "format.js", "images.js", "live.js", "merge.js", "port-prompts.js", "port.js", "review.js",
-        "sessions.js", "tools.js",
+        "sessions.js", "themes.js", "tools.js",
     ),
     "image/svg+xml": (
         "carrier.svg", "charting.svg", "dry-dock.svg", "formation.svg", "inspection-leak.svg", "launch.svg",
         "lookout.svg", "mark.svg", "replenishment.svg", "rescue.svg", "submarine.svg", "sweep.svg",
+        "animals.svg", "nature.svg", "office.svg", "tech.svg",
     ),
 }
 ASSETS = {"/": ("index.html", "text/html")}

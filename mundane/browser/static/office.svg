@@ -1,0 +1,244 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 176" fill="none" stroke-linejoin="round" stroke-linecap="round">
+  <defs>
+    <linearGradient id="sun" x2="0" y2="1">
+      <stop stop-color="#ffda74"/><stop offset="1" stop-color="#ff895b"/>
+    </linearGradient>
+    <pattern id="shade" width="5" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(30)">
+      <path stroke="#303049" stroke-width="2" d="M0 0v6"/>
+    </pattern>
+    <g id="desk">
+      <circle cx="219" cy="86" r="78" fill="url(#sun)"/>
+      <path fill="#b4c6ce" d="M33 122V79h27V58h42v40h19V72h41v59h123V76h34V45h40v48h24V73h22v57Z"/>
+      <path stroke="#fff1cb" stroke-width="5" stroke-linecap="butt" stroke-dasharray="8 6" d="M71 65v50m11-50v50m11-50v50m37-37v40m12-40v40m188-66v60m10-60v60m10-60v60m44-29v34"/>
+      <path fill="#d78a64" stroke="#322d3e" stroke-width="3" d="m13 134 57-16h306l51 16-75 18-127 14-136-13z"/>
+      <path fill="#a55648" d="m63 143 129-13 182 4-99 19-110 3z"/>
+      <path stroke="#ffca8d" stroke-width="2" d="M59 133h41m14 13h33m156 0h41m-73 7h27"/>
+    </g>
+    <g id="page" stroke="#323044" stroke-width="3">
+      <path fill="#fff8d9" d="M-36-25h72v50h-72Z"/>
+      <path stroke="#788399" d="M-26-4h52m-52 10h52m-52 10H5"/>
+      <path stroke="#ee5e46" stroke-width="6" d="M-25-15h22"/>
+    </g>
+    <g id="pile" stroke="#353248" stroke-width="3">
+      <path fill="#fffae2" d="M-53 0v-14h8v-18h-6v-13h98v15h8v18h-6V0Z"/>
+      <path stroke="#b2aeb1" stroke-width="2" d="M-40-6h60m-57-14h80m-84-18h44"/>
+      <path d="M-45-31h92m-90 18h91"/>
+      <path fill="#ffbc4c" d="M18-31h20v23H18Z"/>
+    </g>
+    <g id="mug" stroke="#302e40" stroke-width="4">
+      <path fill="#fff2d6" fill-rule="evenodd" d="M35-79q52-8 45 27T37-20Zm9 15v29q22-4 22-20t-22-9Z"/>
+      <path fill="#fdf0cd" d="M-50-88h100l-5 72Q42 6 0 4t-45-19z"/>
+      <path fill="#f2ba7f" stroke="none" d="M34-79h14l-5 61Q38 0 2 2L-22-2q54-2 53-29Z"/>
+      <ellipse cy="-87" rx="50" ry="10" fill="#8d4e34"/>
+      <path d="M-37-84q37-11 75 0"/>
+    </g>
+    <g id="tired" stroke="#333048" stroke-width="3">
+      <path fill="#ffffff" d="M-33-57h25q-3 25-25 0m41 0h25Q16-32 8-57"/>
+      <path d="m-31-64 22 2m18 0 21-3m-43 43q9-10 24-2"/>
+      <path stroke-width="7" d="M-18-54v2m35-2v2"/>
+      <path stroke="#bb7158" d="m-28-40 8 2m38 0 8-2"/>
+    </g>
+    <g id="steam">
+      <path stroke="#ab614e" stroke-width="4" d="M-22-8q-14-9-2-19t-1-17M1-9q-10-9 0-19t0-18m20 35q-9-9 1-19"/>
+    </g>
+    <g id="plant" stroke="#332d3e" stroke-width="3">
+      <path fill="#57a277" d="M1-58q-55-62-85-24 12-60 69-12Q-72-180 0-108q64-75 17 10 62-41 68 15-39-29-82 28z"/>
+      <path d="m1-51-2-60m4 49q23-40 51-41m-55 40q-23-41-54-42"/>
+      <path fill="#ec6948" d="M-41-60h82L31-1h-62z"/>
+      <path fill="#ff9852" d="M-46-70h92v18h-92z"/>
+      <path fill="url(#shade)" stroke="none" d="m17-50-5 47h18l8-47Z"/>
+    </g>
+    <g id="tie" stroke="#302e40" stroke-width="2.5">
+      <path fill="#4073a1" d="M-10-4h20L5 9l7 27-12 10-12-10 7-27Z"/>
+      <path d="M-5 9H5m-13 15 14-8M-10 35l19-11m-11 20 13-9"/>
+    </g>
+    <g id="sheet" stroke="#372f42" stroke-width="3">
+      <path fill="#fff9de" d="M-53-67h81l25 23V67H-53Z"/>
+      <path fill="#f2b97b" d="M28-67v23h25Z"/>
+      <path stroke="#6c869d" d="M-39-15h78m-78 13h78m-78 13h78m-78 13h52m-52 24h32"/>
+      <path stroke="#f1654c" stroke-width="7" d="M-37-40H9"/>
+    </g>
+    <g id="heart">
+      <path fill="#ee4847" stroke="#7d353c" stroke-width="2" d="M0 19q-36-25-17-34 9-6 17 5 8-11 17-5Q36-6 0 19"/>
+    </g>
+    <g id="burst" stroke="#eb6745" stroke-width="5">
+      <path d="m-12-12-13-18M-22 0l-27-9m23 24-20 5"/>
+    </g>
+  </defs>
+
+  <view id="welcomeScene1" viewBox="0 0 440 176"/>
+  <g transform="translate(0 0)">
+    <title>Monday, before the first email</title>
+    <use href="#desk"/>
+    <use href="#pile" transform="translate(109 134) rotate(-3)"/>
+    <use href="#pile" transform="translate(93 90) rotate(4) scale(.88)"/>
+    <use href="#pile" x="329" y="142"/>
+    <use href="#steam" transform="translate(211 39) scale(.78)"/>
+    <g transform="translate(210 143) rotate(-5) scale(1.06)">
+      <use href="#mug"/><use href="#tired"/>
+      <use href="#tie" transform="translate(32 -28) rotate(-20) scale(.75)"/>
+    </g>
+    <use href="#page" transform="translate(342 51) rotate(16) scale(.76)"/>
+    <path stroke="#363042" stroke-width="4" d="m307 30-6-13m16 11 6-14"/>
+  </g>
+
+  <view id="welcomeScene2" viewBox="0 200 440 176"/>
+  <g transform="translate(0 200)">
+    <title>Just one more copy</title>
+    <use href="#desk"/>
+    <g stroke="#302e40" stroke-width="4">
+      <path fill="#7991a6" d="m117 51 188 4 13 80-203 7z"/>
+      <rect x="109" y="48" width="178" height="86" rx="8" fill="#ebe0c8"/>
+      <path fill="#2e3041" d="M133 88h129v26H133Z"/>
+      <path fill="#ffefc1" d="M150 100h86l-23 48H90q41-13 60-48"/>
+      <path fill="#acbbbd" d="M120 49 272 9l5 16-143 30z"/>
+      <path fill="#88c9b2" d="M130 61h75v15h-75Z"/>
+      <circle cx="258" cy="68" r="9" fill="#f46643"/>
+      <path d="M223 68h10m-74 42h46m-53 11h48m-62 12h45"/>
+    </g>
+    <use href="#page" transform="translate(83 44) rotate(-27)"/>
+    <use href="#page" transform="translate(311 90) rotate(24)"/>
+    <use href="#page" transform="translate(363 40) rotate(-13) scale(.8)"/>
+    <use href="#burst" transform="translate(158 37) rotate(21) scale(.72)"/>
+  </g>
+
+  <view id="welcomeScene3" viewBox="0 400 440 176"/>
+  <g transform="translate(0 400)">
+    <title>Employee of the month</title>
+    <use href="#desk"/>
+    <use href="#plant" x="215" y="147"/>
+    <use href="#tie" transform="translate(216 94) scale(1.08)"/>
+    <g transform="translate(283 73)" stroke="#342e3f" stroke-width="3">
+      <path fill="#ec503e" d="M-21 9h41l12 55-23-13-9 15-9-17-24 13Z"/>
+      <circle r="34" fill="#ffb437"/><circle r="26" fill="#ffdc69"/>
+      <path stroke-width="7" d="m-8-6 9-9v29m-10 0h20"/>
+    </g>
+    <use href="#burst" transform="translate(320 39) scale(-.8 .8)"/>
+    <use href="#mug" transform="translate(114 135) scale(.45)"/><use href="#tired" transform="translate(114 135) scale(.45)"/>
+  </g>
+
+  <view id="welcomeScene4" viewBox="0 600 440 176"/>
+  <g transform="translate(0 600)">
+    <title>Feed the stapler</title>
+    <use href="#desk"/>
+    <g stroke="#342d3e" stroke-width="4">
+      <path fill="#c83e37" d="M88 134q5-38 17-52l173 26 10 34H91Z"/>
+      <path fill="#acbac3" d="M115 105h153v18H115Z"/>
+      <path fill="#fff3cf" d="m139 76 120-40 10 18-10 25-16-13-7 21-18-11-6 21-17-11-12 14-9-13z"/>
+      <path fill="#ee5841" d="M83 113q-8-34 24-47L223 17q27-9 45 28L114 99l-2 21Z"/>
+      <path stroke="#ffae74" d="m103 81 113-49"/>
+      <circle cx="225" cy="37" r="17" fill="#fff5d7"/><circle cx="232" cy="40" r="6" fill="#342d3e"/>
+      <circle cx="99" cy="99" r="7" fill="#b1c1c9"/>
+    </g>
+    <use href="#page" transform="translate(308 100) rotate(-16) scale(1.52)"/>
+    <use href="#burst" transform="translate(292 49) scale(-1 1)"/>
+  </g>
+
+  <view id="welcomeScene5" viewBox="0 800 440 176"/>
+  <g transform="translate(0 800)">
+    <title>No gaps in the calendar</title>
+    <use href="#desk"/>
+    <g stroke="#372e40" stroke-width="4">
+      <path fill="#954b45" d="m253 31 45 3 54 103H221Z"/>
+      <rect x="116" y="29" width="182" height="114" rx="5" fill="#fff2d7"/>
+      <path fill="#ed6143" d="M116 29h182v26H116Z"/>
+      <path stroke-width="8" d="M142 15v23m43-23v23m43-23v23m43-23v23"/>
+      <path stroke-width="2" d="M152 55v86m36-86v86m36-86v86m36-86v86M116 83h182m-182 29h182"/>
+      <path stroke="#ec6948" stroke-width="7" stroke-dasharray="23 13" d="M124 69h171m-171 28h171m-171 29h171"/>
+      <circle cx="289" cy="99" r="43" fill="#ffdd6c"/>
+      <circle cx="289" cy="99" r="35" fill="#fffae0"/>
+      <path stroke-width="5" d="M289 76v24l20 4M250 43l-13-14m41 10-4-20"/>
+    </g>
+  </g>
+
+  <view id="reviewScene1" viewBox="0 1000 440 176"/>
+  <g transform="translate(0 1000)">
+    <title>Approved, pending approval</title>
+    <use href="#desk"/>
+    <use href="#sheet" transform="translate(172 82) rotate(-11)"/>
+    <g stroke="#322f43" stroke-width="4" transform="translate(281 86) rotate(16)">
+      <path fill="#ed6541" d="M-54 0h108v29H-54ZM-16 0q9-14-6-30-23-36 22-40 43 0 24 38Q9-12 16 0Z"/>
+      <path fill="#49435c" d="M-47 29h94v12h-94Z"/>
+      <path stroke="#ffaf75" d="M-17-47q-1-12 17-12m-43 70h49"/>
+    </g>
+    <g stroke="#e34838" transform="translate(178 103) rotate(-18)">
+      <rect x="-60" y="-22" width="120" height="44" rx="4" stroke-width="4" fill="#fff9df"/>
+      <path stroke-width="7" d="m-44-1 11 12 20-23M0-1l11 12 20-23m-2 11 9 12 14-22"/>
+    </g>
+  </g>
+
+  <view id="reviewScene2" viewBox="0 1200 440 176"/>
+  <g transform="translate(0 1200)">
+    <title>Where did the budget go?</title>
+    <use href="#desk"/>
+    <g stroke="#342e42" stroke-width="4">
+      <path fill="#fff6d7" d="M99 31h196v102H99z"/>
+      <path fill="#60978d" d="M195 83V38a45 45 0 1 0 45 45Z"/>
+      <path fill="#ff7852" d="m195 83-39 22a45 45 0 0 1 39-67z"/>
+      <path fill="#ffd457" d="M195 83h45a45 45 0 0 1-78 30Z"/>
+      <path d="M114 49h28m-28 10h17m122 51h27m-27 10h15"/>
+      <path fill="#ffbd5f" d="M304 71V26a45 45 0 0 1 45 45Z"/>
+      <path stroke="#86859e" d="m330 49 26-28m-19 36 27-28m-19 36 27-28m-26-6 17 17m-8-8 34-36"/>
+    </g>
+    <path stroke="#ec6e40" stroke-width="3" stroke-dasharray="4 6" d="M225 55q11-36 67-20"/>
+  </g>
+
+  <view id="reviewScene3" viewBox="0 1400 440 176"/>
+  <g transform="translate(0 1400)">
+    <title>Reading the fine print</title>
+    <use href="#desk"/>
+    <use href="#pile" x="157" y="145"/><use href="#pile" x="148" y="100"/>
+    <use href="#pile" x="274" y="139"/><use href="#pile" x="283" y="94"/>
+    <use href="#sheet" transform="translate(218 78) rotate(8)"/>
+    <g stroke="#2b3040" stroke-width="9" fill="#c3e8e4" fill-opacity=".78">
+      <circle cx="162" cy="85" r="47"/><circle cx="278" cy="85" r="47"/>
+      <path d="M208 83q12-16 24 0M115 74H81m244 0h34"/>
+      <path stroke="#fff" stroke-width="5" d="m134 82 22-24m-12 31 23-26m83 19 22-24m-12 31 23-26"/>
+    </g>
+    <path stroke="#313046" stroke-width="5" d="M157 87q9-11 23 2m78 0q9-11 23-2"/>
+  </g>
+
+  <view id="mergeScene1" viewBox="0 1600 440 176"/>
+  <g transform="translate(0 1600)">
+    <title>A perfect attachment</title>
+    <use href="#desk"/>
+    <use href="#sheet" transform="translate(164 87) rotate(-15)"/>
+    <use href="#sheet" transform="translate(273 87) rotate(12)"/>
+    <g transform="translate(224 97) rotate(-32)">
+      <path stroke="#323145" stroke-width="17" d="M-31-57v73q0 53 55 30 12-7 12-28v-50q0-43-42-25-8 5-8 21v46q0 28 25 18 7-2 7-15v-42"/>
+      <path stroke="#70bbb8" stroke-width="9" d="M-31-57v73q0 53 55 30 12-7 12-28v-50q0-43-42-25-8 5-8 21v46q0 28 25 18 7-2 7-15v-42"/>
+    </g>
+    <use href="#heart" x="219" y="24"/>
+  </g>
+
+  <view id="mergeScene2" viewBox="0 1800 440 176"/>
+  <g transform="translate(0 1800)">
+    <title>Coffee alignment meeting</title>
+    <use href="#desk"/>
+    <g transform="translate(156 140) rotate(12)">
+      <use href="#mug"/><use href="#tired"/><use href="#steam" transform="translate(0 -98) scale(.66)"/>
+    </g>
+    <g transform="translate(292 140) scale(-1 1) rotate(12)">
+      <use href="#mug"/><use href="#tired"/><use href="#steam" transform="translate(0 -98) scale(.66)"/>
+    </g>
+    <path stroke="#ef6443" stroke-width="5" d="M225 35V12m-13 25-10-16m35 16 12-16"/>
+  </g>
+
+  <view id="portScene1" viewBox="0 2000 440 176"/>
+  <g transform="translate(0 2000)">
+    <title>Moving desks again</title>
+    <use href="#desk"/>
+    <use href="#sheet" transform="translate(178 76) rotate(-19) scale(.86)"/>
+    <use href="#plant" transform="translate(276 106) rotate(12) scale(.66)"/>
+    <use href="#mug" transform="translate(217 94) scale(.64)"/>
+    <use href="#tired" transform="translate(217 94) scale(.64)"/>
+    <g stroke="#382e40" stroke-width="4">
+      <path fill="#d79b60" d="M123 75h194v71H123Z"/>
+      <path fill="#f8bd79" d="m123 75-49-23-19 24 68 24zm194 0 48-24 24 25-72 24z"/>
+      <path fill="url(#shade)" stroke="none" d="M292 77h23v67h-23Z"/>
+      <path fill="#ffda8c" stroke="none" d="M206 77h26v67h-26Z"/>
+      <path d="M150 129V96l-10 10m10-10 10 10m13 23V96l-10 10m10-10 10 10"/>
+    </g>
+    <use href="#tie" transform="translate(261 80) scale(1.34)"/>
+  </g>
+</svg>

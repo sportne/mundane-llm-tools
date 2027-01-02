@@ -1,0 +1,214 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 176" fill="none" stroke-linejoin="round" stroke-linecap="round">
+  <defs>
+    <linearGradient id="violet" x2="0" y2="1">
+      <stop stop-color="#b1a8fc"/><stop offset="1" stop-color="#6754c3"/>
+    </linearGradient>
+    <pattern id="vent" width="6" height="5" patternUnits="userSpaceOnUse" patternTransform="skewX(-15)">
+      <path d="M2 0v5" stroke="#2b3351" stroke-width="3"/>
+    </pattern>
+    <g id="circuit">
+      <circle cx="218" cy="83" r="78" fill="url(#violet)"/>
+      <g stroke="#8278da" stroke-width="2.5">
+        <path d="M26 87h59l20 20h56M54 64h33l18 18h60M112 48l31 31h34M265 87h63l25-25h45M284 66h29l29-29M299 106h56l14-14h46"/>
+        <circle cx="22" cy="87" r="4"/><circle cx="50" cy="64" r="4"/>
+        <circle cx="109" cy="45" r="4"/><circle cx="345" cy="34" r="4"/>
+        <circle cx="402" cy="62" r="4"/><circle cx="419" cy="92" r="4"/>
+      </g>
+      <path fill="#ffa354" d="m71 21 3 12 12 3-12 3-3 13-3-13-12-3 12-3zm294 78 3 9 10 3-10 3-3 9-3-9-9-3 9-3z"/>
+      <path fill="#38365d" d="m9 142 91-13 127-3 132 8 72 10-71 11-122 12-109-6Z"/>
+      <path stroke="#8376d2" stroke-width="3" d="M64 151h42m-16 6h31m198 2h24m-1-8h45"/>
+    </g>
+    <g id="monitor" stroke="#263047" stroke-width="3">
+      <path fill="#9b9cbc" d="m0 0 33 7q8 1 8 9v81l-31 7h-144V0Z"/>
+      <rect x="-138" width="155" height="104" rx="10" fill="#ffdfb3"/>
+      <path fill="#b5948d" d="M-123 12H-1v69h-122Z"/>
+      <rect x="-118" y="17" width="117" height="64" rx="10" fill="#193647"/>
+      <path stroke="#5a8d92" d="M-108 34v-7h21"/>
+      <path stroke="none" fill="url(#vent)" d="M-37 89h37v8h-37Zm58-78 15 4v40l-15-3z"/>
+      <path stroke="#e5644a" stroke-width="5" d="M-121 92h9"/>
+    </g>
+    <g id="keys">
+      <path fill="#ffdfb3" stroke="#263047" stroke-width="3" d="M-75-20H57L78-4v9H-87v-9Z"/>
+      <path fill="#ae9a9c" d="M-84-2H76v5H-84Z"/>
+      <path stroke="#31374e" stroke-width="4" stroke-dasharray="6 6" d="M-67-15H53M-72-8H61"/>
+      <path stroke="#ff8254" stroke-width="5" d="M-28-8H19"/>
+    </g>
+    <g id="code" stroke-width="6">
+      <path stroke="#79e5c1" d="m-20-13-17 13 17 13m40-26L37 0 20 13"/>
+      <path stroke="#ffad5e" d="M7-19-7 19"/>
+    </g>
+    <g id="disk" stroke="#243049" stroke-width="3">
+      <path fill="currentColor" d="M-46-50h80l12 12v88h-92z"/>
+      <path fill="#f7dfbf" d="M-30 50V8h60v42M-23-50v38h50v-38"/>
+      <path fill="#4e5573" d="M7-43h9v24H7Z"/>
+      <path stroke="#3f4356" d="M-22 29h41m-41 11H9"/>
+      <path fill="#ff914e" stroke="none" d="M-28 10h56v9h-56z"/>
+    </g>
+    <g id="server" stroke="#262e47" stroke-width="3">
+      <path fill="#50557b" d="M-71-14h142l15 10v27H-55L-71 14Z"/>
+      <rect x="-71" y="-14" width="142" height="29" rx="4" fill="#9fa7de"/>
+      <path fill="url(#vent)" d="M-62-6H8V7h-70Z"/>
+      <circle cx="31" r="6" fill="#ff9158"/><circle cx="53" r="6" fill="#6df3bd"/>
+    </g>
+    <g id="lens">
+      <path stroke="#222944" stroke-width="22" d="m24 26 41 41"/>
+      <path stroke="#fa8c53" stroke-width="12" d="m37 39 29 29"/>
+      <circle r="47" fill="#234562" stroke="#222944" stroke-width="11"/>
+      <circle r="46" stroke="#b8ecf0" stroke-width="5"/>
+      <path stroke="#70babe" stroke-width="4" d="M-37 0q2-24 26-34"/>
+    </g>
+    <g id="bug" stroke="#ff9462" stroke-width="5">
+      <path d="M-9-14l-8-8M9-14l8-8M-12 0l-12-9M12 0l12-9M-12 5h-13M12 5h13m-37 7-10 9m34-9 10 9"/>
+      <ellipse cy="3" rx="13" ry="17" fill="#ff9462"/>
+      <path stroke="#233f5a" stroke-width="3" d="M-13-6h26M0-5v24"/>
+    </g>
+    <g id="socket" stroke="#23314b" stroke-width="3">
+      <path stroke-width="17" d="M-72 0q-72 0-64 40t93 28"/>
+      <path stroke-width="9" stroke="currentColor" d="M-72 0q-72 0-64 40t93 28"/>
+      <path fill="#ffe4b1" d="M-10-19h39v38h-39Z"/>
+      <path fill="currentColor" d="M-88-14h19v-16h71v60h-71V14h-19Z"/>
+      <path fill="#25334f" d="M9-10h9v4H9Zm0 16h9v4H9Z"/>
+      <path d="M-57-17v34m10-34v34m10-34v34"/>
+      <path stroke="#fffac2" d="M-58-23h49"/>
+    </g>
+  </defs>
+
+  <view id="welcomeScene1" viewBox="0 0 440 176"/>
+  <g transform="translate(0 0)">
+    <title>Ready for input</title>
+    <use href="#circuit"/>
+    <path stroke="#25304a" stroke-width="5" d="M282 87q79-9 67 34l-23 22"/>
+    <use href="#monitor" x="258" y="16"/>
+    <path stroke="#7bf1c0" stroke-width="8" d="M180 55v11m37-11v11"/>
+    <path stroke="#7bf1c0" stroke-width="5" d="M187 77q12 12 24 0"/>
+    <use href="#keys" x="197" y="146"/>
+    <use href="#disk" transform="translate(307 115) rotate(12) scale(.61)" color="#e67656"/>
+  </g>
+
+  <view id="welcomeScene2" viewBox="0 200 440 176"/>
+  <g transform="translate(0 200)">
+    <title>Open source</title>
+    <use href="#circuit"/>
+    <path fill="#aca8ec" stroke="#252c44" stroke-width="4" d="m147 132-18-98q0-11 11-11h185q12 0 9 14l-21 95Z"/>
+    <path fill="#1f3651" d="M140 34h182l-17 87H157Z"/>
+    <path fill="#d8e6ef" stroke="#252c44" stroke-width="4" d="M78 133h235l-26 17H101q-18 0-23-17Z"/>
+    <path fill="#646295" d="M158 135h65l-10 6h-49Z"/>
+    <path stroke="#488091" stroke-width="3" d="M158 43h142m-139 7h33m88 58h12"/>
+    <use href="#code" transform="translate(232 81) scale(1.36)"/>
+    <path stroke="#ffad55" stroke-width="4" d="M103 53 87 43m18 29H84m253 4 22-13m-21 32 18-1"/>
+  </g>
+
+  <view id="welcomeScene3" viewBox="0 400 440 176"/>
+  <g transform="translate(0 400)">
+    <title>Under the heat sink</title>
+    <use href="#circuit"/>
+    <g transform="translate(223 83) rotate(-9)">
+      <path fill="#3ea698" stroke="#283854" stroke-width="4" d="M-115-43h230v96h-230Z"/>
+      <path stroke="#274061" stroke-width="3" d="M-115-27h23l16 16h18m-57 40h19l14-14h20M115-27H92L76-11H58m57 40H96L82 15H62"/>
+      <rect x="-69" y="-50" width="138" height="100" fill="#343651" stroke="#202945" stroke-width="4" rx="7"/>
+      <path stroke="#ffca79" stroke-width="12" stroke-linecap="butt" stroke-dasharray="7 6" d="M-54-56H54M-54 56H54M-75-38v78M75-38v78"/>
+      <rect x="-51" y="-34" width="102" height="68" rx="4" fill="#535882" stroke="#999ce8" stroke-width="3"/>
+      <use href="#code"/>
+      <circle cx="-59" cy="39" r="4" fill="#f9956f"/>
+    </g>
+  </g>
+
+  <view id="welcomeScene4" viewBox="0 600 440 176"/>
+  <g transform="translate(0 600)">
+    <title>A friendly bot</title>
+    <use href="#circuit"/>
+    <g stroke="#25314a" stroke-width="4">
+      <path d="M221 44V15M171 107l-37 29-26-23m155-5 42 19 22-41"/>
+      <circle cx="221" cy="15" r="10" fill="#ff8357"/>
+      <path fill="#9087cb" d="M140 57h160v33H140Zm34 41h92v47h-92z"/>
+      <rect x="154" y="35" width="132" height="74" rx="23" fill="#fde7c7"/>
+      <rect x="165" y="46" width="110" height="52" rx="17" fill="#20374d"/>
+      <path stroke="#61eaca" stroke-width="10" d="M196 63v11m48-11v11"/>
+      <path stroke="#61eaca" d="M212 81q8 8 16 0"/>
+      <path fill="#fa8854" d="M314 53q-16 46 23 38 23-7 9-39l-9 22-14 1zm-196 33q23 28-8 35-23 5-26-20l19 3z"/>
+      <path fill="url(#vent)" d="M211 121h42v13h-42z"/>
+      <circle cx="191" cy="128" r="7" fill="#ef774a"/>
+    </g>
+  </g>
+
+  <view id="welcomeScene5" viewBox="0 800 440 176"/>
+  <g transform="translate(0 800)">
+    <title>Backup copies</title>
+    <use href="#circuit"/>
+    <use href="#disk" transform="translate(137 86) rotate(-19) scale(1.16)" color="#4eb5ad"/>
+    <use href="#disk" transform="translate(297 83) rotate(18) scale(1.2)" color="#f28051"/>
+    <use href="#disk" transform="translate(213 85) rotate(-4) scale(1.35)" color="#57549b"/>
+  </g>
+
+  <view id="reviewScene1" viewBox="0 1000 440 176"/>
+  <g transform="translate(0 1000)">
+    <title>Bug hunt</title>
+    <use href="#circuit"/>
+    <use href="#monitor" x="243" y="17"/>
+    <path stroke="#79e5c1" stroke-width="4" d="M138 51h36m-30 11h29m-21 11h31m-45 12h27"/>
+    <use href="#keys" transform="translate(177 140) scale(.86)"/>
+    <use href="#lens" x="266" y="76"/>
+    <use href="#bug" x="266" y="76"/>
+  </g>
+
+  <view id="reviewScene2" viewBox="0 1200 440 176"/>
+  <g transform="translate(0 1200)">
+    <title>Signal check</title>
+    <use href="#circuit"/>
+    <g stroke="#273049" stroke-width="4">
+      <rect x="99" y="32" width="242" height="106" rx="10" fill="#efd5aa"/>
+      <rect x="111" y="44" width="153" height="81" rx="9" fill="#25415a"/>
+      <path stroke="#467289" stroke-width="1" d="M113 64h149M113 84h149M113 104h149M137 46v76m25-76v76m25-76v76m25-76v76m25-76v76"/>
+      <path stroke="#65edb6" d="M114 87h23l16-23 20 45 19-57 21 61 16-26h33"/>
+      <circle cx="301" cy="73" r="23" fill="#565a78"/>
+      <path stroke="#f8ebd6" d="m301 73 12-13"/>
+      <path stroke="#ea7043" stroke-width="12" d="M287 113h0m24 0h0"/>
+      <path d="M313 114q33 44 73 9"/>
+    </g>
+  </g>
+
+  <view id="reviewScene3" viewBox="0 1400 440 176"/>
+  <g transform="translate(0 1400)">
+    <title>Server inspection</title>
+    <use href="#circuit"/>
+    <use href="#server" x="181" y="115"/><use href="#server" x="181" y="77"/><use href="#server" x="181" y="39"/>
+    <use href="#lens" transform="translate(292 87) scale(.88)"/>
+    <path stroke="#65ecc8" stroke-width="8" d="m272 86 13 14 26-29"/>
+  </g>
+
+  <view id="mergeScene1" viewBox="0 1600 440 176"/>
+  <g transform="translate(0 1600)">
+    <title>Making a connection</title>
+    <use href="#circuit"/>
+    <use href="#socket" transform="translate(172 77)" color="#fe874f"/>
+    <use href="#socket" transform="translate(294 77) scale(-1 1)" color="#54cdbd"/>
+    <path stroke="#fff0a7" stroke-width="5" d="m225 21-14 26h14l-5 18 16-28h-14zM199 97l-9 12m31-2v15m17-25 11 12"/>
+  </g>
+
+  <view id="mergeScene2" viewBox="0 1800 440 176"/>
+  <g transform="translate(0 1800)">
+    <title>Branches converge</title>
+    <use href="#circuit"/>
+    <path stroke="#24324c" stroke-width="22" d="M74 53H162q41 0 62 37l13 20m-163 0h296"/>
+    <path stroke="#ff985c" stroke-width="10" d="M74 53H162q41 0 62 37l13 20"/>
+    <path stroke="#69ebc8" stroke-width="10" d="M74 110h296"/>
+    <g stroke="#24324c" stroke-width="6">
+      <circle fill="#ffae70" cx="81" cy="53" r="16"/><circle fill="#ffae70" cx="162" cy="53" r="16"/>
+      <circle fill="#7ff4db" cx="81" cy="110" r="16"/><circle fill="#7ff4db" cx="362" cy="110" r="16"/>
+      <circle fill="#fff2cf" cx="237" cy="110" r="29"/>
+    </g>
+    <path stroke="#24324c" stroke-width="5" d="m224 109 10 11 16-20"/>
+  </g>
+
+  <view id="portScene1" viewBox="0 2000 440 176"/>
+  <g transform="translate(0 2000)">
+    <title>Moving to new hardware</title>
+    <use href="#circuit"/>
+    <use href="#disk" transform="translate(102 87) rotate(-7)" color="#7569ab"/>
+    <use href="#server" transform="translate(319 111) scale(.83)"/>
+    <use href="#server" transform="translate(319 79) scale(.83)"/>
+    <use href="#server" transform="translate(319 47) scale(.83)"/>
+    <path stroke="#26334b" stroke-width="9" d="m170 71 19 16-19 16m24-32 19 16-19 16m24-32 19 16-19 16"/>
+    <path stroke="#fff4b2" stroke-width="4" d="m170 71 19 16-19 16m24-32 19 16-19 16m24-32 19 16-19 16"/>
+  </g>
+</svg>

@@ -154,7 +154,7 @@ class Chat(MigrationActions, Operations):
         expected = {name for name, tool in self.tools.registry.items() if not (readonly and tool.writes)}
         if other.tools.registry.keys() != expected or (readonly and other.info["writeTools"]):
             raise ValueError("The available tools changed. Restart the browser server.")
-        for key in ("demo", "demoGit", "simulated", "setupWarnings"):
+        for key in ("demo", "demoGit", "simulated", "setupWarnings", "illustrationTheme"):
             if key in self.info:
                 other.info[key] = self.info[key]
         return other

@@ -146,6 +146,16 @@ class BrowserCase(unittest.TestCase):
 
 
 class BrowserTests(BrowserCase):
+    def test_configured_illustrations_apply_to_all_chats_without_enabling_workflows(self):
+        config = self.provider.write_config(self.root, access='[browser]\ntheme="Nature"\n')
+        with patch("mundane.browser.__main__.serve") as launch:
+            self.assertEqual(main(["--config", str(config), "--workspace", str(self.root)]), 0)
+        self.chat = self.server.chat = launch.call_args.args[0]
+        other = self.request("/api/chats", {"action": "open"})["id"]
+        for state in (self.request(), self.request(**{"X-Mundane-Chat": other})):
+            self.assertEqual(state["illustrationTheme"], "nature")
+            self.assertFalse(state["withReview"] or state["withMerge"] or state["withPort"])
+
     def test_disabled_workflows_reject_direct_requests_without_queueing(self):
         revision = self.request()["revision"]
         evidence = dict(comparison=1, kind="files", index=0)

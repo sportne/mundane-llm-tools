@@ -41,6 +41,7 @@
     <symbol id="folder" viewBox="0 0 24 24"><path d="M3 7V5a1 1 0 0 1 1-1h6l2 3h8a1 1 0 0 1 1 1v11H3Zm0 3h18"/></symbol>
     <symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></symbol>
     <symbol id="moon" viewBox="0 0 24 24"><path d="M20 15A9 9 0 0 1 9 4a8.6 8.6 0 1 0 11 11Z"/></symbol>
+    <symbol id="palette" viewBox="0 0 24 24"><path d="M12 22a10 10 0 1 1 10-10c0 3-2 4-4 4h-3a2 2 0 0 0-2 3c1 2 0 3-1 3Z"/><path stroke-width="3" d="M7 14h0m1-6h0m5-2h0m5 4h0"/></symbol>
     <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/></symbol>
     <symbol id="panel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></symbol>
     <symbol id="chip" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 9h6v6H9zM9 2v3m6-3v3m-6 14v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/></symbol>
@@ -73,7 +74,8 @@
     </div>
     <span id="remote" hidden></span>
     <span class="badge"><svg><use href="#lock"/></svg><span id="policy">Connecting</span></span>
-    <button id="theme" aria-label="Switch theme" title="Switch theme"><svg><use href="#moon"/></svg></button>
+    <button id="artTheme" aria-label="Choose illustration theme" aria-haspopup="dialog" title="Choose illustration theme"><svg><use href="#palette"/></svg></button>
+    <button id="theme" aria-label="Switch light or dark mode" title="Switch light or dark mode"><svg><use href="#moon"/></svg></button>
     <button id="toggle" aria-controls="inspector" aria-label="Toggle workspace details" title="Toggle workspace details"><svg><use href="#panel"/></svg></button>
   </header>
   <details id="setupWarnings" open hidden>
@@ -129,7 +131,7 @@
       <div id="scroll">
         <section id="welcome">
           <!-- Each start screen draws from its own list. Empty alt marks the art as decorative. -->
-          <img id="welcomeScene" class="art" data-scenes="/launch.svg /carrier.svg /submarine.svg /rescue.svg /charting.svg" alt="">
+          <img id="welcomeScene" class="art" alt="">
           <h1>Explore your workspace</h1>
           <p id="intro">Ask about the code, trace a workflow, or find a place to start.</p>
           <div class="suggestions">
@@ -270,7 +272,7 @@
       <!-- JavaScript replaces the introduction when a report arrives.
            tabindex="0" lets a keyboard user focus and scroll the patch. -->
       <div id="report" tabindex="0" role="region" aria-label="Review overview">
-        <img id="reviewScene" class="art" data-scenes="/lookout.svg /inspection-leak.svg /sweep.svg" alt="">
+        <img id="reviewScene" class="art" alt="">
       </div>
       <section id="changes" hidden>
         <div class="codeBar">
@@ -320,7 +322,7 @@
       </fieldset>
       <div id="migration">
         <details id="migrationPaths" hidden><summary>Source and destination</summary><pre></pre></details>
-        <img id="portScene" class="art" src="/dry-dock.svg" loading="lazy" alt="" hidden>
+        <img id="portScene" class="art" loading="lazy" alt="" hidden>
         <div id="migrationSummary"></div>
         <div id="migrationChecks"></div>
         <details id="migrationReport" hidden><summary>Migration report and findings</summary><pre></pre></details>
@@ -370,7 +372,7 @@
           <button class="primary" id="allowMergeCheck">Run once</button></div>
       </fieldset>
       <section id="mergeStart">
-        <img id="mergeScene" class="art" data-scenes="/replenishment.svg /formation.svg" alt="">
+        <img id="mergeScene" class="art" alt="">
         <h2>What would you like to do?</h2>
         <div class="mergeGrid">
           <button id="mergeGit"><svg><use href="#join"/></svg>Help with a Git merge
@@ -440,6 +442,13 @@
     </div>
   </dialog>
   <p id="aiNotice">AI can make mistakes. Review its work.</p>
+  <dialog id="artMenu" class="chatDialog" aria-labelledby="artTitle">
+    <div class="bar">
+      <h2 id="artTitle">Illustration theme</h2>
+      <button id="closeArt" aria-label="Close"><svg><use href="#close"/></svg></button>
+    </div>
+    <div id="artChoices"></div>
+  </dialog>
   <dialog id="previousReport" class="chatDialog" aria-labelledby="previousTitle">
     <div class="bar">
       <h2 id="previousTitle">Previous review</h2>

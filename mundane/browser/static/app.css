@@ -77,7 +77,26 @@ main { min-width: 0; flex: 1; display: flex; flex-direction: column; align-items
 #scroll { width: 100%; min-height: 108px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; align-items: center }
 #welcome, #transcript, footer { width: min(var(--width), 88%) }
 #welcome { margin: auto; text-align: center; padding: 38px 0 54px }
-.art { display: block; width: min(365px, 86%); margin: 0 auto 24px }
+.art { display: block; width: min(365px, 86%); margin: 0 auto 24px; object-fit: contain }
+#artMenu { width: min(410px, 94vw); padding: 18px }
+/* Scroll only the choices so focusing the last theme keeps Close in reach. */
+#artMenu[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) }
+#artChoices { display: grid; gap: 6px; overflow-y: auto; padding: 5px; margin: -5px; scroll-padding: 5px }
+#artChoices button {
+  grid-template-columns: min(42%, 140px) 1fr 20px; justify-items: start; gap: 14px;
+  padding: 9px 12px; border: 1px solid var(--line); border-radius: 11px; font-weight: 500;
+}
+#artChoices img { width: 100%; aspect-ratio: 5 / 2 }
+#artChoices button:hover { border-color: var(--accent) }
+#artChoices [aria-pressed=true] { color: var(--ink); border-color: var(--accent); background: var(--tint) }
+#artChoices [aria-pressed=true]::after { content: ""; width: 6px; height: 12px; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg) }
+@media (max-width: 560px) {
+  header #workspace { flex: 1 1 0 }
+}
+@media (max-width: 350px) {
+  header > img { display: none }
+  header .badge { margin-right: 0; padding-inline: 6px }
+}
 h1 { font-size: clamp(31px, 3vw, 42px); margin: 0; line-height: 1.15; font-weight: 600; letter-spacing: -.045em; text-wrap: balance }
 #intro { margin: 12px 0 32px; color: var(--muted); font-size: 16px; text-wrap: balance }
 .suggestions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; max-width: 680px; margin: auto }

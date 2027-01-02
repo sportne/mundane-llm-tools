@@ -1,4 +1,5 @@
-import { activityItem, downloadText, element, format, sceneRotation } from "./format.js";
+import { activityItem, downloadText, element, format } from "./format.js";
+import { sceneRotation } from "./themes.js";
 import { renderPatch } from "./diff.js";
 import { guardAction, guardActions } from "./live.js";
 

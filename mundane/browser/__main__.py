@@ -41,7 +41,7 @@ def main(argv=None):
             warnings.append(message)
 
     try:
-        model, access, options, settings, enabled = load_browser(args, warn=warn)
+        model, access, options, settings, browser = load_browser(args, warn=warn)
         # Validate configured endpoints and credentials before starting either worker.
         client = Client(model)
         services = service_tools(options, client.diagnostics) if options else None
@@ -57,7 +57,8 @@ def main(argv=None):
                 port_access = replace(access, history_days=0, agents=AgentSettings())
                 host = stack.enter_context(connect(port_access, baseline=settings.get("baseline", ()), model=model))
                 migrations = host, run_settings
-            chat = Chat(client, access, options, enabled=enabled, migrations=migrations, service_registry=services)
+            chat = Chat(client, access, options, enabled=browser.enabled, migrations=migrations, service_registry=services)
+            chat.info["illustrationTheme"] = browser.theme
             if chat.remote:
                 stack.callback(chat.remote.close)
                 warn_permissions(chat.context, warn, access)

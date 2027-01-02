@@ -37,6 +37,7 @@ write_approval = "always"        # "never" skips approval. "disabled" blocks edi
 ## The browser always starts with Chat and requires a chat model.
 ## Set individual workflows to true and restart. CLI commands are independent.
 [browser]
+theme = "office"                 # animals, nature, naval, tech or office
 review = false                   # Commit review
 merge = false                    # Merge and change transfer
 port = false                     # Migration

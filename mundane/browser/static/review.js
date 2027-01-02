@@ -1,5 +1,6 @@
 import { renderPatch } from "./diff.js";
-import { activityItem, element, format, reportActions, sceneRotation } from "./format.js";
+import { activityItem, element, format, reportActions } from "./format.js";
+import { sceneRotation } from "./themes.js";
 import { guardAction, guardActions, jobPage } from "./live.js";
 
 const $ = selector => document.querySelector(selector);

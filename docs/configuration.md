@@ -117,21 +117,28 @@ config that omits it. Chat and explicit service checks (`doctor --service NAME`,
 `python -m mundane.browser` requires a chat model and opens **Chat** by
 default. To add workflows, update your active TOML file and restart the
 browser server. The following example enables all three optional tabs.
-Each setting is a boolean and defaults to `false`.
+Each workflow switch is a boolean and defaults to `false`.
 
 ```toml
 [browser]
+theme = "nature"
 review = true  # Commit review
 merge = true   # Merge and change transfer
 port = true    # Migration
 ```
+
+Set `theme` to `animals`, `nature`, `naval`, `tech` or `office` (the default)
+to choose the starting illustrations. The palette button overrides that
+choice across tabs and reloads at the same server address. If local
+storage is unavailable, the choice lasts until the tab reloads. The
+picker leaves your config and light or dark mode unchanged.
 
 Use `false` to override an inherited `true`. Editing the existing file
 keeps sessions, Merge plans and migration records in the same location.
 Creating a new local override can change the storage directory.
 
 The **Browser** check in [`doctor --all`](troubleshooting.md#setup-checks)
-validates these three switches after applying project overrides. The
+validates the switches and theme after applying project overrides. The
 workspace check validates `port.baseline` even when the Migration tab is
 off. Migration startup checks the reviewer model and `port.correction_retries`.
 

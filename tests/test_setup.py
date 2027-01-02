@@ -158,12 +158,14 @@ class SetupTests(unittest.TestCase):
 
     def test_doctor_all_validates_browser_switches(self):
         with patch("mundane.checks.doctor", return_value="Ready"):
-            config = MODEL + "[browser]\nreview=true\n"
+            config = MODEL + '[browser]\nreview=true\ntheme="animals"\n'
             self.assertIn("OK Browser", self.doctor(config, "--all"))
             result = self.doctor(config + 'port="false"', "--all", expected=1)
             self.assertIn("FAIL Browser", result)
             self.assertIn("browser.port", result)
             self.assertIn("OK Model", result)
+            result = self.doctor(MODEL + '[browser]\ntheme="unknown"', "--all", expected=1)
+            self.assertIn("browser.theme", result)
 
     def test_browser_and_doctor_validate_the_overridden_table(self):
         home = self.root / "home"
@@ -175,8 +177,8 @@ class SetupTests(unittest.TestCase):
               patch("mundane.checks.doctor", return_value="Ready"), redirect_stdout(io.StringIO()) as out):
             self.assertEqual(main(["doctor", "--all"]), 0)
             self.assertIn("OK Browser", out.getvalue())
-            _, _, _, port, enabled = load_browser(parse_args(["chat"]))
-        self.assertEqual(enabled, {"merge"})
+            _, _, _, port, browser = load_browser(parse_args(["chat"]))
+        self.assertEqual(browser.enabled, {"merge"})
         self.assertIsNone(port)
 
     def test_invalid_history_does_not_skip_workspace(self):

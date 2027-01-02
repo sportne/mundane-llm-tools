@@ -7,7 +7,8 @@ import { updateConversation, currentPage, restorePage } from "./conversation.js"
 import { clearReviewRequest, reviewPage, reviewControls } from "./review.js";
 import { portPage, portControls, hasMigrationDraft } from "./port.js";
 import { mergePage, mergeControls, mergeApproval, hasMergeDraft } from "./merge.js";
-import { copyButton, element, format, sceneRotation } from "./format.js";
+import { copyButton, element, format } from "./format.js";
+import { sceneRotation, setupThemes } from "./themes.js";
 import { setupSessions, updateSessions, sessionControls, confirmDraft, confirmDiscard, closeChat } from "./sessions.js";
 import { openChats, primaryChat, liveControls, queueLabel, isOpen, jobPage, guardAction, guardActions } from "./live.js";
 import { permissions, composerHint, approvalControls, showProposal, writeReceipts, recentWork } from "./approval.js";
@@ -69,7 +70,7 @@ for (const query of [floatingSessions, floatingInspector]) {
 }
 $("main").addEventListener("pointerdown", closeFloatingPanels);
 document.addEventListener("keydown", event => {
-  if (event.key === "Escape" && !$("#dialog").open) closeFloatingPanels();
+  if (event.key === "Escape" && !$("dialog[open]")) closeFloatingPanels();
 });
 // Change one class on the top-level html element. The color variables in app.css then
 // update the page, and the icon offers the opposite theme.
@@ -383,6 +384,7 @@ function connection(data) {
 // The first server reply describes this workspace. Fill in the stable parts of the page
 // once and connect the controls to their handlers.
 function configure(data) {
+  setupThemes(data.illustrationTheme);
   document.title = data.name + " · Mundane";
   $("#workspace").textContent = data.name;
   $("#path").textContent = data.workspace;

@@ -25,6 +25,20 @@ removes the temporary project, including saved sessions. Try
 The demo enables **Merge** and **Migration** alongside **Chat**.
 It also enables **Commit review** if it can create the sample Git repository.
 
+## Choose an illustration theme
+
+Use the palette button in the header to preview **Animals**, **Nature**,
+**Naval**, **Tech** and **The Office** (the default). Choose one to switch
+the artwork across Chat, Review, Merge and Migration. The sun or moon
+button controls light and dark mode separately.
+
+Set `theme` in your existing `[browser]` table to choose the starting
+artwork. Use `animals`, `nature`, `naval`, `tech` or `office`. A palette
+choice overrides this default across tabs and reloads at the same
+address. Restarting the server usually changes its port, so the new
+address starts with the configured theme. If local storage is unavailable,
+the picker still works in the current tab until you reload.
+
 ## Choose workflows for your workspace
 
 Add or update `[browser]` in your active config. Set the workflows you
@@ -34,12 +48,13 @@ migrations in their original location.
 
 ```toml
 [browser]
+theme = "office"
 review = true  # Commit review
 merge = true   # Merge
 port = true    # Migration
 ```
 
-Each setting defaults to `false`. The server hides disabled workflows,
+Each workflow switch defaults to `false`. The server hides disabled workflows,
 rejects their API requests and skips setup for disabled Merge and
 Migration workflows. The browser requires a chat model. The
 [browser settings](../../docs/configuration.md#browser-workflows) leave
@@ -712,6 +727,13 @@ Static files are served by name. The browser uses native modules, CSS,
 inline icons and local SVG art. A small Markdown renderer builds DOM
 nodes directly and allows only explicit HTTP and HTTPS links.
 No installation, external assets, vendored files or build step are needed.
+
+[Illustration themes](static/themes.js) share five Chat scenes, three
+Review scenes, two Merge scenes and one Migration scene per set. To add
+a set, follow the named SVG views in [Nature](static/nature.svg), add its
+key and label in `themes.js`, allow the key in [browser_settings](../config.py)
+and list the SVG in `PUBLIC_FILES` in
+[server.py](server.py). The portable build uses the same list.
 
 Run the browser suite separately from the [core suite](../../docs/development.md).
 

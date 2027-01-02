@@ -143,6 +143,26 @@ async function commandApprovals() {
   showProposal(null);
 }
 
+function checkCompactThemes(frame) {
+  frame.style.cssText = "position: fixed; width: 480px; height: 340px";
+  frame.hidden = false;
+  const doc = frame.contentDocument;
+  const find = selector => doc.querySelector(selector);
+  if (find("#sessions").hidden) find("#toggleSessions").click();
+  find("#artTheme").click();
+  const selected = find("#artChoices [aria-pressed=true]");
+  for (const control of [find("#closeArt"), selected]) {
+    const box = control.getBoundingClientRect();
+    check(control.contains(doc.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)),
+      "The short theme picker keeps the selected option and Close visible");
+  }
+  selected.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true}));
+  check(!find("#sessions").hidden, "Escape in a dialog leaves the floating sessions panel open");
+  find("#closeArt").click();
+  doc.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape"}));
+  check(find("#sessions").hidden, "Escape outside a dialog closes the floating panel");
+}
+
 function checkCompactTools(frame) {
   frame.style.cssText = "position: fixed; width: 512px; height: 300px";
   frame.hidden = false;
@@ -163,10 +183,12 @@ function checkCompactTools(frame) {
 // Start the real app in a fresh document for each configuration. The frames
 // share sessionStorage with this tab, just like reloading a saved page.
 async function navigation(state) {
+  localStorage.setItem("illustrationTheme", "unknown");
   const markup = document.documentElement.cloneNode(true);
   markup.querySelector("script").remove();
   const off = {withReview: false, withMerge: false, withPort: false};
-  for (const [page, flags, secondary] of [
+  for (const [page, flags, secondary, blocked] of [
+    ["chat", {}, false, true],
     ["chat", {}], ["review", {withReview: true}], ["merge", {withMerge: true}],
     ["port", {withPort: true}], ["review", {withReview: true}, true]
   ]) {
@@ -178,7 +200,15 @@ async function navigation(state) {
     await loaded;
     const doc = frame.contentDocument;
     const find = selector => doc.querySelector(selector);
-    const primary = {...state, ...off, ...flags, chatId: "first", primaryChat: true, count: 0, start: 0};
+    let storageError;
+    if (blocked) {
+      Object.defineProperty(frame.contentWindow, "localStorage", {
+        get() { throw new DOMException("Storage blocked", "SecurityError"); }
+      });
+      frame.contentWindow.addEventListener("error", event => { storageError = event.error; });
+    }
+    const primary = {...state, ...off, ...flags, chatId: "first", primaryChat: true, count: 0, start: 0,
+      illustrationTheme: "tech"};
     const other = {...primary, ...off, chatId: "second", primaryChat: false};
     sessionStorage.setItem("chat", secondary ? "second" : "first");
     sessionStorage.setItem("page", secondary || page === "chat" ? "review" : "chat");
@@ -199,17 +229,54 @@ async function navigation(state) {
         !find("#mergeScope").textContent && sessionStorage.getItem("page") === "chat",
         "A stale page cannot initialize unavailable workflows");
     }
-    if (page === "chat") {
+    if (blocked) {
+      check(find("#artChoices [aria-pressed=true]").value === "tech" &&
+        find("#artChoices").children.length === 5, "Chat starts with the configured theme when storage is blocked");
+      find("#artTheme").click();
+      find("#artChoices [value=office]").click();
+      check(!storageError && find("#welcomeScene").src.includes("/office.svg#welcomeScene"),
+        "A blocked preference write still changes the theme in this tab");
+      checkCompactThemes(frame);
+    } else if (page === "chat") {
+      check([...doc.querySelectorAll("#artChoices button")].map(button => button.textContent).join() ===
+        "Animals,Nature,Naval,Tech,The Office", "Illustration themes appear alphabetically by display name");
+      check(find("#artChoices [aria-pressed=true]").value === "tech" &&
+        find("#welcomeScene").src.includes("/tech.svg#welcomeScene"),
+        "Unknown saved choices fall back to the configured illustration theme");
+      find("#artTheme").click();
+      find("#artChoices [value=animals]").click();
+      frame.contentWindow.dispatchEvent(new StorageEvent("storage", {key: "illustrationTheme", newValue: "tech"}));
+      check(find("#artChoices [aria-pressed=true]").value === "animals",
+        "A delayed storage event cannot undo a newer selection");
       checkCompactTools(frame);
     } else {
+      check(find("#welcomeScene").src.includes("/animals.svg#welcomeScene"),
+        "A fresh document restores the illustration theme");
       find("#" + page + "Tab").click();
       await until(() => !find("#" + page).hidden && !find("#chatTab").disabled);
+      check(find("#" + page + "Scene").src.includes("/animals.svg#" + page + "Scene"),
+        "The first visit to " + page + " uses the selected theme");
       check(find("#layout").hidden && sessionStorage.getItem("chat") === "first", page + " opens on the primary chat");
     }
     frame.remove();
   }
   sessionStorage.removeItem("chat");
   sessionStorage.removeItem("page");
+  localStorage.removeItem("illustrationTheme");
+}
+
+async function illustrationThemes() {
+  const counts = {welcomeScene: 5, reviewScene: 3, mergeScene: 2, portScene: 1};
+  const expected = Object.entries(counts).flatMap(([id, size]) =>
+    Array.from({length: size}, (_, i) => id + (i + 1)));
+  for (const theme of ["nature", "animals", "tech", "office"]) {
+    const response = await fetch("/" + theme + ".svg");
+    const svg = new DOMParser().parseFromString(await response.text(), "image/svg+xml");
+    const views = expected.map(id => svg.getElementById(id));
+    check(views.every(view => view?.localName === "view") &&
+      new Set(views.map(view => view.getAttribute("viewBox"))).size === expected.length,
+      theme + " has a distinct SVG view for every workflow illustration");
+  }
 }
 
 async function sessions() {
@@ -337,6 +404,12 @@ async function sessions() {
   await import("/app.js");
   const input = $("form textarea");
   await until(() => !input.disabled);
+  check($("#artChoices [aria-pressed=true]").value === "office" &&
+    $("#welcomeScene").src.includes("/office.svg#welcomeScene"),
+    "The Office is the default without a configured theme or saved choice");
+  // Exercise the individual Naval files in the rotation checks below.
+  $("#artTheme").click();
+  $("#artChoices [value=naval]").click();
   const warnings = $("#setupWarnings");
   check(warnings.open && !warnings.hidden && warnings.textContent.includes("--worker") &&
     warnings.textContent.includes("<test>") && !warnings.querySelector("test"),
@@ -2029,6 +2102,20 @@ async function reviews() {
   }
   const scene = () => $("#report .intro img").getAttribute("src");
   const firstScene = scene();
+  const art = [$("#welcomeScene"), $("#reviewScene"), $("#mergeScene"), $("#portScene")];
+  const original = art.map(img => img.src);
+  const dark = document.documentElement.classList.contains("dark");
+  for (const theme of ["animals", "nature", "tech", "office", "naval"]) {
+    $("#artTheme").click();
+    check($("#artMenu").open && document.activeElement.matches("#artChoices [aria-pressed=true]"),
+      "The picker focuses the selected illustration theme");
+    $("#artChoices [value=" + theme + "]").click();
+    check(!$("#artMenu").open && $("#artChoices [aria-pressed=true]").value === theme &&
+      dark === document.documentElement.classList.contains("dark") &&
+      art.every((img, i) => theme === "naval" ? img.src === original[i] :
+        !original[i] || img.src.includes("/" + theme + ".svg#" + img.id)),
+      theme + " updates initialized artwork together without advancing rotations or changing dark mode");
+  }
   update({id: 9, action: "compare", evidence});
   check(scene() === firstScene, "The initial review illustration stays through the first comparison");
   const scenes = new Set([firstScene]);
@@ -2291,7 +2378,7 @@ function actionCoverage() {
     "reloadPorts", "createPort", "newMerge", "refreshMerge", "mergeGit", "mergeTransfer", "startMerge",
     // Dialog controls close a view or use the target pinned when it opened.
     "cancelReplan", "doReplan", "closePreviousReport", "closeTools", "cancelWriters", "allowWriters",
-    "cancelInput", "queueInput", "steerInput", "dismiss", "confirm", "hideEdit"
+    "cancelInput", "queueInput", "steerInput", "dismiss", "confirm", "hideEdit", "closeArt"
   ]);
   for (const button of pageButtons) {
     if (exempt.has(button.id) || button.closest("header, .suggestions, #exportMenu")) continue;
@@ -2842,6 +2929,7 @@ function workflowCancellation() {
 }
 
 try {
+  await illustrationThemes();
   await commandApprovals();
   await sessions();
   await reviews();

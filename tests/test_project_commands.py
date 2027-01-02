@@ -129,9 +129,10 @@ description="Never exposed"
         self.path.write_text(MODEL + COMMAND + 'chat="deny"\n[port]\nbaseline=["suite"]\n' + BROWSER)
         args = parse_args(["chat", "--config", str(self.path)])
         with patch("mundane.config.tomllib.load", wraps=tomllib.load) as read:
-            _, settings, _, port, enabled = load_browser(args)
+            _, settings, _, port, browser = load_browser(args)
             read.assert_called_once()
-        self.assertEqual(enabled, {"merge", "port"})
+        self.assertEqual(browser.enabled, {"merge", "port"})
+        self.assertEqual(browser.theme, "office")
         self.assertFalse(settings.commands["chat"])
         self.assertEqual(list(settings.commands["port"]), ["suite"])
         self.assertEqual(port, {"baseline": ["suite"]})
@@ -139,8 +140,8 @@ description="Never exposed"
     def test_browser_defaults_to_chat_even_with_other_workflows_configured(self):
         self.path.write_text(MODEL + COMMAND + '[port]\nbaseline=["missing"]\n')
         args = parse_args(["chat", "--config", str(self.path)])
-        _, settings, _, port, enabled = load_browser(args, warn=self.warnings.append)
-        self.assertFalse(enabled)
+        _, settings, _, port, browser = load_browser(args, warn=self.warnings.append)
+        self.assertFalse(browser.enabled)
         self.assertIsNone(port)
         self.assertEqual(list(settings.commands), ["chat"])
         self.assertIn("suite", settings.commands["chat"])
@@ -149,7 +150,8 @@ description="Never exposed"
     def test_browser_switches_are_strict_and_do_not_affect_terminal_chat(self):
         args = parse_args(["chat", "--config", str(self.path)])
         for text in ("browser=true", "[browser]\nreviews=true", "[browser]\nmerge=1",
-                     "[browser]\nport=[]", '[browser]\nreview="false"'):
+                     "[browser]\nport=[]", '[browser]\nreview="false"', '[browser]\ntheme="unknown"',
+                     "[browser]\ntheme=true", "[browser]\ntheme=[]"):
             with self.subTest(text=text):
                 self.path.write_text(text + "\n" + MODEL)
                 with self.assertRaisesRegex(ValueError, "browser"):
@@ -163,14 +165,15 @@ description="Never exposed"
         home.parent.mkdir()
         project.parent.mkdir()
         reviewer = '[port.review_model]\nbase_url="https://old"\napi_key_env="KEY"\n'
-        home.write_text(MODEL + BROWSER + reviewer)
-        override = '[port.review_model]\nbase_url="https://new"\n[browser]\nmerge=false\nreview=true\n'
+        home.write_text(MODEL + BROWSER + 'theme="tech"\n' + reviewer)
+        override = '[port.review_model]\nbase_url="https://new"\n[browser]\nmerge=false\nreview=true\ntheme="nature"\n'
         project.write_text(override + "port=false\n")
         args = parse_args(["chat"])
         with patch("mundane.config.tomllib.load", wraps=tomllib.load) as read:
-            _, settings, _, port, enabled = load_browser(args, warn=self.warnings.append)
+            _, settings, _, port, browser = load_browser(args, warn=self.warnings.append)
         self.assertEqual(read.call_count, 2)
-        self.assertEqual(enabled, {"review"})
+        self.assertEqual(browser.enabled, {"review"})
+        self.assertEqual(browser.theme, "nature")
         self.assertIsNone(port)
         self.assertIn("KEY", settings.credentials)
         self.assertFalse(self.warnings)
